@@ -17,7 +17,7 @@ import type { FakeDb as Db } from "../helpers/fakeAdmin";
 const call = (m: (r: Request) => Promise<Response>, body: unknown, url = "http://x/api/radar") => m(new Request(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }));
 const db = () => h.db as Db;
 
-const GRANT_TEXT = "Africa Founders Grant. Non-dilutive funding for early-stage solo founders building tools. Applications close on 30 November 2026. Open to founders based in Africa.";
+const GRANT_TEXT = "Africa Founders Grant. Non-dilutive funding for early-stage solo founders building tools. Applications close on 30 November 2027. Open to founders based in Africa.";
 const future = () => new Date(Date.now() + 4 * 86400000);
 
 beforeEach(() => {
@@ -27,12 +27,12 @@ beforeEach(() => {
 
 describe("radar routes", () => {
   it("adds a grant, keeps only supported fields, and does not ask about a clear kind", async () => {
-    h.model.mockResolvedValue({ title: "Africa Founders Grant", organizer: "", deadline_at: "2026-11-30", eligibility: "Open to founders based in Africa", quotes: { deadline_at: "Applications close on 30 November 2026", eligibility: "Open to founders based in Africa", location: "Lagos" }, location: "Lagos" });
+    h.model.mockResolvedValue({ title: "Africa Founders Grant", organizer: "", deadline_at: "2027-11-30", eligibility: "Open to founders based in Africa", quotes: { deadline_at: "Applications close on 30 November 2027", eligibility: "Open to founders based in Africa", location: "Lagos" }, location: "Lagos" });
     const r = await call(POST, { text: GRANT_TEXT });
     const b = await r.json();
     expect(r.status).toBe(200);
     expect(b.item.kind).toBe("grant"); expect(b.item.type).toBe("program");
-    expect(b.item.deadline_at).toContain("2026-11-30");
+    expect(b.item.deadline_at).toContain("2027-11-30");
     expect(b.item.location).toBeNull();                      // quote "Lagos" is not in the source
     expect(b.dropped.join(" ")).toMatch(/location/);
     expect(b.ask_kind).toBeNull();

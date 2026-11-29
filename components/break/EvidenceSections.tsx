@@ -16,6 +16,7 @@ import type { EvidenceLayer, ClaimKind } from "@/lib/breakEvidence";
 import type { TrackRecord, TestStatus } from "@/lib/breakCalibration";
 import { InvestigateClaim } from "@/components/break/InvestigateClaim";
 import type { InvestigateContext } from "@/lib/break/investigate";
+import { claimLinks } from "@/lib/break/claimLinks";
 import { checkCounts, effectiveClaim } from "@/lib/break/claimChecks";
 import { Chip, Disclosure, bodyText, smallText, labelText, mono, display, body } from "@/components/break-my-startup/ui";
 
@@ -208,13 +209,23 @@ export function ProofSections({ layer, rec, investigate }: { layer: EvidenceLaye
         )}
         <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 12 }}>
           {claims.map((cl, i) => {
-            const k = cl.contradicted ? { label: "Contradicted", color: "var(--bm-red)", hint: "Sources contradict this and you confirmed it" } : KIND[cl.kind];
+            const links = claimLinks(cl.claim, cl.source, layer.competitors);
+            const unlinked = cl.kind === "evidence" && links.length === 0;
+            const k = cl.contradicted ? { label: "Contradicted", color: "var(--bm-red)", hint: "Sources contradict this and you confirmed it" }
+              : unlinked ? { label: "Evidence, no link", color: "var(--bm-amber)", hint: "Marked as evidence, but no page was saved to open" }
+              : KIND[cl.kind];
             return (
               <li key={`${i}-${cl.claim}`} style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
                 <Chip color={k.color} title={k.hint}>{k.label}</Chip>
                 <div style={{ minWidth: 0 }}>
                   <p style={{ ...bodyText, color: "var(--bm-text)", fontSize: 13.5 }}>{cl.claim}</p>
                   <p style={{ ...smallText, fontSize: 12 }}>{cl.source}</p>
+                  {links.length > 0 && (
+                    <p style={{ ...smallText, fontSize: 12, display: "flex", gap: 10, flexWrap: "wrap", margin: "2px 0 0" }}>
+                      {links.map((l) => <a key={l.url} href={l.url} target="_blank" rel="noopener noreferrer" style={{ color: "var(--bm-text)", textDecoration: "underline" }}>{l.label}</a>)}
+                    </p>
+                  )}
+                  {unlinked && <p style={{ ...smallText, fontSize: 12, margin: "2px 0 0" }}>No direct link was saved for this source, so treat it as unverified until you can open it.</p>}
                   {cl.kind !== "evidence" && <div style={{ marginTop: 6 }}><InvestigateClaim claim={cl.claim} ctx={investigate} /></div>}
                 </div>
               </li>
