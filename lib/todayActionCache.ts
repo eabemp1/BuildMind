@@ -1,3 +1,4 @@
+import { timeLabel } from "@/lib/today/minutes";
 import { buildPersonalizedTodayDraft } from "@/lib/todayDrafts";
 import type { summarizeFounderIntelligenceForClient } from "@/lib/founderIntelligence";
 
@@ -108,7 +109,7 @@ export function buildTodayActionCacheFromBriefing(input: {
     why: input.briefing.risk
       ? `Because today's biggest risk is: ${input.briefing.risk}`
       : `Because this is the highest-leverage move for your ${input.stage} stage right now.`,
-    time: "30-60 minutes",
+    time: timeLabel(input.briefing.action), // was a fixed "30-60 minutes" whatever the task said
   };
 
   const data: TodayActionData = {

@@ -30,7 +30,7 @@ import { createClient } from "@/lib/supabase/client";
 import { selectActiveProject, useActiveProjectId, useProjectSummariesQuery, queryKeys, useFounderScorecardQuery } from "@/lib/queries";
 import { useQueryClient } from "@tanstack/react-query";
 import TodayCommandCenter from "@/components/today/TodayCommandCenter";
-import { statedMinutes } from "@/lib/today/minutes";
+import { statedMinutes, timeLabel } from "@/lib/today/minutes";
 import TaskAudience from "@/components/today/TaskAudience";
 import { computeStartupScore } from "@/lib/buildmind";
 import { computeScoreDelta, applyScoreDelta, getXP, recordScore } from "@/lib/scoring";
@@ -190,13 +190,12 @@ function sanitizeActionData(data: ActionData): ActionData | null {
   const why = sanitizeVisibleText(data.why);
   if (!action || !message || !why) return null;
   // One time for the task: if the sentence states minutes, every surface shows that number.
-  const stated = statedMinutes(action);
   return {
     ...data,
     action,
     message,
     why,
-    time: stated ? `${stated} min` : data.time,
+    time: timeLabel(action, data.time),
     reflexion: data.reflexion
       ? { ...data.reflexion, rationale: sanitizeVisibleText(data.reflexion.rationale) || why }
       : data.reflexion,
@@ -1350,12 +1349,12 @@ function TodayContent() {
   const [whyNowLink, setWhyNowLink] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    fetch("/api/today/why-now", { cache: "no-store" })
+    fetch(`/api/today/why-now${activeProjectId ? `?project=${activeProjectId}` : ""}`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => { if (live) { setWhyNowLine(typeof j?.line === "string" ? j.line : null); setWhyNowLink(typeof j?.href === "string" ? j.href : null); } })
       .catch(() => {});
     return () => { live = false; };
-  }, []);
+  }, [activeProjectId]);
 
   // Says on the button whether BuildMind has already drafted this task. Read-only: it never starts a draft.
   const [draftShape, setDraftShape] = useState<DraftShape | null>(null);
