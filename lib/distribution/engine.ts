@@ -181,22 +181,36 @@ export function investorFallback(facts: PrepFact[], project: ProjectCtx, shipped
 }
 
 /** Drafts content for any content-engine kind. Returns null when nothing usable survives the guards. */
+/** Kinds whose draft IS the variants. The plan kinds are sections only, by design. */
+export const expectsVariants = (kind: PrepKind) => kind !== "build_plan" && kind !== "action_plan";
+
 export async function draftContent(ctx: ContentCtx): Promise<Prepared | null> {
-  let raw: unknown;
-  try {
-    raw = await callModelJSON<unknown>([{ role: "user", content: contentPrompt(ctx) }], { maxTokens: 2200 });
-  } catch {
-    return ctx.kind === "investor_update" && ctx.facts?.length ? investorFallback(ctx.facts, ctx.project, ctx.shipped) : null;
+  const started = Date.now();
+  // Two tries. One failed call, a cut-off reply, or a reply whose every draft is filtered out (too long, invented
+  // terms) used to leave a landing page or SEO brief with its notes but no draft. The second try gets more room.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let raw: unknown;
+    try {
+      raw = await callModelJSON<unknown>([{ role: "user", content: contentPrompt(ctx) }], { maxTokens: attempt === 0 ? 2200 : 3200 });
+    } catch {
+      if (attempt === 0 && Date.now() - started < 20_000) continue;
+      return ctx.kind === "investor_update" && ctx.facts?.length ? investorFallback(ctx.facts, ctx.project, ctx.shipped) : null;
+    }
+    const base = normalizePrepared(raw, ctx.kind, { platform: ctx.platform, learned: ctx.lessons });
+    const allowedNumbers = ctx.kind === "investor_update" ? `${factsText(ctx.facts)} ${ctx.task}` : undefined;
+    let variants = filterVariants(ctx.kind, ctx.platform, base.variants, allowedNumbers, `${ctx.task} ${ctx.firstStep ?? ""} ${ctx.project.name} ${ctx.project.description} ${ctx.project.problem} ${ctx.project.targetUsers} ${factsText(ctx.facts)} ${ctx.inferred ?? ""}`);
+    if (ctx.kind === "seo") variants = variants.filter((v) => { const t = /title:\s*(.+)/i.exec(v.text)?.[1] ?? ""; const m = /meta:\s*(.+)/i.exec(v.text)?.[1] ?? ""; return t.length > 0 && t.length <= 60 && m.length > 0 && m.length <= 155; }).map((v, i) => ({ ...v, id: `v${i + 1}` }));
+    // The draft itself is missing: try once more before settling for notes without it.
+    if (expectsVariants(ctx.kind) && !variants.length && attempt === 0 && Date.now() - started < 20_000) continue;
+    const out: Prepared = { ...base, variants, facts: ctx.facts ?? [] };
+    if (ctx.kind === "investor_update" && !variants.length && ctx.facts?.length) return { ...investorFallback(ctx.facts, ctx.project, ctx.shipped), learned: ctx.lessons };
+    const needsVariants = ctx.kind === "outreach" || ctx.kind === "post" || ctx.kind === "video_script" || ctx.kind === "launch_plan";
+    if (needsVariants && !variants.length) return null;
+    // Notes without the draft are not a full result: say so, so the page can offer Redo instead of looking finished.
+    if (expectsVariants(ctx.kind) && !variants.length) return hasContent(out) ? { ...out, degraded: true } : null;
+    return hasContent(out) ? out : null;
   }
-  const base = normalizePrepared(raw, ctx.kind, { platform: ctx.platform, learned: ctx.lessons });
-  const allowedNumbers = ctx.kind === "investor_update" ? `${factsText(ctx.facts)} ${ctx.task}` : undefined;
-  let variants = filterVariants(ctx.kind, ctx.platform, base.variants, allowedNumbers, `${ctx.task} ${ctx.firstStep ?? ""} ${ctx.project.name} ${ctx.project.description} ${ctx.project.problem} ${ctx.project.targetUsers} ${factsText(ctx.facts)} ${ctx.inferred ?? ""}`);
-  if (ctx.kind === "seo") variants = variants.filter((v) => { const t = /title:\s*(.+)/i.exec(v.text)?.[1] ?? ""; const m = /meta:\s*(.+)/i.exec(v.text)?.[1] ?? ""; return t.length > 0 && t.length <= 60 && m.length > 0 && m.length <= 155; }).map((v, i) => ({ ...v, id: `v${i + 1}` }));
-  const out: Prepared = { ...base, variants, facts: ctx.facts ?? [] };
-  if (ctx.kind === "investor_update" && !variants.length && ctx.facts?.length) return { ...investorFallback(ctx.facts, ctx.project, ctx.shipped), learned: ctx.lessons };
-  const needsVariants = ctx.kind === "outreach" || ctx.kind === "post" || ctx.kind === "video_script" || ctx.kind === "launch_plan";
-  if (needsVariants && !variants.length) return null;
-  return hasContent(out) ? out : null;
+  return null;
 }
 
 // ── Correction (the Distribution Studio's diagnosis) ────────────────────────
