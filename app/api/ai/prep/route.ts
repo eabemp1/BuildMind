@@ -19,7 +19,7 @@ import { learnedLessons, performance } from "@/lib/prep/learning";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 60; // a second model attempt needs room
 
 const Body = z.object({
   task: z.string().min(4).max(600),
@@ -78,6 +78,15 @@ export async function POST(request: Request) {
   const generated = await generatePrep(admin, user.userId, { task, missionKind, projectId, firstStep, idea }).catch(() => null);
   // Never return nothing: if generation failed, the founder still gets a starting structure from their own task.
   const result = generated ?? { kind, platform: "other", prepared: fallbackPrep(kind, task, firstStep) };
+
+  // A Redo that fails must not replace a good draft with a starting structure. Keep what was there and say so.
+  if (regenerate && result.prepared.degraded) {
+    const { data: prev } = await admin.from("prepared_work").select("id,kind,payload,chosen_variant,final_text,status,outcome,corrections").eq("user_id", user.userId).eq("day", day).eq("task_hash", hash).maybeSingle();
+    const p = prev as Row | null;
+    if (p && !p.payload?.degraded) {
+      return NextResponse.json({ ok: true, reason: "redo_failed", prep: { id: p.id, kind: p.kind, prepared: p.payload, chosenVariant: p.chosen_variant, finalText: p.final_text, status: p.status, outcome: p.outcome, corrections: p.corrections, cached: true, learned: [], performance: null } });
+    }
+  }
 
   const { data: saved, error } = await admin.from("prepared_work").upsert({
     user_id: user.userId, project_id: projectId ?? null, day, task_hash: hash, task_text: task.slice(0, 600),

@@ -83,6 +83,7 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
   const [diag, setDiag] = React.useState<Diagnosis | null>(null);
   const [busy, setBusy] = React.useState<"" | "fix" | "redo">("");
   const [note, setNote] = React.useState("");
+  const [redoNote, setRedoNote] = React.useState(""); // shown beside Redo, where the founder is looking
   const [copied, setCopied] = React.useState(false);
   const lastTask = React.useRef("");
   const [connectApp, setConnectApp] = React.useState<KeyApp | null>(null);
@@ -102,10 +103,11 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
 
   const load = React.useCallback(async (regenerate = false) => {
     if (!kind) return;
-    setLoading(true); setNote(""); setLoadError("");
+    setLoading(true); setNote(""); setRedoNote(""); setLoadError("");
     const r = await post<{ prep: Prep | null; reason?: string }>("/api/ai/prep", { task, missionKind: missionKind ?? null, projectId: projectId ?? null, firstStep, regenerate, ...(idea ? { idea } : {}) });
     setLoading(false);
-    if (!r.ok) { setLoadError(r.error ?? "Could not prepare this task."); if (regenerate) setNote(r.error ?? ""); return; }
+    if (!r.ok) { setLoadError(r.error ?? "Could not prepare this task."); if (regenerate) { setNote(r.error ?? ""); setRedoNote(`${r.error ?? "That did not finish."} Your earlier draft is still here. Tap Redo to try again.`); } return; }
+    if (r.data?.reason === "redo_failed") setRedoNote("A new version could not be written this time. Your earlier draft is kept. Tap Redo to try again.");
     const p = r.data?.prep ?? null;
     setUnsaved(r.data?.reason === "setup");
     setSaveDetail((r.data as { detail?: string } | null)?.detail ?? "");
@@ -238,6 +240,8 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
         <button type="button" onClick={async () => { setBusy("redo"); await load(true); setBusy(""); }} disabled={busy !== ""} style={{ ...btn(), border: "none", color: "var(--bm-text3)" }}>{busy === "redo" ? "Redoing…" : "Redo"}</button>
       </div>
       {prep.prepared.summary && <p style={muted}>{prep.prepared.summary}</p>}
+      {prep.prepared.degraded && <p role="status" style={{ ...muted, color: "var(--bm-text2)" }}>The full draft could not be written this time. This is a starting structure from your task. Tap Redo to try again.</p>}
+      {redoNote && <p role="status" style={{ ...muted, color: "var(--bm-text2)" }}>{redoNote}</p>}
       {kind && <p style={muted}>{capabilityLine(kind)}</p>}
 
       {prep.prepared.facts.length > 0 && (

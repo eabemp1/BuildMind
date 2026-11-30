@@ -38,7 +38,11 @@ export async function generateWork(
   let raw: unknown;
   try {
     raw = await callModelJSON<unknown>([{ role: "user", content: prompt }], opts);
-  } catch { return null; }
+  } catch {
+    // A cut-off or malformed reply: one more try with more room, if there is time left, before giving up.
+    if (deadlineMs - Date.now() < 20_000) return null;
+    try { raw = await callModelJSON<unknown>([{ role: "user", content: prompt }], { ...opts, maxTokens: opts.maxTokens + 1000 }); } catch { return null; }
+  }
   const allowed = [...Object.values(input.values), project.name, project.description, project.problem, project.targetUsers].join(" ");
   const first = scrubWork(normalizeWork(raw, input.spec, allowed, unsupportedNumbers), allowed, limits);
   if (!first) return null;
