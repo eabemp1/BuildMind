@@ -2,7 +2,8 @@ import { describe, it, expect } from "vitest";
 import { buildLedger } from "@/lib/today/facts";
 import { reportsNothingReal } from "@/lib/realness";
 
-const day = (n: number) => new Date(Date.UTC(2026, 10, n)).toISOString();
+// Relative to now so the ledger's freshness window never expires the fixture.
+const day = (n: number) => new Date(Date.now() - (10 - n) * 86_400_000).toISOString();
 
 describe("simulated text is not evidence", () => {
   it("a simulated 'got first users' does not cancel the no-users fact", () => {

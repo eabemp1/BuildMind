@@ -25,8 +25,8 @@ const json = async (r: Response) => ({ status: r.status, body: await r.json() })
 const db = () => h.db as Db;
 
 const OUTREACH = { variants: [
-  { label: "Personal", text: "Hi Sam, saw your post on how you plan your week. What did you do the last time a plan fell apart mid-week?", why: "opens on them" },
-  { label: "Curious", text: "Hi Sam, I read your note on shipping every Friday. How do you decide what gets dropped when a week goes wrong?", why: "asks about a decision" },
+  { label: "Personal", text: "Hi Sam, I'm researching how solo founders plan their week. What did you do the last time a plan fell apart mid-week?", why: "opens on them" },
+  { label: "Curious", text: "Hi Sam, how do you decide what gets dropped when a week goes wrong? I'm asking a few founders who ship every Friday.", why: "asks about a decision" },
   { label: "Direct", text: "Hi Sam, I'm researching how solo founders pick their next task. Could I ask you two questions about your last week?", why: "clear ask" },
 ], sections: [{ heading: "Before you send", bullets: ["Pick someone who posted about planning this month.", "Quote one line from their post."] }], title: "Outreach", summary: "Three openers." };
 
@@ -37,6 +37,44 @@ beforeEach(() => {
 });
 
 describe("POST /api/ai/prep", () => {
+  it("opens the exact saved draft by id, as the kind it was saved as, even when the task text reads like outreach", async () => {
+    const KIT = "5b1f2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+    const payload = { title: "Interview kit", summary: "Questions about the last missed pickup.", variants: [], sections: [{ heading: "Questions", bullets: ["Tell me about the last bike that was not picked up."] }], facts: [], needs: [], learned: [] };
+    await db().from("prepared_work").insert({ id: KIT, user_id: UID, project_id: PID, day: "2026-01-01", task_hash: "old", task_text: "Message three shops that missed a bike pickup", kind: "validation_kit", payload, status: "prepared" });
+    h.model.mockResolvedValue(OUTREACH);
+    const r = await json(await prep(req({ task: "Message three shops that missed a bike pickup", missionKind: null, projectId: PID, prepId: KIT })));
+    expect(r.body.prep.id).toBe(KIT);
+    expect(r.body.prep.kind).toBe("validation_kit");
+    expect(r.body.prep.prepared.sections[0].heading).toBe("Questions");
+    expect(h.model).not.toHaveBeenCalled();
+    // Without the id the same words are guessed as outreach and a new draft is written: the bug.
+    const guessed = await json(await prep(req({ task: "Message three shops that missed a bike pickup", missionKind: null, projectId: PID })));
+    expect(guessed.body.prep.kind).toBe("outreach");
+  });
+
+  it("never opens somebody else's draft by id", async () => {
+    const OTHER = "6c2a3d4e-5f60-4b7c-8d8e-0f1a2b3c4d5e";
+    await db().from("prepared_work").insert({ id: OTHER, user_id: "11111111-1111-4111-8111-111111111111", project_id: null, day: "2026-01-01", task_hash: "z", task_text: "Message three shops that missed a bike pickup", kind: "validation_kit", payload: { title: "Theirs", summary: "", variants: [], sections: [{ heading: "Private", bullets: ["x"] }], facts: [], needs: [], learned: [] }, status: "prepared" });
+    h.model.mockResolvedValue(OUTREACH);
+    const r = await json(await prep(req({ task: "Message three shops that missed a bike pickup", missionKind: null, projectId: PID, prepId: OTHER })));
+    expect(r.body.prep?.id).not.toBe(OTHER);
+    expect(JSON.stringify(r.body)).not.toContain("Private");
+  });
+
+  it("a Redo that fails keeps the earlier draft instead of replacing it with a starting structure", async () => {
+    const task = "Send a personalized WhatsApp message to a founder to book a 15 minute call";
+    h.model.mockResolvedValue(OUTREACH);
+    const first = await json(await prep(req({ task, missionKind: "outreach", projectId: PID })));
+    expect(first.body.prep.prepared.variants).toHaveLength(3);
+    h.model.mockReset(); h.model.mockRejectedValue(new Error("model down"));
+    const redo = await json(await prep(req({ task, missionKind: "outreach", projectId: PID, regenerate: true })));
+    expect(redo.body.reason).toBe("redo_failed");
+    expect(redo.body.prep.prepared.variants).toHaveLength(3);
+    expect(redo.body.prep.prepared.degraded).toBeFalsy();
+    expect(db().rows("prepared_work")).toHaveLength(1);
+    expect((db().rows("prepared_work")[0] as { payload: { degraded?: boolean } }).payload.degraded).toBeFalsy();
+  });
+
   it("prepares outreach drafts, saves them, and serves the same ones from cache", async () => {
     h.model.mockResolvedValue(OUTREACH);
     const r = await json(await prep(req({ task: "Send a personalized WhatsApp message to a founder to book a 15 minute call", missionKind: "outreach", projectId: PID })));

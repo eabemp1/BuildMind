@@ -4,6 +4,7 @@ import PublishPage from "@/components/today/PublishPage";
 import { capabilityLine } from "@/lib/capability";
 import { ResultNote } from "@/components/today/ResultNote";
 import React from "react";
+import { claimChecks } from "@/lib/prep/experienceGuard";
 import { PREP_META, prepKindFor, type PrepKind, type Prepared } from "@/lib/prep/kinds";
 import type { Diagnosis } from "@/lib/distribution/diagnose";
 import { analyseText, observe, type Platform } from "@/lib/distribution/textSignals";
@@ -41,6 +42,9 @@ interface Props {
   projectId?: string | null;
   /** The idea being tested when it is not a saved project (Break My Startup). */
   idea?: string;
+  /** A saved draft opened from search or the Library: load exactly this one, as the kind it was saved as. */
+  prepId?: string;
+  kindHint?: string;
   /** Puts a variant into the editable message box further down the page. */
   onUseDraft?: (text: string) => void;
 }
@@ -69,8 +73,8 @@ async function post<T>(url: string, body: unknown): Promise<{ ok: boolean; data?
   } catch { return { ok: false, error: "Could not reach BuildMind." }; }
 }
 
-export default function PreparedWork({ task, missionKind, firstStep, projectId, onUseDraft, idea }: Props) {
-  const kind = React.useMemo(() => prepKindFor(task, missionKind), [task, missionKind]);
+export default function PreparedWork({ task, missionKind, firstStep, projectId, onUseDraft, idea, prepId, kindHint }: Props) {
+  const kind = React.useMemo(() => (prepId && kindHint && kindHint in PREP_META ? (kindHint as PrepKind) : prepKindFor(task, missionKind)), [task, missionKind, prepId, kindHint]);
   const [prep, setPrep] = React.useState<Prep | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [loadError, setLoadError] = React.useState("");
@@ -104,7 +108,7 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
   const load = React.useCallback(async (regenerate = false) => {
     if (!kind) return;
     setLoading(true); setNote(""); setRedoNote(""); setLoadError("");
-    const r = await post<{ prep: Prep | null; reason?: string }>("/api/ai/prep", { task, missionKind: missionKind ?? null, projectId: projectId ?? null, firstStep, regenerate, ...(idea ? { idea } : {}) });
+    const r = await post<{ prep: Prep | null; reason?: string }>("/api/ai/prep", { task, missionKind: missionKind ?? null, projectId: projectId ?? null, firstStep, regenerate, ...(idea ? { idea } : {}), ...(prepId ? { prepId } : {}) });
     setLoading(false);
     if (!r.ok) { setLoadError(r.error ?? "Could not prepare this task."); if (regenerate) { setNote(r.error ?? ""); setRedoNote(`${r.error ?? "That did not finish."} Your earlier draft is still here. Tap Redo to try again.`); } return; }
     if (r.data?.reason === "redo_failed") setRedoNote("A new version could not be written this time. Your earlier draft is kept. Tap Redo to try again.");
@@ -119,11 +123,11 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
       if (p.finalText && p.chosenVariant) t[p.chosenVariant] = p.finalText;
       setTexts(t); setOrigin(o); setActive(p.chosenVariant ?? p.prepared.variants[0]?.id ?? "v1");
     }
-  }, [kind, task, missionKind, projectId, firstStep]);
+  }, [kind, task, missionKind, projectId, firstStep, prepId]);
 
   React.useEffect(() => {
-    if (!kind || !task || lastTask.current === `${task}|${missionKind}`) return;
-    lastTask.current = `${task}|${missionKind}`;
+    if (!kind || !task || lastTask.current === `${task}|${missionKind}|${prepId ?? ""}`) return;
+    lastTask.current = `${task}|${missionKind}|${prepId ?? ""}`;
     setPrep(null);
     void load(false);
   }, [kind, task, missionKind, load]);
@@ -222,9 +226,10 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
   const platform = (["linkedin", "x", "reddit", "hn"].includes(prep.prepared.platform ?? "") ? prep.prepared.platform : "other") as Platform;
   const checks = (kind === "outreach" || kind === "post") && text.trim()
     ? [
+        ...claimChecks(text, `${task} ${firstStep ?? ""}`),
         ...(kind === "outreach" && text.trim().split(/\s+/).length > 90 ? [{ key: "len", label: "Long for a first message", detail: `${text.trim().split(/\s+/).length} words. Short first messages get more replies.` }] : []),
         ...observe(analyseText(text, platform), platform).filter((o) => o.status === "watch" && !(kind === "outreach" && (o.key === "specificity" || o.key === "opening-length"))).map((o) => ({ key: o.key, label: o.label, detail: o.detail })),
-      ].slice(0, 3)
+      ].slice(0, 4)
     : [];
 
   const sections = prep.prepared.sections;
