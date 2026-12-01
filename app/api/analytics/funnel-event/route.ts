@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { BOT_UA } from "@/lib/funnel/source";
+import { BOT_UA, TEARDOWN_FUNNEL_STEPS } from "@/lib/funnel/source";
 import { getClientIp, rateLimitAsync } from "@/lib/server/rateLimit";
 
 // Allowlist of valid step names — prevents analytics pollution from arbitrary
@@ -11,6 +11,7 @@ const VALID_STEPS = new Set([
   "reflexion_strike_accepted", "founder_state_complete", "depth_questions_answered",
   "stage_selected", "identity_complete", "onboarding_complete",
   "first_task_completed", "first_reflect", "landing_cta_click", "demo_play",
+  ...TEARDOWN_FUNNEL_STEPS,
 ]);
 
 const clip = (v: unknown, n: number) => (typeof v === "string" && v ? v.slice(0, n) : null);
@@ -34,7 +35,7 @@ export async function POST(req: NextRequest) {
       user_id: null,
       step,
       session_id: clip(body.vid, 40),
-      referrer: clip(body.referrer, 200),
+      referrer: step.startsWith("teardown_") ? null : clip(body.referrer, 200),
       user_agent: ua.slice(0, 200),
       meta: { source: clip(body.source, 40) ?? "direct", medium: clip(body.medium, 30), campaign: clip(body.campaign, 40) },
     });

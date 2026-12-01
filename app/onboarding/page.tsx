@@ -18,6 +18,8 @@ import { setActiveProjectId } from "@/lib/api";
 import { createClient } from "@/lib/supabase/client";
 import { identifyUser } from "@/lib/analytics";
 import { trackFunnelStep } from "@/lib/onboarding-analytics";
+import { firstTouch } from "@/lib/funnel/source";
+import { clearTeardownDraft, readTeardownDraft } from "@/lib/break/frontDoor";
 import BuildMindLoader from "@/components/BuildMindLoader";
 import { BrandMark } from "@/components/layout/logo";
 import { ArrowRight, Loader2, Zap } from "lucide-react";
@@ -717,8 +719,8 @@ const STAGE_CHIPS = [
   "Growing, finding what works",
 ];
 
-function InputScreen({ onSubmit, onBack }: { onSubmit: (idea: string, stage: string) => void; onBack?: () => void }) {
-  const [idea, setIdea] = useState("");
+function InputScreen({ initialIdea, onSubmit, onBack }: { initialIdea: string; onSubmit: (idea: string, stage: string) => void; onBack?: () => void }) {
+  const [idea, setIdea] = useState(initialIdea);
   const [stage, setStage] = useState("");
   const [loading, setLoading] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -1609,7 +1611,10 @@ function OnboardingInner() {
     getCurrentUser().then(user => {
       if (!user) { router.replace("/auth"); return; }
       getOnboardingStatus(user.id).then(status => {
-        if (status) router.replace("/today");
+        if (status) { router.replace("/today"); return; }
+        // Attribute before the first dashboard visit; not everyone finishes setup.
+        const touch = firstTouch(false);
+        if (touch) trackFunnelStep("signup", { source: touch.source, vid: touch.vid });
       });
     });
   }, [router]);
@@ -1617,6 +1622,7 @@ function OnboardingInner() {
   const handleIdentityInput = (firstName: string, sName: string) => {
     setFounderName(firstName);
     setStartupName(sName);
+    if (!idea) setIdea(readTeardownDraft());
     setScreen("input");
     trackFunnelStep("identity_input_complete");
   };
@@ -1629,6 +1635,7 @@ function OnboardingInner() {
   const strikeRequestId = useRef(0);
 
   const handleIdeaSubmit = async (submittedIdea: string, submittedStage?: string) => {
+    clearTeardownDraft();
     setIdea(submittedIdea);
     if (submittedStage) setStartupStage(submittedStage);
     setError(null);
@@ -1836,7 +1843,7 @@ function OnboardingInner() {
         <IdentityInputScreen key="identity_input" onSubmit={handleIdentityInput} />
       )}
       {screen === "input" && (
-        <InputScreen key="input" onSubmit={handleIdeaSubmit} onBack={() => setScreen("identity_input")} />
+        <InputScreen key="input" initialIdea={idea} onSubmit={handleIdeaSubmit} onBack={() => setScreen("identity_input")} />
       )}
       {screen === "strike" && !strikeResult && (
         <OnboardingShell key="strike_loading" step={3} maxWidth={560}>
