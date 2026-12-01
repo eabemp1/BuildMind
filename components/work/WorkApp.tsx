@@ -20,7 +20,7 @@ type Project = { name: string; targetUsers: string; problem: string; description
 type View =
   | { name: "catalog" }
   | { name: "brief"; specId: string; given?: Record<string, string>; regenerateId?: string | null }
-  | { name: "existing"; kind: string; task: string; missionKind?: string | null; firstStep?: string; fromToday?: boolean }
+  | { name: "existing"; kind: string; task: string; missionKind?: string | null; firstStep?: string; fromToday?: boolean; prepId?: string }
   | { name: "visual"; kind: "stress" | "pmf" | "market" | "investor" }
   | { name: "tool"; kind: "screenshot" }
   | { name: "result"; item: WorkItem };
@@ -61,7 +61,8 @@ export default function WorkApp() {
     try {
       const p = new URLSearchParams(query);
       const task = (p.get("task") ?? "").slice(0, 400);
-      if (task) setView({ name: "existing", kind: "", task, missionKind: p.get("mk") || null, firstStep: p.get("step")?.slice(0, 400) || undefined, fromToday: true });
+      const prepId = /^[0-9a-f-]{36}$/i.test(p.get("prep") ?? "") ? (p.get("prep") as string) : undefined;
+      if (task) setView({ name: "existing", kind: p.get("pk") ?? "", task, prepId, missionKind: p.get("mk") || null, firstStep: p.get("step")?.slice(0, 400) || undefined, fromToday: true });
       // A link such as /work?open=visual:market opens that drawn view straight away.
       const openId = p.get("open") ?? "";
       const open = VISUALS.find((v) => v.id === openId);
@@ -105,7 +106,7 @@ export default function WorkApp() {
   openRef.current = (id) => openItem(id);
   async function openItem(id: string, row?: LibraryRow) {
     if (row?.project_id && row.project_id !== getActiveProjectId()) setActiveProjectId(row.project_id);
-    if (row?.source === "prep" && row.task) { setTab("new"); setView({ name: "existing", kind: row.kind, task: row.task }); return; }
+    if (row?.source === "prep" && row.task) { setTab("new"); setView({ name: "existing", kind: row.kind, task: row.task, prepId: id.replace(/^prep:/, "") }); return; }
     const r = await api<{ item: WorkItem }>(`/api/work/items?id=${id}`);
     if (!r.ok || !r.data?.item) { setError(r.error ?? "Could not open that."); return; }
     setTab("new"); setView({ name: "result", item: { ...r.data.item, id } });
@@ -165,7 +166,7 @@ export default function WorkApp() {
         <div className="wk-fade" style={{ display: "grid", gap: 14 }}>
           <div><button type="button" className="wk-btn" onClick={back} style={btn()}>{view.fromToday ? "Back to Work" : "Back"}</button></div>
           {view.fromToday && <Link href="/today" style={{ ...muted, fontSize: 13, width: "fit-content" }}>Today's task: {view.task}</Link>}
-          <PreparedWork task={view.task} missionKind={view.missionKind ?? null} firstStep={view.firstStep} projectId={projectId} />
+          <PreparedWork task={view.task} missionKind={view.missionKind ?? null} prepId={view.prepId} kindHint={view.kind || undefined} firstStep={view.firstStep} projectId={projectId} />
         </div>
       )}
       {view.name === "tool" && view.kind === "screenshot" && <ScreenshotReview onBack={back} />}

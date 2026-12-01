@@ -111,3 +111,27 @@ describe("retest phrases (fresh drafts that invented a story)", () => {
   ];
   for (const t of fine) it(`leaves questions alone: ${t.slice(0, 40)}`, () => expect(inventedExperience(t, "")).toEqual([]));
 });
+
+describe("claims about the recipient's own content", () => {
+  const founder = "QueuePilot queue software for bike repair shops. Message three bike shops about missed pickups.";
+  it("flags 'I saw your recent bike-build post' and its variants when no shop was chosen", async () => {
+    const { inventedExperience, claimChecks } = await import("@/lib/prep/experienceGuard");
+    for (const t of [
+      "Hi [shop name], I saw your recent bike-build post and loved it. I'm building QueuePilot.",
+      "Hi, I noticed your shop's recent post about a custom build. Quick question about pickups?",
+      "Hi Sam, saw your post on how you run the workshop. How do you track repairs?",
+      "Hi [name], loved your latest video on wheel truing.",
+      "I've been following your shop on Instagram for a while.",
+    ]) expect(inventedExperience(t, founder).length, t).toBeGreaterThan(0);
+    expect(claimChecks("Hi [shop name], I saw your recent bike-build post.", founder)[0]).toMatchObject({ key: "claims" });
+  });
+  it("leaves honest openers alone, and allows it when the founder's own text says so", async () => {
+    const { inventedExperience } = await import("@/lib/prep/experienceGuard");
+    for (const t of [
+      "Hi [shop name], I'm building QueuePilot for bike repair shops. Have you ever missed a bike pickup?",
+      "Hi [name], [add: one specific thing you noticed about their shop]. I'm building QueuePilot.",
+      "Quick question: how do you keep track of bikes waiting for parts?",
+    ]) expect(inventedExperience(t, founder), t).toEqual([]);
+    expect(inventedExperience("I saw your recent bike-build post.", "I saw your recent bike-build post. Message them.")).toEqual([]);
+  });
+});

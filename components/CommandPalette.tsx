@@ -114,7 +114,7 @@ export default function CommandPalette() {
     // Saved drafts and the drafts Today prepared (an interview kit, say). Searched by title, kind and the task they were made for.
     for (const w of work.filter((x) => (x.source === "prep" || /^[0-9a-f-]{36}$/i.test(x.id)) && `${x.title} ${x.kind} ${x.task ?? ""}`.toLowerCase().includes(lq)).slice(0, 5)) {
       const prep = w.source === "prep" && w.task;
-      const href = prep ? `/work?task=${encodeURIComponent(w.task ?? "")}&mk=${encodeURIComponent(w.kind)}` : `/work?item=${w.id}`;
+      const href = prep ? `/work?task=${encodeURIComponent(w.task ?? "")}&prep=${w.id.replace(/^prep:/, "")}&pk=${encodeURIComponent(w.kind)}` : `/work?item=${w.id}`;
       out.push({ id: `w:${w.id}`, group: "Saved work", label: w.title, hint: w.project ? `${prep ? "Prepared" : "Work"} · ${w.project}` : prep ? "Prepared draft" : "Work", icon: FileText, run: () => {
         close();
         if (w.project_id) setActiveProjectId(w.project_id); // the draft opens under its own project

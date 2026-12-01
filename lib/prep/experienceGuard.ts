@@ -23,6 +23,11 @@ const EXPERIENCE: RegExp[] = [
   // Things the founder claims to have seen: "I noticed a shop owner struggling", "I watched a customer wait"
   /\b(?:i|we)\s+(?:saw|noticed|watched|observed|overheard|witnessed|visited|walked into|stopped by)\s+(?:a|an|the|one|some|two|three|several)\s+[^.?!\n]{0,40}\b(?:owner|customer|shop|store|staff|queue|line|client|user)\b[^.?!\n]{0,30}/gi,
   /\b(?:the other day|a few (?:days|weeks|months) ago|a while (?:back|ago)|last (?:time|night)|yesterday)\b[^.?!\n]{0,40}\b(?:i|we)\s+(?:was|were|saw|noticed|met|spoke|talked|chatted|heard|visited)\b[^.?!\n]{0,40}/gi,
+  // Claims to have looked at the recipient's own content: "I saw your recent bike-build post", "loved your latest video".
+  // The founder has not looked at a shop that has not been chosen, so this is a claim only they can make.
+  /\b(?:i|we)(?:'ve| have)?\s+(?:(?:just|recently|also|really|been) )*(?:saw|noticed|seen|read|watched|came across|stumbled (?:on|upon)|followed|following|checked out|looked at|loved|liked|enjoyed|admired)\s+(?:your|the|that)\s+(?:[\w'’-]+\s+){0,4}(?:note|notes|post|posts|video|videos|reel|story|article|blog|thread|tweet|website|site|page|listing|reviews?|build|builds|project|work|shop|store|workshop|instagram|profile)\b/gi,
+  /(?:^|[.!?,\n]\s*|\bhi\s+[^\n,]{1,30},\s*)(?:just |recently |also )?(?:saw|noticed|read|watched|came across|stumbled (?:on|upon)|checked out)\s+your\s+(?:[\w'’-]+\s+){0,4}(?:post|posts|video|videos|reel|story|article|blog|thread|tweet|website|site|page|listing|reviews?|build|builds|project|work|shop|store|workshop|instagram|profile|note)\b/gim,
+  /\b(?:loved|enjoyed|liked|admired|was impressed by|am impressed by|really liked)\s+(?:your|the)\s+(?:recent|latest|new|last|great|awesome|amazing)\s+[^.?!\n]{0,40}/gi,
   /\b(?:i|we)\s+(?:made|learned|learnt|lost|messed up|failed)\b[^.?!\n]{0,40}\b(?:mistake|lesson)\b/gi,
 ];
 
@@ -85,4 +90,14 @@ export function scrubPrivacyPromises(text: string, allowed = ""): string {
   });
 }
 
-export const NO_INVENTED_EXPERIENCE = "Never invent the founder's own experience, customers, conversations, quotes, mistakes or results, and never state a price, policy, feature or privacy promise the founder has not given. Where one is needed, leave an [add: ...] marker for the founder to fill in, or write it as a question.";
+export const NO_INVENTED_EXPERIENCE = "Never invent the founder's own experience, customers, conversations, quotes, mistakes or results, and never state a price, policy, feature or privacy promise the founder has not given. Never say you have seen, read, followed or liked the posts, shop, work or reviews of the person you are writing to unless the founder said so; if a personal opening would help, leave an [add: one specific thing you noticed about them] marker. Where one is needed, leave an [add: ...] marker for the founder to fill in, or write it as a question.";
+
+/** Plain-language checks for a draft: claims only the founder can make. Used on the page beside the style checks. */
+export function claimChecks(text: string, allowed = ""): Array<{ key: string; label: string; detail: string }> {
+  const out: Array<{ key: string; label: string; detail: string }> = [];
+  const exp = inventedExperience(text, allowed);
+  if (exp.length) out.push({ key: "claims", label: "Claims you may not be able to make", detail: `“${exp[0].slice(0, 80)}”. Delete it or replace it with something you have really seen or done before sending.` });
+  const terms = inventedTerms(text, allowed);
+  if (terms.length) out.push({ key: "promises", label: "A promise nobody has decided", detail: `“${terms[0].slice(0, 80)}”. Keep it only if it is true for your product.` });
+  return out;
+}
