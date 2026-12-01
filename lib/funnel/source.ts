@@ -29,11 +29,12 @@ const QA_KEY = "bm_qa";
 export interface StoredTouch extends Touch { vid: string }
 
 /** Browser only. Returns the stored first touch, creating it on the first visit. */
-export function firstTouch(): StoredTouch | null {
+export function firstTouch(createIfMissing = true): StoredTouch | null {
   if (typeof window === "undefined") return null;
   try {
     const saved = window.localStorage.getItem(KEY);
     if (saved) return JSON.parse(saved) as StoredTouch;
+    if (!createIfMissing) return null;
     const t: StoredTouch = { ...touchFrom(window.location.search, document.referrer, window.location.hostname), vid: (crypto.randomUUID?.() ?? Math.random().toString(36).slice(2) + Date.now().toString(36)).slice(0, 40) };
     window.localStorage.setItem(KEY, JSON.stringify(t));
     return t;
@@ -52,3 +53,24 @@ export function isQaBrowser(): boolean {
 }
 
 export const BOT_UA = /bot|crawl|spider|headless|lighthouse|preview|slurp|monitor|curl|python-requests/i;
+
+export const TEARDOWN_FUNNEL_STEPS = [
+  "teardown_view", "teardown_preview_completed", "teardown_signup_click",
+] as const;
+
+// Use the same anonymous visitor ID as the landing page and later signup
+// attribution. Do not send the idea, analysis, or raw referring URL.
+export function trackTeardownStep(step: typeof TEARDOWN_FUNNEL_STEPS[number]): void {
+  try {
+    if (isQaBrowser()) return;
+    const touch = firstTouch();
+    if (!touch) return;
+    const { vid, source, medium, campaign } = touch;
+    void fetch("/api/analytics/funnel-event", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ step, vid, source, medium, campaign }),
+      keepalive: true,
+    }).catch(() => {});
+  } catch { /* analytics must not block the teaser or sign-up */ }
+}

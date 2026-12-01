@@ -6,11 +6,12 @@
  * Styles live in break.module.css and use the app's own tokens, so this page matches the product.
  */
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { BrandMark } from "@/components/layout/logo";
 import { sanitizeOutput } from "@/lib/sanitizeOutput";
-import { BREAK_SEED_KEY, makeSeed } from "@/lib/break/frontDoor";
+import { BREAK_SEED_KEY, makeSeed, saveTeardownDraft } from "@/lib/break/frontDoor";
+import { trackTeardownStep } from "@/lib/funnel/source";
 import { fallbackFirstTask, type FirstTask } from "@/lib/break/firstTask";
 import { DIMENSIONS, DIMENSION_LABELS, DIMENSION_WEIGHTS } from "@/lib/breakScore";
 import SampleOutputs from "@/components/break/SampleOutputs";
@@ -67,6 +68,13 @@ export default function BreakPublicPage() {
     finally { setScanning(false); }
   };
 
+  const trackedView = useRef(false);
+  useEffect(() => {
+    if (trackedView.current) return;
+    trackedView.current = true;
+    trackTeardownStep("teardown_view");
+  }, []);
+
   // The landing page sends people here with their idea already typed.
   useEffect(() => {
     try {
@@ -88,6 +96,7 @@ export default function BreakPublicPage() {
       const body = await res.json().catch(()=>({}));
       if (!res.ok||!body.success) throw new Error(body?.error??"Analysis failed");
       setResult(body.data); setPreview(Boolean(body.preview)); setNeedsAccount(Boolean(body.needsAccount)); setPhase("result");
+      if (body.preview && body.data) trackTeardownStep("teardown_preview_completed");
       // Signed-in runs are kept in the same history the logged-in Break page uses, so Market Watch knows who to watch.
       // Visitors without an account get a 401 here, which is fine: nothing is saved for them.
       try {
@@ -131,7 +140,7 @@ export default function BreakPublicPage() {
           <Link href="/" className={css.brand}><BrandMark size={24} href="" /> BuildMind</Link>
           <div className={css.navLinks}>
             <Link href="/auth/login">Sign in</Link>
-            <Link href="/auth/login" className={`${css.btn} ${css.btnGhost}`} style={{ minHeight: 38, padding: "0 14px", fontSize: 14 }}>Create account</Link>
+            <Link href="/auth/login?tab=signup" onClick={() => trackTeardownStep("teardown_signup_click")} className={`${css.btn} ${css.btnGhost}`} style={{ minHeight: 38, padding: "0 14px", fontSize: 14 }}>Create account</Link>
           </div>
         </nav>
 
@@ -297,9 +306,9 @@ export default function BreakPublicPage() {
 
               <div className={css.cta}>
                 <h2 className={css.h2}>Keep going with this idea</h2>
-                <p className={css.muted}>A free BuildMind account keeps this result, puts your first task on your Today page, and picks the next step each day.</p>
+                <p className={css.muted}>Create a free account to run the full analysis. Your idea will be ready to edit during setup in this browser.</p>
                 <div className={css.actions} style={{ marginTop: 20 }}>
-                  <Link href={`/auth/login?idea=${encodeURIComponent(idea.slice(0, 100))}`} className={`${css.btn} ${css.btnPrimary}`}>Create a free account</Link>
+                  <Link href="/auth/login?tab=signup" onClick={() => { saveTeardownDraft(idea); trackTeardownStep("teardown_signup_click"); }} className={`${css.btn} ${css.btnPrimary}`}>Create a free account</Link>
                   <Link href="/auth/login" className={css.link}>I already have one</Link>
                 </div>
               </div>

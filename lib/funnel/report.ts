@@ -3,7 +3,7 @@
  *
  *   landing visitors -> signups -> first real action -> back within 7 days
  *
- * Pure. Visitors are distinct browsers (not page loads) with a landing_view. Signups are accounts created in
+ * Pure. Visitors are distinct browsers (not page loads) with a landing_view or teardown_view. Signups are accounts created in
  * the window, from the auth list, so the number is exact. A first real action is a completed Today task. A
  * return is any activity on a later day, up to day 7 after signup; only accounts old enough to have had
  * 7 days count towards that rate. QA accounts and QA browsers are left out of every number.

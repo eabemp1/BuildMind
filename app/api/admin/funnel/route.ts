@@ -35,7 +35,7 @@ export async function GET(request: Request) {
   const ids = accounts.map((a) => a.id);
 
   const [visitRes, touchRes, adminRes, actRes] = await Promise.all([
-    admin.from("funnel_events").select("session_id, meta, created_at").eq("step", "landing_view").is("user_id", null).gte("created_at", since).limit(50000),
+    admin.from("funnel_events").select("session_id, meta, created_at").in("step", ["landing_view", "teardown_view"]).is("user_id", null).gte("created_at", since).limit(50000),
     ids.length ? admin.from("funnel_events").select("user_id, meta, created_at").eq("step", "signup").in("user_id", ids).limit(5000) : Promise.resolve({ data: [] }),
     ids.length ? admin.from("profiles").select("id").eq("is_admin", true).in("id", ids) : Promise.resolve({ data: [] }),
     ids.length ? admin.from("activity_log").select("user_id, event_type, occurred_at").in("user_id", ids).gte("occurred_at", since).limit(50000) : Promise.resolve({ data: [] }),
