@@ -77,20 +77,24 @@ export function useEvidenceRecorder(layer: EvidenceLayer | undefined): EvidenceR
   return { results, track, busy, error, record };
 }
 
+// Click order, so the server can tell a slow old click from a newer one.
+let lastChoiceSeq = 0;
+const nextChoiceSeq = () => (lastChoiceSeq = Math.max(Date.now(), lastChoiceSeq + 1));
+
 function WorkOnThis({ predictionId, testId }: { predictionId: string; testId: string }) {
-  const [state, setState] = useState<"idle" | "busy" | "done" | "error">("idle");
+  const [state, setState] = useState<"idle" | "busy" | "done" | "error" | "superseded">("idle");
   async function go() {
     setState("busy");
     try {
       const res = await fetch("/api/break-predictions/choose", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ predictionId, testId }),
+        body: JSON.stringify({ predictionId, testId, seq: nextChoiceSeq() }),
       });
       const json = await res.json().catch(() => null);
       const ok = res.ok && json?.success;
       // Today reuses the action it saved in this browser. Drop it, or the earlier action A keeps showing after B is chosen.
       if (ok) { try { dropTodayActionCache(window.localStorage); } catch { /* storage unavailable */ } }
-      setState(ok ? "done" : "error");
+      setState(ok ? "done" : res.status === 409 ? "superseded" : "error");
     } catch { setState("error"); }
   }
   if (state === "done") {
@@ -102,7 +106,8 @@ function WorkOnThis({ predictionId, testId }: { predictionId: string; testId: st
         style={{ border: "1px solid var(--bm-text)", background: "var(--bm-text)", color: "var(--bm-bg)", borderRadius: 99, padding: "4px 12px", fontSize: 12, fontWeight: 600, cursor: state === "busy" ? "wait" : "pointer" }}>
         Work on this
       </button>
-      {state === "error" && <span style={{ ...smallText, fontSize: 12 }}>Could not set it. Try again, or sign in first.</span>}
+      {state === "error" && <span style={{ ...smallText, fontSize: 12 }}>Could not save your choice. Your earlier action is unchanged. Try again, or sign in first.</span>}
+      {state === "superseded" && <span style={{ ...smallText, fontSize: 12 }}>A newer choice is already saved, so this one was not applied.</span>}
     </>
   );
 }

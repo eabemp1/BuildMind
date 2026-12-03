@@ -1396,7 +1396,7 @@ function TodayContent() {
     if (!pin || pinBusy) return;
     setPinBusy(true);
     try {
-      const res = await fetch("/api/break-predictions/choose", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ predictionId: pin.predictionId, testId: pin.testId, choose: false }) });
+      const res = await fetch("/api/break-predictions/choose", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ predictionId: pin.predictionId, testId: pin.testId, choose: false, seq: Date.now() }) });
       if (res.ok) { setPin(null); setForceActionRefresh((v) => v + 1); }
     } finally { setPinBusy(false); }
   }
