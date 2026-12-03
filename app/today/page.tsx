@@ -619,45 +619,7 @@ function TodayContent() {
       })
       .catch(() => {});
 
-    // Fetch dismiss date first (fast), then briefing (slow — may generate)
-    // Wrapped in async IIFE since useEffect callbacks cannot be async directly.
-    //
-    // FIX: skip entirely on a user's first session. isFirstSession existed
-    // but was previously only used for copy tweaks — the briefing modal fired
-    // regardless, showing a brand-new user a "morning briefing" with zero
-    // real history to summarize, stacked on top of their first task and the
-    // push-permission prompt below. All within ~1.5s of landing on mobile.
-    if (!isFirstSession) void (async () => {
-      const today = new Date().toISOString().slice(0, 10);
-
-      // Step 1: check server dismiss state immediately (fast DB read)
-      let serverDismissedToday = false;
-      try {
-        const memRes = await fetch("/api/founder-memory", { cache: "no-store", credentials: "include" });
-        if (memRes.ok) {
-          const mem = await memRes.json() as { data?: { briefing_dismissed_date?: string } } | null;
-          serverDismissedToday = mem?.data?.briefing_dismissed_date === today;
-        }
-      } catch { /* non-fatal */ }
-
-      // Step 2: if already dismissed today, skip the briefing fetch entirely
-      if (serverDismissedToday) return;
-
-      // Step 3: fetch briefing (may trigger AI generation — can take several seconds)
-      try {
-        const briefingRes = await fetch("/api/morning-briefing", { cache: "no-store" });
-        const body = await briefingRes.json() as { ok?: boolean; data?: MorningBriefing; upgradePrompt?: boolean };
-
-        if (briefingRes.status === 200 && body?.ok && body?.data) {
-          setMorningBriefing(body.data);
-          setBriefingAvailable(true);
-          setShowBriefingModal(true);
-        } else if (briefingRes.status === 403 && body?.upgradePrompt === true) {
-          setBriefingAvailable(true);
-          setShowBriefingModal(true);
-        }
-      } catch { /* non-fatal */ }
-    })();
+    // The morning briefing is fetched per project: see the effect keyed to project?.id below.
 
     // ── Recovery Mode check ─────────────────────────────────────────────────
     fetch("/api/recovery-mode", { cache: "no-store" })
@@ -680,6 +642,58 @@ function TodayContent() {
       : null;
     if (savedCogLoad) { setCogLoad(savedCogLoad); setCogLoadSaved(true); }
   }, []);
+
+  // ── Morning briefing — project-scoped. It makes claims about one project (stage, gap, risk), so it is
+  // cleared when the open project changes and a late reply for the previous project is dropped.
+  const briefingProjectId = project?.id;
+  useEffect(() => {
+    let cancelled = false;
+    setMorningBriefing(null);
+    setBriefingAvailable(false);
+    setShowBriefingModal(false);
+    // Fetch dismiss date first (fast), then briefing (slow — may generate)
+    // Wrapped in async IIFE since useEffect callbacks cannot be async directly.
+    //
+    // FIX: skip entirely on a user's first session. isFirstSession existed
+    // but was previously only used for copy tweaks — the briefing modal fired
+    // regardless, showing a brand-new user a "morning briefing" with zero
+    // real history to summarize, stacked on top of their first task and the
+    // push-permission prompt below. All within ~1.5s of landing on mobile.
+    if (!isFirstSession && briefingProjectId) void (async () => {
+      const today = new Date().toISOString().slice(0, 10);
+
+      // Step 1: check server dismiss state immediately (fast DB read)
+      let serverDismissedToday = false;
+      try {
+        const memRes = await fetch("/api/founder-memory", { cache: "no-store", credentials: "include" });
+        if (memRes.ok) {
+          const mem = await memRes.json() as { data?: { briefing_dismissed_date?: string } } | null;
+          serverDismissedToday = mem?.data?.briefing_dismissed_date === today;
+        }
+      } catch { /* non-fatal */ }
+
+      // Step 2: if already dismissed today, skip the briefing fetch entirely
+      if (serverDismissedToday || cancelled) return;
+
+      // Step 3: fetch briefing (may trigger AI generation — can take several seconds)
+      try {
+        const briefingRes = await fetch(`/api/morning-briefing?projectId=${encodeURIComponent(briefingProjectId)}`, { cache: "no-store" });
+        const body = await briefingRes.json() as { ok?: boolean; data?: MorningBriefing; upgradePrompt?: boolean };
+
+        if (cancelled) return;
+        // Only a briefing written for this project is shown. Otherwise show nothing rather than another project's facts.
+        if (briefingRes.status === 200 && body?.ok && body?.data && body.data.projectId === briefingProjectId) {
+          setMorningBriefing(body.data);
+          setBriefingAvailable(true);
+          setShowBriefingModal(true);
+        } else if (briefingRes.status === 403 && body?.upgradePrompt === true) {
+          setBriefingAvailable(true);
+          setShowBriefingModal(true);
+        }
+      } catch { /* non-fatal */ }
+    })();
+    return () => { cancelled = true; };
+  }, [briefingProjectId, isFirstSession]);
 
   // ── Churn risk check — project-scoped, so it re-runs when the active
   // project changes. Drives ChurnRiskInterrupt (see lib/riskSignals.ts). ──
@@ -3109,6 +3123,7 @@ function TodayContent() {
           briefing={morningBriefing}
           isPaywalled={!planLoading && plan === "free"}
           now={actionData?.action ? { text: actionData.action, time: actionData.time, href: workHref } : undefined}
+          projectId={project?.id}
           onDismiss={() => {
             setShowBriefingModal(false);
             const today = new Date().toISOString().slice(0, 10);

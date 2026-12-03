@@ -62,7 +62,7 @@ export async function getFounderSnapshot(userId: string, projectId?: string, now
   const [scoreRes, logsRes, ctxRes, msRes, alRes] = await Promise.allSettled([
     getFounderScorecard(userId),
     admin.from("reflexion_learning_log")
-      .select("outcome, action_shown, created_at, outcome_recorded_at, session_id")
+      .select("outcome, action_shown, created_at, outcome_recorded_at, session_id, project_id")
       .eq("user_id", userId).gte("created_at", `${lastWeekStart}T00:00:00.000Z`)
       .order("created_at", { ascending: false }).limit(200),
     admin.from("founder_context").select("days_inactive, last_checkin_date, avoidance_zones, tasks_completed_total").eq("user_id", userId).maybeSingle(),
@@ -79,7 +79,7 @@ export async function getFounderSnapshot(userId: string, projectId?: string, now
   const score = scoreRes.status === "fulfilled" ? scoreRes.value : null;
   const logs = (logsRes.status === "fulfilled" ? (logsRes.value.data ?? []) : [])
     .filter((r: { session_id?: string | null }) => isTodayFlowSession(r.session_id)) as Array<{
-      outcome: string | null; action_shown: string | null; created_at: string | null; outcome_recorded_at: string | null;
+      outcome: string | null; action_shown: string | null; created_at: string | null; outcome_recorded_at: string | null; project_id?: string | null;
     }>;
   const actionLogs = (alRes.status === "fulfilled" ? (alRes.value.data ?? []) : []) as Array<{ outcome: string | null; created_at: string | null }>;
   const ctx = ctxRes.status === "fulfilled" ? (ctxRes.value.data as Record<string, unknown> | null) : null;
@@ -91,7 +91,8 @@ export async function getFounderSnapshot(userId: string, projectId?: string, now
   const thisWeek = new Set(doneDays.filter((d) => d >= weekStart));
   const lastWeek = new Set(doneDays.filter((d) => d >= lastWeekStart && d < weekStart));
 
-  const pending = logs.find((r) => r.outcome === "pending" && (r.created_at ?? "").slice(0, 10) === today && r.action_shown);
+  // With a project in view, the pending task is that project's: another project's task is not "Start:" here.
+  const pending = logs.find((r) => r.outcome === "pending" && (r.created_at ?? "").slice(0, 10) === today && r.action_shown && (!projectId || r.project_id === projectId));
 
   const overdue = milestones
     .map((m) => ({ title: m.title ?? "Milestone", daysLate: Math.floor((now.getTime() - new Date(`${m.target_date}T00:00:00.000Z`).getTime()) / DAY) }))

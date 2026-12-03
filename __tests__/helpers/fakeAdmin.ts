@@ -27,6 +27,7 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
   select(cols?: string, opts?: { count?: string; head?: boolean }) { this.cols = cols ?? "*"; if (opts?.head) this.head = true; return this; }
   eq(c: string, v: unknown) { this.filters.push((r) => r[c] === v); return this; }
   gte(c: string, v: unknown) { this.filters.push((r) => String(r[c] ?? "") >= String(v)); return this; }
+  match(o: Record<string, unknown>) { for (const [k, v] of Object.entries(o)) this.filters.push((r) => r[k] === v); return this; }
   in(c: string, vs: unknown[]) { this.filters.push((r) => vs.includes(r[c])); return this; }
   order(col: string, o?: { ascending?: boolean }) { this.orderBy = { col, asc: o?.ascending !== false }; return this; }
   limit(n: number) { this.max = n; return this; }
@@ -42,7 +43,7 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
   private run(): { data: unknown; error: { message: string } | null; count?: number } {
     if (this.db.failTables.has(this.table)) return { data: null, error: { message: `relation "${this.table}" does not exist` } };
     const rows = this.db.rows(this.table);
-    if (this.mode === "insert") { const r = { id: randomUUID(), ...this.upsertRow }; rows.push(r); return { data: this.singleMode !== "none" || this.cols ? r : null, error: null }; }
+    if (this.mode === "insert") { const r = { id: randomUUID(), created_at: new Date().toISOString(), ...this.upsertRow }; rows.push(r); return { data: this.singleMode !== "none" || this.cols ? r : null, error: null }; }
     if (this.mode === "upsert") {
       const existing = this.onConflict.length ? rows.find((r) => this.onConflict.every((c) => r[c] === this.upsertRow[c])) : undefined;
       let out: Row;

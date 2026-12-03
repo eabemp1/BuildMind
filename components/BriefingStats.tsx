@@ -32,17 +32,17 @@ export function paceLine(sn: Pick<Snap, "activeDaysThisWeek" | "activeDaysLastWe
   return "Level with last week so far.";
 }
 
-export default function BriefingStats({ onNavigate }: { onNavigate?: () => void }) {
+export default function BriefingStats({ onNavigate, projectId }: { onNavigate?: () => void; projectId?: string }) {
   const [snap, setSnap] = useState<Snap | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/founder-context/snapshot", { cache: "no-store" })
+    fetch(`/api/founder-context/snapshot${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ""}`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => { if (!cancelled && j?.ok && j.data) setSnap(j.data as Snap); })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, []);
+  }, [projectId]);
 
   if (!snap) return null;
 
@@ -69,6 +69,7 @@ export default function BriefingStats({ onNavigate }: { onNavigate?: () => void 
         ))}
       </div>
       <div style={{ fontSize: 11.5, color: "var(--bm-text2)", lineHeight: 1.55 }}>{paceLine(snap)}</div>
+      <div style={{ fontSize: 10.5, color: "var(--bm-text3)", lineHeight: 1.5 }}>Momentum, streak, active days and patterns count all your projects.</div>
       {snap.worstOverdue && (
         <div style={{ fontSize: 11.5, color: "var(--bm-amber)", lineHeight: 1.5 }}>
           ⏳ “{truncateChars(snap.worstOverdue.title, 46)}” is {snap.worstOverdue.daysLate}d past target{snap.overdueMilestones > 1 ? ` · ${snap.overdueMilestones - 1} more overdue` : ""}
