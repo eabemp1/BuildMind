@@ -152,7 +152,7 @@ describe("a pinned test does not stay forever", () => {
     const rows = mk(1);
     expect(selectBreakTest(rows, "p1", now)!.title).toBe("People will pay for this");
     expect((selectBreakTest(rows, "p1", now) as unknown as { chosen: boolean }).chosen).toBe(true);
-    expect(activePin(rows, "p1", now)).toEqual({ predictionId: rows[0].id, testId: "t1", title: "People will pay for this" });
+    expect(activePin(rows, "p1", now)).toMatchObject({ predictionId: rows[0].id, testId: "t1", actionId: `${rows[0].id}:t1`, title: "People will pay for this", test: "Ask 5 people in your target group what they pay for today." });
   });
   it(`after ${PIN_MAX_DAYS} days the pin stops steering Today and is no longer offered for release`, () => {
     const rows = mk(PIN_MAX_DAYS + 1);

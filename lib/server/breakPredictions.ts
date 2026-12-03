@@ -94,36 +94,64 @@ export async function resolveTest(
   }
 }
 
+export type ChooseResult =
+  | { ok: true; actionId: string; chosenAt: string | null }
+  | { ok: false; reason: "not_found" | "superseded" | "failed" };
+
+/** The stable id of a chosen test: the same analysis and test always give the same id. */
+export const pinActionId = (predictionId: string, testId: string) => `${predictionId}:${testId}`;
+
+type ChosenTest = PredictedTest & { chosenSeq?: number };
+const seqOf = (t: ChosenTest) => (typeof t.chosenSeq === "number" && Number.isFinite(t.chosenSeq) ? t.chosenSeq : 0);
+
 /**
- * Marks one open test as the founder's chosen action. Only one test is chosen at a time: others in the same
- * analysis are cleared. Returns false if the test is missing or already resolved.
+ * Marks one open test as the founder's chosen action (or releases it). Only one test is chosen at a time in an analysis.
+ *
+ * `seq` is the founder's click order (the browser sends an increasing number). A request older than a choice already
+ * stored is refused as "superseded", so a slow earlier click that arrives last cannot undo a newer one. The same
+ * request sent twice changes nothing the second time. Success means the stored row was read back and shows the choice.
+ * Residual risk: two requests in the same instant can still interleave between read and write; the read-back catches the
+ * loser, but a database function that locks the row would close it fully.
  */
 export async function chooseTest(
   supabase: SupabaseClient,
-  args: { userId: string; predictionId: string; testId: string; choose?: boolean },
-): Promise<boolean> {
+  args: { userId: string; predictionId: string; testId: string; choose?: boolean; seq?: number },
+): Promise<ChooseResult> {
   try {
-    const { data, error } = await supabase
-      .from("break_predictions").select("tests")
-      .eq("id", args.predictionId).eq("user_id", args.userId).single();
-    if (error || !data || !Array.isArray(data.tests)) return false;
     const on = args.choose !== false;
-    let found = false;
-    const next = (data.tests as PredictedTest[]).map((t) => {
-      if (t.id !== args.testId) return { ...t, chosenAt: on ? undefined : t.chosenAt };
-      if (t.status !== "open") return t;
-      found = true;
-      return { ...t, chosenAt: on ? new Date().toISOString() : undefined };
-    });
-    if (!found) return false;
-    const { error: upErr } = await supabase
-      .from("break_predictions").update({ tests: next })
-      .eq("id", args.predictionId).eq("user_id", args.userId);
-    if (upErr) return false;
-    // Today caches the day's action; drop it so the choice shows on the next load.
+    const seq = typeof args.seq === "number" && Number.isFinite(args.seq) ? args.seq : Date.now();
+    const read = async () => {
+      const { data, error } = await supabase.from("break_predictions").select("tests").eq("id", args.predictionId).eq("user_id", args.userId).single();
+      return error || !data || !Array.isArray(data.tests) ? null : (data.tests as ChosenTest[]);
+    };
+    const before = await read();
+    if (!before) return { ok: false, reason: "not_found" };
+    const target = before.find((t) => t.id === args.testId);
+    if (!target || target.status !== "open") return { ok: false, reason: "not_found" };
+    if (Math.max(0, ...before.map(seqOf)) > seq) return { ok: false, reason: "superseded" };
+    // The same request again: nothing to change.
+    if (on && target.chosenAt && seqOf(target) === seq) return { ok: true, actionId: pinActionId(args.predictionId, args.testId), chosenAt: target.chosenAt };
+
+    const chosenAt = on ? new Date().toISOString() : undefined;
+    const next = before.map((t) => (t.id === args.testId
+      ? { ...t, chosenAt, chosenSeq: seq }
+      : { ...t, chosenAt: undefined, chosenSeq: Math.max(seqOf(t), seq) }));
+    const { error: upErr } = await supabase.from("break_predictions").update({ tests: next }).eq("id", args.predictionId).eq("user_id", args.userId);
+    if (upErr) return { ok: false, reason: "failed" };
+
+    // Read it back. Success is only reported when the stored row says so.
+    const after = await read();
+    if (!after) return { ok: false, reason: "failed" };
+    if (Math.max(0, ...after.map(seqOf)) > seq) return { ok: false, reason: "superseded" };
+    const stored = after.find((t) => t.id === args.testId);
+    const holds = on ? Boolean(stored?.chosenAt) && after.filter((t) => t.chosenAt).length === 1 : !after.some((t) => t.chosenAt);
+    if (!holds) return { ok: false, reason: "failed" };
+
+    // Today keeps the day's action in a cache. Clear it so the choice shows at once. If this fails, Today still checks
+    // the stored choice first (see /api/today/pinned), so a stale cache cannot hide it.
     await supabase.from("user_behavior_state").delete().eq("user_id", args.userId).eq("key", "today_action_cache");
-    return true;
+    return { ok: true, actionId: pinActionId(args.predictionId, args.testId), chosenAt: stored?.chosenAt ?? null };
   } catch {
-    return false;
+    return { ok: false, reason: "failed" };
   }
 }

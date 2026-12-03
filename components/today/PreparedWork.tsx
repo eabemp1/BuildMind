@@ -30,6 +30,7 @@ interface Prep {
   finalText: string | null;
   status: "prepared" | "edited" | "used" | "sent";
   outcome: string | null;
+  day?: string;
   corrections: number;
   learned: string[];
   performance: { used: number; responded: number; waiting: number } | null;
@@ -44,6 +45,8 @@ interface Props {
   idea?: string;
   /** A saved draft opened from search or the Library: load exactly this one, as the kind it was saved as. */
   prepId?: string;
+  /** Called once a draft is loaded, with the day it was prepared for. Work uses it to label the plan honestly. */
+  onLoaded?: (p: { id: string | null; day?: string }) => void;
   kindHint?: string;
   /** Puts a variant into the editable message box further down the page. */
   onUseDraft?: (text: string) => void;
@@ -73,7 +76,7 @@ async function post<T>(url: string, body: unknown): Promise<{ ok: boolean; data?
   } catch { return { ok: false, error: "Could not reach BuildMind." }; }
 }
 
-export default function PreparedWork({ task, missionKind, firstStep, projectId, onUseDraft, idea, prepId, kindHint }: Props) {
+export default function PreparedWork({ task, missionKind, firstStep, projectId, onUseDraft, idea, prepId, kindHint, onLoaded }: Props) {
   const kind = React.useMemo(() => (prepId && kindHint && kindHint in PREP_META ? (kindHint as PrepKind) : prepKindFor(task, missionKind)), [task, missionKind, prepId, kindHint]);
   const [prep, setPrep] = React.useState<Prep | null>(null);
   const [loading, setLoading] = React.useState(false);
@@ -116,14 +119,14 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
     setUnsaved(r.data?.reason === "setup");
     setSaveDetail((r.data as { detail?: string } | null)?.detail ?? "");
     if (!p) { setLoadError("Nothing could be prepared for this task."); return; }
-    setPrep(p); setDiag(null); setExtra([]);
+    setPrep(p); setDiag(null); setExtra([]); onLoaded?.({ id: p.id, day: p.day });
     if (p) {
       const t: Record<string, string> = {}; const o: Record<string, string> = {};
       for (const v of p.prepared.variants) { t[v.id] = v.text; o[v.id] = v.text; }
       if (p.finalText && p.chosenVariant) t[p.chosenVariant] = p.finalText;
       setTexts(t); setOrigin(o); setActive(p.chosenVariant ?? p.prepared.variants[0]?.id ?? "v1");
     }
-  }, [kind, task, missionKind, projectId, firstStep, prepId]);
+  }, [kind, task, missionKind, projectId, firstStep, prepId]); // onLoaded is a notification only
 
   React.useEffect(() => {
     if (!kind || !task || lastTask.current === `${task}|${missionKind}|${prepId ?? ""}`) return;
@@ -167,8 +170,18 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
   const current = variants.find((v) => v.id === active) ?? variants[0];
   const text = current ? (texts[current.id] ?? current.text) : "";
   const done = prep.status === "sent";
-  const record = (event: "edited" | "used" | "sent" | "outcome", more: Record<string, unknown> = {}) =>
-    !prep.id ? Promise.resolve({ ok: false } as { ok: boolean }) : post("/api/ai/prep/record", { id: prep.id, event, variantId: current?.id.startsWith("v") && prep.prepared.variants.some((v) => v.id === current.id) ? current.id : undefined, originalText: current ? origin[current.id] : undefined, finalText: text, ...more });
+  // One save at a time, in the order the founder made them, so a slow earlier save cannot land after a later one.
+  // The page only says "Saved" once the server has said so.
+  const saveChain = React.useRef<Promise<unknown>>(Promise.resolve());
+  const [saveState, setSaveState] = React.useState<"" | "saving" | "saved" | "failed">("");
+  const record = (event: "edited" | "used" | "sent" | "outcome", more: Record<string, unknown> = {}) => {
+    if (!prep.id) return Promise.resolve({ ok: false } as { ok: boolean });
+    const body = { id: prep.id, event, variantId: current?.id.startsWith("v") && prep.prepared.variants.some((v) => v.id === current.id) ? current.id : undefined, originalText: current ? origin[current.id] : undefined, finalText: text, ...more };
+    setSaveState("saving");
+    const run = saveChain.current.then(() => post("/api/ai/prep/record", body));
+    saveChain.current = run.catch(() => undefined);
+    return run.then((r) => { setSaveState(r.ok ? "saved" : "failed"); return r; });
+  };
 
   const bump = (s: Prep["status"]) => setPrep((p) => (p ? { ...p, status: (["prepared", "edited", "used", "sent"].indexOf(s) > ["prepared", "edited", "used", "sent"].indexOf(p.status) ? s : p.status) } : p));
 
@@ -178,7 +191,9 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
   }
   // Marking work as sent also schedules the follow-up, so "did it work?" comes back on its own. Shown on Today when due.
   async function markDone() {
-    bump("sent"); await record("sent");
+    const saved = await record("sent");
+    if (!saved.ok) { setNote(prep!.id ? "Could not save that. Tap it again to retry." : "This draft is not stored, so it cannot be marked sent here."); return; }
+    bump("sent");
     const plan = kind ? FOLLOW_UP[kind] : undefined;
     if (!plan || !projectId) return;
     const r = await post("/api/today/loops", { task_text: task.slice(0, 480), measure: plan.measure, choice: plan.choice, projectId });
@@ -274,6 +289,9 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
             rows={Math.min(14, Math.max(4, Math.ceil(text.length / 70) + text.split("\n").length))}
             style={{ width: "100%", boxSizing: "border-box", resize: "vertical", background: "var(--bm-bg3)", border: "1px solid var(--bm-border2)", borderRadius: "var(--mood-radius, 10px)", padding: "10px 12px", color: "var(--bm-text)", fontFamily: "inherit", fontSize: "var(--text-sm)", lineHeight: "var(--leading-relaxed)" }}
           />
+          <p style={muted} aria-live="polite">
+            {!prep.id ? "Not stored: edits stay on this page only." : saveState === "saving" ? "Saving…" : saveState === "saved" ? "Saved." : saveState === "failed" ? "Not saved. Your edit is still here. Click out of the box to try again." : ""}
+          </p>
           {current.why && <p style={muted}>{current.why}</p>}
           {(kind === "outreach" || kind === "post") && text.trim() && (
             <div style={{ display: "grid", gap: 2 }} aria-live="polite">

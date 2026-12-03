@@ -14,6 +14,22 @@ export function currentTodayTask(
   return cache.data.action;
 }
 
-export function workItemLabel(itemTask: string, todayTask: string | null): "Today's task" | "Saved plan" {
-  return todayTask && norm(itemTask) === norm(todayTask) ? "Today's task" : "Saved plan";
+const DAY_MS = 86400000;
+const dayDiff = (a: string, b: string) => Math.abs(Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / DAY_MS;
+
+/**
+ * "Today's task" needs two things: the item's words are the active project's current Today task, and, for a plan opened
+ * by id, it was prepared today (a day either side allows for the server's UTC day vs the founder's local day).
+ * A task in the URL proves neither. Anything unverified is a saved plan.
+ */
+export function workItemLabel(
+  itemTask: string,
+  todayTask: string | null,
+  opts?: { opensSavedPlan?: boolean; preparedDay?: string | null; today?: string },
+): "Today's task" | "Saved plan" {
+  if (!todayTask || norm(itemTask) !== norm(todayTask)) return "Saved plan";
+  if (opts?.opensSavedPlan) {
+    if (!opts.preparedDay || !opts.today || !Number.isFinite(dayDiff(opts.preparedDay, opts.today)) || dayDiff(opts.preparedDay, opts.today) > 1) return "Saved plan";
+  }
+  return "Today's task";
 }

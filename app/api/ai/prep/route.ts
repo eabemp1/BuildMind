@@ -32,7 +32,7 @@ const Body = z.object({
   prepId: z.string().uuid().optional(),
 });
 
-type Row = { id: string; kind: PrepKind; payload: Prepared; chosen_variant: string | null; final_text: string | null; status: string; outcome: string | null; corrections: number };
+type Row = { id: string; kind: PrepKind; payload: Prepared; chosen_variant: string | null; final_text: string | null; status: string; outcome: string | null; corrections: number; day?: string };
 const today = () => new Date().toISOString().slice(0, 10);
 
 export async function POST(request: Request) {
@@ -49,13 +49,13 @@ export async function POST(request: Request) {
   // into three new outreach drafts (the task reads like outreach), and a draft from an earlier day was never found.
   let forced: PrepKind | null = null;
   if (prepId) {
-    const { data: row } = await admin.from("prepared_work").select("id,kind,payload,chosen_variant,final_text,status,outcome,corrections").eq("id", prepId).eq("user_id", user.userId).maybeSingle();
+    const { data: row } = await admin.from("prepared_work").select("id,kind,payload,chosen_variant,final_text,status,outcome,corrections,day").eq("id", prepId).eq("user_id", user.userId).maybeSingle();
     const r = row as Row | null;
     if (r) {
       forced = r.kind;
       if (!regenerate && r.payload && !r.payload.degraded) {
         const rows = PREP_META[r.kind].learns ? await loadLearnRows(admin, user.userId) : [];
-        return NextResponse.json({ ok: true, prep: { id: r.id, kind: r.kind, prepared: r.payload, chosenVariant: r.chosen_variant, finalText: r.final_text, status: r.status, outcome: r.outcome, corrections: r.corrections, cached: true, learned: PREP_META[r.kind].learns ? learnedLessons(rows, r.kind) : [], performance: PREP_META[r.kind].learns ? performance(rows, r.kind) : null } });
+        return NextResponse.json({ ok: true, prep: { id: r.id, kind: r.kind, prepared: r.payload, chosenVariant: r.chosen_variant, finalText: r.final_text, status: r.status, outcome: r.outcome, corrections: r.corrections, day: r.day, cached: true, learned: PREP_META[r.kind].learns ? learnedLessons(rows, r.kind) : [], performance: PREP_META[r.kind].learns ? performance(rows, r.kind) : null } });
       }
     }
   }
@@ -73,12 +73,12 @@ export async function POST(request: Request) {
 
   try {
     if (!regenerate) {
-      const { data: hit, error: hitError } = await admin.from("prepared_work").select("id,kind,payload,chosen_variant,final_text,status,outcome,corrections").eq("user_id", user.userId).eq("day", day).eq("task_hash", hash).maybeSingle();
+      const { data: hit, error: hitError } = await admin.from("prepared_work").select("id,kind,payload,chosen_variant,final_text,status,outcome,corrections,day").eq("user_id", user.userId).eq("day", day).eq("task_hash", hash).maybeSingle();
       if (hitError) throw new Error(hitError.message);
       // A starting structure from an earlier failed attempt is not served from cache: try again.
       if (hit && !(hit as Row).payload?.degraded) {
         const r = hit as Row;
-        return NextResponse.json({ ok: true, prep: { id: r.id, kind: r.kind, prepared: r.payload, chosenVariant: r.chosen_variant, finalText: r.final_text, status: r.status, outcome: r.outcome, corrections: r.corrections, cached: true, ...(await summary()) } });
+        return NextResponse.json({ ok: true, prep: { id: r.id, kind: r.kind, prepared: r.payload, chosenVariant: r.chosen_variant, finalText: r.final_text, status: r.status, outcome: r.outcome, corrections: r.corrections, day: r.day, cached: true, ...(await summary()) } });
       }
     }
   } catch (e) {
@@ -98,10 +98,10 @@ export async function POST(request: Request) {
 
   // A Redo that fails must not replace a good draft with a starting structure. Keep what was there and say so.
   if (regenerate && result.prepared.degraded) {
-    const { data: prev } = await admin.from("prepared_work").select("id,kind,payload,chosen_variant,final_text,status,outcome,corrections").eq("user_id", user.userId).eq("day", day).eq("task_hash", hash).maybeSingle();
+    const { data: prev } = await admin.from("prepared_work").select("id,kind,payload,chosen_variant,final_text,status,outcome,corrections,day").eq("user_id", user.userId).eq("day", day).eq("task_hash", hash).maybeSingle();
     const p = prev as Row | null;
     if (p && !p.payload?.degraded) {
-      return NextResponse.json({ ok: true, reason: "redo_failed", prep: { id: p.id, kind: p.kind, prepared: p.payload, chosenVariant: p.chosen_variant, finalText: p.final_text, status: p.status, outcome: p.outcome, corrections: p.corrections, cached: true, learned: [], performance: null } });
+      return NextResponse.json({ ok: true, reason: "redo_failed", prep: { id: p.id, kind: p.kind, prepared: p.payload, chosenVariant: p.chosen_variant, finalText: p.final_text, status: p.status, outcome: p.outcome, corrections: p.corrections, day: p.day, cached: true, learned: [], performance: null } });
     }
   }
 

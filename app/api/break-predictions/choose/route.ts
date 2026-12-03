@@ -10,6 +10,8 @@ const Body = z.object({
   predictionId: z.string().uuid(),
   testId: z.string().min(1).max(80),
   choose: z.boolean().optional(),
+  /** The founder's click order, from the browser. Lets the server refuse a slower, older click. */
+  seq: z.number().int().nonnegative().optional(),
 });
 
 /** The founder picks (or drops) a teardown test as today's action. */
@@ -18,7 +20,9 @@ export async function POST(req: Request) {
   if (!user) return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
   const parsed = Body.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ success: false, error: "Invalid request" }, { status: 400 });
-  const ok = await chooseTest(createAdminClient(), { userId: user.userId, ...parsed.data });
-  if (!ok) return NextResponse.json({ success: false, error: "Could not set that as your action" }, { status: 404 });
-  return NextResponse.json({ success: true });
+  const r = await chooseTest(createAdminClient(), { userId: user.userId, ...parsed.data });
+  if (r.ok) return NextResponse.json({ success: true, actionId: r.actionId });
+  if (r.reason === "superseded") return NextResponse.json({ success: false, error: "A newer choice is already saved.", reason: "superseded" }, { status: 409 });
+  if (r.reason === "not_found") return NextResponse.json({ success: false, error: "That test is no longer open.", reason: "not_found" }, { status: 404 });
+  return NextResponse.json({ success: false, error: "Could not save your choice. Nothing changed. Try again.", reason: "failed" }, { status: 500 });
 }
