@@ -10,6 +10,7 @@ import PreparedWork from "@/components/today/PreparedWork";
 import Catalog from "./Catalog";
 import { recommendedForTask } from "@/lib/work/recommend";
 import ScreenshotReview from "./ScreenshotReview";
+import { currentTodayTask, workItemLabel } from "@/lib/work/todayMatch";
 import BriefForm from "./BriefForm";
 import ResultView, { type WorkItem } from "./ResultView";
 import Library, { type LibraryRow } from "./Library";
@@ -37,19 +38,20 @@ export default function WorkApp() {
   const [upgrade, setUpgrade] = React.useState(false);
   const entries = React.useMemo(() => catalog(), []);
   // Today's chosen action, so the recommendations can match it.
-  const [todayTask, setTodayTask] = React.useState<string | null>(null);
+  // undefined until known; null when this project has no Today task for today.
+  const [todayTask, setTodayTask] = React.useState<string | null | undefined>(undefined);
   React.useEffect(() => {
+    setTodayTask(undefined);
     fetch("/api/user/behavior-state?keys=today_action_cache", { cache: "no-store" })
       .then((r) => r.json())
       .then((j) => {
-        const c = j?.values?.today_action_cache as { date?: string; data?: { action?: string } } | undefined;
         const d = new Date();
         const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-        setTodayTask(c && c.date === today && c.data?.action ? c.data.action : null);
+        setTodayTask(currentTodayTask(j?.values?.today_action_cache, projectId, today));
       })
       .catch(() => setTodayTask(null));
-  }, []);
-  const recommended = React.useMemo(() => recommendedForTask(todayTask, project?.stage, rows.map((r) => r.kind)).flatMap((r) => {
+  }, [projectId]);
+  const recommended = React.useMemo(() => recommendedForTask(todayTask ?? null, project?.stage, rows.map((r) => r.kind)).flatMap((r) => {
     const entry = entries.find((e) => e.id === r.id);
     return entry ? [{ entry, reason: r.reason }] : [];
   }), [todayTask, project?.stage, rows, entries]);
@@ -165,7 +167,9 @@ export default function WorkApp() {
       {view.name === "existing" && (
         <div className="wk-fade" style={{ display: "grid", gap: 14 }}>
           <div><button type="button" className="wk-btn" onClick={back} style={btn()}>{view.fromToday ? "Back to Work" : "Back"}</button></div>
-          {view.fromToday && <Link href="/today" style={{ ...muted, fontSize: 13, width: "fit-content" }}>Today's task: {view.task}</Link>}
+          {view.fromToday && todayTask !== undefined && (workItemLabel(view.task, todayTask) === "Today's task"
+            ? <Link href="/today" style={{ ...muted, fontSize: 13, width: "fit-content" }}>Today's task: {view.task}</Link>
+            : <span style={{ ...muted, fontSize: 13 }}>Saved plan, prepared earlier: {view.task}</span>)}
           <PreparedWork task={view.task} missionKind={view.missionKind ?? null} prepId={view.prepId} kindHint={view.kind || undefined} firstStep={view.firstStep} projectId={projectId} />
         </div>
       )}

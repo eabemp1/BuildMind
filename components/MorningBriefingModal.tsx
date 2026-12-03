@@ -34,9 +34,11 @@ interface Props {
   onDismiss: () => void;
   /** Today's saved first action. When given, NOW shows exactly this and the Start button opens it, so the two never differ. */
   now?: { text: string; time?: string; href: string };
+  /** The project the briefing is shown for. The stats block reads this project's milestones and pending task. */
+  projectId?: string;
 }
 
-export default function MorningBriefingModal({ briefing, isPaywalled, onDismiss, now }: Props) {
+export default function MorningBriefingModal({ briefing, isPaywalled, onDismiss, now, projectId }: Props) {
   // Close on Escape key
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -150,7 +152,7 @@ export default function MorningBriefingModal({ briefing, isPaywalled, onDismiss,
           )}
 
           {/* Real numbers for every plan — deterministic, no AI cost. */}
-          <BriefingStats onNavigate={onDismiss} />
+          <BriefingStats onNavigate={onDismiss} projectId={projectId} />
 
           {/* Footer dismiss CTA */}
           <button

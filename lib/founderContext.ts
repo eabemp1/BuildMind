@@ -55,6 +55,8 @@ export interface MorningBriefing {
   action: string;
   created_at: string;
   gaps?: BriefingGap[];
+  /** The project this briefing was written for. A briefing is only shown for that project. */
+  projectId?: string | null;
 }
 
 // ── Momentum Score logic ────────────────────────────────────────────────────

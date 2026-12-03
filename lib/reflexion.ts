@@ -1147,6 +1147,7 @@ export async function detectFounderGaps(
   userId: string,
   projectWeaknesses: string[] = [],
   projectStage: string = "Idea",
+  projectId?: string,
 ): Promise<FounderGap[]> {
   const gaps: FounderGap[] = [];
 
@@ -1177,6 +1178,8 @@ export async function detectFounderGaps(
       .from("reflections")
       .select("note, today_action, what_tried, what_happened, what_learned, created_at")
       .eq("user_id", userId)
+      // Gaps are about this project: another project's reflections neither fill nor create them.
+      .match(projectId ? { project_id: projectId } : {})
       .gte("created_at", fourteenDaysAgo)
       .order("created_at", { ascending: false });
 
@@ -1254,6 +1257,7 @@ export async function detectFounderGaps(
       .from("reflections")
       .select("today_action, outcome")
       .eq("user_id", userId)
+      .match(projectId ? { project_id: projectId } : {})
       .eq("outcome", "completed")
       .gte("created_at", sevenDaysAgo);
 
@@ -1311,8 +1315,9 @@ export async function detectFounderGaps(
             .eq("key", "today_action_cache")
             .maybeSingle();
           if (behaviorRow?.value) {
-            const cache = behaviorRow.value as { data?: { action?: string }; shown_count?: number };
-            const cachedAction = (cache?.data?.action ?? "").toLowerCase();
+            const cache = behaviorRow.value as { projectId?: string; data?: { action?: string }; shown_count?: number };
+            // The cache holds one project's task: it only counts toward this project's gap.
+            const cachedAction = projectId && cache?.projectId !== projectId ? "" : (cache?.data?.action ?? "").toLowerCase();
             if (/pricing|revenue|monetis|charge|payment/.test(cachedAction)) {
               cachedPricingShownCount = cache?.shown_count ?? 1;
             }
@@ -1375,12 +1380,13 @@ export async function generateMorningBriefing(
     userId?: string;
     projectWeaknesses?: string[];
     projectStage?: string;
+    projectId?: string;
   }
 ): Promise<{ win: string; risk: string; action: string; gaps: FounderGap[] }> {
 
   // Detect gaps first — what hasn't happened is more important than what has
   const gaps = context.userId
-    ? await detectFounderGaps(context.userId, context.projectWeaknesses ?? [], context.projectStage ?? context.stage)
+    ? await detectFounderGaps(context.userId, context.projectWeaknesses ?? [], context.projectStage ?? context.stage, context.projectId)
     : [];
 
   const gapBlock = buildGapBlock(gaps);

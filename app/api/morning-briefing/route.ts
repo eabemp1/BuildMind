@@ -24,6 +24,7 @@ import { checkExecutionDebtSuppression } from "@/lib/executionDebtGate";
 import { recordActionShown } from "@/lib/learning";
 import { loadTestMode } from "@/lib/testMode";
 import { guardBriefing } from "@/lib/briefingTestGuard";
+import { pickBriefingForProject, todayActionForProject } from "@/lib/briefingScope";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -140,11 +141,22 @@ export async function GET(req: Request) {
         const plan = await getPlanForUserId(admin, ctx.user_id);
         if (!isBriefingDayForPlan(plan)) { skipped++; continue; }
 
+        // The project this briefing is written for (most recently updated). It is recorded on the briefing.
+        const { data: activeProject } = await admin
+          .from("projects")
+          .select("id, name, title, description, target_users, problem, validation_weaknesses, startup_stage, startup_summary")
+          .eq("user_id", ctx.user_id)
+          .order("updated_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
         // Fetch last 5 reflections for richer pattern context
         const { data: recentReflections } = await admin
           .from("reflections")
           .select("outcome, note, confidence, today_action, what_tried, what_happened, what_learned, blocker, created_at")
           .eq("user_id", ctx.user_id)
+          // Only this project's history: another project's results must not be read as this one's.
+          .eq("project_id", activeProject?.id ?? "00000000-0000-0000-0000-000000000000")
           .order("created_at", { ascending: false })
           .limit(5);
 
@@ -175,25 +187,17 @@ export async function GET(req: Request) {
             .eq("user_id", ctx.user_id)
             .eq("key", "today_action_cache")
             .maybeSingle();
-          const cachedTask = cacheRow?.value as { data?: { action?: string }; shown_count?: number } | null;
-          if (cachedTask?.data?.action) {
-            const shownCount = cachedTask.shown_count ?? 1;
+          const cachedTask = cacheRow?.value as { projectId?: string; data?: { action?: string }; shown_count?: number } | null;
+          const cachedAction = activeProject ? todayActionForProject(cachedTask, activeProject.id) : null;
+          if (cachedAction) {
+            const shownCount = cachedTask?.shown_count ?? 1;
             reflectionLines.push(
-              `[TASK SHOWN ${shownCount}x WITHOUT COMPLETION — do not regenerate this or similar tasks]: "${cachedTask.data.action}"`
+              `[TASK SHOWN ${shownCount}x WITHOUT COMPLETION — do not regenerate this or similar tasks]: "${cachedAction}"`
             );
           }
         } catch { /* non-fatal */ }
 
         const reflectionHistory = reflectionLines.join("\n\n");
-
-        // Fetch active project for gap detection (weaknesses + stage)
-        const { data: activeProject } = await admin
-          .from("projects")
-          .select("id, name, title, description, target_users, problem, validation_weaknesses, startup_stage, startup_summary")
-          .eq("user_id", ctx.user_id)
-          .order("updated_at", { ascending: false })
-          .limit(1)
-          .maybeSingle();
 
         // A test run's history is made up: no avoidance or repeated-topic reading from it.
         const testRun = await loadTestMode(admin, ctx.user_id);
@@ -201,7 +205,8 @@ export async function GET(req: Request) {
           // Prefer project-level startup_summary (kept up-to-date when project fields change).
           // founder_context.startup_summary is never written by the app and will always be NULL.
           startupSummary: activeProject?.startup_summary ?? ctx.startup_summary ?? "",
-          stage: ctx.current_stage ?? "Idea",
+          // The project's own stage: founder_context.current_stage is account-wide.
+          stage: activeProject?.startup_stage ?? ctx.current_stage ?? "Idea",
           momentumScore: ctx.momentum_score ?? 50,
           avoidanceSignals: testRun ? [] : ctx.avoidance_zones ?? [],
           topicsRepeated: testRun ? [] : ctx.topics_mentioned_repeatedly ?? [],
@@ -213,12 +218,17 @@ export async function GET(req: Request) {
           userId: ctx.user_id,
           projectWeaknesses: activeProject?.validation_weaknesses ?? [],
           projectStage: activeProject?.startup_stage ?? ctx.current_stage ?? "Idea",
+          projectId: activeProject?.id,
         };
 
         const briefing = guardBriefing(await generateMorningBriefing(reflexionCtx), testRun);
+        // Explicit columns: `gaps` is not a column, so spreading the whole briefing could not insert.
         await admin.from("morning_briefings").insert({
           user_id: ctx.user_id,
-          ...briefing,
+          win: briefing.win,
+          risk: briefing.risk,
+          action: briefing.action,
+          raw_context: { gaps: briefing.gaps ?? [], stage: reflexionCtx.stage, projectId: activeProject?.id ?? null },
           delivered_at: new Date().toISOString(),
         });
         if (briefing.action) {
@@ -335,31 +345,44 @@ export async function GET(req: Request) {
   const admin = createAdminClient();
   const today = new Date().toISOString().split("T")[0];
 
-  // Check if briefing already generated today
-  const { data: existing } = await admin
+  // The briefing is about one project. The page says which; without it, fall back to the most recently updated one.
+  const requestedProjectId = new URL(req.url).searchParams.get("projectId");
+  const projectCols = "id, name, title, description, target_users, problem, validation_weaknesses, startup_stage, startup_summary";
+  const { data: activeProject } = requestedProjectId
+    ? await admin.from("projects").select(projectCols).eq("id", requestedProjectId).eq("user_id", user.id).maybeSingle()
+    : await admin.from("projects").select(projectCols).eq("user_id", user.id).order("updated_at", { ascending: false }).limit(1).maybeSingle();
+  if (requestedProjectId && !activeProject) {
+    return NextResponse.json({ ok: false, error: "Project not found", reason: "no_project" }, { status: 404 });
+  }
+
+  // Only a briefing written for this project is shown. One stored for another project, or before briefings
+  // recorded their project, cannot be verified, so it is ignored and a fresh one is made below.
+  const { data: todaysRows } = await admin
     .from("morning_briefings")
     .select("*")
     .eq("user_id", user.id)
     .gte("created_at", `${today}T00:00:00Z`)
     .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+    .limit(20);
+  const existing = pickBriefingForProject(todaysRows, activeProject?.id);
 
   if (existing) {
     // Reconstruct gaps from raw_context for cached briefings
     const cachedGaps = (existing.raw_context as { gaps?: unknown[] } | null)?.gaps ?? [];
     // If Today replaced the overnight task (it re-checks tasks when you open it), the briefing must show
     // the task Today shows, so the two screens never give different instructions.
+    // The cache holds one project's task, so it only counts for that project.
     let action = existing.action;
     try {
       const { data: row } = await admin.from("user_behavior_state").select("value, updated_at").eq("user_id", user.id).eq("key", "today_action_cache").maybeSingle();
-      const cached = row?.value as { data?: { action?: string } } | null;
+      const cached = row?.value as { projectId?: string; data?: { action?: string } } | null;
+      const cachedAction = activeProject ? todayActionForProject(cached, activeProject.id) : null;
       const newer = row?.updated_at && new Date(row.updated_at).getTime() > new Date(existing.created_at).getTime();
-      if (newer && cached?.data?.action && cached.data.action !== existing.action) action = cached.data.action;
+      if (newer && cachedAction && cachedAction !== existing.action) action = cachedAction;
     } catch { /* keep the briefing's own action */ }
     // A briefing written before test mode was switched on may still read a pattern out of made-up history.
     const testRunCached = await loadTestMode(admin, user.id);
-    return NextResponse.json({ ok: true, data: guardBriefing({ ...existing, action, gaps: cachedGaps }, testRunCached), cached: true });
+    return NextResponse.json({ ok: true, data: guardBriefing({ ...existing, action, gaps: cachedGaps, projectId: activeProject?.id ?? null }, testRunCached), cached: true });
   }
 
   // Generate a fresh one
@@ -374,6 +397,8 @@ export async function GET(req: Request) {
     .from("reflections")
     .select("outcome, note, confidence, today_action, what_tried, what_happened, what_learned, blocker, created_at")
     .eq("user_id", user.id)
+    // Only this project's history: another project's results must not be read as this one's.
+    .eq("project_id", activeProject?.id ?? "00000000-0000-0000-0000-000000000000")
     .order("created_at", { ascending: false })
     .limit(5);
 
@@ -402,32 +427,25 @@ export async function GET(req: Request) {
       .eq("user_id", user.id)
       .eq("key", "today_action_cache")
       .maybeSingle();
-    const cachedTask = cacheRow?.value as { data?: { action?: string }; shown_count?: number } | null;
-    if (cachedTask?.data?.action) {
-      const shownCount = cachedTask.shown_count ?? 1;
+    const cachedTask = cacheRow?.value as { projectId?: string; data?: { action?: string }; shown_count?: number } | null;
+    const cachedAction = activeProject ? todayActionForProject(cachedTask, activeProject.id) : null;
+    if (cachedAction) {
+      const shownCount = cachedTask?.shown_count ?? 1;
       reflectionLines.push(
-        `[TASK SHOWN ${shownCount}x WITHOUT COMPLETION — do not regenerate this or similar tasks]: "${cachedTask.data.action}"`
+        `[TASK SHOWN ${shownCount}x WITHOUT COMPLETION — do not regenerate this or similar tasks]: "${cachedAction}"`
       );
     }
   } catch { /* non-fatal */ }
 
   const reflectionHistory = reflectionLines.join("\n\n");
 
-  // Fetch active project for gap detection
-  const { data: activeProject } = await admin
-    .from("projects")
-    .select("id, name, title, description, target_users, problem, validation_weaknesses, startup_stage, startup_summary")
-    .eq("user_id", user.id)
-    .order("updated_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
   const testRun = await loadTestMode(admin, user.id);
   const reflexionCtx = {
     // Prefer project-level startup_summary (kept up-to-date when project fields change).
     // founder_context.startup_summary is never written by the app and will always be NULL.
     startupSummary: activeProject?.startup_summary ?? ctx?.startup_summary ?? "",
-    stage: ctx?.current_stage ?? "Idea",
+    // The project's own stage: founder_context.current_stage is account-wide and can belong to another project.
+    stage: activeProject?.startup_stage ?? ctx?.current_stage ?? "Idea",
     momentumScore: ctx?.momentum_score ?? 50,
     avoidanceSignals: testRun ? [] : ctx?.avoidance_zones ?? [],
     topicsRepeated: testRun ? [] : ctx?.topics_mentioned_repeatedly ?? [],
@@ -439,6 +457,7 @@ export async function GET(req: Request) {
     userId: user.id,
     projectWeaknesses: activeProject?.validation_weaknesses ?? [],
     projectStage: activeProject?.startup_stage ?? ctx?.current_stage ?? "Idea",
+    projectId: activeProject?.id,
   };
 
   // A fresh user-triggered generation spends the plan allowance (cached reads above stay free).
@@ -470,7 +489,7 @@ export async function GET(req: Request) {
       win:          briefing.win,
       risk:         briefing.risk,
       action:       briefing.action,
-      raw_context:  { gaps: briefing.gaps ?? [], stage: reflexionCtx.stage },
+      raw_context:  { gaps: briefing.gaps ?? [], stage: reflexionCtx.stage, projectId: activeProject?.id ?? null },
       delivered_at: new Date().toISOString(),
     };
 
@@ -492,8 +511,8 @@ export async function GET(req: Request) {
       .eq("user_id", user.id)
       .gte("created_at", `${today}T00:00:00Z`)
       .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
+      .limit(20);
+    const savedRow = pickBriefingForProject(saved, activeProject?.id);
 
     if (activeProject?.id) {
       // FIX: same gap as the cron path — check execution debt before caching
@@ -519,7 +538,18 @@ export async function GET(req: Request) {
         debtSuppressedOnDemand = suppressed;
       } catch { /* non-fatal — fall back to caching as before if the check fails */ }
 
-      if (!debtSuppressedOnDemand) {
+      // Today may already hold this project's task for today (an interview kit is open on it). A briefing
+      // generated now must not swap that task out from under the founder.
+      let hasTodayTaskForProject = false;
+      try {
+        const { data: cacheRow } = await admin.from("user_behavior_state").select("value").eq("user_id", user.id).eq("key", "today_action_cache").maybeSingle();
+        const cv = cacheRow?.value as { date?: string; projectId?: string; data?: { action?: string } } | null;
+        // The page writes its own local date, so allow a day either side of the server's UTC date.
+        const near = [-1, 0, 1].map((d) => new Date(Date.now() + d * 86400000).toISOString().slice(0, 10));
+        hasTodayTaskForProject = Boolean(todayActionForProject(cv, activeProject.id)) && near.includes(cv?.date ?? "");
+      } catch { /* unknown: keep the old behaviour */ }
+
+      if (!debtSuppressedOnDemand && !hasTodayTaskForProject) {
         await upsertTodayActionCache(
           admin,
           user.id,
@@ -553,9 +583,9 @@ export async function GET(req: Request) {
 
     // Always return a valid briefing — even if DB fetch returned null,
     // return the generated briefing directly so the modal still fires.
-    const returnData = saved
-      ? { ...saved, gaps: briefing.gaps ?? [] }
-      : { ...insertPayload, id: null, gaps: briefing.gaps ?? [], created_at: new Date().toISOString() };
+    const returnData = savedRow
+      ? { ...savedRow, gaps: briefing.gaps ?? [], projectId: activeProject?.id ?? null }
+      : { ...insertPayload, id: null, gaps: briefing.gaps ?? [], projectId: activeProject?.id ?? null, created_at: new Date().toISOString() };
 
     return NextResponse.json({ ok: true, data: returnData });
   } catch (e) {
