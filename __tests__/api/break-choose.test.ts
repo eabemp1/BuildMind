@@ -14,6 +14,7 @@ vi.mock("@/app/api/ai/_utils", () => ({ hasAdminEnv: () => true }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => h.db }));
 
 import { POST as choose } from "@/app/api/break-predictions/choose/route";
+import { POST as resolveRoute } from "@/app/api/break-predictions/route";
 import { POST as link } from "@/app/api/break-predictions/link/route";
 import { GET as pinned } from "@/app/api/today/pinned/route";
 import type { FakeDb as Db } from "../helpers/fakeAdmin";
@@ -192,5 +193,74 @@ describe("choosing a Break My Startup test", () => {
     db().rows("break_predictions")[0].project_id = null;
     expect((await post({ predictionId: PRED, testId: "t1", choose: false, seq: 2 })).status).toBe(200);
     expect(chosenIds()).toEqual([]);
+  });
+
+  describe("recording an outcome uses the same guard as choosing", () => {
+    const resolve = (testId: string, status = "refuted") => resolveRoute(new Request("http://x/api", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ predictionId: PRED, testId, status }) })).then(async (r) => ({ status: r.status, body: await r.json() }));
+    const stored = () => db().rows("break_predictions")[0].tests as Array<{ id: string; status: string; chosenAt?: string }>;
+    const reset = () => { const row = db().rows("break_predictions")[0]; row.tests = tests.map((t) => ({ ...t })); row.choose_rev = 0; };
+
+    it("selecting and resolving the SAME test, in either arrival order, never leaves a resolved test chosen", async () => {
+      for (const order of [["choose", "resolve"], ["resolve", "choose"]] as const) {
+        reset();
+        await Promise.all(order.map((k) => (k === "choose" ? post({ predictionId: PRED, testId: "t1", seq: 5 }) : resolve("t1"))));
+        const t1 = stored().find((t) => t.id === "t1")!;
+        expect(t1.status).toBe("refuted"); // the outcome is never lost
+        expect(t1.chosenAt).toBeUndefined(); // and a resolved test is never the chosen one
+        expect(await pin(P1)).toBeNull();
+      }
+    });
+
+    it("a resolve that lands after a newer selection of ANOTHER test keeps that selection", async () => {
+      for (const order of [["resolve", "choose"], ["choose", "resolve"]] as const) {
+        reset();
+        await Promise.all(order.map((k) => (k === "choose" ? post({ predictionId: PRED, testId: "t2", seq: 9 }) : resolve("t1"))));
+        expect(stored().find((t) => t.id === "t1")!.status).toBe("refuted");
+        expect(stored().filter((t) => t.chosenAt).map((t) => t.id)).toEqual(["t2"]);
+      }
+    });
+
+    it("a resolved test cannot be chosen afterwards, and the refusal leaves the outcome alone", async () => {
+      reset();
+      expect((await resolve("t1", "supported")).status).toBe(200);
+      const r = await post({ predictionId: PRED, testId: "t1", seq: 50 });
+      expect(r.status).toBe(404);
+      expect(stored().find((t) => t.id === "t1")!.status).toBe("supported");
+      expect(stored().some((t) => t.chosenAt)).toBe(false);
+    });
+
+    it("resolving the chosen test releases it, and a late older click cannot bring it back", async () => {
+      reset();
+      await post({ predictionId: PRED, testId: "t1", seq: 10 });
+      expect((await resolve("t1")).status).toBe(200);
+      expect(await pin(P1)).toBeNull();
+      const late = await post({ predictionId: PRED, testId: "t1", seq: 4 });
+      expect(late.status).not.toBe(200);
+      expect(stored().find((t) => t.id === "t1")!.status).toBe("refuted");
+    });
+
+    it("every write bumps the version, and the older read of a lost race is retried, not applied", async () => {
+      reset();
+      await post({ predictionId: PRED, testId: "t1", seq: 1 });
+      await resolve("t2");
+      expect(db().rows("break_predictions")[0].choose_rev).toBe(2);
+    });
+
+    it("recording an outcome still works when choose_rev does not exist yet, through the older comparison", async () => {
+      reset();
+      const real = db().from.bind(db());
+      (db() as unknown as { from: (t: string) => unknown }).from = (t: string) => {
+        const q = real(t) as { select: (c: string) => unknown };
+        return t !== "break_predictions" ? q : new Proxy(q, { get: (o, k) => (k === "select" ? (c: string) => (/choose_rev/.test(c) ? { eq: () => ({ eq: () => ({ single: async () => ({ data: null, error: { message: "column break_predictions.choose_rev does not exist" } }) }) }) } : o.select(c)) : (o as never)[k]) });
+      };
+      expect((await resolve("t1")).status).toBe(200);
+      expect(stored().find((t) => t.id === "t1")!.status).toBe("refuted");
+    });
+
+    it("another account cannot record an outcome", async () => {
+      h.uid = B;
+      expect((await resolve("t1")).status).toBe(404);
+      expect(stored().every((t) => t.status === "open")).toBe(true);
+    });
   });
 });

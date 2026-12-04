@@ -28,8 +28,10 @@ import { POST as prep } from "@/app/api/ai/prep/route";
 import { POST as record } from "@/app/api/ai/prep/record/route";
 import { POST as choose } from "@/app/api/break-predictions/choose/route";
 import { POST as link } from "@/app/api/break-predictions/link/route";
+import { POST as resolveRoute } from "@/app/api/break-predictions/route";
 
 const post = (fn: (r: Request) => Promise<Response>, body: unknown) => fn(new Request("http://x/api", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).then(async (r) => ({ status: r.status, body: await r.json() }));
+const resolve = (testId: string, status = "refuted") => post(resolveRoute, { predictionId: PRED, testId, status });
 const shuffle = <T,>(a: T[]) => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
 const tests = [
   { id: "t1", status: "open", assumption: "a", test: "Ask five tutors what they pay today.", provenWrongIf: "x", predictedHold: 0.3 },
@@ -107,6 +109,49 @@ suite("ordering guarantees on real Postgres (guarded)", () => {
       const [row] = await q("select tests from break_predictions where id=$1", [PRED]);
       const chosen = (row.tests as Array<{ id: string; chosenAt?: string }>).filter((t) => t.chosenAt).map((t) => t.id);
       expect(chosen).toEqual(["t1"]); // seq 8 is t1
+    }
+  });
+
+  it("select and resolve the SAME test concurrently (60 rounds, random order): the outcome is kept and the resolved test is never chosen", async () => {
+    for (let round = 0; round < 60; round++) {
+      await q("update break_predictions set tests=$1::jsonb, choose_rev=0 where id=$2", [JSON.stringify(tests), PRED]);
+      await Promise.all(shuffle([() => post(choose, { predictionId: PRED, testId: "t1", seq: 5, projectId: P1 }), () => resolve("t1")]).map((f) => f()));
+      const [row] = await q("select tests from break_predictions where id=$1", [PRED]);
+      const t1 = (row.tests as Array<{ id: string; status: string; chosenAt?: string }>).find((t) => t.id === "t1")!;
+      expect(t1.status).toBe("refuted");
+      expect(t1.chosenAt).toBeUndefined();
+    }
+  });
+
+  it("a resolve racing a selection of ANOTHER test never undoes that selection (60 rounds)", async () => {
+    for (let round = 0; round < 60; round++) {
+      await q("update break_predictions set tests=$1::jsonb, choose_rev=0 where id=$2", [JSON.stringify(tests), PRED]);
+      await Promise.all(shuffle([() => post(choose, { predictionId: PRED, testId: "t2", seq: 9, projectId: P1 }), () => resolve("t1")]).map((f) => f()));
+      const [row] = await q("select tests from break_predictions where id=$1", [PRED]);
+      const ts = row.tests as Array<{ id: string; status: string; chosenAt?: string }>;
+      expect(ts.find((t) => t.id === "t1")!.status).toBe("refuted");
+      expect(ts.filter((t) => t.chosenAt).map((t) => t.id)).toEqual(["t2"]);
+    }
+  });
+
+  it("mixed storm: selections and outcomes together end in a consistent state (30 rounds)", async () => {
+    for (let round = 0; round < 30; round++) {
+      await q("update break_predictions set tests=$1::jsonb, choose_rev=0 where id=$2", [JSON.stringify(tests), PRED]);
+      const ops = shuffle([
+        () => post(choose, { predictionId: PRED, testId: "t1", seq: 3, projectId: P1 }),
+        () => post(choose, { predictionId: PRED, testId: "t2", seq: 4, projectId: P1 }),
+        () => post(choose, { predictionId: PRED, testId: "t3", seq: 6, projectId: P1 }),
+        () => resolve("t2", "supported"),
+        () => resolve("t3", "inconclusive"),
+      ]);
+      await Promise.all(ops.map((f) => f()));
+      const [row] = await q("select tests, choose_rev from break_predictions where id=$1", [PRED]);
+      const ts = row.tests as Array<{ id: string; status: string; chosenAt?: string }>;
+      expect(ts.find((t) => t.id === "t2")!.status).toBe("supported");
+      expect(ts.find((t) => t.id === "t3")!.status).toBe("inconclusive");
+      expect(ts.filter((t) => t.chosenAt).every((t) => t.status === "open")).toBe(true); // a resolved test is never chosen
+      expect(ts.filter((t) => t.chosenAt).length).toBeLessThanOrEqual(1);
+      expect(Number(row.choose_rev)).toBeGreaterThanOrEqual(2);
     }
   });
 
