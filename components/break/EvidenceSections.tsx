@@ -10,6 +10,7 @@
  * recorded in one tab updates the track record shown in another.
  */
 
+import { useActiveProjectId } from "@/lib/queries";
 import { dropTodayActionCache } from "@/lib/todayCache";
 import { useState } from "react";
 import type { EvidenceLayer, ClaimKind } from "@/lib/breakEvidence";
@@ -82,21 +83,41 @@ let lastChoiceSeq = 0;
 const nextChoiceSeq = () => (lastChoiceSeq = Math.max(Date.now(), lastChoiceSeq + 1));
 
 function WorkOnThis({ predictionId, testId }: { predictionId: string; testId: string }) {
-  const [state, setState] = useState<"idle" | "busy" | "done" | "error" | "superseded">("idle");
+  const projectId = useActiveProjectId();
+  const [state, setState] = useState<"idle" | "busy" | "done" | "error" | "superseded" | "unassigned" | "wrong_project">("idle");
   async function go() {
     setState("busy");
     try {
       const res = await fetch("/api/break-predictions/choose", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ predictionId, testId, seq: nextChoiceSeq() }),
+        body: JSON.stringify({ predictionId, testId, seq: nextChoiceSeq(), ...(projectId ? { projectId } : {}) }),
       });
       const json = await res.json().catch(() => null);
       const ok = res.ok && json?.success;
       // Today reuses the action it saved in this browser. Drop it, or the earlier action A keeps showing after B is chosen.
       if (ok) { try { dropTodayActionCache(window.localStorage); } catch { /* storage unavailable */ } }
-      setState(ok ? "done" : res.status === 409 ? "superseded" : "error");
+      setState(ok ? "done" : json?.reason === "unassigned" ? "unassigned" : json?.reason === "wrong_project" ? "wrong_project" : res.status === 409 ? "superseded" : "error");
     } catch { setState("error"); }
   }
+  async function link() {
+    if (!projectId) return;
+    setState("busy");
+    try {
+      const res = await fetch("/api/break-predictions/link", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ predictionId, projectId }) });
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success) return void go();
+      setState("error");
+    } catch { setState("error"); }
+  }
+  if (state === "unassigned") {
+    return (
+      <span style={{ ...smallText, fontSize: 12 }}>
+        {projectId ? "This analysis is not linked to a project, so it cannot steer Today yet. " : "This analysis is not linked to a project. Open a project first, then link it. "}
+        {projectId && <button type="button" onClick={link} style={{ background: "none", border: 0, padding: 0, color: "var(--bm-text)", textDecoration: "underline", cursor: "pointer", fontSize: 12 }}>Link it to my open project</button>}
+      </span>
+    );
+  }
+  if (state === "wrong_project") return <span style={{ ...smallText, fontSize: 12 }}>This analysis belongs to a different project, so it will not steer this one.</span>;
   if (state === "done") {
     return <span style={{ ...smallText, fontSize: 12 }}>This is now your action for Today. <a href="/today" style={{ color: "var(--bm-text)", textDecoration: "underline" }}>Open Today</a></span>;
   }

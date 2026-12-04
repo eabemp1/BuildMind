@@ -14,22 +14,11 @@ export function currentTodayTask(
   return cache.data.action;
 }
 
-const DAY_MS = 86400000;
-const dayDiff = (a: string, b: string) => Math.abs(Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / DAY_MS;
-
 /**
- * "Today's task" needs two things: the item's words are the active project's current Today task, and, for a plan opened
- * by id, it was prepared today (a day either side allows for the server's UTC day vs the founder's local day).
- * A task in the URL proves neither. Anything unverified is a saved plan.
+ * "Today's task" needs the server to say so: the draft's saved action ID equals Today's for this project, and it was
+ * made for the founder's local day (see draftIsTodays in lib/server/actionPin.ts). Matching words, a task in the URL, or a
+ * draft from yesterday prove nothing. Anything not verified is a saved plan.
  */
-export function workItemLabel(
-  itemTask: string,
-  todayTask: string | null,
-  opts?: { opensSavedPlan?: boolean; preparedDay?: string | null; today?: string },
-): "Today's task" | "Saved plan" {
-  if (!todayTask || norm(itemTask) !== norm(todayTask)) return "Saved plan";
-  if (opts?.opensSavedPlan) {
-    if (!opts.preparedDay || !opts.today || !Number.isFinite(dayDiff(opts.preparedDay, opts.today)) || dayDiff(opts.preparedDay, opts.today) > 1) return "Saved plan";
-  }
-  return "Today's task";
+export function workItemLabel(verifiedToday: boolean | null | undefined): "Today's task" | "Saved plan" {
+  return verifiedToday === true ? "Today's task" : "Saved plan";
 }

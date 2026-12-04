@@ -182,3 +182,78 @@ describe("an older draft save cannot overwrite a newer one", () => {
     expect(rowById(p.id).final_text).toBe("works");
   });
 });
+
+describe("Work says \"Today's task\" only when the server-verified action ID matches", () => {
+  const cache = (projectId: string, date: string, action = TASK) => db().rows("user_behavior_state").push({ user_id: A, key: "today_action_cache", value: { date, projectId, data: { action } } });
+  const pinFor = (project_id: string | null, test = TASK) => db().rows("break_predictions").push({ id: PRED, user_id: A, project_id, created_at: new Date().toISOString(), tests: [{ id: "t2", status: "open", assumption: "Founders reply", test, provenWrongIf: "none", predictedHold: 0.4, chosenAt: new Date().toISOString() }] });
+
+  it("matches for the project and day Today's task belongs to", async () => {
+    cache(P1, D);
+    expect((await open(P1)).body.prep.matchesToday).toBe(true);
+    expect((await open(P1)).body.prep.matchesToday).toBe(true); // reopened from the saved row
+  });
+  it("the same words in another project do not match", async () => {
+    cache(P1, D);
+    expect((await open(P2)).body.prep.matchesToday).toBe(false);
+  });
+  it("the same words with no Today task for the project do not match", async () => {
+    expect((await open(P1)).body.prep.matchesToday).toBe(false);
+  });
+  it("a draft made yesterday is a saved plan even though the words and project match", async () => {
+    const yesterday = nextDay(D, -1);
+    const old = (await open(P1, { dayKey: yesterday })).body.prep;
+    cache(P1, D);
+    const reopened = await call(prep, { task: TASK, projectId: P1, prepId: old.id, dayKey: D });
+    expect(reopened.body.prep.id).toBe(old.id);
+    expect(reopened.body.prep.matchesToday).toBe(false);
+    expect(reopened.body.prep.day).toBe(yesterday);
+  });
+  it("a chosen Break test of this project matches by its own id, and its draft from another day does not", async () => {
+    pinFor(P1);
+    const mine = (await open(P1)).body.prep;
+    expect(mine.actionId).toBe(`pin:${PRED}:t2`);
+    expect(mine.matchesToday).toBe(true);
+    const yesterdayRow = (await open(P1, { dayKey: nextDay(D, -1) })).body.prep;
+    expect(yesterdayRow.id).not.toBe(mine.id);
+    expect((await call(prep, { task: TASK, projectId: P1, prepId: yesterdayRow.id, dayKey: D })).body.prep.matchesToday).toBe(false);
+  });
+  it("an unassigned Break analysis does not steer: no pin id, no match", async () => {
+    pinFor(null);
+    const r = (await open(P1)).body.prep;
+    expect(r.actionId).toMatch(/^a:/);
+    expect(r.matchesToday).toBe(false);
+  });
+  it("a draft saved before ids existed is never labelled Today's task, but still opens", async () => {
+    cache(P1, D);
+    const id = "99999999-0000-4000-8000-000000000009";
+    db().rows("prepared_work").push({ id, user_id: A, project_id: P1, day: D, task_hash: taskHash(TASK, "outreach"), task_text: TASK, kind: "outreach", platform: "whatsapp", payload: { title: "Old", summary: "s", sections: [], variants: [{ id: "v1", label: "P", text: "Old" }] }, chosen_variant: null, final_text: null, status: "prepared", outcome: null, corrections: 0 });
+    const r = await call(prep, { task: TASK, projectId: P1, prepId: id, dayKey: D });
+    expect(r.body.prep.id).toBe(id);
+    expect(r.body.prep.matchesToday).toBe(false);
+  });
+});
+
+describe("local midnight", () => {
+  // The server's day is D (UTC). A founder far ahead of UTC is already on D+1; one far behind is still on D-1.
+  it.each([["ahead of UTC (already the next day)", 1], ["behind UTC (still the previous day)", -1]])("a founder %s gets their own day's draft and Today task", async (_n, delta) => {
+    const local = nextDay(D, delta);
+    db().rows("user_behavior_state").push({ user_id: A, key: "today_action_cache", value: { date: local, projectId: P1, data: { action: TASK } } });
+    const r = (await open(P1, { dayKey: local })).body.prep;
+    expect(r.day).toBe(local);
+    expect(r.matchesToday).toBe(true);
+    // The server's own day is a different day for this founder, so it is not their task.
+    const other = (await open(P1, { dayKey: D })).body.prep;
+    expect(other.id).not.toBe(r.id);
+    expect(other.matchesToday).toBe(false);
+  });
+  it("a day crossing midnight starts a new draft and the old one stays openable by id", async () => {
+    db().rows("user_behavior_state").push({ user_id: A, key: "today_action_cache", value: { date: D, projectId: P1, data: { action: TASK } } });
+    const before = (await open(P1, { dayKey: D })).body.prep;
+    const after = (await open(P1, { dayKey: nextDay(D, 1) })).body.prep;
+    expect(after.id).not.toBe(before.id);
+    expect(after.matchesToday).toBe(false); // Today's saved task is still yesterday's until Today refreshes it
+    const old = await call(prep, { task: TASK, projectId: P1, prepId: before.id, dayKey: nextDay(D, 1) });
+    expect(old.body.prep.id).toBe(before.id);
+    expect(old.body.prep.matchesToday).toBe(false);
+  });
+});

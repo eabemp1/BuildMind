@@ -29,37 +29,17 @@ describe("briefing scope", () => {
   });
 });
 
-describe("Work item label", () => {
-  const cache = { date: "2026-12-03", projectId: "bike", data: { action: "Interview three people about their current workarounds" } };
-  it("calls the current task Today's task", () => {
-    const t = currentTodayTask(cache, "bike", "2026-12-03");
-    expect(workItemLabel("Interview three people about their current workarounds", t)).toBe("Today's task");
+describe("Work item label (decided by the server, never by wording)", () => {
+  it("is Today's task only when the server verified it", () => {
+    expect(workItemLabel(true)).toBe("Today's task");
+    for (const v of [false, null, undefined] as const) expect(workItemLabel(v)).toBe("Saved plan");
   });
-  it("an older saved plan is a saved plan, even from the same project", () => {
-    const t = currentTodayTask(cache, "bike", "2026-12-03");
-    expect(workItemLabel("Find and Call a Bike Shop", t)).toBe("Saved plan");
-  });
-  it("cannot be verified when the cache is another project's, another day's, or missing", () => {
+  it("the Today cache is only a candidate for the project and day it was written for", () => {
+    const cache = { date: "2026-12-03", projectId: "bike", data: { action: "Interview three people" } };
+    expect(currentTodayTask(cache, "bike", "2026-12-03")).toBe("Interview three people");
     expect(currentTodayTask(cache, "tutor", "2026-12-03")).toBeNull();
     expect(currentTodayTask(cache, "bike", "2026-12-04")).toBeNull();
     expect(currentTodayTask(null, "bike", "2026-12-03")).toBeNull();
-    expect(workItemLabel("Interview three people about their current workarounds", null)).toBe("Saved plan");
-  });
-});
-
-describe("Work label for a plan opened by id", () => {
-  const task = "Interview three people about their current workarounds";
-  it("today's task only when it was prepared today (a day either side allows for UTC vs local day)", () => {
-    expect(workItemLabel(task, task, { opensSavedPlan: true, preparedDay: "2026-12-03", today: "2026-12-03" })).toBe("Today's task");
-    expect(workItemLabel(task, task, { opensSavedPlan: true, preparedDay: "2026-12-02", today: "2026-12-03" })).toBe("Today's task");
-  });
-  it("the same words on an older plan, or an unknown day, are a saved plan", () => {
-    expect(workItemLabel(task, task, { opensSavedPlan: true, preparedDay: "2026-11-20", today: "2026-12-03" })).toBe("Saved plan");
-    expect(workItemLabel(task, task, { opensSavedPlan: true, preparedDay: null, today: "2026-12-03" })).toBe("Saved plan");
-    expect(workItemLabel(task, task, { opensSavedPlan: true, preparedDay: "garbage", today: "2026-12-03" })).toBe("Saved plan");
-  });
-  it("a task in the URL alone proves nothing", () => {
-    expect(workItemLabel("Find and Call a Bike Shop", task, { opensSavedPlan: true, preparedDay: "2026-12-03", today: "2026-12-03" })).toBe("Saved plan");
   });
 });
 

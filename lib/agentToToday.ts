@@ -166,7 +166,8 @@ export interface ActivePin {
 export function activePin(rows: BreakPredictionRow[], projectId: string | null | undefined, now: Date = new Date()): ActivePin | null {
   let best: (ActivePin & { at: number }) | null = null;
   for (const r of rows ?? []) {
-    if (!r?.id || (r.project_id && projectId && r.project_id !== projectId)) continue;
+    // A teardown steers Today only for the exact project it belongs to. No project (or no active project) steers nothing.
+    if (!r?.id || !projectId || r.project_id !== projectId) continue;
     for (const t of r.tests ?? []) {
       if (!t || t.status !== "open" || !t.id || !pinnedNow(t.chosenAt, now)) continue;
       const at = Date.parse(t.chosenAt ?? "");
@@ -190,7 +191,7 @@ export function activePin(rows: BreakPredictionRow[], projectId: string | null |
  */
 export function selectBreakTest(rows: BreakPredictionRow[], projectId: string | null | undefined, now: Date = new Date()): AgentEvidenceItem | null {
   const fresh = (rows ?? [])
-    .filter((r) => r && r.id && (!r.project_id || !projectId || r.project_id === projectId))
+    .filter((r) => r && r.id && projectId && r.project_id === projectId)
     .filter((r) => { const t = Date.parse(r.created_at ?? ""); return Number.isFinite(t) && (now.getTime() - t) / DAY <= BREAK_TEST_MAX_AGE_DAYS; })
     .sort((a, b) => Date.parse(b.created_at ?? "") - Date.parse(a.created_at ?? ""));
   // A test the founder chose stays chosen across newer analyses until it is resolved or replaced.

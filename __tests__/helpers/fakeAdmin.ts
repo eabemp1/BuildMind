@@ -27,6 +27,7 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
   select(cols?: string, opts?: { count?: string; head?: boolean }) { this.cols = cols ?? "*"; if (opts?.head) this.head = true; return this; }
   eq(c: string, v: unknown) { this.filters.push((r) => r[c] === v || (typeof v === "string" && typeof r[c] === "object" && r[c] !== null && JSON.stringify(r[c]) === v)); return this; }
   gte(c: string, v: unknown) { this.filters.push((r) => String(r[c] ?? "") >= String(v)); return this; }
+  is(c: string, v: unknown) { this.filters.push((r) => (v === null ? r[c] == null : r[c] === v)); return this; }
   lt(c: string, v: unknown) { this.filters.push((r) => Number(r[c] ?? 0) < Number(v)); return this; }
   match(o: Record<string, unknown>) { for (const [k, v] of Object.entries(o)) this.filters.push((r) => r[k] === v); return this; }
   in(c: string, vs: unknown[]) { this.filters.push((r) => vs.includes(r[c])); return this; }

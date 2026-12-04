@@ -159,4 +159,21 @@ describe("GET /api/morning-briefing is scoped to the project", () => {
     expect(bike.body.data.projectId).toBe(BIKE);
     expect(JSON.stringify(bike.body.data)).not.toContain("No tutors returned");
   });
+
+  describe("a chosen Break test and the briefing share one action ID", () => {
+    const pred = (project_id: string | null) => db().rows("break_predictions").push({ id: "dddddddd-0000-4000-8000-000000000001", user_id: UID, project_id, created_at: new Date().toISOString(), tests: [{ id: "t2", status: "open", assumption: "Tutors pay", test: "Ask five tutors what they pay today.", provenWrongIf: "none", predictedHold: 0.3, chosenAt: new Date().toISOString() }] });
+    it("a test chosen for this project makes an older briefing stale, with no cache involved", async () => {
+      pred(TUTOR);
+      const r = await get(TUTOR);
+      expect(r.body.stale).toBe(true);
+      expect(r.body.reason).toBe("task_changed");
+    });
+    it("a test whose analysis has no project, or belongs to another project, does not steer this briefing", async () => {
+      pred(null);
+      expect((await get(TUTOR)).body.stale).toBeUndefined();
+      db().rows("break_predictions").length = 0;
+      pred(BIKE);
+      expect((await get(TUTOR)).body.stale).toBeUndefined();
+    });
+  });
 });

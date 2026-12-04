@@ -69,7 +69,7 @@ export async function POST(request: Request) {
   const seq = b.seq ?? 0;
   const storedSeq = Number((row as { save_seq?: number | null }).save_seq ?? 0);
   // The same save again (a retry) is already applied: say so rather than failing.
-  if (guarded && seq && storedSeq === seq) return NextResponse.json({ ok: true, status: row.status, alreadyApplied: true });
+  if (guarded && seq && storedSeq === seq) return NextResponse.json({ ok: true, status: row.status, alreadyApplied: true, guarded });
   if (guarded && seq && storedSeq > seq) return NextResponse.json({ ok: false, superseded: true, error: "A newer version is already saved." }, { status: 409 });
   if (guarded && seq) patch.save_seq = seq;
   // The seq check is in the UPDATE itself (save_seq < seq), so two saves arriving together cannot both win:
@@ -83,5 +83,6 @@ export async function POST(request: Request) {
     const { error } = await base;
     if (error) return NextResponse.json({ ok: false, error: "Could not save that. Try again." }, { status: 500 });
   }
-  return NextResponse.json({ ok: true, status: (patch.status as string | undefined) ?? row.status });
+  // `guarded` says whether the save-order guard (save_seq) was active for this save. False means the migration is missing.
+  return NextResponse.json({ ok: true, status: (patch.status as string | undefined) ?? row.status, guarded: guarded && Boolean(seq) });
 }

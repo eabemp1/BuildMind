@@ -1,0 +1,139 @@
+/**
+ * Opt-in: runs only when PG_URL points at an ISOLATED Postgres with __tests__/integration/schema.base.sql and the two
+ * migrations (save_seq, choose_rev) applied. Uses the real route code with genuinely concurrent requests.
+ * This is real Postgres, not Supabase and not PostgREST.
+ *   PG_URL=postgres://... PG_MODULE_PATH=/path/to/node_modules/../package.json npx vitest run __tests__/integration
+ * PG_URL_NOMIG (optional): the same schema WITHOUT the migrations, to prove an unguarded run is detected and reported.
+ */
+import { describe, it, expect, vi, beforeAll, beforeEach, afterAll } from "vitest";
+import { makePgAdmin } from "../helpers/pgAdmin";
+
+const URL_ = process.env.PG_URL;
+const NOMIG = process.env.PG_URL_NOMIG;
+const A = "0b328401-d620-482e-87b6-a2ad032cd683";
+const P1 = "aaaaaaaa-0000-4000-8000-000000000001";
+const P2 = "bbbbbbbb-0000-4000-8000-000000000002";
+const PRED = "dddddddd-0000-4000-8000-000000000001";
+const TASK = "Message three founders about how they pick what to drop";
+const D = new Date().toISOString().slice(0, 10);
+
+const h = vi.hoisted(() => ({ db: null as unknown, gen: vi.fn() }));
+vi.mock("@/app/api/ai/_planCheck", () => ({ getRouteUser: async () => ({ ok: true, userId: "0b328401-d620-482e-87b6-a2ad032cd683", plan: "free" }) }));
+vi.mock("@/app/api/ai/_usageGate", () => ({ gateAIUsage: async () => null }));
+vi.mock("@/app/api/ai/_utils", () => ({ hasAdminEnv: () => true }));
+vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => h.db }));
+vi.mock("@/lib/prep/engine", () => ({ generatePrep: (...a: unknown[]) => h.gen(...a), loadLearnRows: async () => [] }));
+
+import { POST as prep } from "@/app/api/ai/prep/route";
+import { POST as record } from "@/app/api/ai/prep/record/route";
+import { POST as choose } from "@/app/api/break-predictions/choose/route";
+import { POST as link } from "@/app/api/break-predictions/link/route";
+
+const post = (fn: (r: Request) => Promise<Response>, body: unknown) => fn(new Request("http://x/api", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).then(async (r) => ({ status: r.status, body: await r.json() }));
+const shuffle = <T,>(a: T[]) => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
+const tests = [
+  { id: "t1", status: "open", assumption: "a", test: "Ask five tutors what they pay today.", provenWrongIf: "x", predictedHold: 0.3 },
+  { id: "t2", status: "open", assumption: "b", test: "Message ten tutors in one local group.", provenWrongIf: "y", predictedHold: 0.6 },
+  { id: "t3", status: "open", assumption: "c", test: "Call two tutors who stopped booking.", provenWrongIf: "z", predictedHold: 0.5 },
+];
+
+// These tests TRUNCATE tables. They refuse to run unless the database name says it is a scratch one.
+const SAFE = /(verify|scratch|test|tmp)/i;
+const guardDb = async () => { const [r] = await q("select current_database() as d"); if (!SAFE.test(String(r.d))) throw new Error(`Refusing to truncate tables in database "${r.d}": its name must contain verify, scratch, test or tmp.`); };
+const suite = URL_ ? describe : describe.skip;
+let admin: ReturnType<typeof makePgAdmin>;
+const q = (sql: string, p: unknown[] = []) => admin.pool.query(sql, p).then((r: { rows: Record<string, unknown>[] }) => r.rows);
+
+suite("ordering guarantees on real Postgres (guarded)", () => {
+  beforeAll(async () => { admin = makePgAdmin(URL_!); h.db = admin; await guardDb(); });
+  afterAll(async () => { await admin.end(); });
+  beforeEach(async () => {
+    await q("truncate break_predictions, prepared_work, projects, user_behavior_state");
+    await q("insert into projects (id, user_id, startup_stage) values ($1,$3,'Idea'), ($2,$3,'Idea')", [P1, P2, A]);
+    await q("insert into break_predictions (id, user_id, project_id, tests) values ($1,$2,$3,$4::jsonb)", [PRED, A, P1, JSON.stringify(tests)]);
+    let n = 0; h.gen.mockReset();
+    h.gen.mockImplementation(async () => ({ kind: "outreach", platform: "whatsapp", prepared: { title: "Outreach", summary: "s", sections: [], variants: [{ id: "v1", label: "P", text: `Draft ${++n}` }] } }));
+  });
+
+  it("the migrations are really applied (not a pass if they are missing)", async () => {
+    const cols = await q("select table_name, column_name from information_schema.columns where (table_name='prepared_work' and column_name='save_seq') or (table_name='break_predictions' and column_name='choose_rev')");
+    expect(cols.map((c) => c.column_name).sort()).toEqual(["choose_rev", "save_seq"]);
+  });
+
+  it("25 concurrent draft saves in random order: the highest sequence wins, every other is refused or superseded, and the guard was active", async () => {
+    const d = (await post(prep, { task: TASK, projectId: P1, dayKey: D })).body.prep;
+    const seqs = shuffle(Array.from({ length: 25 }, (_, i) => (i + 1) * 100));
+    const res = await Promise.all(seqs.map((seq) => post(record, { id: d.id, seq, event: "edited", variantId: "v1", originalText: "x", finalText: `text ${seq}` })));
+    for (const r of res) { expect([200, 409]).toContain(r.status); if (r.status === 200) expect(r.body.guarded).toBe(true); }
+    const [row] = await q("select final_text, save_seq from prepared_work where id=$1", [d.id]);
+    expect(row.final_text).toBe("text 2500");
+    expect(row.save_seq).toBe(2500);
+    // Sequential stale save afterwards.
+    const stale = await post(record, { id: d.id, seq: 1200, event: "edited", variantId: "v1", finalText: "stale" });
+    expect(stale.status).toBe(409);
+    expect((await q("select final_text from prepared_work where id=$1", [d.id]))[0].final_text).toBe("text 2500");
+  });
+
+  it("two projects, identical wording and draft type: separate drafts; the first keeps its edit through switch, refresh and Redo of the second", async () => {
+    const a = (await post(prep, { task: TASK, projectId: P1, dayKey: D })).body.prep;
+    const b = (await post(prep, { task: TASK, projectId: P2, dayKey: D })).body.prep;
+    expect(a.id).not.toBe(b.id);
+    await post(record, { id: a.id, seq: 10, event: "edited", variantId: "v1", originalText: "x", finalText: "First project's own words." });
+    expect((await post(prep, { task: TASK, projectId: P2, dayKey: D })).body.prep.finalText).toBeNull();
+    await post(prep, { task: TASK, projectId: P2, dayKey: D, regenerate: true });
+    const again = (await post(prep, { task: TASK, projectId: P1, dayKey: D })).body.prep;
+    expect(again.id).toBe(a.id);
+    expect(again.finalText).toBe("First project's own words.");
+    expect((await q("select count(*)::int c from prepared_work"))[0].c).toBe(2);
+  });
+
+  it("quick consecutive selections (60 rounds, random arrival order): the later click is always what is stored", async () => {
+    for (let round = 0; round < 60; round++) {
+      await q("update break_predictions set tests=$1::jsonb, choose_rev=0 where id=$2", [JSON.stringify(tests), PRED]);
+      const picks = shuffle([{ id: "t1", seq: 10 }, { id: "t2", seq: 20 }]);
+      const res = await Promise.all(picks.map((p) => post(choose, { predictionId: PRED, testId: p.id, seq: p.seq, projectId: P1 })));
+      for (const r of res) if (r.status === 200) expect(r.body.guard).toBe("rev");
+      const [row] = await q("select tests from break_predictions where id=$1", [PRED]);
+      const chosen = (row.tests as Array<{ id: string; chosenAt?: string }>).filter((t) => t.chosenAt).map((t) => t.id);
+      expect(chosen).toEqual(["t2"]);
+    }
+  });
+
+  it("four simultaneous selections leave exactly the highest-sequence one chosen", async () => {
+    for (let round = 0; round < 30; round++) {
+      await q("update break_predictions set tests=$1::jsonb, choose_rev=0 where id=$2", [JSON.stringify(tests), PRED]);
+      const picks = shuffle([{ id: "t1", seq: 5 }, { id: "t2", seq: 6 }, { id: "t3", seq: 7 }, { id: "t1", seq: 8 }]);
+      await Promise.all(picks.map((p) => post(choose, { predictionId: PRED, testId: p.id, seq: p.seq, projectId: P1 })));
+      const [row] = await q("select tests from break_predictions where id=$1", [PRED]);
+      const chosen = (row.tests as Array<{ id: string; chosenAt?: string }>).filter((t) => t.chosenAt).map((t) => t.id);
+      expect(chosen).toEqual(["t1"]); // seq 8 is t1
+    }
+  });
+
+  it("an unassigned analysis cannot be chosen; linking it to a project works once and cannot move it", async () => {
+    await q("update break_predictions set project_id=null where id=$1", [PRED]);
+    const refused = await post(choose, { predictionId: PRED, testId: "t1", seq: 1, projectId: P1 });
+    expect(refused.body.reason).toBe("unassigned");
+    expect((await post(link, { predictionId: PRED, projectId: P1 })).status).toBe(200);
+    expect((await post(choose, { predictionId: PRED, testId: "t1", seq: 2, projectId: P1 })).body.guard).toBe("rev");
+    expect((await post(link, { predictionId: PRED, projectId: P2 })).status).toBe(409);
+    expect((await q("select project_id from break_predictions where id=$1", [PRED]))[0].project_id).toBe(P1);
+  });
+});
+
+const nomig = NOMIG ? describe : describe.skip;
+nomig("without the migrations the unguarded state is detected, never reported as guarded", () => {
+  beforeAll(async () => { admin = makePgAdmin(NOMIG!); h.db = admin; await guardDb(); });
+  afterAll(async () => { await admin.end(); });
+  it("saves report guarded:false and selections report guard:jsonb", async () => {
+    await q("truncate break_predictions, prepared_work, projects, user_behavior_state");
+    await q("insert into break_predictions (id, user_id, project_id, tests) values ($1,$2,$3,$4::jsonb)", [PRED, A, P1, JSON.stringify(tests)]);
+    h.gen.mockReset();
+    h.gen.mockImplementation(async () => ({ kind: "outreach", platform: "whatsapp", prepared: { title: "O", summary: "s", sections: [], variants: [{ id: "v1", label: "P", text: "Draft" }] } }));
+    const d = (await post(prep, { task: TASK, projectId: P1, dayKey: D })).body.prep;
+    const s = await post(record, { id: d.id, seq: 10, event: "edited", variantId: "v1", finalText: "x edit" });
+    expect(s.status).toBe(200);
+    expect(s.body.guarded).toBe(false);
+    expect((await post(choose, { predictionId: PRED, testId: "t1", seq: 1, projectId: P1 })).body.guard).toBe("jsonb");
+  });
+});

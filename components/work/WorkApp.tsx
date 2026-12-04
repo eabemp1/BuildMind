@@ -41,7 +41,7 @@ export default function WorkApp() {
   const entries = React.useMemo(() => catalog(), []);
   // Today's chosen action, so the recommendations can match it.
   // What the open plan reports about itself once loaded (undefined until then).
-  const [loaded, setLoaded] = React.useState<{ id: string | null; day?: string } | undefined>(undefined);
+  const [loaded, setLoaded] = React.useState<{ id: string | null; day?: string; matchesToday?: boolean } | undefined>(undefined);
   React.useEffect(() => { setLoaded(undefined); }, [view.name === "existing" ? view.prepId ?? view.task : null]);
   // undefined until known; null when this project has no Today task for today.
   const [todayTask, setTodayTask] = React.useState<string | null | undefined>(undefined);
@@ -170,7 +170,7 @@ export default function WorkApp() {
       {view.name === "existing" && (
         <div className="wk-fade" style={{ display: "grid", gap: 14 }}>
           <div><button type="button" className="wk-btn" onClick={back} style={btn()}>{view.fromToday ? "Back to Work" : "Back"}</button></div>
-          {view.fromToday && todayTask !== undefined && (!view.prepId || loaded !== undefined) && (workItemLabel(view.task, todayTask, { opensSavedPlan: Boolean(view.prepId), preparedDay: loaded?.day, today: localDay() }) === "Today's task"
+          {view.fromToday && loaded !== undefined && (workItemLabel(loaded.matchesToday) === "Today's task"
             ? <Link href="/today" style={{ ...muted, fontSize: 13, width: "fit-content" }}>Today's task: {view.task}</Link>
             : <span style={{ ...muted, fontSize: 13 }}>Saved plan, prepared earlier: {view.task}</span>)}
           <PreparedWork task={view.task} missionKind={view.missionKind ?? null} prepId={view.prepId} kindHint={view.kind || undefined} firstStep={view.firstStep} projectId={projectId} onLoaded={setLoaded} />

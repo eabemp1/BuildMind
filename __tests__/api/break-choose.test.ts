@@ -14,6 +14,7 @@ vi.mock("@/app/api/ai/_utils", () => ({ hasAdminEnv: () => true }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => h.db }));
 
 import { POST as choose } from "@/app/api/break-predictions/choose/route";
+import { POST as link } from "@/app/api/break-predictions/link/route";
 import { GET as pinned } from "@/app/api/today/pinned/route";
 import type { FakeDb as Db } from "../helpers/fakeAdmin";
 
@@ -33,7 +34,8 @@ const tests = [
 beforeEach(() => {
   h.uid = A;
   h.db = new FakeDb({
-    break_predictions: [{ id: PRED, user_id: A, project_id: P1, created_at: new Date().toISOString(), tests }],
+    break_predictions: [{ id: PRED, user_id: A, project_id: P1, choose_rev: 0, created_at: new Date().toISOString(), tests }],
+    projects: [{ id: P1, user_id: A }, { id: P2, user_id: A }, { id: "cccccccc-0000-4000-8000-000000000003", user_id: B }],
     user_behavior_state: [{ user_id: A, key: "today_action_cache", value: { date: TODAY, projectId: P1, data: { action: "A model-written task that is not the chosen test" } } }],
   });
 });
@@ -88,7 +90,7 @@ describe("choosing a Break My Startup test", () => {
     const real = db().from.bind(db());
     (db() as unknown as { from: (t: string) => unknown }).from = (t: string) => {
       const q = real(t) as { update: (p: unknown) => unknown };
-      return t === "break_predictions" ? new Proxy(q, { get: (o, k) => (k === "update" ? () => ({ eq: () => ({ eq: async () => ({ error: { message: "down" } }) }) }) : (o as never)[k]) }) : q;
+      return t === "break_predictions" ? new Proxy(q, { get: (o, k) => (k === "update" ? () => { const c: { eq: () => unknown; select: () => Promise<unknown> } = { eq: () => c, select: async () => ({ data: null, error: { message: "down" } }) }; return c; } : (o as never)[k]) }) : q;
     };
     const r = await post({ predictionId: PRED, testId: "t2", seq: 2 });
     expect(r.status).toBe(500);
@@ -137,5 +139,58 @@ describe("choosing a Break My Startup test", () => {
       expect(chosenIds()).toEqual(["t2"]);
       expect((await pin(P1)).actionId).toBe(`${PRED}:t2`);
     }
+  });
+
+  it("reports the version-number guard, and never silently passes as guarded without it", async () => {
+    const r = await post({ predictionId: PRED, testId: "t1", seq: 1 });
+    expect(r.body.guard).toBe("rev");
+    expect(db().rows("break_predictions")[0].choose_rev).toBe(1);
+    // Column missing: still works through the older tests-comparison, and says so.
+    const real = db().from.bind(db());
+    (db() as unknown as { from: (t: string) => unknown }).from = (t: string) => {
+      const q = real(t) as { select: (c: string) => unknown };
+      return t !== "break_predictions" ? q : new Proxy(q, { get: (o, k) => (k === "select" ? (c: string) => (/choose_rev/.test(c) ? { eq: () => ({ eq: () => ({ single: async () => ({ data: null, error: { message: "column break_predictions.choose_rev does not exist" } }) }) }) } : o.select(c)) : (o as never)[k]) });
+    };
+    const again = await post({ predictionId: PRED, testId: "t2", seq: 2 });
+    expect(again.status).toBe(200);
+    expect(again.body.guard).toBe("jsonb");
+  });
+
+  it("an analysis with no project cannot be chosen and steers nothing", async () => {
+    db().rows("break_predictions")[0].project_id = null;
+    const r = await post({ predictionId: PRED, testId: "t1", seq: 1, projectId: P1 });
+    expect(r.status).toBe(409);
+    expect(r.body.reason).toBe("unassigned");
+    expect(chosenIds()).toEqual([]);
+    expect(await pin(P1)).toBeNull();
+    expect(await pin(undefined)).toBeNull();
+  });
+
+  it("an analysis for another of the founder's projects cannot be chosen from this one", async () => {
+    const r = await post({ predictionId: PRED, testId: "t1", seq: 1, projectId: P2 });
+    expect(r.status).toBe(409);
+    expect(r.body.reason).toBe("wrong_project");
+    expect(chosenIds()).toEqual([]);
+  });
+
+  it("linking an unassigned analysis to the open project lets it be chosen, and only for that project", async () => {
+    db().rows("break_predictions")[0].project_id = null;
+    const l = (pid: string, pred = PRED) => link(new Request("http://x/api", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ predictionId: pred, projectId: pid }) })).then(async (r) => ({ status: r.status, body: await r.json() }));
+    expect((await l("cccccccc-0000-4000-8000-000000000003")).status).toBe(404); // not their project
+    expect((await l(P1)).status).toBe(200);
+    expect(db().rows("break_predictions")[0].project_id).toBe(P1);
+    expect((await post({ predictionId: PRED, testId: "t1", seq: 1, projectId: P1 })).status).toBe(200);
+    expect(await pin(P2)).toBeNull();
+    // Already linked: it cannot be moved to another project.
+    const moved = await l(P2);
+    expect(moved.status).toBe(409);
+    expect(db().rows("break_predictions")[0].project_id).toBe(P1);
+  });
+
+  it("releasing a choice works even when the analysis has no project", async () => {
+    await post({ predictionId: PRED, testId: "t1", seq: 1 });
+    db().rows("break_predictions")[0].project_id = null;
+    expect((await post({ predictionId: PRED, testId: "t1", choose: false, seq: 2 })).status).toBe(200);
+    expect(chosenIds()).toEqual([]);
   });
 });

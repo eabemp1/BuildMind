@@ -32,6 +32,8 @@ interface Prep {
   status: "prepared" | "edited" | "used" | "sent";
   outcome: string | null;
   day?: string;
+  /** Decided by the server: this draft is the saved action ID of Today's task for this project and local day. */
+  matchesToday?: boolean;
   corrections: number;
   learned: string[];
   performance: { used: number; responded: number; waiting: number } | null;
@@ -47,7 +49,7 @@ interface Props {
   /** A saved draft opened from search or the Library: load exactly this one, as the kind it was saved as. */
   prepId?: string;
   /** Called once a draft is loaded, with the day it was prepared for. Work uses it to label the plan honestly. */
-  onLoaded?: (p: { id: string | null; day?: string }) => void;
+  onLoaded?: (p: { id: string | null; day?: string; matchesToday?: boolean }) => void;
   kindHint?: string;
   /** Puts a variant into the editable message box further down the page. */
   onUseDraft?: (text: string) => void;
@@ -128,7 +130,7 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
     setUnsaved(r.data?.reason === "setup");
     setSaveDetail((r.data as { detail?: string } | null)?.detail ?? "");
     if (!p) { setLoadError("Nothing could be prepared for this task."); return; }
-    setPrep(p); setDiag(null); setExtra([]); onLoaded?.({ id: p.id, day: p.day });
+    setPrep(p); setDiag(null); setExtra([]); onLoaded?.({ id: p.id, day: p.day, matchesToday: p.matchesToday });
     if (p) {
       const t: Record<string, string> = {}; const o: Record<string, string> = {};
       for (const v of p.prepared.variants) { t[v.id] = v.text; o[v.id] = v.text; }

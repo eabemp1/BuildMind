@@ -24,8 +24,8 @@ import { checkExecutionDebtSuppression } from "@/lib/executionDebtGate";
 import { recordActionShown } from "@/lib/learning";
 import { loadTestMode } from "@/lib/testMode";
 import { guardBriefing } from "@/lib/briefingTestGuard";
-import { pickBriefingForProject, todayActionForProject, todayActionForDay } from "@/lib/briefingScope";
-import { resolveActionId } from "@/lib/server/actionPin";
+import { pickBriefingForProject, todayActionForProject } from "@/lib/briefingScope";
+import { resolveActionId, resolveTodayAction } from "@/lib/server/actionPin";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -372,20 +372,16 @@ export async function GET(req: Request) {
     .limit(40);
   const existing = refresh ? null : pickBriefingForProject(todaysRows, activeProject?.id, dayKey);
 
-  // Today's task for this project and day, from Today's own cache. The briefing's NOW, RISK and GAP were written for one task.
-  let todaysTask: string | null = null;
-  if (activeProject) {
-    try {
-      const { data: row } = await admin.from("user_behavior_state").select("value").eq("user_id", user.id).eq("key", "today_action_cache").maybeSingle();
-      todaysTask = todayActionForDay(row?.value as never, activeProject.id, dayKey);
-    } catch { /* unknown: treated as no task */ }
-  }
+  // The server-verified Today action for this project and day (a chosen Break test of this exact project first, then Today's saved action).
+  // The briefing's NOW, RISK and GAP were written for one task, so they are only valid for this action ID.
+  const todaysAction = activeProject ? await resolveTodayAction(admin, user.id, { projectId: activeProject.id, dayKey }) : null;
+  const todaysTask = todaysAction?.task ?? null;
 
   if (existing) {
     const writtenFor = (existing.raw_context as { actionKey?: string } | null)?.actionKey;
     // Today moved to a different task after this was written. Showing the new task beside the old RISK and GAP would
     // mix two contexts, so say so and let the founder refresh instead.
-    if (activeProject && todaysTask && writtenFor !== await resolveActionId(admin, user.id, { projectId: activeProject.id, dayKey, task: todaysTask })) {
+    if (activeProject && todaysTask && writtenFor !== todaysAction?.actionId) {
       return NextResponse.json({ ok: true, stale: true, reason: "task_changed", data: null, projectId: activeProject.id });
     }
     // Reconstruct gaps from raw_context for cached briefings
