@@ -24,7 +24,8 @@ import { checkExecutionDebtSuppression } from "@/lib/executionDebtGate";
 import { recordActionShown } from "@/lib/learning";
 import { loadTestMode } from "@/lib/testMode";
 import { guardBriefing } from "@/lib/briefingTestGuard";
-import { pickBriefingForProject, todayActionForProject, todayActionForDay, briefingActionKey } from "@/lib/briefingScope";
+import { pickBriefingForProject, todayActionForProject, todayActionForDay } from "@/lib/briefingScope";
+import { resolveActionId } from "@/lib/server/actionPin";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -228,7 +229,7 @@ export async function GET(req: Request) {
           win: briefing.win,
           risk: briefing.risk,
           action: briefing.action,
-          raw_context: { gaps: briefing.gaps ?? [], stage: reflexionCtx.stage, projectId: activeProject?.id ?? null, dayKey: today, actionKey: activeProject ? briefingActionKey(activeProject.id, today, briefing.action) : null },
+          raw_context: { gaps: briefing.gaps ?? [], stage: reflexionCtx.stage, projectId: activeProject?.id ?? null, dayKey: today, actionKey: activeProject ? await resolveActionId(admin, ctx.user_id, { projectId: activeProject.id, dayKey: today, task: briefing.action }) : null },
           delivered_at: new Date().toISOString(),
         });
         if (briefing.action) {
@@ -384,7 +385,7 @@ export async function GET(req: Request) {
     const writtenFor = (existing.raw_context as { actionKey?: string } | null)?.actionKey;
     // Today moved to a different task after this was written. Showing the new task beside the old RISK and GAP would
     // mix two contexts, so say so and let the founder refresh instead.
-    if (activeProject && todaysTask && writtenFor !== briefingActionKey(activeProject.id, dayKey, todaysTask)) {
+    if (activeProject && todaysTask && writtenFor !== await resolveActionId(admin, user.id, { projectId: activeProject.id, dayKey, task: todaysTask })) {
       return NextResponse.json({ ok: true, stale: true, reason: "task_changed", data: null, projectId: activeProject.id });
     }
     // Reconstruct gaps from raw_context for cached briefings
@@ -499,7 +500,7 @@ export async function GET(req: Request) {
       win:          briefing.win,
       risk:         briefing.risk,
       action:       briefing.action,
-      raw_context:  { gaps: briefing.gaps ?? [], stage: reflexionCtx.stage, projectId: activeProject?.id ?? null, dayKey, actionKey: activeProject ? briefingActionKey(activeProject.id, dayKey, briefing.action) : null },
+      raw_context:  { gaps: briefing.gaps ?? [], stage: reflexionCtx.stage, projectId: activeProject?.id ?? null, dayKey, actionKey: activeProject ? await resolveActionId(admin, user.id, { projectId: activeProject.id, dayKey, task: briefing.action }) : null },
       delivered_at: new Date().toISOString(),
     };
 

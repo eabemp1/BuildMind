@@ -11,6 +11,7 @@ import { analyseText, observe, type Platform } from "@/lib/distribution/textSign
 import ConnectCard, { type KeyApp } from "@/components/integrations/ConnectCard";
 import type { ReplyAssist } from "@/lib/prep/reply";
 import type { NotesRead } from "@/lib/prep/notes";
+import { localDayKey } from "@/lib/actionId";
 
 /**
  * Today's task, already started. BuildMind detects what kind of work the task
@@ -68,13 +69,17 @@ const FOLLOW_UP: Partial<Record<string, { choice: "1d" | "3d"; when: string; mea
   landing: { choice: "3d", when: "3 days", measure: "How many visits and signups did the page get?" },
 };
 
-async function post<T>(url: string, body: unknown): Promise<{ ok: boolean; data?: T; error?: string }> {
+async function post<T>(url: string, body: unknown): Promise<{ ok: boolean; data?: T; error?: string; status?: number }> {
   try {
     const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
-    return r.ok && j.ok !== false ? { ok: true, data: j as T } : { ok: false, error: (j as { error?: string }).error ?? "Something went wrong." };
+    return r.ok && j.ok !== false ? { ok: true, data: j as T, status: r.status } : { ok: false, status: r.status, error: (j as { error?: string }).error ?? "Something went wrong." };
   } catch { return { ok: false, error: "Could not reach BuildMind." }; }
 }
+
+// Click order for saves, so the server can tell a slow old save from a newer one (also across reloads and tabs).
+let lastSaveSeq = 0;
+const nextSaveSeq = () => (lastSaveSeq = Math.max(Date.now(), lastSaveSeq + 1));
 
 export default function PreparedWork({ task, missionKind, firstStep, projectId, onUseDraft, idea, prepId, kindHint, onLoaded }: Props) {
   const kind = React.useMemo(() => (prepId && kindHint && kindHint in PREP_META ? (kindHint as PrepKind) : prepKindFor(task, missionKind)), [task, missionKind, prepId, kindHint]);
@@ -108,10 +113,14 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
   // even while preparation is loading or no prep kind is available.
   const [followUp, setFollowUp] = React.useState("");
 
+  // Only the newest load may update the page: a slow answer for another project or task must not replace it.
+  const loadToken = React.useRef(0);
   const load = React.useCallback(async (regenerate = false) => {
     if (!kind) return;
+    const mine = ++loadToken.current;
     setLoading(true); setNote(""); setRedoNote(""); setLoadError("");
-    const r = await post<{ prep: Prep | null; reason?: string }>("/api/ai/prep", { task, missionKind: missionKind ?? null, projectId: projectId ?? null, firstStep, regenerate, ...(idea ? { idea } : {}), ...(prepId ? { prepId } : {}) });
+    const r = await post<{ prep: Prep | null; reason?: string }>("/api/ai/prep", { task, missionKind: missionKind ?? null, projectId: projectId ?? null, firstStep, regenerate, ...(idea ? { idea } : {}), ...(prepId ? { prepId } : {}), dayKey: localDayKey() });
+    if (mine !== loadToken.current) return;
     setLoading(false);
     if (!r.ok) { setLoadError(r.error ?? "Could not prepare this task."); if (regenerate) { setNote(r.error ?? ""); setRedoNote(`${r.error ?? "That did not finish."} Your earlier draft is still here. Tap Redo to try again.`); } return; }
     if (r.data?.reason === "redo_failed") setRedoNote("A new version could not be written this time. Your earlier draft is kept. Tap Redo to try again.");
@@ -176,11 +185,11 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
   const [saveState, setSaveState] = React.useState<"" | "saving" | "saved" | "failed">("");
   const record = (event: "edited" | "used" | "sent" | "outcome", more: Record<string, unknown> = {}) => {
     if (!prep.id) return Promise.resolve({ ok: false } as { ok: boolean });
-    const body = { id: prep.id, event, variantId: current?.id.startsWith("v") && prep.prepared.variants.some((v) => v.id === current.id) ? current.id : undefined, originalText: current ? origin[current.id] : undefined, finalText: text, ...more };
+    const body = { id: prep.id, seq: nextSaveSeq(), event, variantId: current?.id.startsWith("v") && prep.prepared.variants.some((v) => v.id === current.id) ? current.id : undefined, originalText: current ? origin[current.id] : undefined, finalText: text, ...more };
     setSaveState("saving");
     const run = saveChain.current.then(() => post("/api/ai/prep/record", body));
     saveChain.current = run.catch(() => undefined);
-    return run.then((r) => { setSaveState(r.ok ? "saved" : "failed"); return r; });
+    return run.then((r) => { setSaveState(r.ok ? "saved" : "failed"); if (!r.ok && (r as { status?: number }).status === 409) setNote("A newer version of this draft is already saved, so this older save was not applied. Reload to see it."); return r; });
   };
 
   const bump = (s: Prep["status"]) => setPrep((p) => (p ? { ...p, status: (["prepared", "edited", "used", "sent"].indexOf(s) > ["prepared", "edited", "used", "sent"].indexOf(p.status) ? s : p.status) } : p));

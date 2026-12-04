@@ -110,8 +110,8 @@ const seqOf = (t: ChosenTest) => (typeof t.chosenSeq === "number" && Number.isFi
  * `seq` is the founder's click order (the browser sends an increasing number). A request older than a choice already
  * stored is refused as "superseded", so a slow earlier click that arrives last cannot undo a newer one. The same
  * request sent twice changes nothing the second time. Success means the stored row was read back and shows the choice.
- * Residual risk: two requests in the same instant can still interleave between read and write; the read-back catches the
- * loser, but a database function that locks the row would close it fully.
+ * The write is a compare-and-swap on the stored `tests` (see below), so two requests in the same instant cannot overwrite
+ * each other. Not yet exercised against a real PostgREST jsonb filter: check in staging.
  */
 export async function chooseTest(
   supabase: SupabaseClient,
@@ -124,20 +124,29 @@ export async function chooseTest(
       const { data, error } = await supabase.from("break_predictions").select("tests").eq("id", args.predictionId).eq("user_id", args.userId).single();
       return error || !data || !Array.isArray(data.tests) ? null : (data.tests as ChosenTest[]);
     };
-    const before = await read();
-    if (!before) return { ok: false, reason: "not_found" };
-    const target = before.find((t) => t.id === args.testId);
-    if (!target || target.status !== "open") return { ok: false, reason: "not_found" };
-    if (Math.max(0, ...before.map(seqOf)) > seq) return { ok: false, reason: "superseded" };
-    // The same request again: nothing to change.
-    if (on && target.chosenAt && seqOf(target) === seq) return { ok: true, actionId: pinActionId(args.predictionId, args.testId), chosenAt: target.chosenAt };
+    // Compare-and-swap: the write only applies if `tests` is still exactly what was read, so two clicks landing together
+    // cannot overwrite each other. The loser re-reads, sees the newer choice, and is told "superseded".
+    let before: ChosenTest[] | null = null;
+    let target: ChosenTest | undefined;
+    let applied = false;
+    for (let attempt = 0; attempt < 4 && !applied; attempt++) {
+      before = await read();
+      if (!before) return { ok: false, reason: "not_found" };
+      target = before.find((t) => t.id === args.testId);
+      if (!target || target.status !== "open") return { ok: false, reason: "not_found" };
+      if (Math.max(0, ...before.map(seqOf)) > seq) return { ok: false, reason: "superseded" };
+      // The same request again: nothing to change.
+      if (on && target.chosenAt && seqOf(target) === seq) return { ok: true, actionId: pinActionId(args.predictionId, args.testId), chosenAt: target.chosenAt };
 
-    const chosenAt = on ? new Date().toISOString() : undefined;
-    const next = before.map((t) => (t.id === args.testId
-      ? { ...t, chosenAt, chosenSeq: seq }
-      : { ...t, chosenAt: undefined, chosenSeq: Math.max(seqOf(t), seq) }));
-    const { error: upErr } = await supabase.from("break_predictions").update({ tests: next }).eq("id", args.predictionId).eq("user_id", args.userId);
-    if (upErr) return { ok: false, reason: "failed" };
+      const chosenAt = on ? new Date().toISOString() : undefined;
+      const next = before.map((t) => (t.id === args.testId
+        ? { ...t, chosenAt, chosenSeq: seq }
+        : { ...t, chosenAt: undefined, chosenSeq: Math.max(seqOf(t), seq) }));
+      const { data: hit, error: upErr } = await supabase.from("break_predictions").update({ tests: next }).eq("id", args.predictionId).eq("user_id", args.userId).eq("tests", JSON.stringify(before)).select("id");
+      if (upErr) return { ok: false, reason: "failed" };
+      applied = Array.isArray(hit) && hit.length > 0;
+    }
+    if (!applied) return { ok: false, reason: "failed" };
 
     // Read it back. Success is only reported when the stored row says so.
     const after = await read();

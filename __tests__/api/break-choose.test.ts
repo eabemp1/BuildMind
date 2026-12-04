@@ -128,4 +128,14 @@ describe("choosing a Break My Startup test", () => {
     h.uid = null;
     expect((await post({ predictionId: PRED, testId: "t1", seq: 1 })).status).toBe(401);
   });
+
+  it("of two quick selections, the later click is what Today keeps after a reload, whichever request lands last", async () => {
+    for (const order of [["t1", "t2"], ["t2", "t1"]] as const) {
+      db().rows("break_predictions")[0].tests = tests.map((t) => ({ ...t }));
+      const seqOf = { t1: 10, t2: 20 };
+      await Promise.all(order.map((id) => post({ predictionId: PRED, testId: id, seq: seqOf[id] })));
+      expect(chosenIds()).toEqual(["t2"]);
+      expect((await pin(P1)).actionId).toBe(`${PRED}:t2`);
+    }
+  });
 });

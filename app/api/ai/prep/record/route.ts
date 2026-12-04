@@ -19,6 +19,8 @@ export const dynamic = "force-dynamic";
 const ORDER = ["prepared", "edited", "used", "sent"] as const;
 const Body = z.object({
   id: z.string().uuid(),
+  /** Save order from the browser (increasing). A save older than one already stored is refused, so it cannot overwrite a newer edit. */
+  seq: z.number().int().positive().optional(),
   event: z.enum(["edited", "used", "sent", "outcome"]),
   variantId: z.string().max(40).optional(),
   originalText: z.string().max(8000).optional(),
@@ -35,7 +37,13 @@ export async function POST(request: Request) {
   const b = p.data;
 
   const admin = createAdminClient();
-  const { data: row, error: readErr } = await admin.from("prepared_work").select("id, payload, chosen_variant, final_text, status, outcome").eq("id", b.id).eq("user_id", user.userId).maybeSingle();
+  // save_seq comes from 20261204000100_prepared_work_save_seq.sql. Until that is applied the guard is off and saves work as before.
+  let guarded = true;
+  let { data: row, error: readErr } = await admin.from("prepared_work").select("id, payload, chosen_variant, final_text, status, outcome, save_seq").eq("id", b.id).eq("user_id", user.userId).maybeSingle();
+  if (readErr && /save_seq/i.test(readErr.message ?? "")) {
+    guarded = false;
+    ({ data: row, error: readErr } = await admin.from("prepared_work").select("id, payload, chosen_variant, final_text, status, outcome").eq("id", b.id).eq("user_id", user.userId).maybeSingle());
+  }
   if (readErr) return NextResponse.json({ ok: false, error: "Could not save that. Try again." }, { status: 500 });
   if (!row) return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
 
@@ -58,7 +66,22 @@ export async function POST(request: Request) {
     if (next > cur) patch.status = b.event;
   }
 
-  const { error } = await admin.from("prepared_work").update(patch).eq("id", b.id).eq("user_id", user.userId);
-  if (error) return NextResponse.json({ ok: false, error: "Could not save that. Try again." }, { status: 500 });
+  const seq = b.seq ?? 0;
+  const storedSeq = Number((row as { save_seq?: number | null }).save_seq ?? 0);
+  // The same save again (a retry) is already applied: say so rather than failing.
+  if (guarded && seq && storedSeq === seq) return NextResponse.json({ ok: true, status: row.status, alreadyApplied: true });
+  if (guarded && seq && storedSeq > seq) return NextResponse.json({ ok: false, superseded: true, error: "A newer version is already saved." }, { status: 409 });
+  if (guarded && seq) patch.save_seq = seq;
+  // The seq check is in the UPDATE itself (save_seq < seq), so two saves arriving together cannot both win:
+  // the database applies one and the other matches no row.
+  const base = admin.from("prepared_work").update(patch).eq("id", b.id).eq("user_id", user.userId);
+  if (guarded && seq) {
+    const { data: applied, error: e2 } = await base.lt("save_seq", seq).select("id");
+    if (e2) return NextResponse.json({ ok: false, error: "Could not save that. Try again." }, { status: 500 });
+    if (!applied || (applied as unknown[]).length === 0) return NextResponse.json({ ok: false, superseded: true, error: "A newer version is already saved." }, { status: 409 });
+  } else {
+    const { error } = await base;
+    if (error) return NextResponse.json({ ok: false, error: "Could not save that. Try again." }, { status: 500 });
+  }
   return NextResponse.json({ ok: true, status: (patch.status as string | undefined) ?? row.status });
 }

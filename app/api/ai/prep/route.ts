@@ -16,6 +16,8 @@ import { generatePrep, loadLearnRows } from "@/lib/prep/engine";
 import { fallbackPrep } from "@/lib/prep/fallback";
 import { PREP_META, prepKindFor, taskHash, type PrepKind, type Prepared } from "@/lib/prep/kinds";
 import { learnedLessons, performance } from "@/lib/prep/learning";
+import { acceptDayKey } from "@/lib/actionId";
+import { resolveActionId } from "@/lib/server/actionPin";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -30,10 +32,11 @@ const Body = z.object({
   idea: z.string().max(1500).optional(),
   /** A saved draft chosen from search or the Library: open exactly this one, whatever day or kind the task text would suggest. */
   prepId: z.string().uuid().optional(),
+  /** The founder's local calendar day (YYYY-MM-DD). The draft is keyed to it, not to the server's UTC day. */
+  dayKey: z.string().max(10).optional(),
 });
 
 type Row = { id: string; kind: PrepKind; payload: Prepared; chosen_variant: string | null; final_text: string | null; status: string; outcome: string | null; corrections: number; day?: string };
-const today = () => new Date().toISOString().slice(0, 10);
 
 export async function POST(request: Request) {
   const user = await getRouteUser();
@@ -41,6 +44,7 @@ export async function POST(request: Request) {
   const parsed = Body.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) return NextResponse.json({ ok: false, error: "Invalid request" }, { status: 400 });
   const { task, missionKind, projectId, firstStep, regenerate, idea, prepId } = parsed.data;
+  const utcDay = new Date().toISOString().slice(0, 10);
 
   if (!hasAdminEnv()) return NextResponse.json({ ok: true, prep: null, reason: "unavailable" });
   const admin = createAdminClient();
@@ -62,8 +66,12 @@ export async function POST(request: Request) {
 
   const kind = forced ?? prepKindFor(task, missionKind);
   if (!kind) return NextResponse.json({ ok: true, prep: null, reason: "no_task" });
-  const hash = taskHash(task, kind);
-  const day = today();
+  const day = acceptDayKey(parsed.data.dayKey);
+  // The saved action ID (project + the founder's local day + the task, or the chosen Break test's own id) is the
+  // database key. Two projects with the same wording and kind get different rows. Kind stays in the key so the same
+  // task can still have, say, a post and an action plan.
+  const actionId = await resolveActionId(admin, user.userId, { projectId: projectId ?? "no-project", dayKey: day, task });
+  const hash = `${actionId}|${kind}`;
 
   const summary = async () => {
     if (!PREP_META[kind].learns) return { learned: [] as string[], performance: null };
@@ -75,10 +83,16 @@ export async function POST(request: Request) {
     if (!regenerate) {
       const { data: hit, error: hitError } = await admin.from("prepared_work").select("id,kind,payload,chosen_variant,final_text,status,outcome,corrections,day").eq("user_id", user.userId).eq("day", day).eq("task_hash", hash).maybeSingle();
       if (hitError) throw new Error(hitError.message);
+      // A draft saved before ids were project-scoped is still served, but only for the project it was saved under.
+      let found = hit as Row | null;
+      if (!found && projectId) {
+        const { data: old } = await admin.from("prepared_work").select("id,kind,payload,chosen_variant,final_text,status,outcome,corrections,day").eq("user_id", user.userId).eq("project_id", projectId).in("day", [day, utcDay]).eq("task_hash", taskHash(task, kind)).maybeSingle();
+        found = (old as Row | null) ?? null;
+      }
       // A starting structure from an earlier failed attempt is not served from cache: try again.
-      if (hit && !(hit as Row).payload?.degraded) {
-        const r = hit as Row;
-        return NextResponse.json({ ok: true, prep: { id: r.id, kind: r.kind, prepared: r.payload, chosenVariant: r.chosen_variant, finalText: r.final_text, status: r.status, outcome: r.outcome, corrections: r.corrections, day: r.day, cached: true, ...(await summary()) } });
+      if (found && !found.payload?.degraded) {
+        const r = found;
+        return NextResponse.json({ ok: true, prep: { actionId, id: r.id, kind: r.kind, prepared: r.payload, chosenVariant: r.chosen_variant, finalText: r.final_text, status: r.status, outcome: r.outcome, corrections: r.corrections, day: r.day, cached: true, ...(await summary()) } });
       }
     }
   } catch (e) {
@@ -112,5 +126,5 @@ export async function POST(request: Request) {
   }, { onConflict: "user_id,day,task_hash" }).select("id").single();
   if (error || !saved) return NextResponse.json({ ok: true, reason: "setup", detail: (error?.message ?? "").slice(0, 160), prep: { id: null, kind: result.kind, prepared: result.prepared, chosenVariant: null, finalText: null, status: "prepared", outcome: null, corrections: 0, cached: false, learned: [], performance: null } });
 
-  return NextResponse.json({ ok: true, prep: { id: saved.id as string, kind: result.kind, prepared: result.prepared, chosenVariant: null, finalText: null, status: "prepared", outcome: null, corrections: 0, cached: false, ...(await summary()) } });
+  return NextResponse.json({ ok: true, prep: { actionId, id: saved.id as string, day, kind: result.kind, prepared: result.prepared, chosenVariant: null, finalText: null, status: "prepared", outcome: null, corrections: 0, cached: false, ...(await summary()) } });
 }

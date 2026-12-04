@@ -25,8 +25,9 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
   constructor(private db: FakeDb, private table: string) {}
 
   select(cols?: string, opts?: { count?: string; head?: boolean }) { this.cols = cols ?? "*"; if (opts?.head) this.head = true; return this; }
-  eq(c: string, v: unknown) { this.filters.push((r) => r[c] === v); return this; }
+  eq(c: string, v: unknown) { this.filters.push((r) => r[c] === v || (typeof v === "string" && typeof r[c] === "object" && r[c] !== null && JSON.stringify(r[c]) === v)); return this; }
   gte(c: string, v: unknown) { this.filters.push((r) => String(r[c] ?? "") >= String(v)); return this; }
+  lt(c: string, v: unknown) { this.filters.push((r) => Number(r[c] ?? 0) < Number(v)); return this; }
   match(o: Record<string, unknown>) { for (const [k, v] of Object.entries(o)) this.filters.push((r) => r[k] === v); return this; }
   in(c: string, vs: unknown[]) { this.filters.push((r) => vs.includes(r[c])); return this; }
   order(col: string, o?: { ascending?: boolean }) { this.orderBy = { col, asc: o?.ascending !== false }; return this; }
@@ -51,7 +52,7 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
       return { data: this.cols ? { ...out } : null, error: null };
     }
     let hit = rows.filter((r) => this.filters.every((f) => f(r)));
-    if (this.mode === "update") { hit.forEach((r) => Object.assign(r, this.patch)); return { data: null, error: null }; }
+    if (this.mode === "update") { hit.forEach((r) => Object.assign(r, this.patch)); if (!this.cols) return { data: null, error: null }; const out = hit.map((r) => ({ ...r })); return { data: this.singleMode !== "none" ? out[0] ?? null : out, error: null }; }
     if (this.mode === "delete") { this.db.tables[this.table] = rows.filter((r) => !hit.includes(r)); return { data: null, error: null }; }
     if (this.orderBy) { const { col, asc } = this.orderBy; hit = [...hit].sort((a, b) => (String(a[col] ?? "") < String(b[col] ?? "") ? -1 : 1) * (asc ? 1 : -1)); }
     hit = hit.slice(0, this.max);

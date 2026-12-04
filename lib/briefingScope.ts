@@ -4,7 +4,7 @@
  * The project id lives in raw_context, so no migration is needed. A briefing stored before this
  * (no project id) cannot be verified, so it is treated as not matching any project.
  */
-import { createHash } from "crypto";
+import { actionIdFor } from "@/lib/actionId";
 
 export type StoredBriefing = { raw_context?: unknown } & Record<string, unknown>;
 
@@ -27,10 +27,9 @@ export function pickBriefingForProject<T extends StoredBriefing>(rows: T[] | nul
   return (rows ?? []).find((r) => briefingProjectId(r) === projectId && (!dayKey || briefingDayKey(r) === dayKey)) ?? null;
 }
 
-const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
-/** Identifies the task a briefing was written around. The NOW, RISK and GAP lines are only valid for this task. */
-export function briefingActionKey(projectId: string, dayKey: string, action: string): string {
-  return createHash("sha1").update(`${projectId}|${dayKey}|${norm(action)}`).digest("hex").slice(0, 16);
+/** Identifies the task a briefing was written around: the same saved action ID Today, Work and Break My Startup use. */
+export function briefingActionKey(projectId: string, dayKey: string, action: string, pinId?: string | null): string {
+  return actionIdFor({ projectId, dayKey, task: action, pinId });
 }
 
 /** The task Today holds for this project on this day, if its cache says so. */

@@ -1419,13 +1419,13 @@ function TodayContent() {
   useEffect(() => {
     if (!draftTask) { setDraftShape(null); return; }
     let live = true;
-    const qs = new URLSearchParams({ task: draftTask, ...(draftMk ? { mk: draftMk } : {}) });
+    const qs = new URLSearchParams({ task: draftTask, day: localDayKey(), ...(activeProjectId ? { project: activeProjectId } : {}), ...(draftMk ? { mk: draftMk } : {}) });
     fetch(`/api/today/draft?${qs}`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => { if (live) setDraftShape(j?.draft ?? null); })
       .catch(() => { if (live) setDraftShape(null); });
     return () => { live = false; };
-  }, [draftTask, draftMk]);
+  }, [draftTask, draftMk, activeProjectId]);
   const mood = moodFor(actionData?.missionKind, prepKind);
   // Active mood layer (lib/today/mood.ts): focus engages the page, calm moods fold the extras away,
   // and every mood change replays the entrance.
