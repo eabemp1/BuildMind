@@ -1,0 +1,51 @@
+/**
+ * POST /api/discovery/research: live evidence for one market route of the caller's own exploration.
+ * Needs NEXT_PUBLIC_DISCOVERY_ENABLED=1 and DISCOVERY_LIVE_RESEARCH=1 (a separate switch, because it spends provider
+ * money). Counted against the plan's AI allowance, bounded by lib/discovery/research.ts, and cached for 24 hours per
+ * route and assumptions so a repeat view does not fetch again.
+ */
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { createHash } from "crypto";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { gateAIUsage } from "@/app/api/ai/_usageGate";
+import { realDeps } from "@/lib/discovery/deps";
+import { discoveryGuard } from "@/lib/discovery/server";
+import { liveResearchEnabled, runResearch } from "@/lib/discovery/research";
+import type { MarketRoute } from "@/lib/discovery/types";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const maxDuration = 30;
+const Body = z.object({ explorationId: z.string().uuid(), routeId: z.string().max(80) });
+const DAY = 24 * 3600 * 1000;
+
+export async function POST(request: Request) {
+  const g = await discoveryGuard();
+  if ("res" in g) return g.res;
+  if (!liveResearchEnabled()) return NextResponse.json({ ok: false, error: "Live research is not switched on." }, { status: 503 });
+  const p = Body.safeParse(await request.json().catch(() => null));
+  if (!p.success) return NextResponse.json({ ok: false, error: "Invalid request" }, { status: 400 });
+  const admin = createAdminClient();
+
+  const { data: ex, error } = await admin.from("discovery_explorations").select("id, routes, research").eq("id", p.data.explorationId).eq("user_id", g.userId).maybeSingle();
+  if (error) return NextResponse.json({ ok: false, error: "Could not load. Try again." }, { status: 500 });
+  if (!ex) return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
+  const route = (ex.routes as MarketRoute[]).find((r) => r.id === p.data.routeId);
+  if (!route) return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
+  if (route.question) return NextResponse.json({ ok: false, needsAnswer: route.question, error: route.question.text }, { status: 422 });
+
+  const key = createHash("sha1").update(JSON.stringify([route.id, route.segment, route.geography, route.workflow])).digest("hex").slice(0, 12);
+  const cached = (ex.research as Record<string, { key: string; at: string; result: unknown }> | null)?.[route.id];
+  if (cached && cached.key === key && Date.now() - Date.parse(cached.at) < DAY) return NextResponse.json({ ok: true, cached: true, result: cached.result });
+
+  const blocked = await gateAIUsage(g.userId, "general");
+  if (blocked) return blocked;
+  const result = await runResearch(route, realDeps);
+  // A failed or partial run is returned for a retry but not cached, so the next try fetches again.
+  if (!result.partial) {
+    const next = { ...((ex.research as object | null) ?? {}), [route.id]: { key, at: new Date().toISOString(), result } };
+    await admin.from("discovery_explorations").update({ research: next, updated_at: new Date().toISOString() }).eq("id", ex.id).eq("user_id", g.userId);
+  }
+  return NextResponse.json({ ok: true, cached: false, result });
+}

@@ -51,7 +51,7 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
       return { data: this.cols ? { ...out } : null, error: null };
     }
     let hit = rows.filter((r) => this.filters.every((f) => f(r)));
-    if (this.mode === "update") { hit.forEach((r) => Object.assign(r, this.patch)); return { data: null, error: null }; }
+    if (this.mode === "update") { hit.forEach((r) => Object.assign(r, this.patch)); if (!this.cols) return { data: null, error: null }; const out = hit.map((r) => ({ ...r })); return { data: this.singleMode !== "none" ? out[0] ?? null : out, error: null }; }
     if (this.mode === "delete") { this.db.tables[this.table] = rows.filter((r) => !hit.includes(r)); return { data: null, error: null }; }
     if (this.orderBy) { const { col, asc } = this.orderBy; hit = [...hit].sort((a, b) => (String(a[col] ?? "") < String(b[col] ?? "") ? -1 : 1) * (asc ? 1 : -1)); }
     hit = hit.slice(0, this.max);
