@@ -1,9 +1,11 @@
+import React from "react";
 import { describe, it, expect, vi, afterEach } from "vitest";
 
 const nf = vi.hoisted(() => vi.fn(() => { throw new Error("NEXT_NOT_FOUND"); }));
 vi.mock("next/navigation", () => ({ notFound: nf }));
 vi.mock("@/components/discover/DiscoverApp", () => ({ default: () => null }));
 
+(globalThis as unknown as { React: typeof React }).React = React; // the page uses the automatic JSX runtime, vitest does not
 import DiscoverPage from "@/app/discover/page";
 
 afterEach(() => { delete process.env.NEXT_PUBLIC_DISCOVERY_ENABLED; nf.mockClear(); });
