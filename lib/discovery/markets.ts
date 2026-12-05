@@ -20,8 +20,18 @@ const PAYER = /\b(?:paid by|bought by|(?:the )?([a-z ]{3,30}?) (?:will |would )?
 
 const norm = (t: string) => ` ${t.toLowerCase().replace(/[^a-z ]/g, " ")} `;
 const pretty = (p: string) => (p === "us" || p === "usa" ? "United States" : p === "uk" ? "United Kingdom" : p.replace(/\b\w/g, (c) => c.toUpperCase()));
-const placesIn = (t: string): string[] => PLACES.filter((p) => norm(t).includes(` ${p} `)).map(pretty);
+export const placesIn = (t: string): string[] => PLACES.filter((p) => norm(t).includes(` ${p} `)).map(pretty);
 const A = (key: Assumption["key"], value: string, source: Assumption["source"]): Assumption => ({ key, value, source, editable: true });
+/** Places that count as the same market as `place` (a country includes its listed cities; a city is only itself). */
+const WITHIN: Record<string, string[]> = {
+  ghana: ["accra", "kumasi", "tamale", "takoradi"], nigeria: ["lagos", "abuja"], kenya: ["nairobi"], uganda: ["kampala"], senegal: ["dakar"],
+  "south africa": ["johannesburg", "cape town"], egypt: ["cairo"], "united kingdom": ["london", "uk"], uk: ["london", "united kingdom"], india: ["mumbai"],
+  "united states": ["new york", "texas", "usa", "us"], usa: ["united states", "new york", "texas", "us"], us: ["united states", "usa", "new york", "texas"],
+};
+export function sameMarketPlaces(place: string): string[] {
+  const k = place.toLowerCase();
+  return [k, ...(WITHIN[k] ?? [])];
+}
 const clean = (s?: string) => (s ?? "").trim().slice(0, 400);
 const asBiz = (s: string): MarketRoute["businessType"] =>
   /software|saas|app|api|platform/i.test(s) ? "software" : /service|salon|clinic|school|restaurant/i.test(s) ? "service" : /product|goods/i.test(s) ? "physical_product" : "unspecified";

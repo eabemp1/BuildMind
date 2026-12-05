@@ -12,7 +12,7 @@ afterEach(() => { delete process.env.NEXT_PUBLIC_DISCOVERY_ENABLED; nf.mockClear
 
 describe("/discover flag", () => {
   it("is a 404 when the flag is unset or not exactly 1", () => {
-    for (const v of [undefined, "0", "true", ""]) {
+    for (const v of [undefined, "0", "true", "", "yes", "on", " 1", "1 ", "01", "2"]) {
       if (v === undefined) delete process.env.NEXT_PUBLIC_DISCOVERY_ENABLED; else process.env.NEXT_PUBLIC_DISCOVERY_ENABLED = v;
       expect(() => DiscoverPage()).toThrow("NEXT_NOT_FOUND");
     }

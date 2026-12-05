@@ -12,6 +12,8 @@ import { gateAIUsage } from "@/app/api/ai/_usageGate";
 import { realDeps } from "@/lib/discovery/deps";
 import { discoveryGuard } from "@/lib/discovery/server";
 import { liveResearchEnabled, runResearch } from "@/lib/discovery/research";
+import { routeFingerprint } from "@/lib/discovery/edits";
+import { saveRouteResearch } from "@/lib/discovery/persist";
 import type { MarketRoute } from "@/lib/discovery/types";
 
 export const runtime = "nodejs";
@@ -35,17 +37,18 @@ export async function POST(request: Request) {
   if (!route) return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
   if (route.question) return NextResponse.json({ ok: false, needsAnswer: route.question, error: route.question.text }, { status: 422 });
 
-  const key = createHash("sha1").update(JSON.stringify([route.id, route.segment, route.geography, route.workflow])).digest("hex").slice(0, 12);
+  const fingerprint = routeFingerprint(route);
+  const key = createHash("sha1").update(fingerprint).digest("hex").slice(0, 12);
   const cached = (ex.research as Record<string, { key: string; at: string; result: unknown }> | null)?.[route.id];
-  if (cached && cached.key === key && Date.now() - Date.parse(cached.at) < DAY) return NextResponse.json({ ok: true, cached: true, result: cached.result });
+  if (cached && cached.key === key && Date.now() - Date.parse(cached.at) < DAY) return NextResponse.json({ ok: true, cached: true, result: cached.result, routeId: route.id, fingerprint });
 
   const blocked = await gateAIUsage(g.userId, "general");
   if (blocked) return blocked;
   const result = await runResearch(route, realDeps);
   // A failed or partial run is returned for a retry but not cached, so the next try fetches again.
-  if (!result.partial) {
-    const next = { ...((ex.research as object | null) ?? {}), [route.id]: { key, at: new Date().toISOString(), result } };
-    await admin.from("discovery_explorations").update({ research: next, updated_at: new Date().toISOString() }).eq("id", ex.id).eq("user_id", g.userId);
-  }
-  return NextResponse.json({ ok: true, cached: false, result });
+  // The save is per route and conditional: it never replaces another route's result, and it is skipped (stale) if the founder
+  // changed this route's assumptions while the search ran.
+  let saved: "saved" | "stale" | "failed" | "partial" = "partial";
+  if (!result.partial) saved = await saveRouteResearch(admin as never, g.userId, ex.id as string, route.id, fingerprint, { key, at: new Date().toISOString(), result });
+  return NextResponse.json({ ok: true, cached: false, result, routeId: route.id, fingerprint, stale: saved === "stale", saved: saved === "saved" });
 }

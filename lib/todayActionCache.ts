@@ -230,3 +230,33 @@ export async function commitBriefingActionCache(
   if (error) throw new Error(error.message ?? "Failed to persist today_action_cache");
   return Array.isArray(hit) && hit.length > 0 ? "written" : "conflict";
 }
+
+/**
+ * Writes Today's cache only if it is still exactly what the caller read: `observed` is the row's updated_at (null = row exists
+ * without one) or `undefined` when no row existed. Returns false when anything wrote in between, so the caller can look again
+ * and ask the founder again rather than replace something they have not seen. Used where a founder explicitly replaces the
+ * current task (Discovery's approved check).
+ */
+export async function writeTodayActionCacheIfUnchanged(
+  admin: SupabaseAdminLike,
+  userId: string,
+  cache: TodayActionCache,
+  observed: string | null | undefined,
+): Promise<boolean> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const db = admin as any;
+  const now = Date.now();
+  const stamp = typeof observed === "string" && now <= Date.parse(observed) ? new Date(Date.parse(observed) + 1).toISOString() : new Date(now).toISOString();
+  const value = { ...cache, shown_count: 1 };
+  if (observed === undefined) {
+    const { error } = await db.from("user_behavior_state").insert({ user_id: userId, key: "today_action_cache", value, updated_at: stamp });
+    if (!error) return true;
+    if (error.code === "23505" || /duplicate key|unique constraint/i.test(error.message ?? "")) return false;
+    throw new Error(error.message ?? "Failed to persist today_action_cache");
+  }
+  let q = db.from("user_behavior_state").update({ value, updated_at: stamp }).eq("user_id", userId).eq("key", "today_action_cache");
+  q = observed === null ? q.is("updated_at", null) : q.eq("updated_at", observed);
+  const { data: hit, error } = await q.select("user_id");
+  if (error) throw new Error(error.message ?? "Failed to persist today_action_cache");
+  return Array.isArray(hit) && hit.length > 0;
+}

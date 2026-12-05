@@ -1,47 +1,77 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { EvidenceCardView } from "./EvidenceCardView";
 import { EXAMPLES } from "@/lib/discovery/examples";
+import { routeFingerprint } from "@/lib/discovery/edits";
+import { localDayKey } from "@/lib/actionId";
+import { useProjectsQuery } from "@/lib/queries";
 import type { Claim, MarketRoute } from "@/lib/discovery/types";
 
 type Path = "idea" | "problem";
 type Research = { claims: Claim[]; sourcesRead: number; partial: boolean; note: string | null };
+type Held = Research & { fingerprint: string };
 const field = { width: "100%", boxSizing: "border-box", padding: "10px 12px", fontSize: 16, borderRadius: 8, border: "1px solid var(--bm-border)", background: "var(--bm-bg)", color: "var(--bm-text)" } as const;
 const btn = { padding: "10px 14px", fontSize: 14, fontWeight: 600, borderRadius: 8, border: "1px solid var(--bm-border)", background: "var(--bm-bg3)", color: "var(--bm-text)", cursor: "pointer", minHeight: 44 } as const;
 
-async function post<T>(url: string, body: unknown): Promise<{ status: number; body: T & { ok?: boolean; error?: string } }> {
-  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  return { status: r.status, body: await r.json().catch(() => ({})) };
+type Reply<T> = { status: number; body: T & { ok?: boolean; error?: string; needsConfirm?: boolean; existingTask?: string; existingProjectName?: string | null; targetProjectName?: string | null; pinned?: boolean; replacedTask?: string | null } };
+/** A network failure is a result (status 0), never a thrown error that leaves the page stuck on "Working…". */
+async function post<T>(url: string, body: unknown): Promise<Reply<T>> {
+  try {
+    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    return { status: r.status, body: await r.json().catch(() => ({})) };
+  } catch {
+    return { status: 0, body: { ok: false, error: "Could not reach the server. Check your connection and try again." } as Reply<T>["body"] };
+  }
 }
 
 export default function DiscoverApp() {
   const [path, setPath] = useState<Path | null>(null);
   const [form, setForm] = useState({ idea: "", buyer: "", geography: "", workflow: "" });
   const [id, setId] = useState<string | undefined>();
-  const [routes, setRoutes] = useState<MarketRoute[]>([]);
-  const [research, setResearch] = useState<Record<string, Research>>({});
+  const [routes, setRoutesState] = useState<MarketRoute[]>([]);
+  const [research, setResearch] = useState<Record<string, Held>>({});
   const [msg, setMsg] = useState<string | null>(null);
+  const [notes, setNotes] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<Record<string, boolean>>({});
   const [signalled, setSignalled] = useState<Record<string, boolean>>({});
+  // What is on screen NOW, so a slow reply can tell whether it still belongs to it.
+  const routesRef = useRef<MarketRoute[]>([]);
+  const epoch = useRef(0);
+  const exploreSeq = useRef(0);
+  const researchSeq = useRef<Record<string, number>>({});
+  const setRoutes = (r: MarketRoute[]) => { routesRef.current = r; setRoutesState(r); };
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const note = (routeId: string, text: string | null) => setNotes((n) => { const next = { ...n }; if (text) next[routeId] = text; else delete next[routeId]; return next; });
+  function restart() { epoch.current++; setPath(null); setRoutes([]); setId(undefined); setResearch({}); setNotes({}); setPending({}); setMsg(null); setBusy(false); }
 
   async function explore(edits?: { routeId: string; key: "geography" | "buyer"; value: string }[]) {
+    const mine = ++exploreSeq.current, myEpoch = epoch.current;
     setBusy(true); setMsg(null);
     const r = await post<{ id: string; routes: MarketRoute[] }>("/api/discovery/explore", { id, ...form, edits });
+    if (mine !== exploreSeq.current || myEpoch !== epoch.current) return; // a newer request, or Back, replaced this one
     setBusy(false);
     if (!r.body.ok) return setMsg(r.body.error ?? "Could not save. Try again.");
     setId(r.body.id); setRoutes(r.body.routes);
   }
   async function runResearch(routeId: string) {
-    if (!id) return;
-    setBusy(true); setMsg(null);
+    const route = routesRef.current.find((x) => x.id === routeId);
+    if (!id || !route) return;
+    const myEpoch = epoch.current, mySeq = (researchSeq.current[routeId] = (researchSeq.current[routeId] ?? 0) + 1), fp = routeFingerprint(route);
+    // The reply may be used only if nothing replaced the request and the route still has the assumptions it was searched under.
+    const stillMine = () => {
+      const now = routesRef.current.find((x) => x.id === routeId);
+      return epoch.current === myEpoch && researchSeq.current[routeId] === mySeq && Boolean(now) && routeFingerprint(now!) === fp;
+    };
+    setPending((p) => ({ ...p, [routeId]: true })); note(routeId, null);
     const r = await post<{ result: Research }>("/api/discovery/research", { explorationId: id, routeId });
-    setBusy(false);
-    if (r.status === 503 || r.status === 404) return setMsg("Live research is not switched on here. The examples below show what a finished card looks like.");
-    if (!r.body.ok) return setMsg(r.body.error ?? "Research did not finish. Try again.");
-    setResearch((s) => ({ ...s, [routeId]: r.body.result }));
-    if (r.body.result.note) setMsg(r.body.result.note);
+    if (researchSeq.current[routeId] === mySeq && epoch.current === myEpoch) setPending((p) => ({ ...p, [routeId]: false }));
+    if (!stillMine()) return;
+    if (r.status === 503 || r.status === 404) return note(routeId, "Live research is not switched on here. The examples below show what a finished card looks like.");
+    if (!r.body.ok) return note(routeId, r.body.error ?? "Research did not finish. Try again.");
+    setResearch((s) => ({ ...s, [routeId]: { ...r.body.result, fingerprint: fp } }));
+    if (r.body.result.note) note(routeId, r.body.result.note);
   }
   async function signal(key: string) {
     const r = await post<{ alreadyCounted: boolean }>("/api/discovery/signal", { questionKey: key });
@@ -72,7 +102,7 @@ export default function DiscoverApp() {
           <label style={{ fontSize: 14 }}>Where are those buyers? (optional, a city, country or "overseas")<input style={field} value={form.geography} onChange={set("geography")} maxLength={400} /></label>
           <label style={{ fontSize: 14 }}>What do they do that you want to improve? (optional)<input style={field} value={form.workflow} onChange={set("workflow")} maxLength={400} /></label>
           <p style={{ margin: 0, fontSize: 12, color: "var(--bm-text3)" }}>We use only what you type. We do not use your location, IP address or time zone.</p>
-          <div style={{ display: "flex", gap: 10 }}><button type="submit" style={btn} disabled={busy}>{busy ? "Working…" : "Find evidence"}</button><button type="button" style={btn} onClick={() => { setPath(null); setRoutes([]); setId(undefined); }}>Back</button></div>
+          <div style={{ display: "flex", gap: 10 }}><button type="submit" style={btn} disabled={busy}>{busy ? "Working…" : "Find evidence"}</button><button type="button" style={btn} onClick={restart}>Back</button></div>
         </form>
       )}
 
@@ -87,11 +117,18 @@ export default function DiscoverApp() {
             <QuestionForm text={r.question.text} k={r.question.key} onAnswer={(v) => explore([{ routeId: r.id, key: r.question!.key, value: v }])} signalled={Boolean(signalled[`${r.question.key}:${r.id}`])} onSignal={() => signal(`${r.question!.key}:${r.id}`.toLowerCase().replace(/[^a-z0-9:_-]/g, "-").slice(0, 80))} />
           ) : (
             <div style={{ marginTop: 12 }}>
-              {!research[r.id] && <button style={btn} onClick={() => runResearch(r.id)} disabled={busy}>{busy ? "Searching…" : "Search for evidence"}</button>}
-              {research[r.id] && (
-                <EvidenceCardView title={r.segment || r.label} route={r} claims={research[r.id].claims} mixedMarkets={routes.length > 1}
-                  actions={<div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}><button style={btn} onClick={() => decide("hold")}>Hold for now</button><button style={btn} onClick={() => decide("dismissed")}>Dismiss</button></div>} />
-              )}
+              {(() => {
+                const held = research[r.id]?.fingerprint === routeFingerprint(r) ? research[r.id] : undefined; // a result for other assumptions is never shown
+                const working = Boolean(pending[r.id]);
+                return (<>
+                  {(!held || held.partial) && <button style={btn} onClick={() => runResearch(r.id)} disabled={working}>{working ? "Searching…" : held ? "Search again" : "Search for evidence"}</button>}
+                  {notes[r.id] && <p role="status" style={{ marginTop: 8, fontSize: 14, color: "var(--bm-text2)" }}>{notes[r.id]}</p>}
+                  {held && (
+                    <EvidenceCardView title={r.segment || r.label} route={r} claims={held.claims} mixedMarkets={routes.length > 1}
+                      actions={(rec) => <CheckDecision key={`${id}:${r.id}:${held.fingerprint}`} proposed={rec.proposedCheck} explorationId={id} onHold={() => decide("hold")} onDismiss={() => decide("dismissed")} />} />
+                  )}
+                </>);
+              })()}
             </div>
           )}
         </section>
@@ -118,6 +155,67 @@ function QuestionForm({ text, k, onAnswer, signalled, onSignal }: { text: string
         <button style={btn} disabled={signalled} onClick={onSignal}>{signalled ? "Counted, thanks" : "I'd use an answer to this"}</button>
       </div>
       <p style={{ margin: "6px 0 0", fontSize: 12, color: "var(--bm-text3)" }}>The second button only counts that you'd find an answer useful. It does not start research or show that anyone will pay.</p>
+    </div>
+  );
+}
+
+type Confirm = { existingTask: string; existingProjectName: string | null; targetProjectName: string | null };
+
+/** Hold, dismiss, or (only when a check is proposed) prepare it, pick the project, and approve. Nothing reaches Today before the last click. */
+function CheckDecision({ proposed, explorationId, onHold, onDismiss }: { proposed: string | null; explorationId?: string; onHold: () => void; onDismiss: () => void }) {
+  const projects = (useProjectsQuery().data ?? []).map((p) => ({ id: p.id, name: p.title }));
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState(proposed ?? "");
+  const [projectId, setProjectId] = useState("");
+  const [confirm, setConfirm] = useState<Confirm | null>(null);
+  const [working, setWorking] = useState(false);
+  const [result, setResult] = useState<string | null>(null);
+  const target = projects.find((p) => p.id === projectId);
+
+  async function approve(confirmReplaceOf?: string) {
+    if (!explorationId || !projectId) return;
+    setWorking(true); setResult(null);
+    const r = await post<object>("/api/discovery/decide", { explorationId, decision: "explore", approvedCheck: text.trim(), projectId, dayKey: localDayKey(), confirmReplaceOf });
+    setWorking(false);
+    if (r.status === 409 && r.body.needsConfirm && r.body.existingTask) return setConfirm({ existingTask: r.body.existingTask, existingProjectName: r.body.existingProjectName ?? null, targetProjectName: r.body.targetProjectName ?? target?.name ?? null });
+    if (!r.body.ok) { setConfirm(null); return setResult(r.body.error ?? "Could not save. Nothing was added to Today."); }
+    setConfirm(null); setOpen(false);
+    setResult(r.body.replacedTask ? `Done. "${r.body.replacedTask}" was replaced on Today by your check for ${target?.name ?? "that project"}.` : `Done. Your check is on Today for ${target?.name ?? "that project"}.`);
+  }
+
+  return (
+    <div style={{ marginTop: 10 }}>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        {proposed && !open && <button style={btn} onClick={() => { setOpen(true); setResult(null); }}>Prepare this check</button>}
+        <button style={btn} onClick={onHold}>Hold for now</button>
+        <button style={btn} onClick={onDismiss}>Dismiss</button>
+      </div>
+      {open && !confirm && (
+        <div style={{ marginTop: 10, display: "grid", gap: 8 }}>
+          <label style={{ fontSize: 13 }}>The check, in your words<textarea style={{ ...field, minHeight: 60 }} value={text} onChange={(e) => setText(e.target.value)} maxLength={300} /></label>
+          <label style={{ fontSize: 13 }}>Which project is it for?
+            <select style={field} value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+              <option value="">Choose a project</option>
+              {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </label>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button style={btn} disabled={working || !projectId || text.trim().length < 8} onClick={() => approve()}>{working ? "Saving…" : "Put this on Today"}</button>
+            <button style={btn} onClick={() => { setOpen(false); setResult("Not added. Nothing changed on Today."); }}>Not now</button>
+          </div>
+        </div>
+      )}
+      {confirm && (
+        <div role="alertdialog" aria-label="Replace the task on Today?" style={{ marginTop: 10, padding: 12, borderRadius: 8, background: "var(--bm-bg3)" }}>
+          <p style={{ margin: 0, fontSize: 14 }}>Today already has this task{confirm.existingProjectName ? ` (project: ${confirm.existingProjectName})` : ""}: <strong>{confirm.existingTask}</strong></p>
+          <p style={{ margin: "6px 0 0", fontSize: 14 }}>Replace it with <strong>{text.trim()}</strong> for {confirm.targetProjectName ?? target?.name ?? "the chosen project"}?</p>
+          <div style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+            <button style={btn} disabled={working} onClick={() => approve(confirm.existingTask)}>{working ? "Saving…" : "Replace it"}</button>
+            <button style={btn} onClick={() => { setConfirm(null); setOpen(false); setResult("Kept what was on Today. Nothing changed."); }}>Keep what is there</button>
+          </div>
+        </div>
+      )}
+      {result && <p role="status" style={{ margin: "8px 0 0", fontSize: 13, color: "var(--bm-text2)" }}>{result}</p>}
     </div>
   );
 }

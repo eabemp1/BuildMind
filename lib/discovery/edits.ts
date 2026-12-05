@@ -15,3 +15,8 @@ export function applyEdits(routes: MarketRoute[], edits: Edit[]): MarketRoute[] 
   });
 }
 
+
+/** What a research result is about: the route and the assumptions it was researched under. A result applies only while this is unchanged. */
+export function routeFingerprint(r: Pick<MarketRoute, "id" | "segment" | "geography" | "workflow" | "payer">): string {
+  return JSON.stringify([r.id, r.segment, r.geography, r.workflow, r.payer]);
+}

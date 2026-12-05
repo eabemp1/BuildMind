@@ -3,6 +3,7 @@
  * or dismiss: it never blocks anything and never creates a task by itself.
  */
 import type { EvidenceCard } from "./card";
+import { independentSources } from "./independence";
 
 export type RecommendationAction = "explore" | "narrow" | "hold";
 export interface Recommendation {
@@ -27,10 +28,17 @@ export function recommend(card: EvidenceCard, opts: { mixedMarkets?: boolean } =
   if (coveredByAlternative && !card.hasCurrentDemand)
     return { action: "narrow", label: "Narrow the market", reason: "An alternative already exists and nothing recent shows an unmet need. A narrower group or workflow the alternative does not cover may still be worth checking.", wouldChange: ["Recent, observed evidence of a gap the alternative leaves", ...card.missing.filter((m) => /demand|against/.test(m)).slice(0, 1)], proposedCheck: card.unknown };
 
-  // One thread or one report is a lead. Two separate sources are the least that justifies spending a check on it.
-  const currentSources = new Set([...card.who, ...card.doNow].filter((c) => c.type === "current_demand" && c.freshness.verdict === "current").map((c) => c.sourceUrl)).size;
-  if (card.hasCurrentDemand && currentSources < 2)
-    return { action: "hold", label: "Hold for now", reason: "Only one recent source points to this. A single thread or report is a lead to watch, not enough to act on.", wouldChange: ["A second, independent recent source", ...card.missing.filter((m) => /against|cost/.test(m)).slice(0, 2)], proposedCheck: null };
+  // Recent evidence that cuts the other way is shown on the card either way. It holds the recommendation only when it is as well
+  // supported as the evidence for the problem (as many independent sources), so one counter-claim does not silence a finding
+  // and a finding does not silence equal counter-evidence.
+  const current = [...card.who, ...card.doNow].filter((c) => c.type === "current_demand" && c.freshness.verdict === "current");
+  const currentAgainst = card.against.filter((c) => c.kind !== "inference" && c.freshness.verdict === "current");
+  if (card.hasCurrentDemand && currentAgainst.length && independentSources(currentAgainst) >= independentSources(current))
+    return { action: "hold", label: "Hold for now", reason: "Recent evidence points both ways: as many independent sources cut against the idea as support it. Settle which holds before spending a check.", wouldChange: ["A check that decides between the two accounts", ...card.missing.slice(0, 1)], proposedCheck: null };
+
+  // One thread or one report is a lead. Two independent sources (different publishers, not one passage copied around) are the least that justifies a check.
+  if (card.hasCurrentDemand && independentSources(current) < 2)
+    return { action: "hold", label: "Hold for now", reason: "Only one independent recent source points to this. One publisher, or one passage repeated on several sites, is a lead to watch, not enough to act on.", wouldChange: ["A second, independent recent source", ...card.missing.filter((m) => /against|cost/.test(m)).slice(0, 2)], proposedCheck: null };
 
   if (card.hasCurrentDemand && supported(card.who) && supported(card.doNow))
     return { action: "explore", label: "Explore this", reason: "There is recent, observed evidence of the problem and of what people do today. That justifies a check, not a build.", wouldChange: ["Counter-evidence that people are already well served", "A check that finds the problem is rare"], proposedCheck: card.unknown };

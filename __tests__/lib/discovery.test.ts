@@ -121,9 +121,9 @@ describe("evidence card", () => {
 describe("recommendations", () => {
   const route = inferMarkets({ idea: "laundry service in Accra for office workers" })[0];
   const twoSources = [
-    base({ id: "a", section: "who", sourceUrl: "https://example.org/1" }),
-    base({ id: "b", section: "do_now", sourceUrl: "https://example.org/2" }),
-    base({ id: "c", section: "against", sourceUrl: "https://example.org/3", text: "Some already use a free option." }),
+    base({ id: "a", section: "who", sourceUrl: "https://alpha-news.example.org/1" }),
+    base({ id: "b", section: "do_now", sourceUrl: "https://beta-survey.example.com/2" }),
+    base({ id: "c", section: "against", sourceUrl: "https://gamma-forum.example.net/3", text: "Some already use a free option." }),
   ];
   it("explores only with recent evidence from two sources, and then proposes a check, not a task", () => {
     const r = recommend(buildCard(route, twoSources, NOW));

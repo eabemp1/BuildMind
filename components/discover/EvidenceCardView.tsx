@@ -1,7 +1,7 @@
 import React from "react";
 import type { ReactNode } from "react";
 import { buildCard, type JudgedClaim } from "@/lib/discovery/card";
-import { recommend } from "@/lib/discovery/recommend";
+import { recommend, type Recommendation } from "@/lib/discovery/recommend";
 import type { Claim, EvidenceKind, MarketRoute } from "@/lib/discovery/types";
 
 /** Presentational and pure: the same card is used for the labelled examples and for live research. */
@@ -44,7 +44,7 @@ function Block({ title, claims, empty }: { title: string; claims: JudgedClaim[];
 export function EvidenceCardView({ title, label, route, claims, caveats, mixedMarkets, now, actions, children }: {
   title: string; label?: string; route: MarketRoute; claims: Claim[]; caveats?: string[]; mixedMarkets?: boolean; now?: Date;
   /** Founder decision controls, rendered under the recommendation. */
-  actions?: ReactNode; children?: ReactNode;
+  actions?: ReactNode | ((rec: Recommendation) => ReactNode); children?: ReactNode;
 }) {
   const card = buildCard(route, claims, now);
   const rec = recommend(card, { mixedMarkets });
@@ -68,7 +68,7 @@ export function EvidenceCardView({ title, label, route, claims, caveats, mixedMa
         {rec.wouldChange.length > 0 && (<><p style={{ margin: "8px 0 0", fontSize: 13, fontWeight: 600, color: "var(--bm-text)" }}>What would change this</p>
           <ul style={{ margin: "4px 0 0", paddingLeft: 18, fontSize: 13, lineHeight: 1.5, color: "var(--bm-text2)" }}>{rec.wouldChange.map((w) => <li key={w}>{w}</li>)}</ul></>)}
         {rec.proposedCheck && <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--bm-text2)" }}>Possible next check, not on Today until you approve it: {rec.proposedCheck}</p>}
-        {actions}
+        {typeof actions === "function" ? actions(rec) : actions}
       </section>
       {caveats && caveats.length > 0 && (<ul style={{ margin: "14px 0 0", paddingLeft: 18, fontSize: 12, lineHeight: 1.5, color: "var(--bm-text3)" }}>{caveats.map((c) => <li key={c}>{c}</li>)}</ul>)}
       {children}

@@ -3,7 +3,7 @@ import { runResearch, verifyClaims, queriesFor, buildPrompt, MAX_QUERIES, type S
 import type { MarketRoute } from "@/lib/discovery/types";
 
 const route = { id: "local:Accra", label: "Accra", segment: "street hawkers", user: "hawkers", payer: "hawkers", workflow: "taking payments", geography: { scope: "local", place: "Accra" }, assumptions: [], question: null } as unknown as MarketRoute;
-const src: Source = { n: 1, title: "Report", url: "https://example.org/r", age: "2026-03-01", text: "Hawkers in Accra said they lose sales when customers have no change. Survey published 12 March 2026." };
+const src: Source = { n: 1, title: "Report", url: "https://example.org/r", age: "2026-03-20", text: "Hawkers in Accra said they lose sales when customers have no change. Fieldwork was done on 12 March 2026." };
 const good = { source: 1, section: "do_now", type: "current_demand", kind: "self_report", text: "Hawkers lose sales without change.", quote: "lose sales when customers have no change", geography: "Accra", segment: "street hawkers", observedAt: null };
 
 describe("discovery research", () => {
