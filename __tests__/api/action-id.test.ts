@@ -521,3 +521,107 @@ describe("First-time creation is insert-only: a draft created and edited by anot
     expect(JSON.stringify(rowById(b.id).payload)).toContain("FIRST REQUEST DRAFT");
   });
 });
+
+describe("Ordinary opens return any saved draft as it is; only an explicit Redo replaces it", () => {
+  const FALLBACK = { kind: "outreach", platform: "other", prepared: { kind: "outreach", title: "x", summary: "s", sections: [], variants: [], facts: [], needs: [], learned: [], degraded: true } };
+  const FULL = (text: string) => ({ kind: "outreach", platform: "whatsapp", prepared: { kind: "outreach", title: "Outreach", summary: "s", sections: [], facts: [], needs: [], learned: [], variants: [{ id: "v1", label: "Personal", text }] } });
+  const save = (id: string, seq: number, text: string) => call(record, { id, seq, event: "edited", variantId: "v1", originalText: "x", finalText: text });
+  /** Pauses the next generation; it finishes with `result` when released. */
+  const pause = (result: unknown) => {
+    let release: () => void = () => undefined;
+    h.gen.mockImplementationOnce(() => new Promise((res) => { release = () => res(result); }));
+    return () => release();
+  };
+  const waitForModel = (calls0: number) => vi.waitFor(() => expect(h.gen.mock.calls.length).toBeGreaterThan(calls0));
+
+  it("edit an edited fallback, reopen it by Today's task and by id: both return it as saved, with no new generation", async () => {
+    h.gen.mockImplementation(async () => FALLBACK);
+    const a = (await open(P1)).body.prep;
+    expect(a.prepared.degraded).toBe(true);
+    expect((await save(a.id, 2000, "My own words over the fallback.")).status).toBe(200);
+    const calls0 = h.gen.mock.calls.length;
+    h.gen.mockImplementation(async () => FULL("Should never be written by an ordinary open"));
+    const byTask = (await open(P1)).body.prep;
+    const byId = (await call(prep, { task: TASK, projectId: P1, prepId: a.id, dayKey: D })).body.prep;
+    for (const r of [byTask, byId]) {
+      expect(r.id).toBe(a.id);
+      expect(r.prepared.degraded).toBe(true);
+      expect(r.finalText).toBe("My own words over the fallback.");
+    }
+    expect(h.gen.mock.calls.length).toBe(calls0);
+    expect(rowById(a.id).final_text).toBe("My own words over the fallback.");
+    expect(rowById(a.id).save_seq).toBe(2000);
+    expect(db().rows("prepared_work")).toHaveLength(1);
+  });
+
+  it("duplicate-key conflict on an ordinary open: the winner is a fallback the founder already edited, and it is served unchanged", async () => {
+    const release = pause(FULL("FIRST REQUEST FULL DRAFT"));
+    const calls0 = h.gen.mock.calls.length;
+    const first = open(P1);
+    await waitForModel(calls0);
+    h.gen.mockImplementation(async () => FALLBACK);
+    const b = (await open(P1)).body.prep; // second request wins the insert with a fallback
+    await save(b.id, 2000, "Edit on the fallback.");
+    release();
+    const r = await first;
+    expect(r.body.prep.id).toBe(b.id);
+    expect(r.body.prep.prepared.degraded).toBe(true);
+    expect(r.body.prep.finalText).toBe("Edit on the fallback.");
+    expect(JSON.stringify(rowById(b.id).payload)).not.toContain("FIRST REQUEST FULL DRAFT");
+    expect(rowById(b.id).final_text).toBe("Edit on the fallback.");
+    expect(db().rows("prepared_work")).toHaveLength(1);
+  });
+
+  it.each([["with a click-order seq", 1000], ["from an older tab with no seq", undefined]])("a Redo that falls back, racing with a successful insert (%s): the full draft that won stays", async (_n, seq) => {
+    const release = pause(FALLBACK);
+    const calls0 = h.gen.mock.calls.length;
+    const redo = call(prep, { task: TASK, projectId: P1, regenerate: true, dayKey: D, ...(seq ? { seq } : {}) });
+    await waitForModel(calls0);
+    const b = (await open(P1)).body.prep; // a full draft is created while the Redo is still writing
+    expect(b.prepared.degraded).toBeFalsy();
+    release();
+    const r = await redo;
+    expect(r.body.reason).toBe("redo_failed");
+    expect(r.body.prep.id).toBe(b.id);
+    expect(r.body.prep.prepared.degraded).toBeFalsy();
+    expect(rowById(b.id).payload.degraded).toBeFalsy();
+    expect(db().rows("prepared_work")).toHaveLength(1);
+    expect((await open(P1)).body.prep.prepared.degraded).toBeFalsy();
+  });
+
+  it.each([["with a click-order seq", 1000], ["from an older tab with no seq", undefined]])("a fallback Redo whose insert loses to a full draft written in the same instant (duplicate-key conflict, %s): the winner stays", async (_n, seq) => {
+    h.gen.mockImplementation(async () => FALLBACK);
+    // The competing request's row lands after the Redo's lookups and just before its insert.
+    db().beforeInsert = { table: "prepared_work", run: (d, row) => {
+      d.rows("prepared_work").push({ id: "77777777-0000-4000-8000-000000000007", user_id: row.user_id, project_id: row.project_id, day: row.day, task_hash: row.task_hash, task_text: TASK, kind: "outreach", payload: FULL("WINNER FULL DRAFT").prepared, status: "prepared", save_seq: 0 });
+    } };
+    const r = await call(prep, { task: TASK, projectId: P1, regenerate: true, dayKey: D, ...(seq ? { seq } : {}) });
+    expect(r.body.reason).toBe("redo_failed");
+    expect(r.body.prep.prepared.degraded).toBeFalsy();
+    expect(db().rows("prepared_work")).toHaveLength(1);
+    expect(JSON.stringify(db().rows("prepared_work")[0].payload)).toContain("WINNER FULL DRAFT");
+  });
+
+  it("a Redo that falls back never replaces an existing full draft or an edited one, by id or from Today", async () => {
+    const a = (await open(P1)).body.prep;
+    await save(a.id, 500, "Edit before Redo.");
+    h.gen.mockImplementation(async () => FALLBACK);
+    for (const body of [{ prepId: a.id }, {}]) {
+      const r = await call(prep, { task: TASK, projectId: P1, regenerate: true, dayKey: D, seq: 1000, ...body });
+      expect(r.body.reason).toBe("redo_failed");
+      expect(r.body.prep.finalText).toBe("Edit before Redo.");
+    }
+    expect(rowById(a.id).final_text).toBe("Edit before Redo.");
+    expect(rowById(a.id).payload.degraded).toBeFalsy();
+  });
+
+  it("an explicit Redo with a full result does replace a fallback, under the save-order guard", async () => {
+    h.gen.mockImplementation(async () => FALLBACK);
+    const a = (await open(P1)).body.prep;
+    h.gen.mockImplementation(async () => FULL("Proper draft"));
+    const r = await call(prep, { task: TASK, projectId: P1, prepId: a.id, regenerate: true, dayKey: D, seq: 1000 });
+    expect(r.body.prep.prepared.degraded).toBeFalsy();
+    expect(r.body.prep.guarded).toBe(true);
+    expect(rowById(a.id).payload.degraded).toBeFalsy();
+  });
+});

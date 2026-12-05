@@ -151,6 +151,33 @@ suite("ordering guarantees on real Postgres (guarded)", () => {
     }
   });
 
+  it("a Redo that falls back, racing with a successful insert (real Postgres, 20 rounds): the full draft that won stays; an edited fallback reopens as saved", async () => {
+    const fallback = { kind: "outreach", platform: "other", prepared: { kind: "outreach", title: "x", summary: "s", sections: [], variants: [], facts: [], needs: [], learned: [], degraded: true } };
+    for (let round = 0; round < 20; round++) {
+      await q("truncate prepared_work");
+      let release: () => void = () => undefined;
+      const calls0 = h.gen.mock.calls.length;
+      h.gen.mockImplementationOnce(() => new Promise((res) => { release = () => res(fallback); }));
+      const redo = post(prep, { task: TASK, projectId: P1, regenerate: true, dayKey: D, seq: 1000 });
+      await vi.waitFor(() => expect(h.gen.mock.calls.length).toBeGreaterThan(calls0));
+      const b = (await post(prep, { task: TASK, projectId: P1, dayKey: D })).body.prep;
+      release();
+      const r = await redo;
+      expect(r.body.reason).toBe("redo_failed");
+      const rows = await q("select payload::text p from prepared_work");
+      expect(rows).toHaveLength(1);
+      expect(String(rows[0].p)).not.toContain("degraded");
+      expect(r.body.prep.id).toBe(b.id);
+    }
+    await q("truncate prepared_work");
+    h.gen.mockImplementationOnce(async () => fallback);
+    const f = (await post(prep, { task: TASK, projectId: P1, dayKey: D })).body.prep;
+    await post(record, { id: f.id, seq: 2000, event: "edited", variantId: "v1", originalText: "x", finalText: "mine" });
+    const again = (await post(prep, { task: TASK, projectId: P1, dayKey: D })).body.prep;
+    expect(again.finalText).toBe("mine");
+    expect(again.prepared.degraded).toBe(true);
+  });
+
   it("an edit and a Redo fired at the same moment (random order, 40 rounds): the later click always wins, nothing is half-written", async () => {
     for (let round = 0; round < 40; round++) {
       await q("truncate prepared_work");

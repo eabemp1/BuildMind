@@ -93,6 +93,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true, reason, prep: { id: c.id, matchesToday: isTodays(c), kind: c.kind, prepared: c.payload, chosenVariant: c.chosen_variant, finalText: c.final_text, status: c.status, outcome: c.outcome, corrections: c.corrections, day: c.day, cached: true, learned: [], performance: null } });
   };
 
+  /** A Redo that could only produce a fallback keeps whatever draft is already saved, as it is. */
+  const keepDraft = (c: Row) => NextResponse.json({ ok: true, reason: "redo_failed", prep: { id: c.id, matchesToday: isTodays(c), kind: c.kind, prepared: c.payload, chosenVariant: c.chosen_variant, finalText: c.final_text, status: c.status, outcome: c.outcome, corrections: c.corrections, day: c.day, cached: true, learned: [], performance: null } });
+
   // A draft picked by id keeps ITS kind. Guessing the kind again from the task text turned a saved interview kit
   // into three new outreach drafts (the task reads like outreach), and a draft from an earlier day was never found.
   let forced: PrepKind | null = null;
@@ -103,7 +106,7 @@ export async function POST(request: Request) {
     // generating a new draft under whatever project happens to be active.
     if (!r) return NextResponse.json({ ok: false, error: "That saved draft was not found.", reason: "prep_not_found" }, { status: 404 });
     forced = r.kind;
-    if (!regenerate && r.payload && !r.payload.degraded) {
+    if (!regenerate && r.payload) { // an ordinary open returns the saved draft as it is, including an edited starting structure
       const rows = PREP_META[r.kind].learns ? await loadLearnRows(admin, user.userId) : [];
       return NextResponse.json({ ok: true, prep: { id: r.id, matchesToday: isTodays(r), kind: r.kind, prepared: r.payload, chosenVariant: r.chosen_variant, finalText: r.final_text, status: r.status, outcome: r.outcome, corrections: r.corrections, day: r.day, cached: true, learned: PREP_META[r.kind].learns ? learnedLessons(rows, r.kind) : [], performance: PREP_META[r.kind].learns ? performance(rows, r.kind) : null } });
     }
@@ -125,7 +128,7 @@ export async function POST(request: Request) {
     const gen = await generatePrep(admin, user.userId, { task: taskText, missionKind, projectId: rowProject, firstStep, idea, kind: r.kind }).catch(() => null);
     const made = gen ?? { kind: r.kind, platform: "other", prepared: fallbackPrep(r.kind, taskText, firstStep) };
     // A Redo that fails must not replace a good draft with a starting structure. Keep what was there and say so.
-    if (made.prepared.degraded && r.payload && !r.payload.degraded) {
+    if (made.prepared.degraded && r.payload) {
       return NextResponse.json({ ok: true, reason: "redo_failed", prep: { id: r.id, matchesToday: isTodays(r), kind: r.kind, prepared: r.payload, chosenVariant: r.chosen_variant, finalText: r.final_text, status: r.status, outcome: r.outcome, corrections: r.corrections, day: r.day, cached: true, learned: [], performance: null } });
     }
     const redo = await guardedRedo(admin, user.userId, r.id, {
@@ -163,8 +166,8 @@ export async function POST(request: Request) {
         const { data: old } = await admin.from("prepared_work").select("id,kind,payload,chosen_variant,final_text,status,outcome,corrections,day,task_hash,project_id").eq("user_id", user.userId).eq("project_id", projectId).in("day", [day, utcDay]).eq("task_hash", taskHash(task, kind)).maybeSingle();
         found = (old as Row | null) ?? null;
       }
-      // A starting structure from an earlier failed attempt is not served from cache: try again.
-      if (found && !found.payload?.degraded) {
+      // Any saved draft is served as it is, including a starting structure the founder has since edited. Only an explicit Redo replaces it.
+      if (found) {
         const r = found;
         return NextResponse.json({ ok: true, prep: { actionId, matchesToday: isTodays(r), id: r.id, kind: r.kind, prepared: r.payload, chosenVariant: r.chosen_variant, finalText: r.final_text, status: r.status, outcome: r.outcome, corrections: r.corrections, day: r.day, cached: true, ...(await summary()) } });
       }
@@ -195,14 +198,15 @@ export async function POST(request: Request) {
   if (regenerate && result.prepared.degraded) {
     const { data: prev } = await admin.from("prepared_work").select("id,kind,payload,chosen_variant,final_text,status,outcome,corrections,day,task_hash,project_id").eq("user_id", user.userId).eq("day", day).eq("task_hash", hash).maybeSingle();
     const p = prev as Row | null;
-    if (p && !p.payload?.degraded) {
+    if (p) {
       return NextResponse.json({ ok: true, reason: "redo_failed", prep: { id: p.id, matchesToday: isTodays(p), kind: p.kind, prepared: p.payload, chosenVariant: p.chosen_variant, finalText: p.final_text, status: p.status, outcome: p.outcome, corrections: p.corrections, day: p.day, cached: true, learned: [], performance: null } });
     }
   }
 
   if (regenerate) {
     // Re-find the draft now: an edit may have been saved, or the row created, while the model was writing.
-    const { data: cur } = await admin.from("prepared_work").select("id").eq("user_id", user.userId).eq("day", day).eq("task_hash", hash).maybeSingle();
+    const { data: cur } = await admin.from("prepared_work").select(ROW_COLS).eq("user_id", user.userId).eq("day", day).eq("task_hash", hash).maybeSingle();
+    if (cur && result.prepared.degraded) return keepDraft(cur as Row); // a fallback never replaces a draft that appeared meanwhile
     if (cur) {
       const id = (cur as { id: string }).id;
       const redo = await guardedRedo(admin, user.userId, id, {
@@ -227,16 +231,16 @@ export async function POST(request: Request) {
     const { data: cur } = await admin.from("prepared_work").select(ROW_COLS).eq("user_id", user.userId).eq("day", day).eq("task_hash", hash).maybeSingle();
     const c = cur as Row | null;
     if (c) {
-      // A Redo is a newer click than whatever created the row: it goes through the guarded update (baseline 0 = "no edit yet").
-      // An ordinary open serves the row that won, unless that row is only a starting structure from a failed attempt.
-      if (regenerate || (c.payload?.degraded && !result.prepared.degraded)) {
-        const base = regenerate ? baseline : await readSeq(admin, user.userId, c.id);
+      // An ordinary open serves the row that won, as it is. Only an explicit Redo replaces it, through the save-order guard
+      // (baseline 0 = "no edit yet"), and a Redo that could only produce a fallback keeps whatever already won the insert.
+      if (regenerate) {
+        if (result.prepared.degraded) return keepDraft(c);
         const redo = await guardedRedo(admin, user.userId, c.id, {
           project_id: projectId ?? null, task_text: task.slice(0, 600), kind: result.kind, platform: result.platform, payload: result.prepared,
           chosen_variant: null, final_text: null, edit_ratio: null, status: "prepared", outcome: null, outcome_at: null, corrections: 0, updated_at: new Date().toISOString(),
-        }, regenerate ? parsed.data.seq : undefined, base);
+        }, parsed.data.seq, baseline);
         if (redo.result === "failed") return NextResponse.json({ ok: false, error: "Could not save the new version. Your earlier draft is unchanged. Try again.", reason: "redo_unsafe" }, { status: 500 });
-        if (redo.result === "superseded") return standing(c.id, regenerate ? "redo_superseded" : "open_superseded");
+        if (redo.result === "superseded") return standing(c.id, "redo_superseded");
         return NextResponse.json({ ok: true, prep: { actionId, matchesToday: isTodays({ task_hash: hash, project_id: projectId ?? null, day }), id: c.id, day, kind: result.kind, prepared: result.prepared, chosenVariant: null, finalText: null, status: "prepared", outcome: null, corrections: 0, cached: false, guarded: redo.guarded, ...(await summary()) } });
       }
       return NextResponse.json({ ok: true, prep: { actionId, matchesToday: isTodays(c), id: c.id, kind: c.kind, prepared: c.payload, chosenVariant: c.chosen_variant, finalText: c.final_text, status: c.status, outcome: c.outcome, corrections: c.corrections, day: c.day, cached: true, ...(await summary()) } });
