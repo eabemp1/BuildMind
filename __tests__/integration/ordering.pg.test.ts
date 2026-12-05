@@ -89,6 +89,25 @@ suite("ordering guarantees on real Postgres (guarded)", () => {
     expect((await q("select count(*)::int c from prepared_work"))[0].c).toBe(2);
   });
 
+  it("Redo of A's saved draft while B is active (same wording) regenerates A in place and leaves B byte-for-byte unchanged", async () => {
+    const a = (await post(prep, { task: TASK, projectId: P1, dayKey: D })).body.prep;
+    const b = (await post(prep, { task: TASK, projectId: P2, dayKey: D })).body.prep;
+    await post(record, { id: a.id, seq: 10, event: "edited", variantId: "v1", originalText: "x", finalText: "A's words." });
+    await post(record, { id: b.id, seq: 10, event: "edited", variantId: "v1", originalText: "x", finalText: "B's words." });
+    const row = (id: string) => q("select id, project_id, day::text, task_hash, task_text, payload, final_text, status, save_seq, updated_at::text from prepared_work where id=$1", [id]).then((r: Record<string, unknown>[]) => r[0]);
+    const bBefore = JSON.stringify(await row(b.id));
+    const aBefore = await row(a.id);
+    const r = await post(prep, { task: TASK, projectId: P2, prepId: a.id, regenerate: true, dayKey: D });
+    expect(r.status).toBe(200);
+    expect(r.body.prep.id).toBe(a.id);
+    const aAfter = await row(a.id);
+    expect([aAfter.project_id, aAfter.task_hash, aAfter.day]).toEqual([aBefore.project_id, aBefore.task_hash, aBefore.day]);
+    expect(aAfter.final_text).toBeNull();
+    expect(JSON.stringify(aAfter.payload)).not.toBe(JSON.stringify(aBefore.payload));
+    expect(JSON.stringify(await row(b.id))).toBe(bBefore);
+    expect((await q("select count(*)::int c from prepared_work"))[0].c).toBe(2);
+  });
+
   it("quick consecutive selections (60 rounds, random arrival order): the later click is always what is stored", async () => {
     for (let round = 0; round < 60; round++) {
       await q("update break_predictions set tests=$1::jsonb, choose_rev=0 where id=$2", [JSON.stringify(tests), PRED]);

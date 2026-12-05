@@ -34,7 +34,7 @@ beforeEach(() => {
   n = 0;
   h.gen.mockReset();
   h.gen.mockImplementation(async () => ({ kind: "outreach", platform: "whatsapp", prepared: { title: "Outreach", summary: "s", sections: [], variants: [{ id: "v1", label: "Personal", text: `Draft number ${++n}` }] } }));
-  h.db = new FakeDb({ prepared_work: [], break_predictions: [], user_behavior_state: [] });
+  h.db = new FakeDb({ prepared_work: [], break_predictions: [], user_behavior_state: [], projects: [{ id: P1, user_id: A }, { id: P2, user_id: A }, { id: "cccccccc-0000-4000-8000-000000000003", user_id: "22222222-2222-4222-8222-222222222222" }] });
 });
 
 describe("one saved action ID", () => {
@@ -255,5 +255,119 @@ describe("local midnight", () => {
     const old = await call(prep, { task: TASK, projectId: P1, prepId: before.id, dayKey: nextDay(D, 1) });
     expect(old.body.prep.id).toBe(before.id);
     expect(old.body.prep.matchesToday).toBe(false);
+  });
+});
+
+describe("Redo of a saved draft stays on that draft's own project, day and key", () => {
+  const redo = (prepId: string, active: string, extra: Record<string, unknown> = {}) => call(prep, { task: TASK, projectId: active, prepId, regenerate: true, dayKey: D, ...extra });
+  const snapshot = (id: string) => JSON.stringify(rowById(id));
+  const setup = async () => {
+    const a = (await open(P1)).body.prep;
+    const b = (await open(P2)).body.prep;
+    await call(record, { id: a.id, seq: 10, event: "edited", variantId: "v1", originalText: "x", finalText: "A's own words." });
+    await call(record, { id: b.id, seq: 10, event: "edited", variantId: "v1", originalText: "x", finalText: "B's own words." });
+    return { a, b };
+  };
+
+  it("opening A's saved draft while B is active and tapping Redo regenerates A and leaves B untouched", async () => {
+    const { a, b } = await setup();
+    const bBefore = snapshot(b.id);
+    const aBefore = { ...rowById(a.id), payload: JSON.stringify(rowById(a.id).payload) }; // a copy: rows are mutated in place
+    const r = await redo(a.id, P2); // B is the active project, same wording
+    expect(r.status).toBe(200);
+    expect(r.body.prep.id).toBe(a.id);
+    expect(r.body.prep.finalText).toBeNull();
+    // A was regenerated in place: same row, same key, same project, same day, new content.
+    const aAfter = rowById(a.id);
+    expect(aAfter.project_id).toBe(P1);
+    expect(aAfter.task_hash).toBe(aBefore.task_hash);
+    expect(aAfter.day).toBe(aBefore.day);
+    expect(aAfter.final_text).toBeNull();
+    expect(JSON.stringify(aAfter.payload)).not.toBe(aBefore.payload);
+    // B is byte-for-byte what it was, still with its edit, and no extra rows appeared.
+    expect(snapshot(b.id)).toBe(bBefore);
+    expect(rowById(b.id).final_text).toBe("B's own words.");
+    expect(db().rows("prepared_work")).toHaveLength(2);
+    // The model was asked about A's project, not B's.
+    expect(h.gen.mock.calls.at(-1)![2]).toMatchObject({ projectId: P1, task: TASK });
+  });
+
+  it("the other direction too: Redo B's draft while A is active leaves A's edit alone", async () => {
+    const { a, b } = await setup();
+    const aBefore = snapshot(a.id);
+    expect((await redo(b.id, P1)).body.prep.id).toBe(b.id);
+    expect(snapshot(a.id)).toBe(aBefore);
+    expect(rowById(a.id).final_text).toBe("A's own words.");
+  });
+
+  it("uses the saved row's day and task words, not the request's, even on another local day or with different words", async () => {
+    const { a, b } = await setup();
+    const bBefore = snapshot(b.id);
+    const r = await redo(a.id, P2, { dayKey: nextDay(D, 1), task: "A completely different task from the URL" });
+    expect(r.body.prep.id).toBe(a.id);
+    expect(r.body.prep.day).toBe(D);
+    expect(rowById(a.id).day).toBe(D);
+    expect(rowById(a.id).task_text).toBe(TASK);
+    expect(h.gen.mock.calls.at(-1)![2]).toMatchObject({ task: TASK, projectId: P1 });
+    expect(snapshot(b.id)).toBe(bBefore);
+    expect(db().rows("prepared_work")).toHaveLength(2);
+  });
+
+  it("a Redo that fails keeps the good draft and writes nothing", async () => {
+    const { a, b } = await setup();
+    h.gen.mockImplementation(async () => ({ kind: "outreach", platform: "other", prepared: { kind: "outreach", title: "x", summary: "s", sections: [], variants: [], facts: [], needs: [], learned: [], degraded: true } }));
+    const before = [snapshot(a.id), snapshot(b.id)];
+    const r = await redo(a.id, P2);
+    expect(r.body.reason).toBe("redo_failed");
+    expect(r.body.prep.id).toBe(a.id);
+    expect([snapshot(a.id), snapshot(b.id)]).toEqual(before);
+  });
+
+  it("a saved draft that was only a starting structure is finished in place, on its own project, even when opened from another", async () => {
+    const { a, b } = await setup();
+    rowById(a.id).payload = { ...(rowById(a.id).payload as object), degraded: true };
+    const bBefore = snapshot(b.id);
+    const r = await call(prep, { task: TASK, projectId: P2, prepId: a.id, dayKey: D }); // no regenerate flag
+    expect(r.body.prep.id).toBe(a.id);
+    expect(rowById(a.id).project_id).toBe(P1);
+    expect(snapshot(b.id)).toBe(bBefore);
+    expect(db().rows("prepared_work")).toHaveLength(2);
+  });
+
+  it("a draft that is not found, or is another account's, is a clear error and nothing is written", async () => {
+    const { b } = await setup();
+    const other = { id: "77777777-0000-4000-8000-000000000007", user_id: "22222222-2222-4222-8222-222222222222", project_id: null, day: D, task_hash: "x|outreach", task_text: TASK, kind: "outreach", platform: "other", payload: { title: "theirs", variants: [] }, final_text: "theirs", status: "edited" };
+    db().rows("prepared_work").push(other);
+    const before = JSON.stringify(db().rows("prepared_work"));
+    const calls0 = h.gen.mock.calls.length;
+    for (const id of ["88888888-0000-4000-8000-000000000008", other.id]) {
+      const r = await redo(id, P2);
+      expect(r.status).toBe(404);
+      expect(r.body.ok).toBe(false);
+    }
+    expect(JSON.stringify(db().rows("prepared_work"))).toBe(before);
+    expect(h.gen.mock.calls.length).toBe(calls0); // no model call, no cost
+    expect(rowById(b.id).final_text).toBe("B's own words.");
+  });
+
+  it("a draft whose project is not the founder's cannot be redone in place, and nothing is written", async () => {
+    const { a } = await setup();
+    rowById(a.id).project_id = "cccccccc-0000-4000-8000-000000000003"; // someone else's project
+    const before = snapshot(a.id);
+    const calls0 = h.gen.mock.calls.length;
+    const r = await redo(a.id, P2);
+    expect(r.status).toBe(409);
+    expect(r.body.reason).toBe("redo_unsafe");
+    expect(snapshot(a.id)).toBe(before);
+    expect(h.gen.mock.calls.length).toBe(calls0);
+  });
+
+  it("a draft with no saved task words cannot be redone in place, and nothing is written", async () => {
+    const { a } = await setup();
+    rowById(a.id).task_text = null;
+    const before = snapshot(a.id);
+    const r = await redo(a.id, P2);
+    expect(r.status).toBe(409);
+    expect(snapshot(a.id)).toBe(before);
   });
 });

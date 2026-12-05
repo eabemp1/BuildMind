@@ -36,7 +36,7 @@ const Body = z.object({
   dayKey: z.string().max(10).optional(),
 });
 
-type Row = { task_hash?: string; project_id?: string | null; id: string; kind: PrepKind; payload: Prepared; chosen_variant: string | null; final_text: string | null; status: string; outcome: string | null; corrections: number; day?: string };
+type Row = { task_text?: string | null; task_hash?: string; project_id?: string | null; id: string; kind: PrepKind; payload: Prepared; chosen_variant: string | null; final_text: string | null; status: string; outcome: string | null; corrections: number; day?: string };
 
 export async function POST(request: Request) {
   const user = await getRouteUser();
@@ -58,15 +58,42 @@ export async function POST(request: Request) {
   // into three new outreach drafts (the task reads like outreach), and a draft from an earlier day was never found.
   let forced: PrepKind | null = null;
   if (prepId) {
-    const { data: row } = await admin.from("prepared_work").select("id,kind,payload,chosen_variant,final_text,status,outcome,corrections,day,task_hash,project_id").eq("id", prepId).eq("user_id", user.userId).maybeSingle();
+    const { data: row } = await admin.from("prepared_work").select("id,kind,payload,chosen_variant,final_text,status,outcome,corrections,day,task_hash,project_id,task_text").eq("id", prepId).eq("user_id", user.userId).maybeSingle();
     const r = row as Row | null;
-    if (r) {
-      forced = r.kind;
-      if (!regenerate && r.payload && !r.payload.degraded) {
-        const rows = PREP_META[r.kind].learns ? await loadLearnRows(admin, user.userId) : [];
-        return NextResponse.json({ ok: true, prep: { id: r.id, matchesToday: isTodays(r), kind: r.kind, prepared: r.payload, chosenVariant: r.chosen_variant, finalText: r.final_text, status: r.status, outcome: r.outcome, corrections: r.corrections, day: r.day, cached: true, learned: PREP_META[r.kind].learns ? learnedLessons(rows, r.kind) : [], performance: PREP_META[r.kind].learns ? performance(rows, r.kind) : null } });
-      }
+    // A saved draft that is not this founder's (or does not exist) is an error. It must never fall through to
+    // generating a new draft under whatever project happens to be active.
+    if (!r) return NextResponse.json({ ok: false, error: "That saved draft was not found.", reason: "prep_not_found" }, { status: 404 });
+    forced = r.kind;
+    if (!regenerate && r.payload && !r.payload.degraded) {
+      const rows = PREP_META[r.kind].learns ? await loadLearnRows(admin, user.userId) : [];
+      return NextResponse.json({ ok: true, prep: { id: r.id, matchesToday: isTodays(r), kind: r.kind, prepared: r.payload, chosenVariant: r.chosen_variant, finalText: r.final_text, status: r.status, outcome: r.outcome, corrections: r.corrections, day: r.day, cached: true, learned: PREP_META[r.kind].learns ? learnedLessons(rows, r.kind) : [], performance: PREP_META[r.kind].learns ? performance(rows, r.kind) : null } });
     }
+
+    // Redo (or finishing a draft that was only a starting structure) of a SAVED draft happens in place, on that row.
+    // Project, day, task words and key all come from the owned row, never from the active project or the request.
+    // So opening project A's draft while B is open and tapping Redo regenerates A's draft and cannot touch B's.
+    const rowProject = r.project_id ?? null;
+    const taskText = (r.task_text ?? "").trim();
+    if (!taskText || !r.day) return NextResponse.json({ ok: false, error: "This saved draft cannot be redone in place. Nothing was changed.", reason: "redo_unsafe" }, { status: 409 });
+    if (rowProject) {
+      const { data: owned } = await admin.from("projects").select("id").eq("id", rowProject).eq("user_id", user.userId).maybeSingle();
+      if (!owned) return NextResponse.json({ ok: false, error: "This draft belongs to a project that is no longer available, so it cannot be redone. Nothing was changed.", reason: "redo_unsafe" }, { status: 409 });
+    }
+    const blockedInPlace = await gateAIUsage(user.userId, "core");
+    if (blockedInPlace) return blockedInPlace;
+    const gen = await generatePrep(admin, user.userId, { task: taskText, missionKind, projectId: rowProject, firstStep, idea, kind: r.kind }).catch(() => null);
+    const made = gen ?? { kind: r.kind, platform: "other", prepared: fallbackPrep(r.kind, taskText, firstStep) };
+    // A Redo that fails must not replace a good draft with a starting structure. Keep what was there and say so.
+    if (made.prepared.degraded && r.payload && !r.payload.degraded) {
+      return NextResponse.json({ ok: true, reason: "redo_failed", prep: { id: r.id, matchesToday: isTodays(r), kind: r.kind, prepared: r.payload, chosenVariant: r.chosen_variant, finalText: r.final_text, status: r.status, outcome: r.outcome, corrections: r.corrections, day: r.day, cached: true, learned: [], performance: null } });
+    }
+    const { data: updated, error: upErr } = await admin.from("prepared_work").update({
+      payload: made.prepared, platform: made.platform, chosen_variant: null, final_text: null, edit_ratio: null, status: "prepared", outcome: null, outcome_at: null, corrections: 0, updated_at: new Date().toISOString(),
+    }).eq("id", r.id).eq("user_id", user.userId).select("id").maybeSingle();
+    if (upErr || !updated) return NextResponse.json({ ok: false, error: "Could not save the new version. Your earlier draft is unchanged. Try again.", reason: "redo_unsafe" }, { status: 500 });
+    const learnRows = PREP_META[r.kind].learns ? await loadLearnRows(admin, user.userId) : [];
+    const i = (r.task_hash ?? "").lastIndexOf("|");
+    return NextResponse.json({ ok: true, prep: { actionId: i > 0 ? (r.task_hash as string).slice(0, i) : null, matchesToday: isTodays(r), id: r.id, day: r.day, kind: r.kind, prepared: made.prepared, chosenVariant: null, finalText: null, status: "prepared", outcome: null, corrections: 0, cached: false, learned: PREP_META[r.kind].learns ? learnedLessons(learnRows, r.kind) : [], performance: PREP_META[r.kind].learns ? performance(learnRows, r.kind) : null } });
   }
 
   const kind = forced ?? prepKindFor(task, missionKind);
