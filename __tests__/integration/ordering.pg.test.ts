@@ -28,6 +28,7 @@ import { POST as prep } from "@/app/api/ai/prep/route";
 import { POST as record } from "@/app/api/ai/prep/record/route";
 import { POST as choose } from "@/app/api/break-predictions/choose/route";
 import { POST as link } from "@/app/api/break-predictions/link/route";
+import { commitBriefingActionCache, type TodayActionCache } from "@/lib/todayActionCache";
 import { POST as resolveRoute } from "@/app/api/break-predictions/route";
 
 const post = (fn: (r: Request) => Promise<Response>, body: unknown) => fn(new Request("http://x/api", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).then(async (r) => ({ status: r.status, body: await r.json() }));
@@ -176,6 +177,28 @@ suite("ordering guarantees on real Postgres (guarded)", () => {
     const again = (await post(prep, { task: TASK, projectId: P1, dayKey: D })).body.prep;
     expect(again.finalText).toBe("mine");
     expect(again.prepared.degraded).toBe(true);
+  });
+
+  it("the briefing's cache commit is conditional (real Postgres): 12 parallel commits on an empty cache, exactly one wins; and Today's own write always ends up standing", async () => {
+    const mk = (action: string, date = D): TodayActionCache => ({ date, projectId: P1, stage: "Idea", generatedAt: new Date().toISOString(), source: "overnight", data: { action, platform: "x", target_user: "y", message: "", why: "", time: "30 min" } });
+    const readAction = async () => ((await q("select value from user_behavior_state where user_id=$1 and key='today_action_cache'", [A]))[0].value as { data: { action: string } }).data.action;
+    for (let round = 0; round < 15; round++) {
+      await q("truncate user_behavior_state");
+      const results = await Promise.all(Array.from({ length: 12 }, (_, i) => commitBriefingActionCache(admin as never, A, mk(`briefing ${i}`))));
+      expect(results.filter((r) => r === "written")).toHaveLength(1);
+      expect(results.filter((r) => r === "conflict")).toHaveLength(11);
+      expect(await q("select 1 from user_behavior_state")).toHaveLength(1);
+      expect(await readAction()).toMatch(/^briefing \d+$/);
+    }
+    for (let round = 0; round < 25; round++) {
+      await q("truncate user_behavior_state");
+      await q("insert into user_behavior_state (user_id, key, value) values ($1,'today_action_cache',$2::jsonb)", [A, JSON.stringify(mk("older day", "2000-01-01"))]);
+      const today = () => q("update user_behavior_state set value=$2::jsonb, updated_at=now() where user_id=$1 and key='today_action_cache'", [A, JSON.stringify(mk("TODAY OWN TASK"))]);
+      const ops = shuffle([() => commitBriefingActionCache(admin as never, A, mk("briefing action")), () => today()]);
+      await Promise.all(ops.map((f) => f()));
+      // Whichever came first, Today's own write is the last word: a briefing never ends up on top of it.
+      expect(await readAction()).toBe("TODAY OWN TASK");
+    }
   });
 
   it("an edit and a Redo fired at the same moment (random order, 40 rounds): the later click always wins, nothing is half-written", async () => {

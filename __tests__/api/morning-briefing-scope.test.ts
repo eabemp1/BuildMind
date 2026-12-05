@@ -129,9 +129,19 @@ describe("GET /api/morning-briefing is scoped to the project", () => {
   });
 
   it("a briefing from another local day is not shown as today's", async () => {
-    const r = await get(TUTOR, "").then(() => GET(new Request(`http://x/api/morning-briefing?dayKey=2099-01-02&projectId=${TUTOR}`)));
+    const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    const r = await GET(new Request(`http://x/api/morning-briefing?dayKey=${tomorrow}&projectId=${TUTOR}`));
     expect(r.status).toBe(200);
     expect(h.gen).toHaveBeenCalledTimes(1);
+  });
+
+  it("a day key outside one day of the server's date, or malformed, is not trusted: it is read as the server's day", async () => {
+    for (const bad of ["2099-01-02", "2026-13-45x", "yesterday"]) {
+      h.gen.mockClear();
+      const r = await GET(new Request(`http://x/api/morning-briefing?dayKey=${bad}&projectId=${TUTOR}`));
+      expect((await r.json()).data.dayKey).toBe(TODAY);
+      expect(h.gen).not.toHaveBeenCalled(); // the briefing already saved for today's (server) day is served
+    }
   });
 
   it("generating a briefing keeps the QueuePilot task Today already holds", async () => {

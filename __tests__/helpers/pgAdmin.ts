@@ -14,6 +14,7 @@ export function makePgAdmin(url: string) {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const pg = req("pg");
   pg.types.setTypeParser(1082, (v: string) => v); // date -> "YYYY-MM-DD"
+  pg.types.setTypeParser(1184, (v: string) => v.replace(" ", "T").replace(/\+00$/, "+00:00")); // timestamptz -> ISO string with microseconds, like PostgREST
   pg.types.setTypeParser(20, (v: string) => Number(v)); // bigint -> number
   const pool = new pg.Pool({ connectionString: url, max: 12 });
   const q = (t: string) => `"${t.replace(/"/g, "")}"`;

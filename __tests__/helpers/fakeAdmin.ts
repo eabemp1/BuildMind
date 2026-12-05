@@ -7,6 +7,8 @@ export class FakeDb {
   tables: Record<string, Row[]> = {};
   failTables = new Set<string>();
   /** Test hook: runs once, just before the next insert into the table, to simulate another request winning the insert. */
+  /** Test hook: runs once, just before the next UPDATE on the table, to simulate another request writing first. */
+  beforeUpdate: { table: string; run: (db: FakeDb) => void } | null = null;
   beforeInsert: { table: string; run: (db: FakeDb, row: Row) => void } | null = null;
   constructor(seed: Record<string, Row[]> = {}) { this.tables = JSON.parse(JSON.stringify(seed)); }
   from(name: string) { return new Query(this, name); }
@@ -50,6 +52,7 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
     if (this.mode === "insert") {
       if (this.db.beforeInsert && this.db.beforeInsert.table === this.table) { const h = this.db.beforeInsert; this.db.beforeInsert = null; h.run(this.db, this.upsertRow); }
       // Same unique key as prepared_work (user_id, day, task_hash): a second insert is a conflict, as in Postgres.
+      if (this.table === "user_behavior_state" && rows.some((x) => x.user_id === this.upsertRow.user_id && x.key === this.upsertRow.key)) return { data: null, error: { message: 'duplicate key value violates unique constraint "user_behavior_state_user_id_key_key"', code: "23505" } as { message: string } };
       if (this.table === "prepared_work" && rows.some((x) => x.user_id === this.upsertRow.user_id && x.day === this.upsertRow.day && x.task_hash === this.upsertRow.task_hash)) return { data: null, error: { message: 'duplicate key value violates unique constraint "prepared_work_user_id_day_task_hash_key"', code: "23505" } as { message: string } };
       const r = { id: randomUUID(), created_at: new Date().toISOString(), ...this.upsertRow }; rows.push(r); return { data: this.singleMode !== "none" || this.cols ? r : null, error: null };
     }
@@ -59,6 +62,7 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
       if (existing) { Object.assign(existing, this.upsertRow); out = existing; } else { out = { id: randomUUID(), created_at: new Date().toISOString(), ...this.upsertRow }; rows.push(out); }
       return { data: this.cols ? { ...out } : null, error: null };
     }
+    if (this.mode === "update" && this.db.beforeUpdate && this.db.beforeUpdate.table === this.table) { const h = this.db.beforeUpdate; this.db.beforeUpdate = null; h.run(this.db); }
     let hit = rows.filter((r) => this.filters.every((f) => f(r)));
     if (this.mode === "update") { hit.forEach((r) => Object.assign(r, this.patch)); if (!this.cols) return { data: null, error: null }; const out = hit.map((r) => ({ ...r })); return { data: this.singleMode !== "none" ? out[0] ?? null : out, error: null }; }
     if (this.mode === "delete") { this.db.tables[this.table] = rows.filter((r) => !hit.includes(r)); return { data: null, error: null }; }

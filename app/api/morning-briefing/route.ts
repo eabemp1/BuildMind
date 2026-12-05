@@ -19,7 +19,8 @@ import { generateMorningBriefing } from "@/lib/reflexion";
 import { planFromUserMetadata } from "@/lib/plan";
 import { getEffectivePlan, getFreshPlanForUser } from "@/lib/server/plan";
 import { hasAdminEnv } from "@/app/api/ai/_utils";
-import { buildTodayActionCacheFromBriefing, upsertTodayActionCache } from "@/lib/todayActionCache";
+import { buildTodayActionCacheFromBriefing, upsertTodayActionCache, commitBriefingActionCache } from "@/lib/todayActionCache";
+import { acceptDayKey } from "@/lib/actionId";
 import { checkExecutionDebtSuppression } from "@/lib/executionDebtGate";
 import { recordActionShown } from "@/lib/learning";
 import { loadTestMode } from "@/lib/testMode";
@@ -351,7 +352,8 @@ export async function GET(req: Request) {
   const requestedProjectId = params.get("projectId");
   // The founder's own calendar day, sent by the page. A briefing belongs to one project on one day.
   const dayParam = params.get("dayKey");
-  const dayKey = dayParam && /^\d{4}-\d{2}-\d{2}$/.test(dayParam) ? dayParam : today;
+  // Accepted only within a day of the server's UTC date; anything else is the UTC day.
+  const dayKey = acceptDayKey(dayParam);
   const refresh = params.get("refresh") === "1";
   const projectCols = "id, name, title, description, target_users, problem, validation_weaknesses, startup_stage, startup_summary";
   const { data: activeProject } = requestedProjectId
@@ -473,6 +475,13 @@ export async function GET(req: Request) {
 
   try {
     const briefing = guardBriefing(await generateMorningBriefing(reflexionCtx), testRun);
+    // Today may have gained or changed this project's action while the model was writing. This reply's RISK and GAPS were
+    // written about ONE action, so if Today now holds a different one, say so instead of returning the two together.
+    const briefingActionId = activeProject && briefing.action ? await resolveActionId(admin, user.id, { projectId: activeProject.id, dayKey, task: briefing.action }) : null;
+    const todaysNow = activeProject ? await resolveTodayAction(admin, user.id, { projectId: activeProject.id, dayKey }) : null;
+    if (activeProject && todaysNow && todaysNow.actionId !== briefingActionId) {
+      return NextResponse.json({ ok: true, stale: true, reason: "task_changed", data: null, projectId: activeProject.id });
+    }
     if (briefing.action) {
       recordActionShown({
         userId: user.id,
@@ -545,20 +554,24 @@ export async function GET(req: Request) {
         debtSuppressedOnDemand = suppressed;
       } catch { /* non-fatal — fall back to caching as before if the check fails */ }
 
-      // Today may already hold this project's task for this day (an interview kit is open on it). The briefing was
-      // written around that task above, so it must not swap it out from under the founder.
-      const hasTodayTaskForProject = Boolean(todaysTask);
+      // Today may already hold this project's task for this day (an interview kit is open on it, or it was saved while the
+      // model wrote). Checked again just above; a briefing never swaps that task out from under the founder.
+      const hasTodayTaskForProject = Boolean(todaysNow);
 
       if (!debtSuppressedOnDemand && !hasTodayTaskForProject) {
-        await upsertTodayActionCache(
+        // The write itself is conditional: it applies only if no one wrote Today's cache since it was read. If Today wins
+        // in the last moment, nothing is written and the founder is told Today changed (never this RISK next to that task).
+        const committed = await commitBriefingActionCache(
           admin,
           user.id,
           buildTodayActionCacheFromBriefing({
             briefing,
             project: activeProject,
             stage: activeProject.startup_stage ?? ctx?.current_stage ?? "Idea",
+            date: dayKey,
           }),
         );
+        if (committed === "conflict") return NextResponse.json({ ok: true, stale: true, reason: "task_changed", data: null, projectId: activeProject.id });
 
         // ── Write execution_score + momentum_score back to projects ──────────
         const newMomentum = reflexionCtx.momentumScore ?? 50;

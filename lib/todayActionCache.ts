@@ -143,6 +143,18 @@ export function buildTodayActionCacheFromBriefing(input: {
   };
 }
 
+function nextShownCount(prev: TodayActionCache | null | undefined, cache: TodayActionCache): number {
+  if (!prev?.data?.action) return 1;
+  const prevTitle = prev.data.action.toLowerCase().slice(0, 60);
+  const newTitle = (cache.data.action ?? "").toLowerCase().slice(0, 60);
+  // Substantial similarity: share 3+ words or one is a substring of the other
+  const prevWords = new Set(prevTitle.split(/\s+/).filter((w: string) => w.length > 4));
+  const newWords = newTitle.split(/\s+/).filter((w: string) => w.length > 4);
+  const overlap = newWords.filter((w: string) => prevWords.has(w)).length;
+  if (overlap >= 3 || prevTitle.includes(newTitle.slice(0, 30)) || newTitle.includes(prevTitle.slice(0, 30))) return (prev.shown_count ?? 1) + 1;
+  return 1;
+}
+
 export async function upsertTodayActionCache(
   admin: SupabaseAdminLike,
   userId: string,
@@ -158,18 +170,7 @@ export async function upsertTodayActionCache(
       .eq("user_id", userId)
       .eq("key", "today_action_cache")
       .maybeSingle();
-    const prev = existing?.data?.value as TodayActionCache | null;
-    if (prev?.data?.action) {
-      const prevTitle = prev.data.action.toLowerCase().slice(0, 60);
-      const newTitle = (cache.data.action ?? "").toLowerCase().slice(0, 60);
-      // Substantial similarity: share 3+ words or one is a substring of the other
-      const prevWords = new Set(prevTitle.split(/\s+/).filter((w: string) => w.length > 4));
-      const newWords = newTitle.split(/\s+/).filter((w: string) => w.length > 4);
-      const overlap = newWords.filter((w: string) => prevWords.has(w)).length;
-      if (overlap >= 3 || prevTitle.includes(newTitle.slice(0, 30)) || newTitle.includes(prevTitle.slice(0, 30))) {
-        shownCount = (prev.shown_count ?? 1) + 1;
-      }
-    }
+    shownCount = nextShownCount(existing?.data?.value as TodayActionCache | null, cache);
   } catch { /* non-fatal — default shown_count=1 */ }
 
   const { error } = await admin
@@ -187,4 +188,45 @@ export async function upsertTodayActionCache(
   if (error) {
     throw new Error(error.message ?? "Failed to persist today_action_cache");
   }
+}
+
+/**
+ * Writes a briefing-generated action into Today's cache ONLY if nothing else wrote the cache since it was read.
+ * Insert-if-absent when there is no row; otherwise an UPDATE that applies only while `updated_at` is still the value
+ * just read. If anything else wrote in between (Today saving its own action, another project, another request) nothing
+ * is written and the result is "conflict", so a slow briefing can never replace a newer action. Throws only on a real
+ * database error. A row already holding an action for the same day is never replaced: this project's own is a "conflict", another project's is left alone ("other_project").
+ * Used by the on-demand briefing; the night batch keeps `upsertTodayActionCache`.
+ */
+export async function commitBriefingActionCache(
+  admin: SupabaseAdminLike,
+  userId: string,
+  cache: TodayActionCache,
+): Promise<"written" | "conflict" | "other_project"> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const db = admin as any;
+  const { data: row, error: readError } = await db.from("user_behavior_state").select("value, updated_at").eq("user_id", userId).eq("key", "today_action_cache").maybeSingle();
+  if (readError) throw new Error(readError.message ?? "Failed to read today_action_cache");
+  const stamp = (observed?: string | null) => {
+    const now = new Date();
+    return observed && now.getTime() <= Date.parse(observed) ? new Date(Date.parse(observed) + 1).toISOString() : now.toISOString();
+  };
+  if (!row) {
+    const { error } = await db.from("user_behavior_state").insert({ user_id: userId, key: "today_action_cache", value: { ...cache, shown_count: 1 }, updated_at: stamp() });
+    if (!error) return "written";
+    if (error.code === "23505" || /duplicate key|unique constraint/i.test(error.message ?? "")) return "conflict";
+    throw new Error(error.message ?? "Failed to persist today_action_cache");
+  }
+  const held = row.value as TodayActionCache | null;
+  if (held?.data?.action && held.date === cache.date) {
+    // The caller found no action for this project and day before generating. A row holding one now was written since:
+    // for this project it is a newer action (conflict); for another project it is theirs to keep.
+    return held.projectId === cache.projectId ? "conflict" : "other_project";
+  }
+  const observed = (row.updated_at as string | null) ?? null;
+  let q = db.from("user_behavior_state").update({ value: { ...cache, shown_count: nextShownCount(row.value as TodayActionCache | null, cache) }, updated_at: stamp(observed) }).eq("user_id", userId).eq("key", "today_action_cache");
+  q = observed === null ? q.is("updated_at", null) : q.eq("updated_at", observed);
+  const { data: hit, error } = await q.select("user_id");
+  if (error) throw new Error(error.message ?? "Failed to persist today_action_cache");
+  return Array.isArray(hit) && hit.length > 0 ? "written" : "conflict";
 }
