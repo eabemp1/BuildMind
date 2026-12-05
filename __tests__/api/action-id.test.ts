@@ -461,3 +461,63 @@ describe("Redo takes part in the save-ordering guard (a Redo that started before
     expect(JSON.stringify(rowById(b.id))).toBe(bBefore);
   });
 });
+
+describe("First-time creation is insert-only: a draft created and edited by another request is never overwritten", () => {
+  const save = (id: string, seq: number, text: string) => call(record, { id, seq, event: "edited", variantId: "v1", originalText: "x", finalText: text });
+  const pause = () => {
+    let release: () => void = () => undefined;
+    h.gen.mockImplementationOnce(() => new Promise((res) => { release = () => res({ kind: "outreach", platform: "whatsapp", prepared: { kind: "outreach", title: "Outreach", summary: "s", sections: [], facts: [], needs: [], learned: [], variants: [{ id: "v1", label: "Personal", text: "FIRST REQUEST DRAFT" }] } }); }));
+    return () => release();
+  };
+  const waitForModel = (calls0: number) => vi.waitFor(() => expect(h.gen.mock.calls.length).toBeGreaterThan(calls0));
+
+  it("ordinary open: request 1 pauses, request 2 creates and edits the same draft, request 1 resumes: the edit survives and request 1 is served it", async () => {
+    const calls0 = h.gen.mock.calls.length;
+    const release = pause();
+    const first = call(prep, { task: TASK, projectId: P1, dayKey: D });
+    await waitForModel(calls0);
+    const b = (await call(prep, { task: TASK, projectId: P1, dayKey: D })).body.prep; // second request creates it
+    expect((await save(b.id, 2000, "Edit made in the second request.")).status).toBe(200);
+    release();
+    const r = await first;
+    expect(r.status).toBe(200);
+    expect(r.body.prep.id).toBe(b.id);
+    expect(r.body.prep.finalText).toBe("Edit made in the second request.");
+    expect(db().rows("prepared_work")).toHaveLength(1);
+    expect(rowById(b.id).final_text).toBe("Edit made in the second request.");
+    expect(JSON.stringify(rowById(b.id).payload)).not.toContain("FIRST REQUEST DRAFT");
+    expect(rowById(b.id).save_seq).toBe(2000);
+    expect((await call(prep, { task: TASK, projectId: P1, prepId: b.id, dayKey: D })).body.prep.finalText).toBe("Edit made in the second request.");
+  });
+
+  it.each([["with a click-order seq", 1000], ["from an older tab with no seq", undefined]])("Redo (%s): request 1 pauses before any draft exists, request 2 creates and edits it, request 1 resumes: the edit survives", async (_n, seq) => {
+    const calls0 = h.gen.mock.calls.length;
+    const release = pause();
+    const first = call(prep, { task: TASK, projectId: P1, regenerate: true, dayKey: D, ...(seq ? { seq } : {}) });
+    await waitForModel(calls0);
+    const b = (await call(prep, { task: TASK, projectId: P1, dayKey: D })).body.prep;
+    await save(b.id, 2000, "Edit made in the second request.");
+    release();
+    const r = await first;
+    expect(r.body.reason).toBe("redo_superseded");
+    expect(r.body.prep.finalText).toBe("Edit made in the second request.");
+    expect(db().rows("prepared_work")).toHaveLength(1);
+    expect(rowById(b.id).final_text).toBe("Edit made in the second request.");
+    expect(JSON.stringify(rowById(b.id).payload)).not.toContain("FIRST REQUEST DRAFT");
+    expect((await call(prep, { task: TASK, projectId: P1, prepId: b.id, dayKey: D })).body.prep.finalText).toBe("Edit made in the second request.");
+  });
+
+  it("Redo when the other request only created the draft (no edit yet): the Redo applies to that row, one row, no duplicate", async () => {
+    const calls0 = h.gen.mock.calls.length;
+    const release = pause();
+    const first = call(prep, { task: TASK, projectId: P1, regenerate: true, dayKey: D, seq: 1000 });
+    await waitForModel(calls0);
+    const b = (await call(prep, { task: TASK, projectId: P1, dayKey: D })).body.prep;
+    release();
+    const r = await first;
+    expect(r.body.reason).toBeUndefined();
+    expect(r.body.prep.id).toBe(b.id);
+    expect(db().rows("prepared_work")).toHaveLength(1);
+    expect(JSON.stringify(rowById(b.id).payload)).toContain("FIRST REQUEST DRAFT");
+  });
+});

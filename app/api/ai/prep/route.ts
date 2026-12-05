@@ -215,11 +215,34 @@ export async function POST(request: Request) {
     }
   }
 
-  const { data: saved, error } = await admin.from("prepared_work").upsert({
+  // First-time creation is insert-only. Another request may have created (and the founder edited) this draft while the
+  // model was writing; an upsert here would overwrite that edit, so a key conflict never writes over the row.
+  const fresh = {
     user_id: user.userId, project_id: projectId ?? null, day, task_hash: hash, task_text: task.slice(0, 600),
     kind: result.kind, platform: result.platform, payload: result.prepared,
     chosen_variant: null, final_text: null, edit_ratio: null, status: "prepared", outcome: null, outcome_at: null, corrections: 0, updated_at: new Date().toISOString(),
-  }, { onConflict: "user_id,day,task_hash" }).select("id").single();
+  };
+  let { data: saved, error } = await admin.from("prepared_work").insert(fresh).select("id").single();
+  if (error && (error as { code?: string }).code === "23505" || (error && /duplicate key|unique constraint/i.test(error.message ?? ""))) {
+    const { data: cur } = await admin.from("prepared_work").select(ROW_COLS).eq("user_id", user.userId).eq("day", day).eq("task_hash", hash).maybeSingle();
+    const c = cur as Row | null;
+    if (c) {
+      // A Redo is a newer click than whatever created the row: it goes through the guarded update (baseline 0 = "no edit yet").
+      // An ordinary open serves the row that won, unless that row is only a starting structure from a failed attempt.
+      if (regenerate || (c.payload?.degraded && !result.prepared.degraded)) {
+        const base = regenerate ? baseline : await readSeq(admin, user.userId, c.id);
+        const redo = await guardedRedo(admin, user.userId, c.id, {
+          project_id: projectId ?? null, task_text: task.slice(0, 600), kind: result.kind, platform: result.platform, payload: result.prepared,
+          chosen_variant: null, final_text: null, edit_ratio: null, status: "prepared", outcome: null, outcome_at: null, corrections: 0, updated_at: new Date().toISOString(),
+        }, regenerate ? parsed.data.seq : undefined, base);
+        if (redo.result === "failed") return NextResponse.json({ ok: false, error: "Could not save the new version. Your earlier draft is unchanged. Try again.", reason: "redo_unsafe" }, { status: 500 });
+        if (redo.result === "superseded") return standing(c.id, regenerate ? "redo_superseded" : "open_superseded");
+        return NextResponse.json({ ok: true, prep: { actionId, matchesToday: isTodays({ task_hash: hash, project_id: projectId ?? null, day }), id: c.id, day, kind: result.kind, prepared: result.prepared, chosenVariant: null, finalText: null, status: "prepared", outcome: null, corrections: 0, cached: false, guarded: redo.guarded, ...(await summary()) } });
+      }
+      return NextResponse.json({ ok: true, prep: { actionId, matchesToday: isTodays(c), id: c.id, kind: c.kind, prepared: c.payload, chosenVariant: c.chosen_variant, finalText: c.final_text, status: c.status, outcome: c.outcome, corrections: c.corrections, day: c.day, cached: true, ...(await summary()) } });
+    }
+    ({ data: saved, error } = await admin.from("prepared_work").insert(fresh).select("id").single()); // the row vanished between the two calls: one retry
+  }
   if (error || !saved) return NextResponse.json({ ok: true, reason: "setup", detail: (error?.message ?? "").slice(0, 160), prep: { id: null, kind: result.kind, prepared: result.prepared, chosenVariant: null, finalText: null, status: "prepared", outcome: null, corrections: 0, cached: false, learned: [], performance: null } });
 
   return NextResponse.json({ ok: true, prep: { actionId, matchesToday: isTodays({ task_hash: hash, project_id: projectId ?? null, day }), id: saved.id as string, day, kind: result.kind, prepared: result.prepared, chosenVariant: null, finalText: null, status: "prepared", outcome: null, corrections: 0, cached: false, ...(await summary()) } });

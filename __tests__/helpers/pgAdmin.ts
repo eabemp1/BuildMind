@@ -71,7 +71,7 @@ export function makePgAdmin(url: string) {
           return { data: rows, error: null };
         }
         return { data: null, error: null };
-      } catch (e) { return { data: null, error: { message: (e as Error).message } }; }
+      } catch (e) { return { data: null, error: { message: (e as Error).message, code: (e as { code?: string }).code } }; }
     }
   }
   return { from: (t: string) => new Query(t), pool, end: () => pool.end() };

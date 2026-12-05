@@ -25,7 +25,7 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
   constructor(private db: FakeDb, private table: string) {}
 
   select(cols?: string, opts?: { count?: string; head?: boolean }) { this.cols = cols ?? "*"; if (opts?.head) this.head = true; return this; }
-  eq(c: string, v: unknown) { this.filters.push((r) => r[c] === v || (typeof v === "string" && typeof r[c] === "object" && r[c] !== null && JSON.stringify(r[c]) === v)); return this; }
+  eq(c: string, v: unknown) { this.filters.push((r) => (c === "save_seq" ? Number(r[c] ?? 0) === Number(v) : r[c] === v) || (typeof v === "string" && typeof r[c] === "object" && r[c] !== null && JSON.stringify(r[c]) === v)); return this; }
   gte(c: string, v: unknown) { this.filters.push((r) => String(r[c] ?? "") >= String(v)); return this; }
   is(c: string, v: unknown) { this.filters.push((r) => (v === null ? r[c] == null : r[c] === v)); return this; }
   lt(c: string, v: unknown) { this.filters.push((r) => Number(r[c] ?? 0) < Number(v)); return this; }
@@ -45,7 +45,11 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
   private run(): { data: unknown; error: { message: string } | null; count?: number } {
     if (this.db.failTables.has(this.table)) return { data: null, error: { message: `relation "${this.table}" does not exist` } };
     const rows = this.db.rows(this.table);
-    if (this.mode === "insert") { const r = { id: randomUUID(), created_at: new Date().toISOString(), ...this.upsertRow }; rows.push(r); return { data: this.singleMode !== "none" || this.cols ? r : null, error: null }; }
+    if (this.mode === "insert") {
+      // Same unique key as prepared_work (user_id, day, task_hash): a second insert is a conflict, as in Postgres.
+      if (this.table === "prepared_work" && rows.some((x) => x.user_id === this.upsertRow.user_id && x.day === this.upsertRow.day && x.task_hash === this.upsertRow.task_hash)) return { data: null, error: { message: 'duplicate key value violates unique constraint "prepared_work_user_id_day_task_hash_key"', code: "23505" } as { message: string } };
+      const r = { id: randomUUID(), created_at: new Date().toISOString(), ...this.upsertRow }; rows.push(r); return { data: this.singleMode !== "none" || this.cols ? r : null, error: null };
+    }
     if (this.mode === "upsert") {
       const existing = this.onConflict.length ? rows.find((r) => this.onConflict.every((c) => r[c] === this.upsertRow[c])) : undefined;
       let out: Row;

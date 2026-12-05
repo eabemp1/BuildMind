@@ -129,6 +129,28 @@ suite("ordering guarantees on real Postgres (guarded)", () => {
     }
   });
 
+  it("first-time creation is insert-only (real Postgres, 20 rounds): a draft created and edited by a second request survives the first request resuming", async () => {
+    for (let round = 0; round < 20; round++) {
+      await q("truncate prepared_work");
+      let release: () => void = () => undefined;
+      const calls0 = h.gen.mock.calls.length;
+      h.gen.mockImplementationOnce(() => new Promise((res) => { release = () => res({ kind: "outreach", platform: "whatsapp", prepared: { kind: "outreach", title: "O", summary: "s", sections: [], facts: [], needs: [], learned: [], variants: [{ id: "v1", label: "P", text: "FIRST REQUEST DRAFT" }] } }); }));
+      const first = post(prep, { task: TASK, projectId: P1, dayKey: D });
+      await vi.waitFor(() => expect(h.gen.mock.calls.length).toBeGreaterThan(calls0));
+      const b = (await post(prep, { task: TASK, projectId: P1, dayKey: D })).body.prep;
+      await post(record, { id: b.id, seq: 2000, event: "edited", variantId: "v1", originalText: "x", finalText: `edit ${round}` });
+      release();
+      const r = await first;
+      expect(r.body.prep.id).toBe(b.id);
+      expect(r.body.prep.finalText).toBe(`edit ${round}`);
+      const rows = await q("select final_text, save_seq, payload::text p from prepared_work");
+      expect(rows).toHaveLength(1);
+      expect(rows[0].final_text).toBe(`edit ${round}`);
+      expect(String(rows[0].p)).not.toContain("FIRST REQUEST DRAFT");
+      expect(rows[0].save_seq).toBe(2000);
+    }
+  });
+
   it("an edit and a Redo fired at the same moment (random order, 40 rounds): the later click always wins, nothing is half-written", async () => {
     for (let round = 0; round < 40; round++) {
       await q("truncate prepared_work");

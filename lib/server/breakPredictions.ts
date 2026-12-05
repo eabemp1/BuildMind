@@ -76,9 +76,9 @@ function guardedTests(supabase: SupabaseClient, ids: { userId: string; predictio
     const d = r.data as { tests?: unknown; project_id?: string | null; choose_rev?: number | null } | null;
     return r.error || !d || !Array.isArray(d.tests) ? null : { tests: d.tests as ChosenTest[], projectId: d.project_id ?? null, rev: Number(d.choose_rev ?? 0) };
   };
-  /** Runs `decide` against a fresh read, up to 4 times, until its write applies. */
+  /** Runs `decide` against a fresh read, up to 8 times, until its write applies. */
   async function write<T>(decide: (before: Read) => Decision<T>): Promise<{ applied: true } | { stopped: T } | { failed: true; missing: boolean }> {
-    for (let attempt = 0; attempt < 4; attempt++) {
+    for (let attempt = 0; attempt < 8; attempt++) {
       const before = await read();
       if (!before) return { failed: true, missing: true };
       const d = decide(before);
