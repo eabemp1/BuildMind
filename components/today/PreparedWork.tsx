@@ -100,6 +100,10 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
   const [redoNote, setRedoNote] = React.useState(""); // shown beside Redo, where the founder is looking
   const [copied, setCopied] = React.useState(false);
   const lastTask = React.useRef("");
+  // Hooks stay above every early return below (loading, nothing yet): a hook after one changes the hook count between
+  // renders and React throws error #310 the moment the draft loads.
+  const saveChain = React.useRef<Promise<unknown>>(Promise.resolve());
+  const [saveState, setSaveState] = React.useState<"" | "saving" | "saved" | "failed">("");
   const [connectApp, setConnectApp] = React.useState<KeyApp | null>(null);
   const [theirReply, setTheirReply] = React.useState("");
   const [assist, setAssist] = React.useState<ReplyAssist | null>(null);
@@ -183,8 +187,6 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
   const done = prep.status === "sent";
   // One save at a time, in the order the founder made them, so a slow earlier save cannot land after a later one.
   // The page only says "Saved" once the server has said so.
-  const saveChain = React.useRef<Promise<unknown>>(Promise.resolve());
-  const [saveState, setSaveState] = React.useState<"" | "saving" | "saved" | "failed">("");
   const record = (event: "edited" | "used" | "sent" | "outcome", more: Record<string, unknown> = {}) => {
     if (!prep.id) return Promise.resolve({ ok: false } as { ok: boolean });
     const body = { id: prep.id, seq: nextSaveSeq(), event, variantId: current?.id.startsWith("v") && prep.prepared.variants.some((v) => v.id === current.id) ? current.id : undefined, originalText: current ? origin[current.id] : undefined, finalText: text, ...more };
