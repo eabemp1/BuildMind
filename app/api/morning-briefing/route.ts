@@ -19,12 +19,14 @@ import { generateMorningBriefing } from "@/lib/reflexion";
 import { planFromUserMetadata } from "@/lib/plan";
 import { getEffectivePlan, getFreshPlanForUser } from "@/lib/server/plan";
 import { hasAdminEnv } from "@/app/api/ai/_utils";
-import { buildTodayActionCacheFromBriefing, upsertTodayActionCache } from "@/lib/todayActionCache";
+import { buildTodayActionCacheFromBriefing, upsertTodayActionCache, commitBriefingActionCache } from "@/lib/todayActionCache";
+import { acceptDayKey } from "@/lib/actionId";
 import { checkExecutionDebtSuppression } from "@/lib/executionDebtGate";
 import { recordActionShown } from "@/lib/learning";
 import { loadTestMode } from "@/lib/testMode";
 import { guardBriefing } from "@/lib/briefingTestGuard";
 import { pickBriefingForProject, todayActionForProject } from "@/lib/briefingScope";
+import { resolveActionId, resolveTodayAction } from "@/lib/server/actionPin";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -228,7 +230,7 @@ export async function GET(req: Request) {
           win: briefing.win,
           risk: briefing.risk,
           action: briefing.action,
-          raw_context: { gaps: briefing.gaps ?? [], stage: reflexionCtx.stage, projectId: activeProject?.id ?? null },
+          raw_context: { gaps: briefing.gaps ?? [], stage: reflexionCtx.stage, projectId: activeProject?.id ?? null, dayKey: today, actionKey: activeProject ? await resolveActionId(admin, ctx.user_id, { projectId: activeProject.id, dayKey: today, task: briefing.action }) : null },
           delivered_at: new Date().toISOString(),
         });
         if (briefing.action) {
@@ -346,7 +348,13 @@ export async function GET(req: Request) {
   const today = new Date().toISOString().split("T")[0];
 
   // The briefing is about one project. The page says which; without it, fall back to the most recently updated one.
-  const requestedProjectId = new URL(req.url).searchParams.get("projectId");
+  const params = new URL(req.url).searchParams;
+  const requestedProjectId = params.get("projectId");
+  // The founder's own calendar day, sent by the page. A briefing belongs to one project on one day.
+  const dayParam = params.get("dayKey");
+  // Accepted only within a day of the server's UTC date; anything else is the UTC day.
+  const dayKey = acceptDayKey(dayParam);
+  const refresh = params.get("refresh") === "1";
   const projectCols = "id, name, title, description, target_users, problem, validation_weaknesses, startup_stage, startup_summary";
   const { data: activeProject } = requestedProjectId
     ? await admin.from("projects").select(projectCols).eq("id", requestedProjectId).eq("user_id", user.id).maybeSingle()
@@ -361,28 +369,28 @@ export async function GET(req: Request) {
     .from("morning_briefings")
     .select("*")
     .eq("user_id", user.id)
-    .gte("created_at", `${today}T00:00:00Z`)
+    .gte("created_at", new Date(Date.now() - 48 * 3600 * 1000).toISOString())
     .order("created_at", { ascending: false })
-    .limit(20);
-  const existing = pickBriefingForProject(todaysRows, activeProject?.id);
+    .limit(40);
+  const existing = refresh ? null : pickBriefingForProject(todaysRows, activeProject?.id, dayKey);
+
+  // The server-verified Today action for this project and day (a chosen Break test of this exact project first, then Today's saved action).
+  // The briefing's NOW, RISK and GAP were written for one task, so they are only valid for this action ID.
+  const todaysAction = activeProject ? await resolveTodayAction(admin, user.id, { projectId: activeProject.id, dayKey }) : null;
+  const todaysTask = todaysAction?.task ?? null;
 
   if (existing) {
+    const writtenFor = (existing.raw_context as { actionKey?: string } | null)?.actionKey;
+    // Today moved to a different task after this was written. Showing the new task beside the old RISK and GAP would
+    // mix two contexts, so say so and let the founder refresh instead.
+    if (activeProject && todaysTask && writtenFor !== todaysAction?.actionId) {
+      return NextResponse.json({ ok: true, stale: true, reason: "task_changed", data: null, projectId: activeProject.id });
+    }
     // Reconstruct gaps from raw_context for cached briefings
     const cachedGaps = (existing.raw_context as { gaps?: unknown[] } | null)?.gaps ?? [];
-    // If Today replaced the overnight task (it re-checks tasks when you open it), the briefing must show
-    // the task Today shows, so the two screens never give different instructions.
-    // The cache holds one project's task, so it only counts for that project.
-    let action = existing.action;
-    try {
-      const { data: row } = await admin.from("user_behavior_state").select("value, updated_at").eq("user_id", user.id).eq("key", "today_action_cache").maybeSingle();
-      const cached = row?.value as { projectId?: string; data?: { action?: string } } | null;
-      const cachedAction = activeProject ? todayActionForProject(cached, activeProject.id) : null;
-      const newer = row?.updated_at && new Date(row.updated_at).getTime() > new Date(existing.created_at).getTime();
-      if (newer && cachedAction && cachedAction !== existing.action) action = cachedAction;
-    } catch { /* keep the briefing's own action */ }
     // A briefing written before test mode was switched on may still read a pattern out of made-up history.
     const testRunCached = await loadTestMode(admin, user.id);
-    return NextResponse.json({ ok: true, data: guardBriefing({ ...existing, action, gaps: cachedGaps, projectId: activeProject?.id ?? null }, testRunCached), cached: true });
+    return NextResponse.json({ ok: true, data: guardBriefing({ ...existing, gaps: cachedGaps, projectId: activeProject?.id ?? null, dayKey }, testRunCached), cached: true });
   }
 
   // Generate a fresh one
@@ -458,6 +466,7 @@ export async function GET(req: Request) {
     projectWeaknesses: activeProject?.validation_weaknesses ?? [],
     projectStage: activeProject?.startup_stage ?? ctx?.current_stage ?? "Idea",
     projectId: activeProject?.id,
+    fixedAction: todaysTask ?? undefined,
   };
 
   // A fresh user-triggered generation spends the plan allowance (cached reads above stay free).
@@ -466,6 +475,13 @@ export async function GET(req: Request) {
 
   try {
     const briefing = guardBriefing(await generateMorningBriefing(reflexionCtx), testRun);
+    // Today may have gained or changed this project's action while the model was writing. This reply's RISK and GAPS were
+    // written about ONE action, so if Today now holds a different one, say so instead of returning the two together.
+    const briefingActionId = activeProject && briefing.action ? await resolveActionId(admin, user.id, { projectId: activeProject.id, dayKey, task: briefing.action }) : null;
+    const todaysNow = activeProject ? await resolveTodayAction(admin, user.id, { projectId: activeProject.id, dayKey }) : null;
+    if (activeProject && todaysNow && todaysNow.actionId !== briefingActionId) {
+      return NextResponse.json({ ok: true, stale: true, reason: "task_changed", data: null, projectId: activeProject.id });
+    }
     if (briefing.action) {
       recordActionShown({
         userId: user.id,
@@ -489,7 +505,7 @@ export async function GET(req: Request) {
       win:          briefing.win,
       risk:         briefing.risk,
       action:       briefing.action,
-      raw_context:  { gaps: briefing.gaps ?? [], stage: reflexionCtx.stage, projectId: activeProject?.id ?? null },
+      raw_context:  { gaps: briefing.gaps ?? [], stage: reflexionCtx.stage, projectId: activeProject?.id ?? null, dayKey, actionKey: activeProject ? await resolveActionId(admin, user.id, { projectId: activeProject.id, dayKey, task: briefing.action }) : null },
       delivered_at: new Date().toISOString(),
     };
 
@@ -509,10 +525,10 @@ export async function GET(req: Request) {
       .from("morning_briefings")
       .select("*")
       .eq("user_id", user.id)
-      .gte("created_at", `${today}T00:00:00Z`)
+      .gte("created_at", new Date(Date.now() - 48 * 3600 * 1000).toISOString())
       .order("created_at", { ascending: false })
       .limit(20);
-    const savedRow = pickBriefingForProject(saved, activeProject?.id);
+    const savedRow = pickBriefingForProject(saved, activeProject?.id, dayKey);
 
     if (activeProject?.id) {
       // FIX: same gap as the cron path — check execution debt before caching
@@ -538,27 +554,24 @@ export async function GET(req: Request) {
         debtSuppressedOnDemand = suppressed;
       } catch { /* non-fatal — fall back to caching as before if the check fails */ }
 
-      // Today may already hold this project's task for today (an interview kit is open on it). A briefing
-      // generated now must not swap that task out from under the founder.
-      let hasTodayTaskForProject = false;
-      try {
-        const { data: cacheRow } = await admin.from("user_behavior_state").select("value").eq("user_id", user.id).eq("key", "today_action_cache").maybeSingle();
-        const cv = cacheRow?.value as { date?: string; projectId?: string; data?: { action?: string } } | null;
-        // The page writes its own local date, so allow a day either side of the server's UTC date.
-        const near = [-1, 0, 1].map((d) => new Date(Date.now() + d * 86400000).toISOString().slice(0, 10));
-        hasTodayTaskForProject = Boolean(todayActionForProject(cv, activeProject.id)) && near.includes(cv?.date ?? "");
-      } catch { /* unknown: keep the old behaviour */ }
+      // Today may already hold this project's task for this day (an interview kit is open on it, or it was saved while the
+      // model wrote). Checked again just above; a briefing never swaps that task out from under the founder.
+      const hasTodayTaskForProject = Boolean(todaysNow);
 
       if (!debtSuppressedOnDemand && !hasTodayTaskForProject) {
-        await upsertTodayActionCache(
+        // The write itself is conditional: it applies only if no one wrote Today's cache since it was read. If Today wins
+        // in the last moment, nothing is written and the founder is told Today changed (never this RISK next to that task).
+        const committed = await commitBriefingActionCache(
           admin,
           user.id,
           buildTodayActionCacheFromBriefing({
             briefing,
             project: activeProject,
             stage: activeProject.startup_stage ?? ctx?.current_stage ?? "Idea",
+            date: dayKey,
           }),
         );
+        if (committed === "conflict") return NextResponse.json({ ok: true, stale: true, reason: "task_changed", data: null, projectId: activeProject.id });
 
         // ── Write execution_score + momentum_score back to projects ──────────
         const newMomentum = reflexionCtx.momentumScore ?? 50;
@@ -584,8 +597,8 @@ export async function GET(req: Request) {
     // Always return a valid briefing — even if DB fetch returned null,
     // return the generated briefing directly so the modal still fires.
     const returnData = savedRow
-      ? { ...savedRow, gaps: briefing.gaps ?? [], projectId: activeProject?.id ?? null }
-      : { ...insertPayload, id: null, gaps: briefing.gaps ?? [], projectId: activeProject?.id ?? null, created_at: new Date().toISOString() };
+      ? { ...savedRow, gaps: briefing.gaps ?? [], projectId: activeProject?.id ?? null, dayKey }
+      : { ...insertPayload, id: null, gaps: briefing.gaps ?? [], projectId: activeProject?.id ?? null, dayKey, created_at: new Date().toISOString() };
 
     return NextResponse.json({ ok: true, data: returnData });
   } catch (e) {

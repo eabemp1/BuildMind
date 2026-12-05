@@ -14,6 +14,11 @@ export function currentTodayTask(
   return cache.data.action;
 }
 
-export function workItemLabel(itemTask: string, todayTask: string | null): "Today's task" | "Saved plan" {
-  return todayTask && norm(itemTask) === norm(todayTask) ? "Today's task" : "Saved plan";
+/**
+ * "Today's task" needs the server to say so: the draft's saved action ID equals Today's for this project, and it was
+ * made for the founder's local day (see draftIsTodays in lib/server/actionPin.ts). Matching words, a task in the URL, or a
+ * draft from yesterday prove nothing. Anything not verified is a saved plan.
+ */
+export function workItemLabel(verifiedToday: boolean | null | undefined): "Today's task" | "Saved plan" {
+  return verifiedToday === true ? "Today's task" : "Saved plan";
 }

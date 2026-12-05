@@ -31,6 +31,7 @@ import { selectActiveProject, useActiveProjectId, useProjectSummariesQuery, quer
 import { useQueryClient } from "@tanstack/react-query";
 import TodayCommandCenter from "@/components/today/TodayCommandCenter";
 import { statedMinutes, timeLabel } from "@/lib/today/minutes";
+import { acceptBriefingReply } from "@/lib/briefingReply";
 import TaskAudience from "@/components/today/TaskAudience";
 import { computeStartupScore } from "@/lib/buildmind";
 import { computeScoreDelta, applyScoreDelta, getXP, recordScore } from "@/lib/scoring";
@@ -143,6 +144,8 @@ type ActionData = {
   groundedIn?: Array<{ title: string; url: string }>;
   /** Set when Radar replaced the generated task with an opportunity's next move. */
   radarItemId?: string;
+  /** Set when this is a test the founder chose in Break My Startup: the stable id of that choice (analysis:test). */
+  pinId?: string;
 };
 
 type CachedTodayAction = {
@@ -563,6 +566,9 @@ function TodayContent() {
   const [briefingAvailable, setBriefingAvailable] = useState(false);
   const [morningBriefing, setMorningBriefing] = useState<MorningBriefing | null>(null);
   const [showBriefingModal, setShowBriefingModal] = useState(false);
+  // What the briefing fetch for the open project came back with. Anything but "ready" shows a notice, never another project's text.
+  const [briefingStatus, setBriefingStatus] = useState<"idle" | "loading" | "ready" | "stale" | "failed">("idle");
+  const [briefingTry, setBriefingTry] = useState<{ n: number; refresh: boolean; projectId?: string }>({ n: 0, refresh: false });
 
   // Recovery Mode — shown when founder has 3+ days of momentum decay,
   // or when a churn-risk signal cluster crosses shouldTriggerRiskInterrupt()
@@ -646,11 +652,14 @@ function TodayContent() {
   // ── Morning briefing — project-scoped. It makes claims about one project (stage, gap, risk), so it is
   // cleared when the open project changes and a late reply for the previous project is dropped.
   const briefingProjectId = project?.id;
+  const openProjectRef = useRef(briefingProjectId);
+  openProjectRef.current = briefingProjectId;
   useEffect(() => {
     let cancelled = false;
     setMorningBriefing(null);
     setBriefingAvailable(false);
     setShowBriefingModal(false);
+    setBriefingStatus("idle");
     // Fetch dismiss date first (fast), then briefing (slow — may generate)
     // Wrapped in async IIFE since useEffect callbacks cannot be async directly.
     //
@@ -676,24 +685,32 @@ function TodayContent() {
       if (serverDismissedToday || cancelled) return;
 
       // Step 3: fetch briefing (may trigger AI generation — can take several seconds)
+      setBriefingStatus("loading");
       try {
-        const briefingRes = await fetch(`/api/morning-briefing?projectId=${encodeURIComponent(briefingProjectId)}`, { cache: "no-store" });
-        const body = await briefingRes.json() as { ok?: boolean; data?: MorningBriefing; upgradePrompt?: boolean };
+        const briefingRes = await fetch(`/api/morning-briefing?projectId=${encodeURIComponent(briefingProjectId)}&dayKey=${localDayKey()}${briefingTry.refresh && briefingTry.projectId === briefingProjectId ? "&refresh=1" : ""}`, { cache: "no-store" });
+        const body = await briefingRes.json() as { ok?: boolean; stale?: boolean; data?: MorningBriefing | null; upgradePrompt?: boolean };
 
+        // A reply for a project that is no longer open is dropped (cancelled), never shown.
         if (cancelled) return;
-        // Only a briefing written for this project is shown. Otherwise show nothing rather than another project's facts.
-        if (briefingRes.status === 200 && body?.ok && body?.data && body.data.projectId === briefingProjectId) {
+        // Only a briefing written for this project and day is shown. Otherwise say so, never another project's text.
+        if (briefingRes.status === 200 && body?.ok && body?.data && acceptBriefingReply(openProjectRef.current, briefingProjectId, body.data)) {
           setMorningBriefing(body.data);
           setBriefingAvailable(true);
           setShowBriefingModal(true);
+          setBriefingStatus("ready");
+        } else if (briefingRes.status === 200 && body?.stale) {
+          setBriefingStatus("stale");
         } else if (briefingRes.status === 403 && body?.upgradePrompt === true) {
           setBriefingAvailable(true);
           setShowBriefingModal(true);
+          setBriefingStatus("idle");
+        } else {
+          setBriefingStatus("failed");
         }
-      } catch { /* non-fatal */ }
+      } catch { if (!cancelled) setBriefingStatus("failed"); }
     })();
     return () => { cancelled = true; };
-  }, [briefingProjectId, isFirstSession]);
+  }, [briefingProjectId, isFirstSession, briefingTry]);
 
   // ── Churn risk check — project-scoped, so it re-runs when the active
   // project changes. Drives ChurnRiskInterrupt (see lib/riskSignals.ts). ──
@@ -899,6 +916,31 @@ function TodayContent() {
       lastReflectionTime > cachedAt;       // and after the cache was written
 
     const forceRefresh = forceActionRefresh > 0;
+
+    // ── Step 0: a test the founder chose in Break My Startup ────────────────
+    // Asked of the server every time, before any cache: the stored choice decides, so a stale cached action (or a
+    // failed cache clear) can never hide it. Shown in the teardown's own words, not a model's rewording, with the
+    // choice's stable id. If the server cannot be asked, fall through to the usual flow rather than guess.
+    try {
+      const pr = await fetch(`/api/today/pinned?project=${encodeURIComponent(projectId)}`, { cache: "no-store", signal });
+      if (signal.aborted) return;
+      const pj = pr.ok ? await pr.json().catch(() => null) : null;
+      const chosen = pj?.pin as { actionId: string; test: string; title: string; provenWrongIf?: string; predictedHold?: number | null } | null | undefined;
+      if (chosen?.test) {
+        const pct = typeof chosen.predictedHold === "number" ? ` (rated about ${Math.round(chosen.predictedHold * 100)}% likely to hold)` : "";
+        const data: ActionData = {
+          action: chosen.test,
+          message: "",
+          why: `You chose this from your Break My Startup teardown${pct}: "${chosen.title}".`,
+          time: "",
+          isAI: true,
+          pinId: chosen.actionId,
+          ...(chosen.provenWrongIf ? { doneWhen: `The assumption is wrong if: ${chosen.provenWrongIf}` } : {}),
+        };
+        setAiAction(data); setAiFetchFailed(false); setActionLoading(false); lastGoodActionRef.current = data;
+        return;
+      }
+    } catch { /* aborted or offline: continue with the saved action below */ }
 
     // ── Step 1: localStorage (synchronous, instant) ─────────────────────────
     // Check this BEFORE the server round-trip so returning founders see their
@@ -1354,7 +1396,7 @@ function TodayContent() {
     if (!pin || pinBusy) return;
     setPinBusy(true);
     try {
-      const res = await fetch("/api/break-predictions/choose", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ predictionId: pin.predictionId, testId: pin.testId, choose: false }) });
+      const res = await fetch("/api/break-predictions/choose", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ predictionId: pin.predictionId, testId: pin.testId, choose: false, seq: Date.now() }) });
       if (res.ok) { setPin(null); setForceActionRefresh((v) => v + 1); }
     } finally { setPinBusy(false); }
   }
@@ -1377,13 +1419,13 @@ function TodayContent() {
   useEffect(() => {
     if (!draftTask) { setDraftShape(null); return; }
     let live = true;
-    const qs = new URLSearchParams({ task: draftTask, ...(draftMk ? { mk: draftMk } : {}) });
+    const qs = new URLSearchParams({ task: draftTask, day: localDayKey(), ...(activeProjectId ? { project: activeProjectId } : {}), ...(draftMk ? { mk: draftMk } : {}) });
     fetch(`/api/today/draft?${qs}`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => { if (live) setDraftShape(j?.draft ?? null); })
       .catch(() => { if (live) setDraftShape(null); });
     return () => { live = false; };
-  }, [draftTask, draftMk]);
+  }, [draftTask, draftMk, activeProjectId]);
   const mood = moodFor(actionData?.missionKind, prepKind);
   // Active mood layer (lib/today/mood.ts): focus engages the page, calm moods fold the extras away,
   // and every mood change replays the entrance.
@@ -3116,6 +3158,17 @@ function TodayContent() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Honest state when the briefing for this project could not be shown: the task above is unaffected. */}
+      {(briefingStatus === "stale" || briefingStatus === "failed") && (
+        <div role="status" style={{ margin: "0 auto 12px", maxWidth: 720, padding: "10px 14px", border: "1px solid var(--bm-border2)", borderRadius: 10, fontSize: 13, color: "var(--bm-text2)", display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+          <span>{briefingStatus === "stale" ? "Your morning briefing was written for an earlier task, so it is hidden." : "Your morning briefing for this project could not be loaded."}</span>
+          <button type="button" onClick={() => setBriefingTry((t) => ({ n: t.n + 1, refresh: briefingStatus === "stale", projectId: briefingProjectId }))} style={{ border: "1px solid var(--bm-border2)", background: "transparent", color: "var(--bm-text)", borderRadius: 99, padding: "4px 12px", fontSize: 12, cursor: "pointer" }}>
+            {briefingStatus === "stale" ? "Write it for this task" : "Try again"}
+          </button>
+        </div>
+      )}
+      {briefingStatus === "loading" && <div role="status" style={{ margin: "0 auto 12px", maxWidth: 720, fontSize: 12, color: "var(--bm-text3)" }}>Updating your morning briefing for this project…</div>}
 
       {/* ── Morning Briefing modal — first open of the day, server-gated ─── */}
       {showBriefingModal && (morningBriefing || briefingAvailable) && (

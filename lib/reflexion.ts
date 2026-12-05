@@ -1381,6 +1381,8 @@ export async function generateMorningBriefing(
     projectWeaknesses?: string[];
     projectStage?: string;
     projectId?: string;
+    /** Today's task for this project, already chosen. The briefing is written around it and reports it unchanged. */
+    fixedAction?: string;
   }
 ): Promise<{ win: string; risk: string; action: string; gaps: FounderGap[] }> {
 
@@ -1407,7 +1409,7 @@ If you cannot find specific context to reference, say so honestly rather than ge
 ${gapRiskInstruction}
 ${buildContextBlock(context)}
 ${context.yesterdayTask ? `Yesterday's task: "${context.yesterdayTask}"` : ""}
-${context.completedYesterday !== undefined ? `Completed yesterday: ${context.completedYesterday}` : ""}${gapBlock}`;
+${context.completedYesterday !== undefined ? `Completed yesterday: ${context.completedYesterday}` : ""}${context.fixedAction ? `\nTODAY'S TASK (already chosen for this project; write the risk about doing it, and do not propose a different task): "${context.fixedAction}"` : ""}${gapBlock}`;
 
   const parsed = await callModelJSON<Record<string, string>>([
     { role: "system", content: prompt },
@@ -1424,7 +1426,7 @@ ${context.completedYesterday !== undefined ? `Completed yesterday: ${context.com
     // Only a task the founder saved as completed is a win. Never the model's guess, never the product description.
     win: winFrom(context.yesterdayTask, context.completedYesterday),
     risk: parsed.risk ?? fallbackRisk,
-    action: parsed.action ?? "Open today's task in BuildMind and do its first step.",
+    action: context.fixedAction ?? parsed.action ?? "Open today's task in BuildMind and do its first step.",
     gaps,
   };
 }

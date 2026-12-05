@@ -17,21 +17,22 @@ vi.mock("@/lib/executionDebtGate", () => ({ checkExecutionDebtSuppression: async
 vi.mock("@/lib/learning", () => ({ recordActionShown: async () => undefined }));
 vi.mock("@/lib/reflexion", () => ({ generateMorningBriefing: (...a: unknown[]) => h.gen(...a) }));
 
+import { briefingActionKey } from "@/lib/briefingScope";
 import { GET } from "@/app/api/morning-briefing/route";
 import type { FakeDb as Db } from "../helpers/fakeAdmin";
 
 const db = () => h.db as Db;
-const get = async (projectId?: string) => {
-  const r = await GET(new Request(`http://x/api/morning-briefing${projectId ? `?projectId=${projectId}` : ""}`));
+const get = async (projectId?: string, extra = "") => {
+  const r = await GET(new Request(`http://x/api/morning-briefing?dayKey=${TODAY}${projectId ? `&projectId=${projectId}` : ""}${extra}`));
   return { status: r.status, body: await r.json() };
 };
 const at = (m: number) => new Date(Date.now() - m * 60000).toISOString();
 
-const TUTOR_BRIEFING = { user_id: UID, win: "Three tutors tried it.", risk: "No tutors returned", action: "Email the three tutors", created_at: at(120), raw_context: { gaps: [{ question: "You are at Launch and have not asked why they left." }], stage: "Launch", projectId: TUTOR } };
+const TUTOR_BRIEFING = { user_id: UID, win: "Three tutors tried it.", risk: "No tutors returned", action: "Email the three tutors", created_at: at(120), raw_context: { gaps: [{ question: "You are at Launch and have not asked why they left." }], stage: "Launch", projectId: TUTOR, dayKey: TODAY, actionKey: briefingActionKey(TUTOR, TODAY, "Email the three tutors") } };
 
 beforeEach(() => {
   h.gen.mockReset();
-  h.gen.mockImplementation(async (ctx: { stage: string }) => ({ win: "", risk: `Nobody has said they would pay (${ctx.stage}).`, action: "Interview three people about their workarounds", gaps: [] }));
+  h.gen.mockImplementation(async (ctx: { stage: string; fixedAction?: string }) => ({ win: "", risk: `Nobody has said they would pay (${ctx.stage}).`, action: ctx.fixedAction ?? "Interview three people about their workarounds", gaps: [] }));
   h.db = new FakeDb({
     projects: [
       { id: TUTOR, user_id: UID, name: "Tutor booking", startup_stage: "Launch", updated_at: at(10) },
@@ -98,10 +99,49 @@ describe("GET /api/morning-briefing is scoped to the project", () => {
     expect(JSON.stringify(r.body)).not.toContain("No tutors returned");
   });
 
-  it("NOW follows Today's task only for the project the cache belongs to", async () => {
+  it("another project's Today task neither replaces NOW nor marks the tutor briefing stale", async () => {
     await db().from("user_behavior_state").insert({ user_id: UID, key: "today_action_cache", updated_at: at(0), value: { date: TODAY, projectId: BIKE, data: { action: "Interview three people about their current workarounds" } } });
     const tutor = await get(TUTOR);
+    expect(tutor.body.stale).toBeUndefined();
     expect(tutor.body.data.action).toBe("Email the three tutors");
+  });
+
+  it("when Today's task for this project differs from the one the briefing was written for, it is stale: no mixed NOW, RISK and GAP", async () => {
+    await db().from("user_behavior_state").insert({ user_id: UID, key: "today_action_cache", updated_at: at(0), value: { date: TODAY, projectId: TUTOR, data: { action: "Call one tutor who stopped booking" } } });
+    const r = await get(TUTOR);
+    expect(r.body.stale).toBe(true);
+    expect(r.body.reason).toBe("task_changed");
+    expect(r.body.data).toBeNull();
+    expect(JSON.stringify(r.body)).not.toContain("No tutors returned");
+  });
+
+  it("a refresh writes a briefing around Today's task and reports that task unchanged", async () => {
+    const task = "Call one tutor who stopped booking";
+    await db().from("user_behavior_state").insert({ user_id: UID, key: "today_action_cache", updated_at: at(0), value: { date: TODAY, projectId: TUTOR, data: { action: task } } });
+    const r = await get(TUTOR, "&refresh=1");
+    expect(h.gen.mock.calls[0][0].fixedAction).toBe(task);
+    expect(r.body.stale).toBeUndefined();
+    // Reading again is consistent: no longer stale, nothing regenerated.
+    h.gen.mockClear();
+    const again = await get(TUTOR);
+    expect(again.body.stale).toBeUndefined();
+    expect(h.gen).not.toHaveBeenCalled();
+  });
+
+  it("a briefing from another local day is not shown as today's", async () => {
+    const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    const r = await GET(new Request(`http://x/api/morning-briefing?dayKey=${tomorrow}&projectId=${TUTOR}`));
+    expect(r.status).toBe(200);
+    expect(h.gen).toHaveBeenCalledTimes(1);
+  });
+
+  it("a day key outside one day of the server's date, or malformed, is not trusted: it is read as the server's day", async () => {
+    for (const bad of ["2099-01-02", "2026-13-45x", "yesterday"]) {
+      h.gen.mockClear();
+      const r = await GET(new Request(`http://x/api/morning-briefing?dayKey=${bad}&projectId=${TUTOR}`));
+      expect((await r.json()).data.dayKey).toBe(TODAY);
+      expect(h.gen).not.toHaveBeenCalled(); // the briefing already saved for today's (server) day is served
+    }
   });
 
   it("generating a briefing keeps the QueuePilot task Today already holds", async () => {
@@ -110,5 +150,40 @@ describe("GET /api/morning-briefing is scoped to the project", () => {
     await get(BIKE);
     const row = db().rows("user_behavior_state").find((r) => r.key === "today_action_cache");
     expect(row?.value).toEqual(cached);
+  });
+
+  it("another account never sees this account's briefing, and gets its own project check", async () => {
+    const OTHER = "22222222-2222-4222-8222-222222222222";
+    vi.doMock("@/lib/supabase/server", () => ({ createClient: async () => ({ auth: { getUser: async () => ({ data: { user: { id: OTHER } }, error: null }) } }) }));
+    vi.resetModules();
+    const { GET: otherGet } = await import("@/app/api/morning-briefing/route");
+    const r = await otherGet(new Request(`http://x/api/morning-briefing?dayKey=${TODAY}&projectId=${TUTOR}`));
+    expect(r.status).toBe(404);
+    expect(JSON.stringify(await r.json())).not.toContain("No tutors returned");
+    vi.doUnmock("@/lib/supabase/server");
+  });
+
+  it("two projects asked at the same moment each get their own briefing", async () => {
+    const [tutor, bike] = await Promise.all([get(TUTOR), get(BIKE)]);
+    expect(tutor.body.data.projectId).toBe(TUTOR);
+    expect(bike.body.data.projectId).toBe(BIKE);
+    expect(JSON.stringify(bike.body.data)).not.toContain("No tutors returned");
+  });
+
+  describe("a chosen Break test and the briefing share one action ID", () => {
+    const pred = (project_id: string | null) => db().rows("break_predictions").push({ id: "dddddddd-0000-4000-8000-000000000001", user_id: UID, project_id, created_at: new Date().toISOString(), tests: [{ id: "t2", status: "open", assumption: "Tutors pay", test: "Ask five tutors what they pay today.", provenWrongIf: "none", predictedHold: 0.3, chosenAt: new Date().toISOString() }] });
+    it("a test chosen for this project makes an older briefing stale, with no cache involved", async () => {
+      pred(TUTOR);
+      const r = await get(TUTOR);
+      expect(r.body.stale).toBe(true);
+      expect(r.body.reason).toBe("task_changed");
+    });
+    it("a test whose analysis has no project, or belongs to another project, does not steer this briefing", async () => {
+      pred(null);
+      expect((await get(TUTOR)).body.stale).toBeUndefined();
+      db().rows("break_predictions").length = 0;
+      pred(BIKE);
+      expect((await get(TUTOR)).body.stale).toBeUndefined();
+    });
   });
 });

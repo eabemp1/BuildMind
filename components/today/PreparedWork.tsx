@@ -11,6 +11,7 @@ import { analyseText, observe, type Platform } from "@/lib/distribution/textSign
 import ConnectCard, { type KeyApp } from "@/components/integrations/ConnectCard";
 import type { ReplyAssist } from "@/lib/prep/reply";
 import type { NotesRead } from "@/lib/prep/notes";
+import { localDayKey } from "@/lib/actionId";
 
 /**
  * Today's task, already started. BuildMind detects what kind of work the task
@@ -30,6 +31,9 @@ interface Prep {
   finalText: string | null;
   status: "prepared" | "edited" | "used" | "sent";
   outcome: string | null;
+  day?: string;
+  /** Decided by the server: this draft is the saved action ID of Today's task for this project and local day. */
+  matchesToday?: boolean;
   corrections: number;
   learned: string[];
   performance: { used: number; responded: number; waiting: number } | null;
@@ -44,6 +48,8 @@ interface Props {
   idea?: string;
   /** A saved draft opened from search or the Library: load exactly this one, as the kind it was saved as. */
   prepId?: string;
+  /** Called once a draft is loaded, with the day it was prepared for. Work uses it to label the plan honestly. */
+  onLoaded?: (p: { id: string | null; day?: string; matchesToday?: boolean }) => void;
   kindHint?: string;
   /** Puts a variant into the editable message box further down the page. */
   onUseDraft?: (text: string) => void;
@@ -65,15 +71,19 @@ const FOLLOW_UP: Partial<Record<string, { choice: "1d" | "3d"; when: string; mea
   landing: { choice: "3d", when: "3 days", measure: "How many visits and signups did the page get?" },
 };
 
-async function post<T>(url: string, body: unknown): Promise<{ ok: boolean; data?: T; error?: string }> {
+async function post<T>(url: string, body: unknown): Promise<{ ok: boolean; data?: T; error?: string; status?: number }> {
   try {
     const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
-    return r.ok && j.ok !== false ? { ok: true, data: j as T } : { ok: false, error: (j as { error?: string }).error ?? "Something went wrong." };
+    return r.ok && j.ok !== false ? { ok: true, data: j as T, status: r.status } : { ok: false, status: r.status, error: (j as { error?: string }).error ?? "Something went wrong." };
   } catch { return { ok: false, error: "Could not reach BuildMind." }; }
 }
 
-export default function PreparedWork({ task, missionKind, firstStep, projectId, onUseDraft, idea, prepId, kindHint }: Props) {
+// Click order for saves, so the server can tell a slow old save from a newer one (also across reloads and tabs).
+let lastSaveSeq = 0;
+const nextSaveSeq = () => (lastSaveSeq = Math.max(Date.now(), lastSaveSeq + 1));
+
+export default function PreparedWork({ task, missionKind, firstStep, projectId, onUseDraft, idea, prepId, kindHint, onLoaded }: Props) {
   const kind = React.useMemo(() => (prepId && kindHint && kindHint in PREP_META ? (kindHint as PrepKind) : prepKindFor(task, missionKind)), [task, missionKind, prepId, kindHint]);
   const [prep, setPrep] = React.useState<Prep | null>(null);
   const [loading, setLoading] = React.useState(false);
@@ -90,6 +100,14 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
   const [redoNote, setRedoNote] = React.useState(""); // shown beside Redo, where the founder is looking
   const [copied, setCopied] = React.useState(false);
   const lastTask = React.useRef("");
+  // Hooks stay above every early return below (loading, nothing yet): a hook after one changes the hook count between
+  // renders and React throws error #310 the moment the draft loads.
+  const saveChain = React.useRef<Promise<unknown>>(Promise.resolve());
+  // What the founder has typed since a Redo was clicked (click order), and the live editor state the async Redo reads when it finishes.
+  const typedSeq = React.useRef(0);
+  const liveTexts = React.useRef<Record<string, string>>({});
+  const liveActive = React.useRef("v1");
+  const [saveState, setSaveState] = React.useState<"" | "saving" | "saved" | "failed">("");
   const [connectApp, setConnectApp] = React.useState<KeyApp | null>(null);
   const [theirReply, setTheirReply] = React.useState("");
   const [assist, setAssist] = React.useState<ReplyAssist | null>(null);
@@ -105,25 +123,37 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
   // even while preparation is loading or no prep kind is available.
   const [followUp, setFollowUp] = React.useState("");
 
+  liveTexts.current = texts; liveActive.current = active;
+  // Only the newest load may update the page: a slow answer for another project or task must not replace it.
+  const loadToken = React.useRef(0);
   const load = React.useCallback(async (regenerate = false) => {
     if (!kind) return;
+    const mine = ++loadToken.current;
+    // A Redo takes its place in the same save order as edits. If a newer edit is saved while the model is writing, the server drops this Redo.
+    const redoSeq = regenerate ? nextSaveSeq() : undefined;
     setLoading(true); setNote(""); setRedoNote(""); setLoadError("");
-    const r = await post<{ prep: Prep | null; reason?: string }>("/api/ai/prep", { task, missionKind: missionKind ?? null, projectId: projectId ?? null, firstStep, regenerate, ...(idea ? { idea } : {}), ...(prepId ? { prepId } : {}) });
+    const r = await post<{ prep: Prep | null; reason?: string }>("/api/ai/prep", { task, missionKind: missionKind ?? null, projectId: projectId ?? null, firstStep, regenerate, ...(idea ? { idea } : {}), ...(prepId ? { prepId } : {}), ...(redoSeq ? { seq: redoSeq } : {}), dayKey: localDayKey() });
+    if (mine !== loadToken.current) return;
     setLoading(false);
     if (!r.ok) { setLoadError(r.error ?? "Could not prepare this task."); if (regenerate) { setNote(r.error ?? ""); setRedoNote(`${r.error ?? "That did not finish."} Your earlier draft is still here. Tap Redo to try again.`); } return; }
+    if (r.data?.reason === "redo_superseded") setRedoNote("You saved a newer edit while this was being redone, so your edit was kept and the new version was not applied. Tap Redo again to replace it.");
     if (r.data?.reason === "redo_failed") setRedoNote("A new version could not be written this time. Your earlier draft is kept. Tap Redo to try again.");
     const p = r.data?.prep ?? null;
     setUnsaved(r.data?.reason === "setup");
     setSaveDetail((r.data as { detail?: string } | null)?.detail ?? "");
     if (!p) { setLoadError("Nothing could be prepared for this task."); return; }
-    setPrep(p); setDiag(null); setExtra([]);
+    setPrep(p); setDiag(null); setExtra([]); onLoaded?.({ id: p.id, day: p.day, matchesToday: p.matchesToday });
     if (p) {
       const t: Record<string, string> = {}; const o: Record<string, string> = {};
       for (const v of p.prepared.variants) { t[v.id] = v.text; o[v.id] = v.text; }
       if (p.finalText && p.chosenVariant) t[p.chosenVariant] = p.finalText;
-      setTexts(t); setOrigin(o); setActive(p.chosenVariant ?? p.prepared.variants[0]?.id ?? "v1");
+      // Typing that started after Redo was clicked is the newer edit: keep it in the editor (it saves on blur, with a higher number than the Redo).
+      const keep = liveActive.current;
+      const typedAfter = redoSeq !== undefined && typedSeq.current > redoSeq && p.prepared.variants.some((v) => v.id === keep) && liveTexts.current[keep] !== undefined;
+      if (typedAfter) { t[keep] = liveTexts.current[keep]; setRedoNote("You edited while this was being redone, so your edit was kept in the box. The new version is in the other options. Tap Redo again to replace your edit."); }
+      setTexts(t); setOrigin(o); setActive(typedAfter ? keep : (p.chosenVariant ?? p.prepared.variants[0]?.id ?? "v1"));
     }
-  }, [kind, task, missionKind, projectId, firstStep, prepId]);
+  }, [kind, task, missionKind, projectId, firstStep, prepId]); // onLoaded is a notification only
 
   React.useEffect(() => {
     if (!kind || !task || lastTask.current === `${task}|${missionKind}|${prepId ?? ""}`) return;
@@ -167,8 +197,16 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
   const current = variants.find((v) => v.id === active) ?? variants[0];
   const text = current ? (texts[current.id] ?? current.text) : "";
   const done = prep.status === "sent";
-  const record = (event: "edited" | "used" | "sent" | "outcome", more: Record<string, unknown> = {}) =>
-    !prep.id ? Promise.resolve({ ok: false } as { ok: boolean }) : post("/api/ai/prep/record", { id: prep.id, event, variantId: current?.id.startsWith("v") && prep.prepared.variants.some((v) => v.id === current.id) ? current.id : undefined, originalText: current ? origin[current.id] : undefined, finalText: text, ...more });
+  // One save at a time, in the order the founder made them, so a slow earlier save cannot land after a later one.
+  // The page only says "Saved" once the server has said so.
+  const record = (event: "edited" | "used" | "sent" | "outcome", more: Record<string, unknown> = {}) => {
+    if (!prep.id) return Promise.resolve({ ok: false } as { ok: boolean });
+    const body = { id: prep.id, seq: nextSaveSeq(), event, variantId: current?.id.startsWith("v") && prep.prepared.variants.some((v) => v.id === current.id) ? current.id : undefined, originalText: current ? origin[current.id] : undefined, finalText: text, ...more };
+    setSaveState("saving");
+    const run = saveChain.current.then(() => post("/api/ai/prep/record", body));
+    saveChain.current = run.catch(() => undefined);
+    return run.then((r) => { setSaveState(r.ok ? "saved" : "failed"); if (!r.ok && (r as { status?: number }).status === 409) setNote("A newer version of this draft is already saved, so this older save was not applied. Reload to see it."); return r; });
+  };
 
   const bump = (s: Prep["status"]) => setPrep((p) => (p ? { ...p, status: (["prepared", "edited", "used", "sent"].indexOf(s) > ["prepared", "edited", "used", "sent"].indexOf(p.status) ? s : p.status) } : p));
 
@@ -178,7 +216,9 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
   }
   // Marking work as sent also schedules the follow-up, so "did it work?" comes back on its own. Shown on Today when due.
   async function markDone() {
-    bump("sent"); await record("sent");
+    const saved = await record("sent");
+    if (!saved.ok) { setNote(prep!.id ? "Could not save that. Tap it again to retry." : "This draft is not stored, so it cannot be marked sent here."); return; }
+    bump("sent");
     const plan = kind ? FOLLOW_UP[kind] : undefined;
     if (!plan || !projectId) return;
     const r = await post("/api/today/loops", { task_text: task.slice(0, 480), measure: plan.measure, choice: plan.choice, projectId });
@@ -269,11 +309,14 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
           )}
           <textarea
             value={text} aria-label={`${current.label} draft`}
-            onChange={(e) => setTexts((t) => ({ ...t, [current.id]: e.target.value }))}
+            onChange={(e) => { typedSeq.current = nextSaveSeq(); setTexts((t) => ({ ...t, [current.id]: e.target.value })); }}
             onBlur={() => { if (text.trim() && text !== origin[current.id]) { bump("edited"); void record("edited"); } }}
             rows={Math.min(14, Math.max(4, Math.ceil(text.length / 70) + text.split("\n").length))}
             style={{ width: "100%", boxSizing: "border-box", resize: "vertical", background: "var(--bm-bg3)", border: "1px solid var(--bm-border2)", borderRadius: "var(--mood-radius, 10px)", padding: "10px 12px", color: "var(--bm-text)", fontFamily: "inherit", fontSize: "var(--text-sm)", lineHeight: "var(--leading-relaxed)" }}
           />
+          <p style={muted} aria-live="polite">
+            {!prep.id ? "Not stored: edits stay on this page only." : saveState === "saving" ? "Saving…" : saveState === "saved" ? "Saved." : saveState === "failed" ? "Not saved. Your edit is still here. Click out of the box to try again." : ""}
+          </p>
           {current.why && <p style={muted}>{current.why}</p>}
           {(kind === "outreach" || kind === "post") && text.trim() && (
             <div style={{ display: "grid", gap: 2 }} aria-live="polite">

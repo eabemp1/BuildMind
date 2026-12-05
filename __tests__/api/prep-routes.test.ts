@@ -102,7 +102,7 @@ describe("POST /api/ai/prep", () => {
     }
   });
 
-  it("never returns nothing: if the model is down the founder still gets a starting structure, and it is retried next time", async () => {
+  it("never returns nothing: if the model is down the founder still gets a starting structure; an ordinary reopen returns it as saved and only Redo replaces it", async () => {
     h.model.mockRejectedValue(new Error("model down"));
     const task = "Send a personalized WhatsApp message to a founder";
     const r = await json(await prep(req({ task, missionKind: "outreach", projectId: PID })));
@@ -111,9 +111,12 @@ describe("POST /api/ai/prep", () => {
     expect(r.body.prep.prepared.sections.length).toBeGreaterThan(0);
     h.model.mockResolvedValue(OUTREACH);
     const again = await json(await prep(req({ task, missionKind: "outreach", projectId: PID })));
-    expect(again.body.prep.cached).toBe(false);
-    expect(again.body.prep.prepared.degraded).toBeFalsy();
-    expect(again.body.prep.prepared.variants).toHaveLength(3);
+    expect(again.body.prep.cached).toBe(true);
+    expect(again.body.prep.prepared.degraded).toBe(true);
+    const redo = await json(await prep(req({ task, missionKind: "outreach", projectId: PID, regenerate: true })));
+    expect(redo.body.prep.cached).toBe(false);
+    expect(redo.body.prep.prepared.degraded).toBeFalsy();
+    expect(redo.body.prep.prepared.variants).toHaveLength(3);
   });
 
   it("gives every task an action plan, including rest days and tasks that match no specific kind", async () => {

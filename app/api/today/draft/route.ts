@@ -7,6 +7,8 @@ import { getRouteUser } from "@/app/api/ai/_planCheck";
 import { hasAdminEnv } from "@/app/api/ai/_utils";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { prepKindFor, taskHash } from "@/lib/prep/kinds";
+import { acceptDayKey } from "@/lib/actionId";
+import { resolveActionId } from "@/lib/server/actionPin";
 
 export const dynamic = "force-dynamic";
 
@@ -19,10 +21,17 @@ export async function GET(request: Request) {
   const kind = task.length >= 4 ? prepKindFor(task, mk) : null;
   if (!kind || !hasAdminEnv()) return NextResponse.json({ ok: true, draft: null });
 
-  const { data, error } = await createAdminClient()
-    .from("prepared_work").select("payload")
-    .eq("user_id", user.userId).eq("day", new Date().toISOString().slice(0, 10)).eq("task_hash", taskHash(task, kind))
-    .maybeSingle();
+  // Same key /api/ai/prep serves: the saved action ID for this project and the founder's local day.
+  const admin = createAdminClient();
+  const project = url.searchParams.get("project");
+  const projectId = project && /^[0-9a-f-]{36}$/i.test(project) ? project : null;
+  const day = acceptDayKey(url.searchParams.get("day"));
+  const key = `${await resolveActionId(admin, user.userId, { projectId: projectId ?? "no-project", dayKey: day, task })}|${kind}`;
+  let { data, error } = await admin.from("prepared_work").select("payload").eq("user_id", user.userId).eq("day", day).eq("task_hash", key).maybeSingle();
+  if (!error && !data && projectId) {
+    // A draft saved before ids were project-scoped, for this project only.
+    ({ data, error } = await admin.from("prepared_work").select("payload").eq("user_id", user.userId).eq("project_id", projectId).in("day", [day, new Date().toISOString().slice(0, 10)]).eq("task_hash", taskHash(task, kind)).maybeSingle());
+  }
   if (error || !data) return NextResponse.json({ ok: true, draft: null }, { headers: { "Cache-Control": "private, no-store" } });
   const p = (data as { payload?: { degraded?: boolean; variants?: unknown[]; sections?: unknown[] } }).payload ?? {};
   return NextResponse.json({

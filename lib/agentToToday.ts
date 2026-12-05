@@ -149,18 +149,40 @@ const pinnedNow = (chosenAt: string | undefined, now: Date) => {
   return Number.isFinite(t) && (now.getTime() - t) / DAY <= PIN_MAX_DAYS;
 };
 
+export interface ActivePin {
+  predictionId: string;
+  testId: string;
+  /** Stable: the same analysis and test always give the same id. */
+  actionId: string;
+  title: string;
+  /** The test as the teardown wrote it. Today shows these words, not a rewording. */
+  test: string;
+  provenWrongIf: string;
+  predictedHold: number | null;
+  chosenAt: string;
+}
+
 /** The test the founder pinned and that is still steering Today, if any. */
-export function activePin(rows: BreakPredictionRow[], projectId: string | null | undefined, now: Date = new Date()): { predictionId: string; testId: string; title: string } | null {
-  let best: { predictionId: string; testId: string; title: string; at: number } | null = null;
+export function activePin(rows: BreakPredictionRow[], projectId: string | null | undefined, now: Date = new Date()): ActivePin | null {
+  let best: (ActivePin & { at: number }) | null = null;
   for (const r of rows ?? []) {
-    if (!r?.id || (r.project_id && projectId && r.project_id !== projectId)) continue;
+    // A teardown steers Today only for the exact project it belongs to. No project (or no active project) steers nothing.
+    if (!r?.id || !projectId || r.project_id !== projectId) continue;
     for (const t of r.tests ?? []) {
       if (!t || t.status !== "open" || !t.id || !pinnedNow(t.chosenAt, now)) continue;
       const at = Date.parse(t.chosenAt ?? "");
-      if (!best || at > best.at) best = { predictionId: r.id, testId: t.id, title: clean(t.assumption, 140), at };
+      if (!best || at > best.at) {
+        best = {
+          predictionId: r.id, testId: t.id, actionId: `${r.id}:${t.id}`, title: clean(t.assumption, 140), test: clean(t.test, 300),
+          provenWrongIf: clean(t.provenWrongIf, 200), predictedHold: typeof t.predictedHold === "number" ? t.predictedHold : null, chosenAt: t.chosenAt as string, at,
+        };
+      }
     }
   }
-  return best ? { predictionId: best.predictionId, testId: best.testId, title: best.title } : null;
+  if (!best) return null;
+  const { at: _at, ...pin } = best;
+  void _at;
+  return pin;
 }
 
 /**
@@ -169,7 +191,7 @@ export function activePin(rows: BreakPredictionRow[], projectId: string | null |
  */
 export function selectBreakTest(rows: BreakPredictionRow[], projectId: string | null | undefined, now: Date = new Date()): AgentEvidenceItem | null {
   const fresh = (rows ?? [])
-    .filter((r) => r && r.id && (!r.project_id || !projectId || r.project_id === projectId))
+    .filter((r) => r && r.id && projectId && r.project_id === projectId)
     .filter((r) => { const t = Date.parse(r.created_at ?? ""); return Number.isFinite(t) && (now.getTime() - t) / DAY <= BREAK_TEST_MAX_AGE_DAYS; })
     .sort((a, b) => Date.parse(b.created_at ?? "") - Date.parse(a.created_at ?? ""));
   // A test the founder chose stays chosen across newer analyses until it is resolved or replaced.

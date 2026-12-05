@@ -6,6 +6,10 @@ type Filter = (r: Row) => boolean;
 export class FakeDb {
   tables: Record<string, Row[]> = {};
   failTables = new Set<string>();
+  /** Test hook: runs once, just before the next insert into the table, to simulate another request winning the insert. */
+  /** Test hook: runs once, just before the next UPDATE on the table, to simulate another request writing first. */
+  beforeUpdate: { table: string; run: (db: FakeDb) => void } | null = null;
+  beforeInsert: { table: string; run: (db: FakeDb, row: Row) => void } | null = null;
   constructor(seed: Record<string, Row[]> = {}) { this.tables = JSON.parse(JSON.stringify(seed)); }
   from(name: string) { return new Query(this, name); }
   rows(name: string): Row[] { return (this.tables[name] ??= []); }
@@ -25,8 +29,10 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
   constructor(private db: FakeDb, private table: string) {}
 
   select(cols?: string, opts?: { count?: string; head?: boolean }) { this.cols = cols ?? "*"; if (opts?.head) this.head = true; return this; }
-  eq(c: string, v: unknown) { this.filters.push((r) => r[c] === v); return this; }
+  eq(c: string, v: unknown) { this.filters.push((r) => (c === "save_seq" ? Number(r[c] ?? 0) === Number(v) : r[c] === v) || (typeof v === "string" && typeof r[c] === "object" && r[c] !== null && JSON.stringify(r[c]) === v)); return this; }
   gte(c: string, v: unknown) { this.filters.push((r) => String(r[c] ?? "") >= String(v)); return this; }
+  is(c: string, v: unknown) { this.filters.push((r) => (v === null ? r[c] == null : r[c] === v)); return this; }
+  lt(c: string, v: unknown) { this.filters.push((r) => Number(r[c] ?? 0) < Number(v)); return this; }
   match(o: Record<string, unknown>) { for (const [k, v] of Object.entries(o)) this.filters.push((r) => r[k] === v); return this; }
   in(c: string, vs: unknown[]) { this.filters.push((r) => vs.includes(r[c])); return this; }
   order(col: string, o?: { ascending?: boolean }) { this.orderBy = { col, asc: o?.ascending !== false }; return this; }
@@ -43,15 +49,22 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
   private run(): { data: unknown; error: { message: string } | null; count?: number } {
     if (this.db.failTables.has(this.table)) return { data: null, error: { message: `relation "${this.table}" does not exist` } };
     const rows = this.db.rows(this.table);
-    if (this.mode === "insert") { const r = { id: randomUUID(), created_at: new Date().toISOString(), ...this.upsertRow }; rows.push(r); return { data: this.singleMode !== "none" || this.cols ? r : null, error: null }; }
+    if (this.mode === "insert") {
+      if (this.db.beforeInsert && this.db.beforeInsert.table === this.table) { const h = this.db.beforeInsert; this.db.beforeInsert = null; h.run(this.db, this.upsertRow); }
+      // Same unique key as prepared_work (user_id, day, task_hash): a second insert is a conflict, as in Postgres.
+      if (this.table === "user_behavior_state" && rows.some((x) => x.user_id === this.upsertRow.user_id && x.key === this.upsertRow.key)) return { data: null, error: { message: 'duplicate key value violates unique constraint "user_behavior_state_user_id_key_key"', code: "23505" } as { message: string } };
+      if (this.table === "prepared_work" && rows.some((x) => x.user_id === this.upsertRow.user_id && x.day === this.upsertRow.day && x.task_hash === this.upsertRow.task_hash)) return { data: null, error: { message: 'duplicate key value violates unique constraint "prepared_work_user_id_day_task_hash_key"', code: "23505" } as { message: string } };
+      const r = { id: randomUUID(), created_at: new Date().toISOString(), ...this.upsertRow }; rows.push(r); return { data: this.singleMode !== "none" || this.cols ? r : null, error: null };
+    }
     if (this.mode === "upsert") {
       const existing = this.onConflict.length ? rows.find((r) => this.onConflict.every((c) => r[c] === this.upsertRow[c])) : undefined;
       let out: Row;
       if (existing) { Object.assign(existing, this.upsertRow); out = existing; } else { out = { id: randomUUID(), created_at: new Date().toISOString(), ...this.upsertRow }; rows.push(out); }
       return { data: this.cols ? { ...out } : null, error: null };
     }
+    if (this.mode === "update" && this.db.beforeUpdate && this.db.beforeUpdate.table === this.table) { const h = this.db.beforeUpdate; this.db.beforeUpdate = null; h.run(this.db); }
     let hit = rows.filter((r) => this.filters.every((f) => f(r)));
-    if (this.mode === "update") { hit.forEach((r) => Object.assign(r, this.patch)); return { data: null, error: null }; }
+    if (this.mode === "update") { hit.forEach((r) => Object.assign(r, this.patch)); if (!this.cols) return { data: null, error: null }; const out = hit.map((r) => ({ ...r })); return { data: this.singleMode !== "none" ? out[0] ?? null : out, error: null }; }
     if (this.mode === "delete") { this.db.tables[this.table] = rows.filter((r) => !hit.includes(r)); return { data: null, error: null }; }
     if (this.orderBy) { const { col, asc } = this.orderBy; hit = [...hit].sort((a, b) => (String(a[col] ?? "") < String(b[col] ?? "") ? -1 : 1) * (asc ? 1 : -1)); }
     hit = hit.slice(0, this.max);
