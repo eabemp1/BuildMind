@@ -108,6 +108,43 @@ suite("ordering guarantees on real Postgres (guarded)", () => {
     expect((await q("select count(*)::int c from prepared_work"))[0].c).toBe(2);
   });
 
+  it.each([["saved-draft-ID path", true], ["Redo from Today", false]])("%s: a Redo paused in generation cannot clear an edit saved meanwhile (real Postgres, 20 rounds)", async (_n, byId) => {
+    for (let round = 0; round < 20; round++) {
+      await q("truncate prepared_work");
+      const d = (await post(prep, { task: TASK, projectId: P1, dayKey: D })).body.prep;
+      let release: () => void = () => undefined;
+      const calls0 = h.gen.mock.calls.length;
+      h.gen.mockImplementationOnce(() => new Promise((res) => { release = () => res({ kind: "outreach", platform: "whatsapp", prepared: { kind: "outreach", title: "O", summary: "s", sections: [], facts: [], needs: [], learned: [], variants: [{ id: "v1", label: "P", text: "REDO DRAFT" }] } }); }));
+      const redoReq = post(prep, { task: TASK, projectId: P1, ...(byId ? { prepId: d.id } : {}), regenerate: true, dayKey: D, seq: 1000 });
+      await vi.waitFor(() => expect(h.gen.mock.calls.length).toBeGreaterThan(calls0));
+      await post(record, { id: d.id, seq: 2000, event: "edited", variantId: "v1", originalText: "x", finalText: `edit ${round}` });
+      release();
+      const r = await redoReq;
+      expect(r.body.reason).toBe("redo_superseded");
+      const [row] = await q("select final_text, save_seq, payload::text p from prepared_work where id=$1", [d.id]);
+      expect(row.final_text).toBe(`edit ${round}`);
+      expect(String(row.p)).not.toContain("REDO DRAFT");
+      expect(row.save_seq).toBe(2000);
+      expect((await post(prep, { task: TASK, projectId: P1, prepId: d.id, dayKey: D })).body.prep.finalText).toBe(`edit ${round}`);
+    }
+  });
+
+  it("an edit and a Redo fired at the same moment (random order, 40 rounds): the later click always wins, nothing is half-written", async () => {
+    for (let round = 0; round < 40; round++) {
+      await q("truncate prepared_work");
+      const d = (await post(prep, { task: TASK, projectId: P1, dayKey: D })).body.prep;
+      const editFirst = Math.random() < 0.5;
+      const ops = [
+        () => post(record, { id: d.id, seq: editFirst ? 3000 : 1000, event: "edited", variantId: "v1", originalText: "x", finalText: "EDIT" }),
+        () => post(prep, { task: TASK, projectId: P1, prepId: d.id, regenerate: true, dayKey: D, seq: editFirst ? 1000 : 3000 }),
+      ];
+      await Promise.all(shuffle(ops).map((f) => f()));
+      const [row] = await q("select final_text, save_seq from prepared_work where id=$1", [d.id]);
+      if (editFirst) { expect(row.final_text).toBe("EDIT"); expect(row.save_seq).toBe(3000); } // the edit is the later click
+      else { expect(row.final_text).toBeNull(); expect(row.save_seq).toBe(3000); } // the Redo is the later click: it replaced the older edit
+    }
+  });
+
   it("quick consecutive selections (60 rounds, random arrival order): the later click is always what is stored", async () => {
     for (let round = 0; round < 60; round++) {
       await q("update break_predictions set tests=$1::jsonb, choose_rev=0 where id=$2", [JSON.stringify(tests), PRED]);
@@ -191,6 +228,7 @@ nomig("without the migrations the unguarded state is detected, never reported as
   afterAll(async () => { await admin.end(); });
   it("saves report guarded:false and selections report guard:jsonb", async () => {
     await q("truncate break_predictions, prepared_work, projects, user_behavior_state");
+    await q("insert into projects (id, user_id, startup_stage) values ($1,$2,'Idea')", [P1, A]);
     await q("insert into break_predictions (id, user_id, project_id, tests) values ($1,$2,$3,$4::jsonb)", [PRED, A, P1, JSON.stringify(tests)]);
     h.gen.mockReset();
     h.gen.mockImplementation(async () => ({ kind: "outreach", platform: "whatsapp", prepared: { title: "O", summary: "s", sections: [], variants: [{ id: "v1", label: "P", text: "Draft" }] } }));
@@ -199,5 +237,8 @@ nomig("without the migrations the unguarded state is detected, never reported as
     expect(s.status).toBe(200);
     expect(s.body.guarded).toBe(false);
     expect((await post(choose, { predictionId: PRED, testId: "t1", seq: 1, projectId: P1 })).body.guard).toBe("jsonb");
+    const redo = await post(prep, { task: TASK, projectId: P1, prepId: d.id, regenerate: true, dayKey: D, seq: 1000 });
+    expect(redo.status).toBe(200);
+    expect(redo.body.prep.guarded).toBe(false); // applied, but reported as unguarded: not a pass
   });
 });

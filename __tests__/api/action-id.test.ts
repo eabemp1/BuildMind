@@ -371,3 +371,93 @@ describe("Redo of a saved draft stays on that draft's own project, day and key",
     expect(snapshot(a.id)).toBe(before);
   });
 });
+
+describe("Redo takes part in the save-ordering guard (a Redo that started before a newer edit cannot clear it)", () => {
+  const save = (id: string, seq: number, text: string) => call(record, { id, seq, event: "edited", variantId: "v1", originalText: "x", finalText: text });
+  /** Pauses the model: returns a function that lets the pending generation finish. */
+  const pauseNextGeneration = () => {
+    let release: () => void = () => undefined;
+    h.gen.mockImplementationOnce(() => new Promise((res) => { release = () => res({ kind: "outreach", platform: "whatsapp", prepared: { kind: "outreach", title: "Outreach", summary: "s", sections: [], facts: [], needs: [], learned: [], variants: [{ id: "v1", label: "Personal", text: "A brand new draft from Redo" }] } }); }));
+    return () => release();
+  };
+  const waitForModel = (calls0: number) => vi.waitFor(() => expect(h.gen.mock.calls.length).toBeGreaterThan(calls0));
+  const reloadById = (id: string) => call(prep, { task: TASK, projectId: P1, prepId: id, dayKey: D }).then((r) => r.body.prep);
+
+  it.each([
+    ["the saved-draft-ID path", (id: string, seq?: number) => call(prep, { task: TASK, projectId: P1, prepId: id, regenerate: true, dayKey: D, ...(seq ? { seq } : {}) })],
+    ["Redo from Today (no draft id)", (_id: string, seq?: number) => call(prep, { task: TASK, projectId: P1, regenerate: true, dayKey: D, ...(seq ? { seq } : {}) })],
+  ])("%s: pause generation, save a newer edit, let Redo finish: the edit survives and survives reload", async (_name, redo) => {
+    const a = (await open(P1)).body.prep;
+    const calls0 = h.gen.mock.calls.length;
+    const release = pauseNextGeneration();
+    const redoRequest = redo(a.id, 1000); // clicked at order 1000
+    await waitForModel(calls0);
+    expect((await save(a.id, 2000, "My newer edit, typed after clicking Redo.")).status).toBe(200);
+    release();
+    const r = await redoRequest;
+    expect(r.status).toBe(200);
+    expect(r.body.reason).toBe("redo_superseded");
+    expect(r.body.prep.id).toBe(a.id);
+    expect(r.body.prep.finalText).toBe("My newer edit, typed after clicking Redo.");
+    // In the database: the edit and the OLD draft stand, nothing from the Redo, and the order did not go backwards.
+    expect(rowById(a.id).final_text).toBe("My newer edit, typed after clicking Redo.");
+    expect(JSON.stringify(rowById(a.id).payload)).not.toContain("brand new draft");
+    expect(rowById(a.id).save_seq).toBe(2000);
+    expect(db().rows("prepared_work")).toHaveLength(1);
+    // Reload.
+    expect((await reloadById(a.id)).finalText).toBe("My newer edit, typed after clicking Redo.");
+    expect((await open(P1)).body.prep.finalText).toBe("My newer edit, typed after clicking Redo.");
+  });
+
+  it.each([
+    ["the saved-draft-ID path", (id: string) => call(prep, { task: TASK, projectId: P1, prepId: id, regenerate: true, dayKey: D })],
+    ["Redo from Today (no draft id)", () => call(prep, { task: TASK, projectId: P1, regenerate: true, dayKey: D })],
+  ])("%s: an older tab that sends no sequence is still refused if an edit was saved while the model wrote", async (_name, redo) => {
+    const a = (await open(P1)).body.prep;
+    const calls0 = h.gen.mock.calls.length;
+    const release = pauseNextGeneration();
+    const redoRequest = redo(a.id);
+    await waitForModel(calls0);
+    await save(a.id, 500, "Edit saved during Redo.");
+    release();
+    expect((await redoRequest).body.reason).toBe("redo_superseded");
+    expect(rowById(a.id).final_text).toBe("Edit saved during Redo.");
+  });
+
+  it("a Redo with no newer edit applies, and a late save from BEFORE the Redo cannot undo it", async () => {
+    const a = (await open(P1)).body.prep;
+    await save(a.id, 500, "Edit before clicking Redo.");
+    const r = await call(prep, { task: TASK, projectId: P1, prepId: a.id, regenerate: true, dayKey: D, seq: 1000 });
+    expect(r.body.reason).toBeUndefined();
+    expect(r.body.prep.guarded).toBe(true);
+    expect(r.body.prep.finalText).toBeNull();
+    expect(rowById(a.id).save_seq).toBe(1000);
+    const late = await save(a.id, 600, "A slow save made before the Redo.");
+    expect(late.status).toBe(409);
+    expect(rowById(a.id).final_text).toBeNull();
+    expect(JSON.stringify(rowById(a.id).payload)).toContain("Draft number");
+  });
+
+  it("edits saved after a completed Redo apply normally", async () => {
+    const a = (await open(P1)).body.prep;
+    await call(prep, { task: TASK, projectId: P1, prepId: a.id, regenerate: true, dayKey: D, seq: 1000 });
+    expect((await save(a.id, 1500, "After the Redo.")).status).toBe(200);
+    expect(rowById(a.id).final_text).toBe("After the Redo.");
+  });
+
+  it("a refused Redo does not touch another project's draft either", async () => {
+    const a = (await open(P1)).body.prep;
+    const b = (await open(P2)).body.prep;
+    await save(b.id, 50, "B's edit.");
+    const bBefore = JSON.stringify(rowById(b.id));
+    const calls0 = h.gen.mock.calls.length;
+    const release = pauseNextGeneration();
+    const redoRequest = call(prep, { task: TASK, projectId: P2, prepId: a.id, regenerate: true, dayKey: D, seq: 1000 });
+    await waitForModel(calls0);
+    await save(a.id, 2000, "A's newer edit.");
+    release();
+    expect((await redoRequest).body.reason).toBe("redo_superseded");
+    expect(rowById(a.id).final_text).toBe("A's newer edit.");
+    expect(JSON.stringify(rowById(b.id))).toBe(bBefore);
+  });
+});

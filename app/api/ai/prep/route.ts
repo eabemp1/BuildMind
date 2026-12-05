@@ -29,6 +29,8 @@ const Body = z.object({
   projectId: z.string().uuid().nullable().optional(),
   firstStep: z.string().max(400).optional(),
   regenerate: z.boolean().optional(),
+  /** Click order of this request (the same increasing number edits carry). A Redo is refused if a newer edit was saved first. */
+  seq: z.number().int().positive().optional(),
   idea: z.string().max(1500).optional(),
   /** A saved draft chosen from search or the Library: open exactly this one, whatever day or kind the task text would suggest. */
   prepId: z.string().uuid().optional(),
@@ -37,6 +39,35 @@ const Body = z.object({
 });
 
 type Row = { task_text?: string | null; task_hash?: string; project_id?: string | null; id: string; kind: PrepKind; payload: Prepared; chosen_variant: string | null; final_text: string | null; status: string; outcome: string | null; corrections: number; day?: string };
+
+const ROW_COLS = "id,kind,payload,chosen_variant,final_text,status,outcome,corrections,day,task_hash,project_id,task_text";
+
+/** The draft's stored save order, or null if it cannot be read (the save_seq migration is not applied). */
+async function readSeq(admin: ReturnType<typeof createAdminClient>, userId: string, id: string): Promise<number | null> {
+  const { data, error } = await admin.from("prepared_work").select("save_seq").eq("id", id).eq("user_id", userId).maybeSingle();
+  if (error) return null;
+  return Number((data as { save_seq?: number | null } | null)?.save_seq ?? 0);
+}
+
+/**
+ * Writes a regenerated draft over an existing row under the SAME save-ordering guard edits use. The write applies only
+ * if no edit newer than this Redo has been saved: with the Redo's click-order number, `save_seq < seq`; without one (an
+ * older tab), only if the row is still at the order it had when this Redo started. A Redo that loses leaves the row
+ * (and the founder's edit) exactly as it is. The guard lives in the UPDATE itself, so an edit that lands while the model
+ * is still writing cannot be cleared when the model finishes. `guarded: false` means the migration is missing.
+ */
+async function guardedRedo(admin: ReturnType<typeof createAdminClient>, userId: string, id: string, patch: Record<string, unknown>, seq: number | undefined, baseline: number | null): Promise<{ result: "applied" | "superseded" | "failed"; guarded: boolean }> {
+  let q = admin.from("prepared_work").update(seq ? { ...patch, save_seq: seq } : patch).eq("id", id).eq("user_id", userId);
+  if (seq) q = q.lt("save_seq", seq);
+  else if (baseline !== null) q = q.eq("save_seq", baseline);
+  const { data, error } = await q.select("id");
+  if (error && /save_seq/i.test(error.message ?? "")) {
+    const { error: e2 } = await admin.from("prepared_work").update(patch).eq("id", id).eq("user_id", userId);
+    return { result: e2 ? "failed" : "applied", guarded: false };
+  }
+  if (error) return { result: "failed", guarded: true };
+  return { result: Array.isArray(data) && data.length > 0 ? "applied" : "superseded", guarded: Boolean(seq) || baseline !== null };
+}
 
 export async function POST(request: Request) {
   const user = await getRouteUser();
@@ -53,6 +84,14 @@ export async function POST(request: Request) {
   // Today's task for this project and local day, checked here. "Today's task" in Work is decided from this, never from wording.
   const todays = projectId ? await resolveTodayAction(admin, user.userId, { projectId, dayKey: day }) : null;
   const isTodays = (row: { task_hash?: string | null; project_id?: string | null; day?: string | null }) => Boolean(projectId) && draftIsTodays(row, todays, projectId as string, day);
+
+  /** The stored draft as the page shows it, used when a Redo was refused or failed and the saved draft stands. */
+  const standing = async (id: string, reason: string) => {
+    const { data } = await admin.from("prepared_work").select(ROW_COLS).eq("id", id).eq("user_id", user.userId).maybeSingle();
+    const c = data as Row | null;
+    if (!c) return NextResponse.json({ ok: false, error: "That saved draft was not found.", reason: "prep_not_found" }, { status: 404 });
+    return NextResponse.json({ ok: true, reason, prep: { id: c.id, matchesToday: isTodays(c), kind: c.kind, prepared: c.payload, chosenVariant: c.chosen_variant, finalText: c.final_text, status: c.status, outcome: c.outcome, corrections: c.corrections, day: c.day, cached: true, learned: [], performance: null } });
+  };
 
   // A draft picked by id keeps ITS kind. Guessing the kind again from the task text turned a saved interview kit
   // into three new outreach drafts (the task reads like outreach), and a draft from an earlier day was never found.
@@ -81,19 +120,23 @@ export async function POST(request: Request) {
     }
     const blockedInPlace = await gateAIUsage(user.userId, "core");
     if (blockedInPlace) return blockedInPlace;
+    // The draft's save order as of NOW. An edit saved while the model writes moves it, and then this Redo is refused.
+    const baselineInPlace = await readSeq(admin, user.userId, r.id);
     const gen = await generatePrep(admin, user.userId, { task: taskText, missionKind, projectId: rowProject, firstStep, idea, kind: r.kind }).catch(() => null);
     const made = gen ?? { kind: r.kind, platform: "other", prepared: fallbackPrep(r.kind, taskText, firstStep) };
     // A Redo that fails must not replace a good draft with a starting structure. Keep what was there and say so.
     if (made.prepared.degraded && r.payload && !r.payload.degraded) {
       return NextResponse.json({ ok: true, reason: "redo_failed", prep: { id: r.id, matchesToday: isTodays(r), kind: r.kind, prepared: r.payload, chosenVariant: r.chosen_variant, finalText: r.final_text, status: r.status, outcome: r.outcome, corrections: r.corrections, day: r.day, cached: true, learned: [], performance: null } });
     }
-    const { data: updated, error: upErr } = await admin.from("prepared_work").update({
+    const redo = await guardedRedo(admin, user.userId, r.id, {
       payload: made.prepared, platform: made.platform, chosen_variant: null, final_text: null, edit_ratio: null, status: "prepared", outcome: null, outcome_at: null, corrections: 0, updated_at: new Date().toISOString(),
-    }).eq("id", r.id).eq("user_id", user.userId).select("id").maybeSingle();
-    if (upErr || !updated) return NextResponse.json({ ok: false, error: "Could not save the new version. Your earlier draft is unchanged. Try again.", reason: "redo_unsafe" }, { status: 500 });
+    }, parsed.data.seq, baselineInPlace);
+    if (redo.result === "failed") return NextResponse.json({ ok: false, error: "Could not save the new version. Your earlier draft is unchanged. Try again.", reason: "redo_unsafe" }, { status: 500 });
+    // A newer edit was saved while this was being redone: the edit stands and the Redo is dropped.
+    if (redo.result === "superseded") return standing(r.id, "redo_superseded");
     const learnRows = PREP_META[r.kind].learns ? await loadLearnRows(admin, user.userId) : [];
     const i = (r.task_hash ?? "").lastIndexOf("|");
-    return NextResponse.json({ ok: true, prep: { actionId: i > 0 ? (r.task_hash as string).slice(0, i) : null, matchesToday: isTodays(r), id: r.id, day: r.day, kind: r.kind, prepared: made.prepared, chosenVariant: null, finalText: null, status: "prepared", outcome: null, corrections: 0, cached: false, learned: PREP_META[r.kind].learns ? learnedLessons(learnRows, r.kind) : [], performance: PREP_META[r.kind].learns ? performance(learnRows, r.kind) : null } });
+    return NextResponse.json({ ok: true, prep: { actionId: i > 0 ? (r.task_hash as string).slice(0, i) : null, matchesToday: isTodays(r), id: r.id, day: r.day, kind: r.kind, prepared: made.prepared, chosenVariant: null, finalText: null, status: "prepared", outcome: null, corrections: 0, cached: false, learned: PREP_META[r.kind].learns ? learnedLessons(learnRows, r.kind) : [], performance: PREP_META[r.kind].learns ? performance(learnRows, r.kind) : null, guarded: redo.guarded } });
   }
 
   const kind = forced ?? prepKindFor(task, missionKind);
@@ -137,6 +180,13 @@ export async function POST(request: Request) {
   const blocked = await gateAIUsage(user.userId, "core");
   if (blocked) return blocked;
 
+  // Redo from Today (no saved draft id): note the existing draft and its save order before the model starts.
+  let baseline: number | null = 0;
+  if (regenerate) {
+    const { data: ex } = await admin.from("prepared_work").select("id").eq("user_id", user.userId).eq("day", day).eq("task_hash", hash).maybeSingle();
+    baseline = ex ? await readSeq(admin, user.userId, (ex as { id: string }).id) : 0;
+  }
+
   const generated = await generatePrep(admin, user.userId, { task, missionKind, projectId, firstStep, idea, kind: forced ?? undefined }).catch(() => null);
   // Never return nothing: if generation failed, the founder still gets a starting structure from their own task.
   const result = generated ?? { kind, platform: "other", prepared: fallbackPrep(kind, task, firstStep) };
@@ -147,6 +197,21 @@ export async function POST(request: Request) {
     const p = prev as Row | null;
     if (p && !p.payload?.degraded) {
       return NextResponse.json({ ok: true, reason: "redo_failed", prep: { id: p.id, matchesToday: isTodays(p), kind: p.kind, prepared: p.payload, chosenVariant: p.chosen_variant, finalText: p.final_text, status: p.status, outcome: p.outcome, corrections: p.corrections, day: p.day, cached: true, learned: [], performance: null } });
+    }
+  }
+
+  if (regenerate) {
+    // Re-find the draft now: an edit may have been saved, or the row created, while the model was writing.
+    const { data: cur } = await admin.from("prepared_work").select("id").eq("user_id", user.userId).eq("day", day).eq("task_hash", hash).maybeSingle();
+    if (cur) {
+      const id = (cur as { id: string }).id;
+      const redo = await guardedRedo(admin, user.userId, id, {
+        project_id: projectId ?? null, task_text: task.slice(0, 600), kind: result.kind, platform: result.platform, payload: result.prepared,
+        chosen_variant: null, final_text: null, edit_ratio: null, status: "prepared", outcome: null, outcome_at: null, corrections: 0, updated_at: new Date().toISOString(),
+      }, parsed.data.seq, baseline);
+      if (redo.result === "failed") return NextResponse.json({ ok: false, error: "Could not save the new version. Your earlier draft is unchanged. Try again.", reason: "redo_unsafe" }, { status: 500 });
+      if (redo.result === "superseded") return standing(id, "redo_superseded");
+      return NextResponse.json({ ok: true, prep: { actionId, matchesToday: isTodays({ task_hash: hash, project_id: projectId ?? null, day }), id, day, kind: result.kind, prepared: result.prepared, chosenVariant: null, finalText: null, status: "prepared", outcome: null, corrections: 0, cached: false, guarded: redo.guarded, ...(await summary()) } });
     }
   }
 

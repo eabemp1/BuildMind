@@ -114,3 +114,52 @@ describe("PreparedWork opens a saved draft", () => {
     expect(errorText()).not.toMatch(/more hooks|fewer hooks|#310/i);
   });
 });
+
+describe("Redo takes part in the save order", () => {
+  const redoButton = () => Array.from(host.querySelectorAll("button")).find((b) => /^Redo/.test(b.textContent ?? "")) as HTMLButtonElement;
+  const NEW = { ...SAVED.prep, cached: false, finalText: null, status: "prepared", chosenVariant: null, prepared: { ...SAVED.prep.prepared, variants: [{ id: "v1", label: "Personal", text: "Brand new draft." }] } };
+  /** Holds the Redo request until release() is called, answering with the given body. */
+  const holdRedo = (body: unknown) => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => { release = r; });
+    (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mockImplementation(async (url: string, init?: { body?: string }) => {
+      const b = init?.body ? JSON.parse(init.body) : {};
+      calls.push({ url, body: b });
+      if (url === "/api/ai/prep" && b.regenerate) { await gate; return new Response(JSON.stringify(body), { status: 200 }); }
+      if (url === "/api/ai/prep") return new Response(JSON.stringify(SAVED), { status: 200 });
+      return new Response(JSON.stringify({ ok: true, status: "edited", guarded: true }), { status: 200 });
+    });
+    return release;
+  };
+
+  it("text typed while a Redo is running is kept when the Redo finishes, and is saved with a higher sequence", async () => {
+    await mount(); await flush(); await flush();
+    const release = holdRedo({ ok: true, prep: NEW });
+    await act(async () => { redoButton().click(); });
+    await flush();
+    const redo = calls.find((c) => c.url === "/api/ai/prep" && c.body.regenerate)!;
+    expect(typeof redo.body.seq).toBe("number");
+    expect(redo.body.prepId).toBe(SAVED.prep.id);
+    const editor = host.querySelector("textarea") as HTMLTextAreaElement;
+    await act(async () => { setValue(editor, "Typed while it was redoing."); });
+    await act(async () => { release(); }); await flush(); await flush();
+    const after = host.querySelector("textarea") as HTMLTextAreaElement;
+    expect(after.value).toBe("Typed while it was redoing.");
+    expect(host.textContent).toContain("You edited while this was being redone");
+    await blur(after);
+    const saves = calls.filter((c) => c.url === "/api/ai/prep/record");
+    expect(saves).toHaveLength(1);
+    expect(saves[0].body).toMatchObject({ finalText: "Typed while it was redoing." });
+    expect(saves[0].body.seq as number).toBeGreaterThan(redo.body.seq as number);
+  });
+
+  it("when the server drops a Redo because a newer edit was saved, the saved edit stays and the page says so", async () => {
+    await mount(); await flush(); await flush();
+    const release = holdRedo({ ok: true, reason: "redo_superseded", prep: { ...SAVED.prep, finalText: "Saved newer edit." } });
+    await act(async () => { redoButton().click(); });
+    await flush();
+    await act(async () => { release(); }); await flush(); await flush();
+    expect((host.querySelector("textarea") as HTMLTextAreaElement).value).toBe("Saved newer edit.");
+    expect(host.textContent).toContain("You saved a newer edit while this was being redone");
+  });
+});

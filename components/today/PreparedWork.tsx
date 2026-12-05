@@ -103,6 +103,10 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
   // Hooks stay above every early return below (loading, nothing yet): a hook after one changes the hook count between
   // renders and React throws error #310 the moment the draft loads.
   const saveChain = React.useRef<Promise<unknown>>(Promise.resolve());
+  // What the founder has typed since a Redo was clicked (click order), and the live editor state the async Redo reads when it finishes.
+  const typedSeq = React.useRef(0);
+  const liveTexts = React.useRef<Record<string, string>>({});
+  const liveActive = React.useRef("v1");
   const [saveState, setSaveState] = React.useState<"" | "saving" | "saved" | "failed">("");
   const [connectApp, setConnectApp] = React.useState<KeyApp | null>(null);
   const [theirReply, setTheirReply] = React.useState("");
@@ -119,16 +123,20 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
   // even while preparation is loading or no prep kind is available.
   const [followUp, setFollowUp] = React.useState("");
 
+  liveTexts.current = texts; liveActive.current = active;
   // Only the newest load may update the page: a slow answer for another project or task must not replace it.
   const loadToken = React.useRef(0);
   const load = React.useCallback(async (regenerate = false) => {
     if (!kind) return;
     const mine = ++loadToken.current;
+    // A Redo takes its place in the same save order as edits. If a newer edit is saved while the model is writing, the server drops this Redo.
+    const redoSeq = regenerate ? nextSaveSeq() : undefined;
     setLoading(true); setNote(""); setRedoNote(""); setLoadError("");
-    const r = await post<{ prep: Prep | null; reason?: string }>("/api/ai/prep", { task, missionKind: missionKind ?? null, projectId: projectId ?? null, firstStep, regenerate, ...(idea ? { idea } : {}), ...(prepId ? { prepId } : {}), dayKey: localDayKey() });
+    const r = await post<{ prep: Prep | null; reason?: string }>("/api/ai/prep", { task, missionKind: missionKind ?? null, projectId: projectId ?? null, firstStep, regenerate, ...(idea ? { idea } : {}), ...(prepId ? { prepId } : {}), ...(redoSeq ? { seq: redoSeq } : {}), dayKey: localDayKey() });
     if (mine !== loadToken.current) return;
     setLoading(false);
     if (!r.ok) { setLoadError(r.error ?? "Could not prepare this task."); if (regenerate) { setNote(r.error ?? ""); setRedoNote(`${r.error ?? "That did not finish."} Your earlier draft is still here. Tap Redo to try again.`); } return; }
+    if (r.data?.reason === "redo_superseded") setRedoNote("You saved a newer edit while this was being redone, so your edit was kept and the new version was not applied. Tap Redo again to replace it.");
     if (r.data?.reason === "redo_failed") setRedoNote("A new version could not be written this time. Your earlier draft is kept. Tap Redo to try again.");
     const p = r.data?.prep ?? null;
     setUnsaved(r.data?.reason === "setup");
@@ -139,7 +147,11 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
       const t: Record<string, string> = {}; const o: Record<string, string> = {};
       for (const v of p.prepared.variants) { t[v.id] = v.text; o[v.id] = v.text; }
       if (p.finalText && p.chosenVariant) t[p.chosenVariant] = p.finalText;
-      setTexts(t); setOrigin(o); setActive(p.chosenVariant ?? p.prepared.variants[0]?.id ?? "v1");
+      // Typing that started after Redo was clicked is the newer edit: keep it in the editor (it saves on blur, with a higher number than the Redo).
+      const keep = liveActive.current;
+      const typedAfter = redoSeq !== undefined && typedSeq.current > redoSeq && p.prepared.variants.some((v) => v.id === keep) && liveTexts.current[keep] !== undefined;
+      if (typedAfter) { t[keep] = liveTexts.current[keep]; setRedoNote("You edited while this was being redone, so your edit was kept in the box. The new version is in the other options. Tap Redo again to replace your edit."); }
+      setTexts(t); setOrigin(o); setActive(typedAfter ? keep : (p.chosenVariant ?? p.prepared.variants[0]?.id ?? "v1"));
     }
   }, [kind, task, missionKind, projectId, firstStep, prepId]); // onLoaded is a notification only
 
@@ -297,7 +309,7 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
           )}
           <textarea
             value={text} aria-label={`${current.label} draft`}
-            onChange={(e) => setTexts((t) => ({ ...t, [current.id]: e.target.value }))}
+            onChange={(e) => { typedSeq.current = nextSaveSeq(); setTexts((t) => ({ ...t, [current.id]: e.target.value })); }}
             onBlur={() => { if (text.trim() && text !== origin[current.id]) { bump("edited"); void record("edited"); } }}
             rows={Math.min(14, Math.max(4, Math.ceil(text.length / 70) + text.split("\n").length))}
             style={{ width: "100%", boxSizing: "border-box", resize: "vertical", background: "var(--bm-bg3)", border: "1px solid var(--bm-border2)", borderRadius: "var(--mood-radius, 10px)", padding: "10px 12px", color: "var(--bm-text)", fontFamily: "inherit", fontSize: "var(--text-sm)", lineHeight: "var(--leading-relaxed)" }}
