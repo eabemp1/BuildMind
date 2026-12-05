@@ -14,7 +14,7 @@ type Held = Research & { fingerprint: string };
 const field = { width: "100%", boxSizing: "border-box", padding: "10px 12px", fontSize: 16, borderRadius: 8, border: "1px solid var(--bm-border)", background: "var(--bm-bg)", color: "var(--bm-text)" } as const;
 const btn = { padding: "10px 14px", fontSize: 14, fontWeight: 600, borderRadius: 8, border: "1px solid var(--bm-border)", background: "var(--bm-bg3)", color: "var(--bm-text)", cursor: "pointer", minHeight: 44 } as const;
 
-type Reply<T> = { status: number; body: T & { ok?: boolean; error?: string; needsConfirm?: boolean; existingTask?: string; existingProjectName?: string | null; targetProjectName?: string | null; pinned?: boolean; replacedTask?: string | null } };
+type Reply<T> = { status: number; body: T & { ok?: boolean; error?: string; needsConfirm?: boolean; existing?: unknown; recoverable?: boolean; todayChanged?: boolean; alreadyApplied?: boolean; stillOnToday?: boolean; existingTask?: string; existingProjectName?: string | null; targetProjectName?: string | null; pinned?: boolean; replacedTask?: string | null } };
 /** A network failure is a result (status 0), never a thrown error that leaves the page stuck on "Working…". */
 async function post<T>(url: string, body: unknown): Promise<Reply<T>> {
   try {
@@ -159,7 +159,9 @@ function QuestionForm({ text, k, onAnswer, signalled, onSignal }: { text: string
   );
 }
 
-type Confirm = { existingTask: string; existingProjectName: string | null; targetProjectName: string | null };
+type Existing = { taskId: string; revision: string; existingProjectId: string | null; day: string; targetProjectId: string; replacement: string };
+type Confirm = { existingTask: string; existingProjectName: string | null; targetProjectName: string | null; existing: Existing };
+const newId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : "00000000-0000-4000-8000-" + Math.random().toString(16).slice(2, 14).padEnd(12, "0"));
 
 /** Hold, dismiss, or (only when a check is proposed) prepare it, pick the project, and approve. Nothing reaches Today before the last click. */
 function CheckDecision({ proposed, explorationId, onHold, onDismiss }: { proposed: string | null; explorationId?: string; onHold: () => void; onDismiss: () => void }) {
@@ -170,17 +172,27 @@ function CheckDecision({ proposed, explorationId, onHold, onDismiss }: { propose
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [working, setWorking] = useState(false);
   const [result, setResult] = useState<string | null>(null);
+  // One id per approval attempt. A retry reuses it (so it cannot be applied twice); changing the check or the project starts a new one.
+  const [approvalId, setApprovalId] = useState(newId);
+  const [retry, setRetry] = useState(false);
   const target = projects.find((p) => p.id === projectId);
+  const fresh = () => { setApprovalId(newId()); setRetry(false); setConfirm(null); };
 
-  async function approve(confirmReplaceOf?: string) {
+  async function approve(confirmReplace?: Existing) {
     if (!explorationId || !projectId) return;
     setWorking(true); setResult(null);
-    const r = await post<object>("/api/discovery/decide", { explorationId, decision: "explore", approvedCheck: text.trim(), projectId, dayKey: localDayKey(), confirmReplaceOf });
+    const r = await post<object>("/api/discovery/decide", { explorationId, decision: "explore", approvedCheck: text.trim(), projectId, approvalId, dayKey: localDayKey(), confirmReplace });
     setWorking(false);
-    if (r.status === 409 && r.body.needsConfirm && r.body.existingTask) return setConfirm({ existingTask: r.body.existingTask, existingProjectName: r.body.existingProjectName ?? null, targetProjectName: r.body.targetProjectName ?? target?.name ?? null });
-    if (!r.body.ok) { setConfirm(null); return setResult(r.body.error ?? "Could not save. Nothing was added to Today."); }
-    setConfirm(null); setOpen(false);
-    setResult(r.body.replacedTask ? `Done. "${r.body.replacedTask}" was replaced on Today by your check for ${target?.name ?? "that project"}.` : `Done. Your check is on Today for ${target?.name ?? "that project"}.`);
+    const b = r.body;
+    if (r.status === 409 && b.needsConfirm && b.existingTask && b.existing) return setConfirm({ existingTask: b.existingTask, existingProjectName: b.existingProjectName ?? null, targetProjectName: b.targetProjectName ?? target?.name ?? null, existing: b.existing as Existing });
+    if (r.status === 0) { setRetry(true); return setResult("Could not tell whether that saved. Try again: it will not be added twice, and it will not replace anything newer."); }
+    if (b.recoverable) { setRetry(true); setConfirm(null); return setResult(b.error ?? "Your task is on Today, but the decision was not recorded. Try again to finish."); }
+    if (!b.ok) { setConfirm(null); setRetry(r.status >= 500); return setResult(b.error ?? "Could not save. Nothing was added to Today."); }
+    setConfirm(null); setOpen(false); setRetry(false);
+    const name = target?.name ?? "that project";
+    setResult(b.alreadyApplied || b.stillOnToday === false
+      ? `Saved. Your check was added for ${name}${b.stillOnToday === false ? ", and a newer task has replaced it since" : ""}. Nothing was added twice.`
+      : b.replacedTask ? `Done. "${b.replacedTask}" was replaced on Today by your check for ${name}.` : `Done. Your check is on Today for ${name}.`);
   }
 
   return (
@@ -192,15 +204,15 @@ function CheckDecision({ proposed, explorationId, onHold, onDismiss }: { propose
       </div>
       {open && !confirm && (
         <div style={{ marginTop: 10, display: "grid", gap: 8 }}>
-          <label style={{ fontSize: 13 }}>The check, in your words<textarea style={{ ...field, minHeight: 60 }} value={text} onChange={(e) => setText(e.target.value)} maxLength={300} /></label>
+          <label style={{ fontSize: 13 }}>The check, in your words<textarea style={{ ...field, minHeight: 60 }} value={text} onChange={(e) => { setText(e.target.value); fresh(); }} maxLength={300} /></label>
           <label style={{ fontSize: 13 }}>Which project is it for?
-            <select style={field} value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+            <select style={field} value={projectId} onChange={(e) => { setProjectId(e.target.value); fresh(); }}>
               <option value="">Choose a project</option>
               {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </label>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <button style={btn} disabled={working || !projectId || text.trim().length < 8} onClick={() => approve()}>{working ? "Saving…" : "Put this on Today"}</button>
+            <button style={btn} disabled={working || !projectId || text.trim().length < 8} onClick={() => approve()}>{working ? "Saving…" : retry ? "Try again" : "Put this on Today"}</button>
             <button style={btn} onClick={() => { setOpen(false); setResult("Not added. Nothing changed on Today."); }}>Not now</button>
           </div>
         </div>
@@ -210,7 +222,7 @@ function CheckDecision({ proposed, explorationId, onHold, onDismiss }: { propose
           <p style={{ margin: 0, fontSize: 14 }}>Today already has this task{confirm.existingProjectName ? ` (project: ${confirm.existingProjectName})` : ""}: <strong>{confirm.existingTask}</strong></p>
           <p style={{ margin: "6px 0 0", fontSize: 14 }}>Replace it with <strong>{text.trim()}</strong> for {confirm.targetProjectName ?? target?.name ?? "the chosen project"}?</p>
           <div style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
-            <button style={btn} disabled={working} onClick={() => approve(confirm.existingTask)}>{working ? "Saving…" : "Replace it"}</button>
+            <button style={btn} disabled={working} onClick={() => approve(confirm.existing)}>{working ? "Saving…" : "Replace it"}</button>
             <button style={btn} onClick={() => { setConfirm(null); setOpen(false); setResult("Kept what was on Today. Nothing changed."); }}>Keep what is there</button>
           </div>
         </div>

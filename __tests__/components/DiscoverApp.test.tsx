@@ -164,28 +164,31 @@ describe("D02: nothing reaches Today without an explicit approval", () => {
     expect(decides()).toHaveLength(1);
     expect(decides()[0].body).toMatchObject({ explorationId: "e1", decision: "explore", projectId: "p2", approvedCheck: "Ask five hawkers how they get paid today." });
     expect(decides()[0].body.dayKey).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-    expect(decides()[0].body.confirmReplaceOf).toBeUndefined();
+    expect(decides()[0].body.confirmReplace).toBeUndefined();
+    expect(decides()[0].body.approvalId).toMatch(/^[0-9a-f-]{36}$/);
     expect(host.textContent).toContain("on Today for Project Two");
   });
 
   it("an existing different task is shown by name and replaced only after the founder confirms THAT task", async () => {
     await toApproval();
-    handlers.unshift((r) => (r.url === "/api/discovery/decide" && !r.body.confirmReplaceOf ? json({ ok: false, needsConfirm: true, existingTask: "Existing task text", existingProjectName: "Project One", targetProjectName: "Project Two", error: "x" }, 409) : undefined));
+    const existing = { taskId: "a:1234567890abcdef", revision: "2026-12-05T10:00:00.000Z", existingProjectId: "p1", day: "2026-12-05", targetProjectId: "p2", replacement: "x" };
+    handlers.unshift((r) => (r.url === "/api/discovery/decide" && !r.body.confirmReplace ? json({ ok: false, needsConfirm: true, existingTask: "Existing task text", existingProjectName: "Project One", targetProjectName: "Project Two", existing, error: "x" }, 409) : undefined));
     await click(/Put this on Today/);
     expect(host.textContent).toContain("Existing task text");
     expect(host.textContent).toContain("project: Project One");
     expect(host.textContent).toContain("Project Two");
     expect(decides()).toHaveLength(1);
-    handlers.unshift((r) => (r.url === "/api/discovery/decide" && r.body.confirmReplaceOf ? json({ ok: true, replacedTask: "Existing task text" }) : undefined));
+    handlers.unshift((r) => (r.url === "/api/discovery/decide" && r.body.confirmReplace ? json({ ok: true, replacedTask: "Existing task text", stillOnToday: true }) : undefined));
     await click(/Replace it/);
     expect(decides()).toHaveLength(2);
-    expect(decides()[1].body.confirmReplaceOf).toBe("Existing task text");
+    expect(decides()[1].body.confirmReplace).toEqual(existing); // exactly what the server showed, not the wording
+    expect(decides()[1].body.approvalId).toBe(decides()[0].body.approvalId);
     expect(host.textContent).toContain("was replaced on Today");
   });
 
   it("declining the replacement sends nothing more and says nothing changed", async () => {
     await toApproval();
-    handlers.unshift((r) => (r.url === "/api/discovery/decide" ? json({ ok: false, needsConfirm: true, existingTask: "Existing task text", existingProjectName: null, targetProjectName: "Project Two", error: "x" }, 409) : undefined));
+    handlers.unshift((r) => (r.url === "/api/discovery/decide" ? json({ ok: false, needsConfirm: true, existingTask: "Existing task text", existingProjectName: null, targetProjectName: "Project Two", existing: { taskId: "a:1", revision: "r", existingProjectId: null, day: "2026-12-05", targetProjectId: "p2", replacement: "x" }, error: "x" }, 409) : undefined));
     await click(/Put this on Today/);
     await click(/Keep what is there/);
     expect(decides()).toHaveLength(1);
@@ -198,5 +201,34 @@ describe("D02: nothing reaches Today without an explicit approval", () => {
     await click(/Put this on Today/);
     expect(host.textContent).toContain("Break test you chose");
     expect(host.textContent).not.toMatch(/Done\./);
+  });
+
+  it("a lost reply or a recoverable failure is retried with the SAME approval id; editing the check starts a new one", async () => {
+    await toApproval();
+    handlers.unshift((r) => (r.url === "/api/discovery/decide" ? Promise.reject(new Error("offline")) : undefined));
+    await click(/Put this on Today/);
+    expect(host.textContent).toContain("it will not be added twice");
+    handlers.shift();
+    handlers.unshift((r) => (r.url === "/api/discovery/decide" ? json({ ok: false, recoverable: true, todayChanged: true, error: "Your task is on Today, but your decision could not be recorded. Try again to finish; it will not be added twice." }, 503) : undefined));
+    await click(/Try again/);
+    expect(host.textContent).toContain("Your task is on Today");
+    expect(host.textContent).not.toMatch(/Done\./);
+    handlers.unshift((r) => (r.url === "/api/discovery/decide" ? json({ ok: true, alreadyApplied: false, replacedTask: null, stillOnToday: true }) : undefined));
+    await click(/Try again/);
+    const ids = decides().map((r) => r.body.approvalId);
+    expect(ids).toHaveLength(3);
+    expect(new Set(ids).size).toBe(1);
+    expect(host.textContent).toContain("Done.");
+  });
+
+  it("changing the check or the project mid-retry gives a new approval id", async () => {
+    await toApproval();
+    handlers.unshift((r) => (r.url === "/api/discovery/decide" ? Promise.reject(new Error("offline")) : undefined));
+    await click(/Put this on Today/);
+    await act(async () => { setValue(host.querySelector("textarea[maxlength='300']") as HTMLTextAreaElement, "A different check, worded another way."); });
+    await click(/Put this on Today/);
+    const ids = decides().map((r) => r.body.approvalId);
+    expect(ids).toHaveLength(2);
+    expect(ids[0]).not.toBe(ids[1]);
   });
 });

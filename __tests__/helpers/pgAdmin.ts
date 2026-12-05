@@ -48,7 +48,7 @@ export function makePgAdmin(url: string) {
         let sql = ""; let params = [...this.params];
         const ret = this.cols === "*" ? "*" : this.cols;
         if (this.mode === "select") sql = `SELECT ${ret} FROM ${q(this.table)}${w}${this.ord}${this.lim}`;
-        else if (this.mode === "delete") sql = `DELETE FROM ${q(this.table)}${w}`;
+        else if (this.mode === "delete") sql = `DELETE FROM ${q(this.table)}${w} RETURNING *`;
         else if (this.mode === "update") {
           const keys = Object.keys(this.patch); const base = params.length;
           params = [...params, ...keys.map((k) => val(k, this.patch[k]))];

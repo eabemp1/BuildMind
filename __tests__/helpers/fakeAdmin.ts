@@ -6,6 +6,8 @@ type Filter = (r: Row) => boolean;
 export class FakeDb {
   tables: Record<string, Row[]> = {};
   failTables = new Set<string>();
+  /** Test hook: the next `times` writes (update/insert/delete/upsert) to the table fail with a database error. */
+  failWrites: { table: string; times: number } | null = null;
   /** Test hook: runs once, just before the next insert into the table, to simulate another request winning the insert. */
   /** Test hook: runs once, just before the next UPDATE on the table, to simulate another request writing first. */
   beforeUpdate: { table: string; run: (db: FakeDb) => void } | null = null;
@@ -47,6 +49,7 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
   then<T1, T2>(ok?: (v: { data: unknown; error: { message: string } | null; count?: number }) => T1, bad?: (e: unknown) => T2) { return Promise.resolve(this.run()).then(ok, bad); }
 
   private run(): { data: unknown; error: { message: string } | null; count?: number } {
+    if (this.mode !== "select" && this.db.failWrites && this.db.failWrites.table === this.table && this.db.failWrites.times > 0) { this.db.failWrites.times--; return { data: null, error: { message: "connection reset" } }; }
     if (this.db.failTables.has(this.table)) return { data: null, error: { message: `relation "${this.table}" does not exist` } };
     const rows = this.db.rows(this.table);
     if (this.mode === "insert") {
@@ -65,7 +68,7 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
     if (this.mode === "update" && this.db.beforeUpdate && this.db.beforeUpdate.table === this.table) { const h = this.db.beforeUpdate; this.db.beforeUpdate = null; h.run(this.db); }
     let hit = rows.filter((r) => this.filters.every((f) => f(r)));
     if (this.mode === "update") { hit.forEach((r) => Object.assign(r, this.patch)); if (!this.cols) return { data: null, error: null }; const out = hit.map((r) => ({ ...r })); return { data: this.singleMode !== "none" ? out[0] ?? null : out, error: null }; }
-    if (this.mode === "delete") { this.db.tables[this.table] = rows.filter((r) => !hit.includes(r)); return { data: null, error: null }; }
+    if (this.mode === "delete") { this.db.tables[this.table] = rows.filter((r) => !hit.includes(r)); return { data: this.cols ? hit.map((r) => ({ ...r })) : null, error: null }; }
     if (this.orderBy) { const { col, asc } = this.orderBy; hit = [...hit].sort((a, b) => (String(a[col] ?? "") < String(b[col] ?? "") ? -1 : 1) * (asc ? 1 : -1)); }
     hit = hit.slice(0, this.max);
     if (this.head) return { data: null, error: null, count: hit.length };

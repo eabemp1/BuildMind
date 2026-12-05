@@ -49,6 +49,8 @@ export type TodayActionCache = {
   source: "overnight" | "today-action";
   /** How many times this exact task has been served without a matching reflection. */
   shown_count?: number;
+  /** Set only on a task the founder approved from Discovery: the approval that wrote it. Any other writer replaces the whole value, which clears it. */
+  discoveryApproval?: string;
 };
 
 type ProjectLike = {
@@ -234,7 +236,7 @@ export async function commitBriefingActionCache(
 /**
  * Writes Today's cache only if it is still exactly what the caller read: `observed` is the row's updated_at (null = row exists
  * without one) or `undefined` when no row existed. Returns false when anything wrote in between, so the caller can look again
- * and ask the founder again rather than replace something they have not seen. Used where a founder explicitly replaces the
+ * and ask the founder again rather than replace something they have not seen. Returns the new `updated_at` (the revision this write created) or null. Used where a founder explicitly replaces the
  * current task (Discovery's approved check).
  */
 export async function writeTodayActionCacheIfUnchanged(
@@ -242,7 +244,7 @@ export async function writeTodayActionCacheIfUnchanged(
   userId: string,
   cache: TodayActionCache,
   observed: string | null | undefined,
-): Promise<boolean> {
+): Promise<string | null> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const db = admin as any;
   const now = Date.now();
@@ -250,13 +252,35 @@ export async function writeTodayActionCacheIfUnchanged(
   const value = { ...cache, shown_count: 1 };
   if (observed === undefined) {
     const { error } = await db.from("user_behavior_state").insert({ user_id: userId, key: "today_action_cache", value, updated_at: stamp });
-    if (!error) return true;
-    if (error.code === "23505" || /duplicate key|unique constraint/i.test(error.message ?? "")) return false;
+    if (!error) return stamp;
+    if (error.code === "23505" || /duplicate key|unique constraint/i.test(error.message ?? "")) return null;
     throw new Error(error.message ?? "Failed to persist today_action_cache");
   }
   let q = db.from("user_behavior_state").update({ value, updated_at: stamp }).eq("user_id", userId).eq("key", "today_action_cache");
   q = observed === null ? q.is("updated_at", null) : q.eq("updated_at", observed);
   const { data: hit, error } = await q.select("user_id");
   if (error) throw new Error(error.message ?? "Failed to persist today_action_cache");
-  return Array.isArray(hit) && hit.length > 0;
+  return Array.isArray(hit) && hit.length > 0 ? stamp : null;
+}
+
+/**
+ * Undoes a write made by `writeTodayActionCacheIfUnchanged`, but only while that write is still the current revision
+ * (`expectedStamp`). `previous` is the row as it was before (null = there was none). If anything else wrote since, the
+ * founder's newer state is left alone and "changed" is returned. Throws only on a real database error.
+ */
+export async function restoreTodayActionCache(
+  admin: SupabaseAdminLike,
+  userId: string,
+  expectedStamp: string,
+  previous: { value: unknown; updated_at: string | null } | null,
+): Promise<"restored" | "changed"> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const db = admin as any;
+  const base = (m: any) => m.eq("user_id", userId).eq("key", "today_action_cache").eq("updated_at", expectedStamp); // eslint-disable-line @typescript-eslint/no-explicit-any
+  const q = previous
+    ? base(db.from("user_behavior_state").update({ value: previous.value, updated_at: new Date(Math.max(Date.now(), Date.parse(expectedStamp) + 1)).toISOString() }))
+    : base(db.from("user_behavior_state").delete());
+  const { data: hit, error } = await q.select("user_id");
+  if (error) throw new Error(error.message ?? "Failed to restore today_action_cache");
+  return Array.isArray(hit) && hit.length > 0 ? "restored" : "changed";
 }
