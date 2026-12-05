@@ -43,6 +43,8 @@ const Body = z.object({
   dayKey: z.string().max(10).optional(),
 });
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
+/** Any failure after an approval was sent may have committed: never claim "nothing was changed". A retry with the same id and payload answers from the receipt. */
+const UNCONFIRMED = "We couldn't confirm the save. Try again to check.";
 const fail = (error: string, status = 500, extra: Record<string, unknown> = {}) => NextResponse.json({ ok: false, error, ...extra }, { status });
 
 export async function POST(request: Request) {
@@ -82,7 +84,7 @@ export async function POST(request: Request) {
     return error ? null : (data as { result: string; replaced?: string | null } | null);
   };
   const answer = (r: { result: string; replaced?: string | null } | null) => {
-    if (!r) return fail("Could not save. Nothing was changed. Try again.");
+    if (!r) return fail(UNCONFIRMED, 500, { unconfirmed: true });
     if (r.result === "applied") return NextResponse.json({ ok: true, replacedTask: r.replaced ?? null });
     if (r.result === "already") return NextResponse.json({ ok: true, alreadyApplied: true, replacedTask: r.replaced ?? null });
     if (r.result === "mismatch") return fail("This approval id was used for a different check. Start again.", 409, { approvalMismatch: true });
@@ -92,7 +94,7 @@ export async function POST(request: Request) {
 
   // An approval id that already has a receipt is answered from the receipt; Today is not looked at, so a retry of an older approval is inert.
   const { data: receipt, error: rcErr } = await admin.from("discovery_approvals").select("approval_id").eq("approval_id", approvalId).maybeSingle();
-  if (rcErr) return fail("Could not save. Nothing was changed. Try again.");
+  if (rcErr) return fail(UNCONFIRMED, 500, { unconfirmed: true });
   if (receipt) return answer(await commit({ revision: null, cache: null, replaced: null }));
 
   const pinned = await resolveTodayAction(admin as never, g.userId, { projectId, dayKey: day });
@@ -100,7 +102,7 @@ export async function POST(request: Request) {
     return fail("Today is showing the Break test you chose for this project. Change that choice first; a Discovery check will not replace it.", 409, { pinned: true, existingTask: pinned.task });
 
   const { data: row, error: rowErr } = await admin.from("user_behavior_state").select("value, updated_at").eq("user_id", g.userId).eq("key", "today_action_cache").maybeSingle();
-  if (rowErr) return fail("Could not save. Nothing was changed. Try again.");
+  if (rowErr) return fail(UNCONFIRMED, 500, { unconfirmed: true });
   const cur = (row as { value?: { date?: string; projectId?: string; data?: { action?: string } } } | null)?.value;
   const revision = ((row as { updated_at?: string | null } | null)?.updated_at as string | null | undefined) ?? null;
   const holds = cur && cur.date === day && cur.data?.action ? { task: cur.data.action, projectId: cur.projectId ?? null } : null;

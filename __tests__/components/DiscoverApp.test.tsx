@@ -203,22 +203,40 @@ describe("D02: nothing reaches Today without an explicit approval", () => {
     expect(host.textContent).not.toMatch(/Done\./);
   });
 
-  it("a lost reply or a recoverable failure is retried with the SAME approval id; editing the check starts a new one", async () => {
+  const UNCONFIRMED = "We couldn't confirm the save. Try again to check.";
+  it("a lost reply or an unconfirmed save says so, never 'nothing was changed', and is retried with the SAME approval id", async () => {
     await toApproval();
     handlers.unshift((r) => (r.url === "/api/discovery/decide" ? Promise.reject(new Error("offline")) : undefined));
     await click(/Put this on Today/);
-    expect(host.textContent).toContain("it will not be added twice");
+    expect(host.textContent).toContain(UNCONFIRMED);
+    expect(host.textContent).not.toMatch(/Nothing was changed|Nothing was added/);
     handlers.shift();
-    handlers.unshift((r) => (r.url === "/api/discovery/decide" ? json({ ok: false, recoverable: true, todayChanged: true, error: "Your task is on Today, but your decision could not be recorded. Try again to finish; it will not be added twice." }, 503) : undefined));
+    handlers.unshift((r) => (r.url === "/api/discovery/decide" ? json({ ok: false, unconfirmed: true, error: UNCONFIRMED }, 500) : undefined));
     await click(/Try again/);
-    expect(host.textContent).toContain("Your task is on Today");
-    expect(host.textContent).not.toMatch(/Done\./);
-    handlers.unshift((r) => (r.url === "/api/discovery/decide" ? json({ ok: true, alreadyApplied: false, replacedTask: null, stillOnToday: true }) : undefined));
+    expect(host.textContent).toContain(UNCONFIRMED);
+    expect(host.textContent).not.toMatch(/Done\.|Nothing was changed/);
+    handlers.unshift((r) => (r.url === "/api/discovery/decide" ? json({ ok: true, alreadyApplied: true, replacedTask: null }) : undefined));
     await click(/Try again/);
     const ids = decides().map((r) => r.body.approvalId);
     expect(ids).toHaveLength(3);
     expect(new Set(ids).size).toBe(1);
-    expect(host.textContent).toContain("Done.");
+    expect(new Set(decides().map((r) => JSON.stringify({ ...r.body, dayKey: 0 }))).size).toBe(1); // same payload every time
+    expect(host.textContent).toContain("already added");
+  });
+
+  it("a retry after a confirmed replacement sends the same confirmation again", async () => {
+    await toApproval();
+    const existing = { taskId: "a:1234567890abcdef", revision: "2026-12-05T10:00:00.000Z", existingProjectId: "p1", day: "2026-12-05", targetProjectId: "p2", replacement: "x" };
+    handlers.unshift((r) => (r.url === "/api/discovery/decide" && !r.body.confirmReplace ? json({ ok: false, needsConfirm: true, existingTask: "Existing task text", existingProjectName: "Project One", targetProjectName: "Project Two", existing, error: "x" }, 409) : undefined));
+    await click(/Put this on Today/);
+    handlers.unshift((r) => (r.url === "/api/discovery/decide" && r.body.confirmReplace ? json({ ok: false, unconfirmed: true, error: UNCONFIRMED }, 500) : undefined));
+    await click(/Replace it/);
+    expect(host.textContent).toContain(UNCONFIRMED);
+    await click(/Try again/);
+    const sent = decides().slice(1);
+    expect(sent).toHaveLength(2);
+    expect(sent[1].body.confirmReplace).toEqual(existing);
+    expect(sent[1].body.approvalId).toBe(sent[0].body.approvalId);
   });
 
   it("changing the check or the project mid-retry gives a new approval id", async () => {

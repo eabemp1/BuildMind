@@ -99,7 +99,7 @@ suite("approving a Discovery check on real Postgres", () => {
     try {
       const r = await call(ap(1, { confirmReplace: prompt.body.existing }));
       expect(r.status).toBe(500);
-      expect(r.body.error).toMatch(/Nothing was changed/);
+      expect(r.body.error).toBe("We couldn't confirm the save. Try again to check.");
       expect(await wholeState()).toBe(before); // Today, the exploration and the receipts: byte for byte as before
     } finally { await q("drop trigger bm_fail_decision on discovery_explorations"); await q("drop function bm_fail_decision()"); }
     const ok = await call(ap(1, { confirmReplace: prompt.body.existing }));
@@ -149,6 +149,28 @@ suite("approving a Discovery check on real Postgres", () => {
       expect(again.status).toBe(200);
       expect(again.body.alreadyApplied).toBe(true);
     }
+  });
+
+  it("the first request commits but its response is lost: the retry returns the original receipt, adds none, and leaves a newer task and decision alone", async () => {
+    const real = admin.rpc;
+    let lost = true;
+    h.db = { ...admin, from: admin.from, rpc: async (fn: string, a: Record<string, unknown>) => { const r = await real(fn, a); if (lost) { lost = false; return { data: null, error: { message: "fetch failed" } }; } return r; } };
+    try {
+      const first = await call(ap(30));
+      expect(first.status).toBe(500);
+      expect(first.body.error).toBe("We couldn't confirm the save. Try again to check.");
+      expect((await counts()).receipts).toBe(1); // it did commit
+      const decided = (await exploration()).decided_at;
+      await q("update user_behavior_state set value=$2::jsonb where user_id=$1 and key='today_action_cache'", [A, JSON.stringify({ date: TODAY, projectId: P1, data: { action: "NEWER TASK" } })]);
+      await q("update discovery_explorations set decision='hold', decided_at=now() + interval '1 second' where id=$1", [EX]); // a newer decision
+      const before = await wholeState();
+      const retry = await call(ap(30)); // same id, same payload
+      expect(retry.status).toBe(200);
+      expect(retry.body.alreadyApplied).toBe(true);
+      expect(await wholeState()).toBe(before);
+      expect((await counts()).receipts).toBe(1);
+      expect(decided).not.toBeNull();
+    } finally { h.db = admin; }
   });
 
   it("a different check under an existing approval id is refused and changes nothing", async () => {

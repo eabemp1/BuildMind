@@ -175,18 +175,21 @@ function CheckDecision({ proposed, explorationId, onHold, onDismiss }: { propose
   // One id per approval attempt. A retry reuses it (so it cannot be applied twice); changing the check or the project starts a new one.
   const [approvalId, setApprovalId] = useState(newId);
   const [retry, setRetry] = useState(false);
+  const sentConfirm = useRef<Existing | undefined>(undefined); // a retry sends exactly what the first attempt sent
   const target = projects.find((p) => p.id === projectId);
-  const fresh = () => { setApprovalId(newId()); setRetry(false); setConfirm(null); };
+  const fresh = () => { setApprovalId(newId()); setRetry(false); setConfirm(null); sentConfirm.current = undefined; };
 
   async function approve(confirmReplace?: Existing) {
     if (!explorationId || !projectId) return;
     setWorking(true); setResult(null);
-    const r = await post<object>("/api/discovery/decide", { explorationId, decision: "explore", approvedCheck: text.trim(), projectId, approvalId, dayKey: localDayKey(), confirmReplace });
+    const sent = confirmReplace ?? (retry ? sentConfirm.current : undefined);
+    sentConfirm.current = sent;
+    const r = await post<object>("/api/discovery/decide", { explorationId, decision: "explore", approvedCheck: text.trim(), projectId, approvalId, dayKey: localDayKey(), confirmReplace: sent });
     setWorking(false);
     const b = r.body;
     if (r.status === 409 && b.needsConfirm && b.existingTask && b.existing) return setConfirm({ existingTask: b.existingTask, existingProjectName: b.existingProjectName ?? null, targetProjectName: b.targetProjectName ?? target?.name ?? null, existing: b.existing as Existing });
-    if (r.status === 0) { setRetry(true); return setResult("Could not tell whether that saved. Try again: it will not be added twice."); }
-    if (!b.ok) { setConfirm(null); setRetry(r.status >= 500); return setResult(b.error ?? "Could not save. Nothing was changed."); }
+    if (r.status === 0) { setRetry(true); return setResult("We couldn't confirm the save. Try again to check."); }
+    if (!b.ok) { setConfirm(null); setRetry(r.status >= 500); return setResult(b.error ?? "We couldn't confirm the save. Try again to check."); }
     setConfirm(null); setOpen(false); setRetry(false);
     const name = target?.name ?? "that project";
     setResult(b.alreadyApplied

@@ -11,6 +11,8 @@ export class FakeDb {
   /** Test hook: runs once, just before the next insert into the table, to simulate another request winning the insert. */
   /** Test hook: runs once, just before the next UPDATE on the table, to simulate another request writing first. */
   beforeUpdate: { table: string; run: (db: FakeDb) => void } | null = null;
+  /** Test hook: the next discovery_approve commits, but its response never reaches the caller (a network error). */
+  loseNextRpcResponse = false;
   beforeInsert: { table: string; run: (db: FakeDb, row: Row) => void } | null = null;
   constructor(seed: Record<string, Row[]> = {}) { this.tables = JSON.parse(JSON.stringify(seed)); }
   from(name: string) { return new Query(this, name); }
@@ -37,6 +39,7 @@ export class FakeDb {
       if (this.failWrites?.table === "discovery_explorations" && this.failWrites.times > 0) { this.failWrites.times--; throw new Error("connection reset"); }
       Object.assign(ex, { decision: "explore", decided_at: ts, project_id: a.p_project, chose_problem_at: ts, changed_next_step: Boolean(a.p_cache), updated_at: ts });
       this.rows("discovery_approvals").push({ approval_id: a.p_approval, user_id: a.p_user, exploration_id: a.p_exploration, project_id: a.p_project, day: a.p_day, approved: a.p_approved, replaced: a.p_replaced });
+      if (this.loseNextRpcResponse) { this.loseNextRpcResponse = false; return { data: null, error: { message: "fetch failed" } }; } // committed, but the caller never hears
       return { data: { result: "applied", replaced: a.p_replaced, decided_at: ts }, error: null };
     } catch (e) { this.tables = JSON.parse(before); return { data: null, error: { message: (e as Error).message } }; }
   }

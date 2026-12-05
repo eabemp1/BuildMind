@@ -281,7 +281,8 @@ describe("decide: Today, the decision and the receipt are saved together", () =>
     db().failWrites = { table: "discovery_explorations", times: 1 };
     const r = await call(decide, approve({ confirmReplace: first.body.existing }));
     expect(r.status).toBe(500);
-    expect(r.body.error).toMatch(/Nothing was changed/);
+    expect(r.body.error).toBe("We couldn't confirm the save. Try again to check.");
+    expect(r.body.error).not.toMatch(/Nothing was changed/);
     expect(JSON.stringify(cacheRow())).toBe(prev);
     expect(exploration().decision ?? null).toBeNull();
     expect(db().rows("discovery_approvals")).toHaveLength(0);
@@ -290,6 +291,23 @@ describe("decide: Today, the decision and the receipt are saved together", () =>
     expect(task()).toBe("Ask five hawkers how they get paid today.");
     expect(exploration().decision).toBe("explore");
     expect(db().rows("discovery_approvals")).toHaveLength(1);
+  });
+  it("the first request commits but its response is lost: the retry confirms the original approval, adds no receipt and leaves newer work alone", async () => {
+    db().loseNextRpcResponse = true;
+    const first = await call(decide, approve());
+    expect(first.status).toBe(500);
+    expect(first.body.error).toBe("We couldn't confirm the save. Try again to check.");
+    expect(db().rows("discovery_approvals")).toHaveLength(1); // it DID commit
+    const decidedAt = exploration().decided_at;
+    cacheRow()!.value = { date: TODAY, projectId: P1, data: { action: "A newer task" } };
+    cacheRow()!.updated_at = new Date(Date.now() + 50).toISOString();
+    const newer = JSON.stringify([cacheRow(), exploration()]);
+    const retry = await call(decide, approve()); // same id, same payload
+    expect(retry.status).toBe(200);
+    expect(retry.body.alreadyApplied).toBe(true);
+    expect(db().rows("discovery_approvals")).toHaveLength(1);
+    expect(JSON.stringify([cacheRow(), exploration()])).toBe(newer);
+    expect(exploration().decided_at).toBe(decidedAt);
   });
   it("a retry after the reply was lost returns the receipt and never overwrites a newer task", async () => {
     expect((await call(decide, approve())).status).toBe(200);
