@@ -21,7 +21,8 @@ suite("discovery research saves on real Postgres", () => {
   beforeAll(async () => { admin = makePgAdmin(URL_!); const [r] = await q("select current_database() as d"); if (!SAFE.test(String(r.d))) throw new Error(`Refusing to truncate tables in "${r.d}"`); });
   afterAll(async () => { await admin.end(); });
   beforeEach(async () => {
-    await q("truncate discovery_explorations");
+    await q("truncate discovery_explorations cascade");
+    await q("insert into auth.users (id) values ($1) on conflict do nothing", [A]);
     const routes = Array.from({ length: N }, (_, i) => route(`r${i}`));
     await q("insert into discovery_explorations (id, user_id, routes) values ($1,$2,$3::jsonb)", [EX, A, JSON.stringify(routes)]);
   });
@@ -65,31 +66,98 @@ const P2 = "bbbbbbbb-0000-4000-8000-000000000002";
 const TODAY = new Date().toISOString().slice(0, 10);
 const call = (body: unknown) => decide(new Request("http://x/api", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).then(async (r) => ({ status: r.status, body: await r.json() }));
 const ap = (n: number, extra: Record<string, unknown> = {}) => ({ explorationId: EX, decision: "explore", approvedCheck: "Ask five hawkers how they get paid today.", projectId: P1, approvalId: `ffffffff-0000-4000-8000-${String(n).padStart(12, "0")}`, dayKey: TODAY, ...extra });
-const today = async () => (await q("select value, updated_at from user_behavior_state where user_id=$1 and key='today_action_cache'", [A]))[0] as { value: { data: { action: string }; projectId: string; discoveryApproval?: string }; updated_at: string } | undefined;
+const today = async () => (await q("select value, updated_at from user_behavior_state where user_id=$1 and key='today_action_cache'", [A]))[0] as { value: { data: { action: string }; projectId: string}; updated_at: string } | undefined;
 const shuffle = <T,>(a: T[]) => [...a].sort(() => Math.random() - 0.5);
 
 suite("approving a Discovery check on real Postgres", () => {
   beforeAll(async () => { process.env.NEXT_PUBLIC_DISCOVERY_ENABLED = "1"; admin = makePgAdmin(URL_!); h.db = admin; const [r] = await q("select current_database() as d"); if (!SAFE.test(String(r.d))) throw new Error(`Refusing to truncate tables in "${r.d}"`); });
   afterAll(async () => { delete process.env.NEXT_PUBLIC_DISCOVERY_ENABLED; await admin.end(); });
   beforeEach(async () => {
-    await q("truncate discovery_explorations, user_behavior_state, projects, break_predictions");
+    await q("truncate discovery_explorations, discovery_approvals, user_behavior_state, projects, break_predictions cascade");
+    await q("insert into auth.users (id) values ($1) on conflict do nothing", [A]);
     await q("insert into projects (id, user_id, startup_stage, title) values ($1,$3,'Idea','One'), ($2,$3,'Idea','Two')", [P1, P2, A]);
     await q("insert into discovery_explorations (id, user_id) values ($1,$2)", [EX, A]);
   });
 
-  it("the same approval sent 6 times at once (15 rounds): Today is written once, one decision, every reply is consistent", async () => {
-    for (let round = 0; round < 15; round++) {
-      await q("truncate user_behavior_state"); await q("update discovery_explorations set decision=null, project_id=null where id=$1", [EX]);
-      const rs = await Promise.all(Array.from({ length: 6 }, () => call(ap(100 + round))));
-      expect(rs.some((r) => r.status === 200)).toBe(true);
-      expect(rs.every((r) => [200, 409, 500, 503].includes(r.status))).toBe(true);
-      const rows = await q("select key from user_behavior_state where key = 'today_action_cache'");
-      expect(rows).toHaveLength(1);
-      expect((await today())!.value.data.action).toBe("Ask five hawkers how they get paid today.");
-      // A calm retry after the burst always ends in "applied", never a second write.
-      const after = await call(ap(100 + round));
-      expect(after.status).toBe(200);
+  const rpcArgs = (approval: string, over: Record<string, unknown> = {}) => ({ p_user: A, p_exploration: EX, p_project: P1, p_approval: approval, p_day: TODAY, p_approved: "ask five hawkers how they get paid today.", p_expected_revision: null, p_cache: { date: TODAY, projectId: P1, data: { action: "Ask five hawkers how they get paid today." } }, p_replaced: null, ...over });
+  const counts = async () => ({
+    receipts: Number((await q("select count(*) as n from discovery_approvals"))[0].n),
+    today: Number((await q("select count(*) as n from user_behavior_state where key='today_action_cache'"))[0].n),
+  });
+  const exploration = async () => (await q("select decision, decided_at, project_id from discovery_explorations where id=$1", [EX]))[0];
+  const wholeState = async () => JSON.stringify([await today(), await exploration(), await q("select approval_id from discovery_approvals order by approval_id")]);
+
+  it("(1) a failed decision write leaves Today, the decision and the receipt exactly as they were; the same id then applies once", async () => {
+    await q("insert into user_behavior_state (user_id, key, value) values ($1,'today_action_cache',$2::jsonb)", [A, JSON.stringify({ date: TODAY, projectId: P1, data: { action: "Task the founder saw" } })]);
+    const prompt = await call(ap(1));
+    expect(prompt.status).toBe(409);
+    expect(prompt.body.needsConfirm).toBe(true);
+    const before = await wholeState();
+    // The decision write is the LAST step, after Today was already changed inside the transaction: make it fail.
+    await q("create or replace function bm_fail_decision() returns trigger as $$ begin raise exception 'decision write failed'; end; $$ language plpgsql");
+    await q("create trigger bm_fail_decision before update on discovery_explorations for each row execute function bm_fail_decision()");
+    try {
+      const r = await call(ap(1, { confirmReplace: prompt.body.existing }));
+      expect(r.status).toBe(500);
+      expect(r.body.error).toMatch(/Nothing was changed/);
+      expect(await wholeState()).toBe(before); // Today, the exploration and the receipts: byte for byte as before
+    } finally { await q("drop trigger bm_fail_decision on discovery_explorations"); await q("drop function bm_fail_decision()"); }
+    const ok = await call(ap(1, { confirmReplace: prompt.body.existing }));
+    expect(ok.status).toBe(200);
+    expect(ok.body.alreadyApplied).toBeUndefined();
+    expect((await today())!.value.data.action).toBe("Ask five hawkers how they get paid today.");
+    expect((await exploration()).decision).toBe("explore");
+    expect(await counts()).toEqual({ receipts: 1, today: 1 });
+  });
+
+  it("(2) retrying approval A after approval B succeeded cannot change B's task or decision", async () => {
+    const A_TXT = "Ask five hawkers how they get paid today.";
+    const B_TXT = "Message three founders about how they pick what to drop.";
+    expect((await call(ap(10))).status).toBe(200); // A, on project one
+    const promptB = await call(ap(11, { approvedCheck: B_TXT, projectId: P2 }));
+    expect(promptB.status).toBe(409);
+    expect((await call(ap(11, { approvedCheck: B_TXT, projectId: P2, confirmReplace: promptB.body.existing }))).status).toBe(200); // B wins, on project two
+    const afterB = await wholeState();
+    expect((await today())!.value.data.action).toBe(B_TXT);
+    expect((await exploration()).project_id).toBe(P2);
+
+    const retryA = await call(ap(10)); // the reply for A was lost; the founder retries it
+    expect(retryA.status).toBe(200);
+    expect(retryA.body.alreadyApplied).toBe(true);
+    expect(await wholeState()).toBe(afterB);
+
+    // An A whose first attempt never committed behaves the same: it cannot get past B's task.
+    const lateA = await call(ap(12));
+    expect(lateA.status).toBe(409);
+    expect(await wholeState()).toBe(afterB);
+    expect(A_TXT).not.toBe(B_TXT);
+  });
+
+  it("(3) concurrent retries with the same id return one result: one 'applied', the rest 'already'; one receipt, one Today row (20 rounds)", async () => {
+    for (let round = 0; round < 20; round++) {
+      await q("truncate user_behavior_state, discovery_approvals"); await q("update discovery_explorations set decision=null, project_id=null, decided_at=null where id=$1", [EX]);
+      const id = `ffffffff-0000-4000-8000-${String(500 + round).padStart(12, "0")}`;
+      const rs = await Promise.all(Array.from({ length: 8 }, () => admin.rpc("discovery_approve", rpcArgs(id))));
+      expect(rs.every((r) => r.error === null)).toBe(true);
+      const results = rs.map((r) => (r.data as { result: string }).result).sort();
+      expect(results).toEqual(["already", "already", "already", "already", "already", "already", "already", "applied"]);
+      expect(await counts()).toEqual({ receipts: 1, today: 1 });
+      const applied = rs.map((r) => r.data as { result: string; decided_at: string }).find((r) => r.result === "applied")!;
+      expect(new Date((await exploration()).decided_at as string).getTime()).toBe(new Date(applied.decided_at).getTime()); // the one winner is what is stored
+      // the same through the route: a ninth retry is the stored receipt
+      const again = await call(ap(500 + round));
+      expect(again.status).toBe(200);
+      expect(again.body.alreadyApplied).toBe(true);
     }
+  });
+
+  it("a different check under an existing approval id is refused and changes nothing", async () => {
+    expect((await call(ap(20))).status).toBe(200);
+    const before = await wholeState();
+    const r = await call(ap(20, { approvedCheck: "A completely different check text." }));
+    expect(r.status).toBe(409);
+    expect(r.body.approvalMismatch).toBe(true);
+    expect(await wholeState()).toBe(before);
   });
 
   it("a newer task written at the same moment as an approval always survives (25 rounds)", async () => {

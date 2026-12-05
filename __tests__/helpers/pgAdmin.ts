@@ -75,5 +75,13 @@ export function makePgAdmin(url: string) {
       } catch (e) { return { data: null, error: { message: (e as Error).message, code: (e as { code?: string }).code } }; }
     }
   }
-  return { from: (t: string) => new Query(t), pool, end: () => pool.end() };
+  /** supabase-js rpc(): a named-argument call of a public function, the way PostgREST makes it. */
+  const rpc = async (fn: string, args: Row) => {
+    const keys = Object.keys(args);
+    try {
+      const r = await pool.query(`SELECT public.${q(fn)}(${keys.map((k, i) => `${q(k)} => $${i + 1}`).join(", ")}) AS result`, keys.map((k) => (args[k] !== null && typeof args[k] === "object" ? JSON.stringify(args[k]) : args[k])));
+      return { data: r.rows[0]?.result ?? null, error: null };
+    } catch (e) { return { data: null, error: { message: (e as Error).message, code: (e as { code?: string }).code } }; }
+  };
+  return { from: (t: string) => new Query(t), rpc, pool, end: () => pool.end() };
 }

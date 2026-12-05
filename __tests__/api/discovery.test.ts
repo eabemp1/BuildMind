@@ -236,7 +236,7 @@ describe("decide: replacing a task is bound to the exact task, project, day and 
     db().beforeUpdate = { table: "user_behavior_state", run: (d) => { const row = d.rows("user_behavior_state").find((r) => r.key === "today_action_cache")!; row.value = { date: TODAY, projectId: P1, data: { action: "Saved in the same instant" } }; row.updated_at = new Date(Date.now() + 5).toISOString(); } };
     const r = await call(decide, approve({ confirmReplace: b.existing }));
     expect(r.status).toBe(409);
-    expect(r.body.existingTask).toBe("Saved in the same instant");
+    expect(r.body.needsConfirm).toBe(true);
     expect(task()).toBe("Saved in the same instant");
     expect(db().rows("discovery_explorations")[0].decision ?? null).toBeNull();
   });
@@ -267,78 +267,37 @@ describe("decide: replacing a task is bound to the exact task, project, day and 
   });
 });
 
-describe("decide: Today and the decision are saved together, or recoverably", () => {
+describe("decide: Today, the decision and the receipt are saved together", () => {
   const cacheRow = () => db().rows("user_behavior_state").find((r) => r.key === "today_action_cache");
   const task = () => (cacheRow()?.value as { data?: { action?: string } } | undefined)?.data?.action;
   const exploration = () => db().rows("discovery_explorations")[0];
   const approve = (extra: Record<string, unknown> = {}) => ({ explorationId: EX, decision: "explore", approvedCheck: "Ask five hawkers how they get paid today.", projectId: P1, approvalId: APPROVAL, dayKey: TODAY, ...extra });
   const seed = (action: string) => db().rows("user_behavior_state").push({ user_id: A, key: "today_action_cache", value: { date: TODAY, projectId: P1, data: { action } }, updated_at: new Date(Date.now() - 1000).toISOString() });
 
-  it("a failed decision save is undone: Today is back as it was and the response says nothing was added", async () => {
+  it("a failed save changes nothing and says so; the same approval id then works", async () => {
     seed("Existing task");
-    const prev = JSON.stringify(cacheRow()!.value);
+    const prev = JSON.stringify(cacheRow());
     const first = await call(decide, approve());
-    db().failWrites = { table: "discovery_explorations", times: 3 };
-    const b = first.body.existing;
-    const r = await call(decide, approve({ confirmReplace: b }));
+    db().failWrites = { table: "discovery_explorations", times: 1 };
+    const r = await call(decide, approve({ confirmReplace: first.body.existing }));
     expect(r.status).toBe(500);
-    expect(r.body.error).toMatch(/Nothing was added to Today/);
-    expect(r.body.todayChanged).toBe(false);
-    expect(JSON.stringify(cacheRow()!.value)).toBe(prev);
+    expect(r.body.error).toMatch(/Nothing was changed/);
+    expect(JSON.stringify(cacheRow())).toBe(prev);
     expect(exploration().decision ?? null).toBeNull();
-  });
-  it("a failed decision save with nothing on Today before leaves no Today task behind", async () => {
-    db().failWrites = { table: "discovery_explorations", times: 3 };
-    const r = await call(decide, approve());
-    expect(r.status).toBe(500);
-    expect(cacheRow()).toBeUndefined();
-    expect(exploration().decision ?? null).toBeNull();
-  });
-  it("retry after an undone failure works with the same approval id and applies exactly once", async () => {
-    db().failWrites = { table: "discovery_explorations", times: 3 };
-    expect((await call(decide, approve())).status).toBe(500);
-    const ok = await call(decide, approve());
+    expect(db().rows("discovery_approvals")).toHaveLength(0);
+    const ok = await call(decide, approve({ confirmReplace: first.body.existing }));
     expect(ok.status).toBe(200);
     expect(task()).toBe("Ask five hawkers how they get paid today.");
     expect(exploration().decision).toBe("explore");
-    expect(db().rows("user_behavior_state").filter((r) => r.key === "today_action_cache")).toHaveLength(1);
-    const again = await call(decide, approve());
-    expect(again.status).toBe(200);
-    expect(again.body.alreadyApplied).toBe(true);
-    expect(db().rows("user_behavior_state").filter((r) => r.key === "today_action_cache")).toHaveLength(1);
+    expect(db().rows("discovery_approvals")).toHaveLength(1);
   });
-  it("a failed save whose undo also fails says the task IS on Today and is recoverable; the retry finishes without writing Today again or over a newer task", async () => {
-    // Fail the decision save, then fail the undo (Today was empty before, so the undo is a delete of the cache row).
-    let failToday = false;
-    const d = db() as unknown as { from: (t: string) => Record<string, unknown> };
-    const orig = d.from.bind(d);
-    d.from = (t: string) => { const q = orig(t); if (t === "user_behavior_state") { const del = q.delete as (...a: unknown[]) => unknown; q.delete = (...a: unknown[]) => (failToday ? ({ eq: () => ({ eq: () => ({ eq: () => ({ select: async () => ({ data: null, error: { message: "connection reset" } }) }) }) }) }) : del.apply(q, a)); } return q; };
-    db().failWrites = { table: "discovery_explorations", times: 3 };
-    failToday = true;
-    const r = await call(decide, approve());
-    expect(r.status).toBe(503);
-    expect(r.body).toMatchObject({ recoverable: true, todayChanged: true });
-    expect(r.body.error).toMatch(/is on Today/);
-    expect(task()).toBe("Ask five hawkers how they get paid today."); // reported, not hidden
-    expect(exploration().decision ?? null).toBeNull();
-    // Meanwhile a newer task is saved, then the founder retries.
-    failToday = false;
-    cacheRow()!.value = { date: TODAY, projectId: P1, data: { action: "A newer task" } };
-    cacheRow()!.updated_at = new Date(Date.now() + 50).toISOString();
-    const retry = await call(decide, approve());
-    expect(retry.status).toBe(200);
-    expect(retry.body.stillOnToday).toBe(false);
-    expect(task()).toBe("A newer task"); // the retry never touched Today
-    expect(exploration().decision).toBe("explore");
-    expect(exploration().project_id).toBe(P1);
-  });
-  it("a retry after the server finished but the reply was lost does not duplicate or overwrite", async () => {
+  it("a retry after the reply was lost returns the receipt and never overwrites a newer task", async () => {
     expect((await call(decide, approve())).status).toBe(200);
     cacheRow()!.value = { date: TODAY, projectId: P1, data: { action: "A newer task" } };
     cacheRow()!.updated_at = new Date(Date.now() + 50).toISOString();
     const lost = await call(decide, approve());
+    expect(lost.status).toBe(200);
     expect(lost.body.alreadyApplied).toBe(true);
-    expect(lost.body.stillOnToday).toBe(false);
     expect(task()).toBe("A newer task");
   });
   it("an approval id cannot be reused for a different check", async () => {
@@ -349,8 +308,9 @@ describe("decide: Today and the decision are saved together, or recoverably", ()
   });
   it("two simultaneous approvals with the same id write Today once", async () => {
     const [a, b] = await Promise.all([call(decide, approve()), call(decide, approve())]);
-    expect([a.status, b.status].every((s) => s === 200 || s === 409 || s === 500)).toBe(true);
+    expect([a.status, b.status]).toEqual([200, 200]);
     expect(db().rows("user_behavior_state").filter((r) => r.key === "today_action_cache")).toHaveLength(1);
+    expect(db().rows("discovery_approvals")).toHaveLength(1);
     expect(task()).toBe("Ask five hawkers how they get paid today.");
   });
 });

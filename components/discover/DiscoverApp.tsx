@@ -14,7 +14,7 @@ type Held = Research & { fingerprint: string };
 const field = { width: "100%", boxSizing: "border-box", padding: "10px 12px", fontSize: 16, borderRadius: 8, border: "1px solid var(--bm-border)", background: "var(--bm-bg)", color: "var(--bm-text)" } as const;
 const btn = { padding: "10px 14px", fontSize: 14, fontWeight: 600, borderRadius: 8, border: "1px solid var(--bm-border)", background: "var(--bm-bg3)", color: "var(--bm-text)", cursor: "pointer", minHeight: 44 } as const;
 
-type Reply<T> = { status: number; body: T & { ok?: boolean; error?: string; needsConfirm?: boolean; existing?: unknown; recoverable?: boolean; todayChanged?: boolean; alreadyApplied?: boolean; stillOnToday?: boolean; existingTask?: string; existingProjectName?: string | null; targetProjectName?: string | null; pinned?: boolean; replacedTask?: string | null } };
+type Reply<T> = { status: number; body: T & { ok?: boolean; error?: string; needsConfirm?: boolean; existing?: unknown; alreadyApplied?: boolean; existingTask?: string; existingProjectName?: string | null; targetProjectName?: string | null; pinned?: boolean; replacedTask?: string | null } };
 /** A network failure is a result (status 0), never a thrown error that leaves the page stuck on "Working…". */
 async function post<T>(url: string, body: unknown): Promise<Reply<T>> {
   try {
@@ -185,13 +185,12 @@ function CheckDecision({ proposed, explorationId, onHold, onDismiss }: { propose
     setWorking(false);
     const b = r.body;
     if (r.status === 409 && b.needsConfirm && b.existingTask && b.existing) return setConfirm({ existingTask: b.existingTask, existingProjectName: b.existingProjectName ?? null, targetProjectName: b.targetProjectName ?? target?.name ?? null, existing: b.existing as Existing });
-    if (r.status === 0) { setRetry(true); return setResult("Could not tell whether that saved. Try again: it will not be added twice, and it will not replace anything newer."); }
-    if (b.recoverable) { setRetry(true); setConfirm(null); return setResult(b.error ?? "Your task is on Today, but the decision was not recorded. Try again to finish."); }
-    if (!b.ok) { setConfirm(null); setRetry(r.status >= 500); return setResult(b.error ?? "Could not save. Nothing was added to Today."); }
+    if (r.status === 0) { setRetry(true); return setResult("Could not tell whether that saved. Try again: it will not be added twice."); }
+    if (!b.ok) { setConfirm(null); setRetry(r.status >= 500); return setResult(b.error ?? "Could not save. Nothing was changed."); }
     setConfirm(null); setOpen(false); setRetry(false);
     const name = target?.name ?? "that project";
-    setResult(b.alreadyApplied || b.stillOnToday === false
-      ? `Saved. Your check was added for ${name}${b.stillOnToday === false ? ", and a newer task has replaced it since" : ""}. Nothing was added twice.`
+    setResult(b.alreadyApplied
+      ? `Saved. Your check was already added for ${name}. Nothing was added twice.`
       : b.replacedTask ? `Done. "${b.replacedTask}" was replaced on Today by your check for ${name}.` : `Done. Your check is on Today for ${name}.`);
   }
 

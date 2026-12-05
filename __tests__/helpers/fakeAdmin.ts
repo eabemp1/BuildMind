@@ -15,6 +15,31 @@ export class FakeDb {
   constructor(seed: Record<string, Row[]> = {}) { this.tables = JSON.parse(JSON.stringify(seed)); }
   from(name: string) { return new Query(this, name); }
   rows(name: string): Row[] { return (this.tables[name] ??= []); }
+  /**
+   * discovery_approve() as the route sees it (the SQL is in supabase/migrations/20261205200000_discovery_approval.sql and is proven on real
+   * Postgres in __tests__/integration/discovery.pg.test.ts; this is only a stand-in for the route tests). All or nothing: a failed write rolls everything back.
+   */
+  async rpc(fn: string, a: Row): Promise<{ data: unknown; error: { message: string } | null }> {
+    if (fn !== "discovery_approve") return { data: null, error: { message: `function ${fn} does not exist` } };
+    const before = JSON.stringify(this.tables);
+    const ts = new Date().toISOString();
+    try {
+      const ex = this.rows("discovery_explorations").find((r) => r.id === a.p_exploration && r.user_id === a.p_user);
+      if (!ex) return { data: { result: "not_found" }, error: null };
+      const rc = this.rows("discovery_approvals").find((r) => r.approval_id === a.p_approval);
+      if (rc) return { data: rc.exploration_id !== a.p_exploration || rc.project_id !== a.p_project || rc.day !== a.p_day || rc.approved !== a.p_approved ? { result: "mismatch" } : { result: "already", replaced: rc.replaced }, error: null };
+      if (a.p_cache) {
+        if (this.beforeUpdate?.table === "user_behavior_state") { const h = this.beforeUpdate; this.beforeUpdate = null; h.run(this); }
+        const cur = this.rows("user_behavior_state").find((r) => r.user_id === a.p_user && r.key === "today_action_cache");
+        if (cur ? cur.updated_at !== a.p_expected_revision : a.p_expected_revision !== null) return { data: { result: "conflict" }, error: null };
+        if (cur) Object.assign(cur, { value: a.p_cache, updated_at: ts }); else this.rows("user_behavior_state").push({ user_id: a.p_user, key: "today_action_cache", value: a.p_cache, updated_at: ts });
+      }
+      if (this.failWrites?.table === "discovery_explorations" && this.failWrites.times > 0) { this.failWrites.times--; throw new Error("connection reset"); }
+      Object.assign(ex, { decision: "explore", decided_at: ts, project_id: a.p_project, chose_problem_at: ts, changed_next_step: Boolean(a.p_cache), updated_at: ts });
+      this.rows("discovery_approvals").push({ approval_id: a.p_approval, user_id: a.p_user, exploration_id: a.p_exploration, project_id: a.p_project, day: a.p_day, approved: a.p_approved, replaced: a.p_replaced });
+      return { data: { result: "applied", replaced: a.p_replaced, decided_at: ts }, error: null };
+    } catch (e) { this.tables = JSON.parse(before); return { data: null, error: { message: (e as Error).message } }; }
+  }
 }
 
 class Query implements PromiseLike<{ data: unknown; error: { message: string } | null; count?: number }> {
