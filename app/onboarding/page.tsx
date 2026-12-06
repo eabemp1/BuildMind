@@ -539,6 +539,12 @@ function IdentityInputScreen({
             Continue <ArrowRight size={13} />
           </button>
         </div>
+        {/* Direct property access so Next inlines the flag in the client bundle. Off: nothing renders. */}
+        {process.env.NEXT_PUBLIC_DISCOVERY_ENABLED === "1" && (
+          <p style={{ marginTop: 16, fontSize: 13, color: "var(--bm-text3)" }}>
+            No company yet? <a href="/discover" style={{ color: "var(--bm-accent)" }}>Explore a problem first</a>. It does not create a project.
+          </p>
+        )}
       </motion.div>
     </OnboardingShell>
   );
