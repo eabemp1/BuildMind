@@ -309,6 +309,31 @@ describe("decide: Today, the decision and the receipt are saved together", () =>
     expect(JSON.stringify([cacheRow(), exploration()])).toBe(newer);
     expect(exploration().decided_at).toBe(decidedAt);
   });
+  it("the first request commits before midnight, its response is lost, and the retry after midnight returns the original receipt", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-12-05T23:59:30Z"));
+      const sent = approve({ dayKey: "2026-12-05" });
+      db().loseNextRpcResponse = true;
+      expect((await call(decide, sent)).status).toBe(500);
+      expect(db().rows("discovery_approvals")).toHaveLength(1);
+      vi.setSystemTime(new Date("2026-12-06T00:00:30Z"));
+      cacheRow()!.value = { date: "2026-12-06", projectId: P1, data: { action: "A newer task" } };
+      cacheRow()!.updated_at = new Date(Date.now() + 50).toISOString();
+      exploration().decision = "hold"; exploration().decided_at = new Date(Date.now() + 50).toISOString(); // a newer decision
+      const newer = JSON.stringify([cacheRow(), exploration()]);
+      const retry = await call(decide, sent); // the same request, byte for byte
+      expect(retry.status).toBe(200);
+      expect(retry.body.alreadyApplied).toBe(true);
+      expect(db().rows("discovery_approvals")).toHaveLength(1);
+      expect(JSON.stringify([cacheRow(), exploration()])).toBe(newer);
+      // Why the page must keep the day: the same id with the new day is a different request and is refused.
+      const other = await call(decide, approve({ dayKey: "2026-12-06" }));
+      expect(other.status).toBe(409);
+      expect(other.body.approvalMismatch).toBe(true);
+      expect(JSON.stringify([cacheRow(), exploration()])).toBe(newer);
+    } finally { vi.useRealTimers(); }
+  });
   it("a retry after the reply was lost returns the receipt and never overwrites a newer task", async () => {
     expect((await call(decide, approve())).status).toBe(200);
     cacheRow()!.value = { date: TODAY, projectId: P1, data: { action: "A newer task" } };

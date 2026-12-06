@@ -224,6 +224,28 @@ describe("D02: nothing reaches Today without an explicit approval", () => {
     expect(host.textContent).toContain("already added");
   });
 
+  it("a retry after midnight sends the original local day with the same approval id", async () => {
+    await toApproval();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date(2026, 11, 5, 23, 59, 30)); // local, just before midnight
+      handlers.unshift((r) => (r.url === "/api/discovery/decide" ? Promise.reject(new Error("offline")) : undefined));
+      await click(/Put this on Today/);
+      expect(host.textContent).toContain(UNCONFIRMED);
+      vi.setSystemTime(new Date(2026, 11, 6, 0, 0, 30)); // local, after midnight
+      await click(/Try again/);
+      const sent = decides();
+      expect(sent).toHaveLength(2);
+      expect(sent[0].body.dayKey).toBe("2026-12-05");
+      expect(sent[1].body).toEqual(sent[0].body); // identical request: id, day, check, project
+      // Changing the check is a new approval, so it takes the new day.
+      await act(async () => { setValue(host.querySelector("textarea[maxlength='300']") as HTMLTextAreaElement, "A different check, worded another way."); });
+      await click(/Put this on Today/);
+      expect(decides()[2].body.dayKey).toBe("2026-12-06");
+      expect(decides()[2].body.approvalId).not.toBe(sent[0].body.approvalId);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("a retry after a confirmed replacement sends the same confirmation again", async () => {
     await toApproval();
     const existing = { taskId: "a:1234567890abcdef", revision: "2026-12-05T10:00:00.000Z", existingProjectId: "p1", day: "2026-12-05", targetProjectId: "p2", replacement: "x" };

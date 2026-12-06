@@ -175,16 +175,18 @@ function CheckDecision({ proposed, explorationId, onHold, onDismiss }: { propose
   // One id per approval attempt. A retry reuses it (so it cannot be applied twice); changing the check or the project starts a new one.
   const [approvalId, setApprovalId] = useState(newId);
   const [retry, setRetry] = useState(false);
-  const sentConfirm = useRef<Existing | undefined>(undefined); // a retry sends exactly what the first attempt sent
+  const sentConfirm = useRef<Existing | undefined>(undefined); // a retry sends exactly what the first attempt sent,
+  const sentDay = useRef<string | undefined>(undefined); // including the local day it was first sent for (a retry after midnight must not change it)
   const target = projects.find((p) => p.id === projectId);
-  const fresh = () => { setApprovalId(newId()); setRetry(false); setConfirm(null); sentConfirm.current = undefined; };
+  const fresh = () => { setApprovalId(newId()); setRetry(false); setConfirm(null); sentConfirm.current = undefined; sentDay.current = undefined; };
 
   async function approve(confirmReplace?: Existing) {
     if (!explorationId || !projectId) return;
     setWorking(true); setResult(null);
     const sent = confirmReplace ?? (retry ? sentConfirm.current : undefined);
     sentConfirm.current = sent;
-    const r = await post<object>("/api/discovery/decide", { explorationId, decision: "explore", approvedCheck: text.trim(), projectId, approvalId, dayKey: localDayKey(), confirmReplace: sent });
+    sentDay.current ??= localDayKey();
+    const r = await post<object>("/api/discovery/decide", { explorationId, decision: "explore", approvedCheck: text.trim(), projectId, approvalId, dayKey: sentDay.current, confirmReplace: sent });
     setWorking(false);
     const b = r.body;
     if (r.status === 409 && b.needsConfirm && b.existingTask && b.existing) return setConfirm({ existingTask: b.existingTask, existingProjectName: b.existingProjectName ?? null, targetProjectName: b.targetProjectName ?? target?.name ?? null, existing: b.existing as Existing });
