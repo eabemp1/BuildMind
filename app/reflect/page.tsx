@@ -66,6 +66,10 @@ function buildFallbackWitness(o: Outcome, whatTried: string): string {
   return "Today wasn't a shipped feature, but you're leaving it with something you didn't have this morning.";
 }
 
+function newReflectKey(): string {
+  return typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `r-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
 // Same day key the Today page stamps onto its check-in snapshot (local date).
 function reflectDayKey(date = new Date()): string {
   const y = date.getFullYear();
@@ -76,7 +80,7 @@ function reflectDayKey(date = new Date()): string {
 
 export default function ReflectPage() {
   // One key per form visit: a double tap or a retry after a slow response is the same reflection.
-  const reflectKeyRef = useRef<string>(typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `r-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  const reflectKeyRef = useRef<string>(newReflectKey());
   const router = useRouter();
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   // FIX: outcome used to be freely re-pickable here even when it arrived
@@ -103,7 +107,7 @@ export default function ReflectPage() {
   // Arrived on a day that already has a reflection: it can be redone only inside the undo window.
   const [lockedEarlier, setLockedEarlier] = useState(false);
   // Known from this device that today is reflected: wait for the server answer instead of showing the form first.
-  const [checkingDone, setCheckingDone] = useState(() => { try { return storage.get(`bm_reflect_done_${new Date().toISOString().slice(0, 10)}`) === "1"; } catch { return false; } });
+  const [checkingDone, setCheckingDone] = useState(false);
   const [undoMsg, setUndoMsg] = useState("");
   const [causality, setCausality] = useState("");
   const [witnessed, setWitnessed] = useState("");
@@ -178,13 +182,8 @@ export default function ReflectPage() {
         storage.setJSON("bm_today_action", values.today_action);
         setTodayAction(values.today_action.action);
       }
-      const today = new Date().toISOString().slice(0, 10);
-      if (values.reflect_done_date === today) {
-        const rfKey = `bm_reflect_done_${today}`;
-        storage.set(rfKey, "1");
-        storage.set("bm_reflect_pending", "false");
-        setDone(true);
-      }
+      // Whether THIS project already has a reflection today is read from the server for this project and day
+      // (below). The shared "reflected today" flag is for the whole account, so it must not close this project's form.
     }).catch(() => {}).finally(() => setCheckingDone(false));
     (async () => {
       try {
@@ -231,15 +230,12 @@ export default function ReflectPage() {
             setStartupStage(summariesRes.value.data[0].startup_stage);
           }
           if (summariesRes.status === "fulfilled" && summariesRes.value.data?.[0]?.id) {
-            setActiveProjectId(summariesRes.value.data[0].id);
+            const pid = summariesRes.value.data[0].id as string;
+            setActiveProjectId(pid);
+            void loadSavedReflection(pid);
           }
 
           if (reflectionsRes.status === "fulfilled" && reflectionsRes.value.data?.length) {
-            const todays = reflectionsRes.value.data.find((r) => String(r.created_at).slice(0, 10) === new Date().toISOString().slice(0, 10)) as { id?: string; created_at: string } | undefined;
-            if (todays?.id) {
-              if (withinUndoWindow(String(todays.created_at))) setSavedId((cur) => cur ?? todays.id!);
-              else setLockedEarlier(true);
-            }
             const serverHistory = reflectionsRes.value.data.map((r) => ({
               date: new Date(r.created_at).getTime(),
               outcome: r.outcome,
@@ -309,6 +305,22 @@ export default function ReflectPage() {
     setExtracting(false);
   }
 
+  const [saveCheckFailed, setSaveCheckFailed] = useState(false);
+  // Reopen today's saved reflection for this project (its local day), after a refresh or from another device.
+  async function loadSavedReflection(projectId: string) {
+    try {
+      const res = await fetch(`/api/reflections/saved?projectId=${encodeURIComponent(projectId)}&dayKey=${reflectDayKey()}`);
+      if (!res.ok) { setSaveCheckFailed(true); return; }
+      const { reflection: r } = await res.json() as { reflection: null | { id: string; outcome: Outcome; what_tried?: string | null; what_happened?: string | null; what_learned?: string | null; blocker?: string | null; confidence?: number | null; created_at: string } };
+      setSaveCheckFailed(false);
+      if (!r) return;
+      setOutcome(r.outcome); setWhatTried(r.what_tried ?? ""); setWhatHappened(r.what_happened ?? ""); setWhatLearned(r.what_learned ?? ""); setBlocker(r.blocker ?? "");
+      if (typeof r.confidence === "number") setConfidence(r.confidence);
+      if (withinUndoWindow(String(r.created_at))) setSavedId((cur) => cur ?? r.id); else setLockedEarlier(true);
+      setDone(true);
+    } catch { setSaveCheckFailed(true); }
+  }
+
   // Set synchronously, so a fast double tap cannot save the same reflection twice before the button disables.
   const submitLock = useRef(false);
   const [saveError, setSaveError] = useState("");
@@ -348,7 +360,7 @@ export default function ReflectPage() {
             idempotencyKey: reflectKeyRef.current,
             signal: signal.kind && outcome !== "blocked" ? { kind: signal.kind, count: signal.kind === "none" ? 0 : signal.count } : undefined,
             proof: signal.kind && signal.kind !== "none" && outcome !== "blocked" && signal.proof?.trim() ? signal.proof.trim() : undefined,
-            dayKey: (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; })(),
+            dayKey: reflectDayKey(),
           }),
         });
         if (res.ok) {
@@ -361,6 +373,7 @@ export default function ReflectPage() {
           const payload = d.data ?? d;
           savedToAccount = payload.notSaved !== true;
           setSavedId(typeof payload.reflectionId === "string" ? payload.reflectionId : null);
+          if (payload.notSaved !== true) reflectKeyRef.current = newReflectKey(); // the next reflection is a new one; a retry before this point keeps the key
           caus = payload.causality || caus;
           next = payload.nextAction || "";
           witness = payload.witnessed || witness;
@@ -391,7 +404,7 @@ export default function ReflectPage() {
       storage.setJSON("bm_reflect_history", newHistory);
       persistBehaviorState({
         today_action: { action: todayAction, outcome, note: richNote, confidence, witnessed },
-        reflect_done_date: new Date().toISOString().slice(0, 10),
+        reflect_done_date: reflectDayKey(),
       });
       const stats = getAchievementStats();
       updateAchievementStats({ ...stats, reflectionsLogged: (stats.reflectionsLogged ?? 0) + 1 });
@@ -402,15 +415,15 @@ export default function ReflectPage() {
       notifyStreakMilestone(currentStreakForAchievements);
 
       trackFunnelStep("first_reflect");
-      const rfKey = `bm_reflect_done_${new Date().toISOString().slice(0, 10)}`;
+      const rfKey = `bm_reflect_done_${reflectDayKey()}`;
       storage.set(rfKey, "1");
-      const todayStr = new Date().toISOString().slice(0, 10);
+      const todayStr = reflectDayKey();
       try {
         const prev = parseInt(storage.get(`bm_reflection_count_${todayStr}`) ?? "0", 10);
         storage.set(`bm_reflection_count_${todayStr}`, String(prev + 1));
       } catch {}
       if (userId) storage.set(`bm_last_reflection_ts_${userId}`, Date.now().toString());
-      broadcastTabEvent({ type: "reflection_done", date: new Date().toISOString().slice(0, 10) });
+      broadcastTabEvent({ type: "reflection_done", date: reflectDayKey() });
       try { window.dispatchEvent(new CustomEvent("bm:loop-refresh")); } catch { /* status bar catches up on next load */ }
 
       const currentStreak = getStoredStreak();
@@ -509,6 +522,9 @@ export default function ReflectPage() {
         />
       </motion.div>
 
+      {saveCheckFailed && (
+        <p role="status" style={{ marginBottom: 12, fontSize: 13, color: "var(--bm-text3)" }}>We couldn't check whether you already saved a reflection for this project today. If you did, saving now would add another one.</p>
+      )}
       {historySynthesis && (
         <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.04 }}
           style={{ background: "var(--bm-bg2)", border: "1px solid var(--bm-border)", borderRadius: 16, padding: "16px 18px", marginBottom: 16 }}>

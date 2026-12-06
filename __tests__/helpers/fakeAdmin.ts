@@ -85,6 +85,8 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
       // Same unique key as prepared_work (user_id, day, task_hash): a second insert is a conflict, as in Postgres.
       if (this.table === "user_behavior_state" && rows.some((x) => x.user_id === this.upsertRow.user_id && x.key === this.upsertRow.key)) return { data: null, error: { message: 'duplicate key value violates unique constraint "user_behavior_state_user_id_key_key"', code: "23505" } as { message: string } };
       if (this.table === "prepared_work" && rows.some((x) => x.user_id === this.upsertRow.user_id && x.day === this.upsertRow.day && x.task_hash === this.upsertRow.task_hash)) return { data: null, error: { message: 'duplicate key value violates unique constraint "prepared_work_user_id_day_task_hash_key"', code: "23505" } as { message: string } };
+      // reflections.idempotency_key is unique per user in Postgres: a second insert with the same key is a conflict.
+      if (this.table === "reflections" && this.upsertRow.idempotency_key != null && rows.some((x) => x.user_id === this.upsertRow.user_id && x.idempotency_key === this.upsertRow.idempotency_key)) return { data: null, error: { message: 'duplicate key value violates unique constraint "reflections_idempotency_key_key"', code: "23505" } as { message: string } };
       const r = { id: randomUUID(), created_at: new Date().toISOString(), ...this.upsertRow }; rows.push(r); return { data: this.singleMode !== "none" || this.cols ? r : null, error: null };
     }
     if (this.mode === "upsert") {
