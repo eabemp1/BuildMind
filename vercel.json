@@ -1,5 +1,5 @@
 {
-  "buildCommand": "node scripts/copy-ocr-assets.mjs && node -r ./scripts/disable-next-trace.js node_modules/next/dist/bin/next build",
+  "buildCommand": "node check-pr153-preview.mjs && node scripts/copy-ocr-assets.mjs && node -r ./scripts/disable-next-trace.js node_modules/next/dist/bin/next build",
   "regions": [
     "dub1"
   ],
@@ -70,87 +70,5 @@
     "app/api/cron/market-watch/route.ts": {
       "maxDuration": 120
     }
-  },
-  "crons": [
-    {
-      "path": "/api/morning-briefing",
-      "schedule": "0 5 * * *"
-    },
-    {
-      "path": "/api/push/send-daily",
-      "schedule": "0 7 * * *"
-    },
-    {
-      "path": "/api/push/send-daily",
-      "schedule": "0 16 * * *"
-    },
-    {
-      "path": "/api/cron/weekly-report",
-      "schedule": "0 7 * * 5"
-    },
-    {
-      "path": "/api/billing/reconcile",
-      "schedule": "0 8 * * *"
-    },
-    {
-      "path": "/api/cron/evening-check",
-      "schedule": "0 18 * * *"
-    },
-    {
-      "path": "/api/cron/maintain-founder-memory",
-      "schedule": "30 3 * * *"
-    },
-    {
-      "path": "/api/cron/loops-due",
-      "schedule": "0 9 * * *"
-    },
-    {
-      "path": "/api/cron/re-engage",
-      "schedule": "0 9 * * *"
-    },
-    {
-      "path": "/api/cron/audit-today",
-      "schedule": "0 3 * * *"
-    },
-    {
-      "path": "/api/cron/aggregate-benchmarks",
-      "schedule": "0 2 * * *"
-    },
-    {
-      "path": "/api/ai/embed-tags",
-      "schedule": "0 3 * * *"
-    },
-    {
-      "path": "/api/cron/meta-critic",
-      "schedule": "0 6 * * 0"
-    },
-    {
-      "path": "/api/cron/sunday-email",
-      "schedule": "0 8 * * 0"
-    },
-    {
-      "path": "/api/cron/promoter-digest",
-      "schedule": "0 10 * * *"
-    },
-    {
-      "path": "/api/cron/owner-digest",
-      "schedule": "0 20 * * *"
-    },
-    {
-      "path": "/api/cron/coach-tips",
-      "schedule": "0 10 * * 2,5"
-    },
-    {
-      "path": "/api/cron/milestone-stall",
-      "schedule": "0 11 * * *"
-    },
-    {
-      "path": "/api/cron/radar-discover",
-      "schedule": "0 6 * * 2,3,5,6"
-    },
-    {
-      "path": "/api/cron/market-watch",
-      "schedule": "0 7 * * 1"
-    }
-  ]
+  }
 }
