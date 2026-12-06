@@ -156,6 +156,9 @@ export const referralLeads = <T extends Pick<Lead, "tier">>(leads: T[]) => leads
 /** The four numbers shown and stored separately. Rejected (another country on the page) is counted by the search, not here. */
 export const leadCounts = (leads: Array<Pick<Lead, "tier" | "location">>) => ({ direct: directLeads(leads).length, unverified: unverifiedLeads(leads).length, referral: referralLeads(leads).length });
 
+/** A snippet long enough to say what a business does. Shorter ones are only a link and a title. */
+export const usableSnippet = (s: { snippet?: string | null }) => (s.snippet ?? "").trim().length > 40;
+
 /**
  * Whether an outreach draft may be shown or copied for this lead. Only a lead whose page was read (or whose map listing was
  * found), whose place its own source confirms, and that has a contact route printed on its source. A search snippet is not enough,

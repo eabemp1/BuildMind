@@ -11,7 +11,9 @@ import { readPage, readPageWithLinks, isAllowedUrl, type PageLink } from "@/lib/
 import { findPlaces, type OsmPlace } from "@/lib/leads/osm";
 import { cleanInput, cleanQueries, cleanOsmTags, fallbackQueries, productLine, targetsFounders, type LeadInput, type OsmTag } from "@/lib/leads/plan";
 import { validateLeads, type Lead } from "@/lib/leads/validate";
-import { directLeads, leadCounts, refineLeads, type Source } from "@/lib/leads/rank";
+import { MATERIAL_VERSION } from "@/lib/leads/save";
+export { MATERIAL_VERSION };
+import { directLeads, leadCounts, refineLeads, usableSnippet, type Source } from "@/lib/leads/rank";
 import { foreignSigns, placeVerdict, servesPlaceFromElsewhere } from "@/lib/leads/place";
 import { isGenericLead } from "@/lib/leads/generic";
 
@@ -147,7 +149,7 @@ ${shortlist.map((l) => `- ${l.text || "(no text)"} | ${l.url}`).join("\n")}` },
 
 export async function extractLeads(i: LeadInput, pages: Page[], places: OsmPlace[], snippets: SearchResult[]): Promise<{ leads: Lead[]; proposed: number; failed: boolean; error?: string; dropped?: number; wrongPlace?: number }> {
   const allowed = [...pages.map((p) => p.url), ...snippets.map((s) => s.url), ...places.map((p) => p.url)];
-  if (!pages.length && !places.length) return { leads: [], proposed: 0, failed: false };
+  if (!pages.length && !places.length && !snippets.some(usableSnippet)) return { leads: [], proposed: 0, failed: false };
   const system = `You find real places a founder can reach their first customers. Use ONLY the material given. Return JSON: {"leads": [up to 12 of {"name","kind","where","url","why_fit","evidence","role","how_to_reach","contact","fit_proof","already_has","distinct_reason","hook","first_message"}]}.
 Rules:
 - kind is one of: business, public_community, page, association, event, listing.
@@ -280,7 +282,9 @@ export interface LeadSink {
 }
 
 /** The searched material a retry needs. Kept small: page text is cut to what the model reads anyway. */
+/** Version 2: `pages` holds only pages that were really opened; a failed read stays in `snippets`. Older saves are unversioned and ambiguous. */
 export interface SavedMaterial {
+  v?: number;
   pages: Array<{ title: string; url: string; text: string }>;
   snippets: Array<{ title: string; url: string; snippet: string }>;
   places: OsmPlace[];
@@ -288,6 +292,7 @@ export interface SavedMaterial {
 
 export function toSaved(pages: Page[], snippets: SearchResult[], places: OsmPlace[]): SavedMaterial {
   return {
+    v: MATERIAL_VERSION,
     pages: pages.slice(0, 12).map((p) => ({ title: p.title, url: p.url, text: p.text.slice(0, 2000) })),
     snippets: snippets.slice(0, 25).map((x) => ({ title: x.title, url: x.url, snippet: x.snippet.slice(0, 200) })),
     places: places.slice(0, 25),

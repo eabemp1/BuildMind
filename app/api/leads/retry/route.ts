@@ -12,7 +12,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { extractLeads, fromSaved, thinReason, type SavedMaterial } from "@/lib/leads/engine";
 import { cleanInput } from "@/lib/leads/plan";
 import { directLeads, leadCounts } from "@/lib/leads/rank";
-import { generationFailure, saveLeads } from "@/lib/leads/save";
+import { LEGACY_RETRY, MATERIAL_VERSION, generationFailure, saveLeads } from "@/lib/leads/save";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -34,6 +34,9 @@ async function postInner(req: NextRequest) {
   if (!run) return NextResponse.json({ ok: false, error: "Search not found." }, { status: 404 });
   const stats = (run.stats ?? {}) as Record<string, unknown> & { material?: SavedMaterial };
   if (run.status !== "failed" || !stats.material) return NextResponse.json({ ok: false, error: "This search has nothing to retry. Run it again." }, { status: 409 });
+
+  // Material saved before pages and snippets were kept apart may hold a snippet stored as page text. We cannot tell, so do not trust it.
+  if (stats.material.v !== MATERIAL_VERSION) return NextResponse.json({ ok: false, error: LEGACY_RETRY }, { status: 409 });
 
   const blocked = await gateAIUsage(userId, "general");
   if (blocked) return blocked;

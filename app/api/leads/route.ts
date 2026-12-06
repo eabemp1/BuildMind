@@ -7,7 +7,7 @@ import { z } from "zod";
 import { getRouteUser } from "@/app/api/ai/_planCheck";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { describeRow, rankRows, type MapRow } from "@/lib/leads/map";
-import { sameProduct } from "@/lib/leads/save";
+import { LEGACY_RETRY, MATERIAL_VERSION, sameProduct } from "@/lib/leads/save";
 import type { ProductBrief } from "@/lib/leads/plan";
 
 export const runtime = "nodejs";
@@ -49,8 +49,10 @@ export async function GET(req: NextRequest) {
   // The saved reading stays on the server; the page only learns that a retry is possible.
   let run: Record<string, unknown> | null = null;
   if (base) {
-    const { material, ...st } = (base.stats ?? {}) as { material?: unknown };
-    run = { id: base.id, status: base.status, lead_count: base.lead_count, reason: base.reason, error: base.error, stats: st, product: productOf(base) ?? null, retryable: base.status === "failed" && Boolean(material) };
+    const { material, ...st } = (base.stats ?? {}) as { material?: { v?: number } };
+    // Unversioned (older) material may hold a snippet stored as page text: no Retry for it, ask for a new search.
+    const legacy = base.status === "failed" && Boolean(material) && material?.v !== MATERIAL_VERSION;
+    run = { id: base.id, status: base.status, lead_count: base.lead_count, reason: base.reason, error: legacy ? LEGACY_RETRY : base.error, stats: st, product: productOf(base) ?? null, retryable: base.status === "failed" && Boolean(material) && !legacy };
   }
   // One-off products already searched, so they can be picked again without retyping.
   const oneoffs: ProductBrief[] = [];
