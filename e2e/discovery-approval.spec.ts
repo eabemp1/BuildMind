@@ -76,20 +76,31 @@ test.describe("discovery approval on staging", () => {
     expect(decides.some((d) => d.status === 409 && d.body.pinned), "this project has a chosen Break test pinned: use a project without one").toBe(false);
     await expect(done).toBeVisible({ timeout: 15_000 });
 
-    // Read Today back from the server: clear browser storage, select the SAME project through Projects, open Today, then reload.
+    // Read Today back from the server: clear browser storage, make the SAME project current from Projects, open Today, then reload.
     await page.goto("/today");
     await page.evaluate(() => { try { localStorage.clear(); sessionStorage.clear(); } catch { /* ignore */ } });
     const callsAfterClearing = paidCalls.length; // from here on, Today must read the saved check, not generate one
     await page.goto("/projects");
-    const projectLink = page.locator(`a[href="/projects/${PROJECT_ID}"]`).first();
-    await expect(projectLink, "the known project is not listed on Projects").toBeVisible({ timeout: 20_000 });
-    await projectLink.click();
-    await page.waitForURL(`**/projects/${PROJECT_ID}`, { timeout: 20_000 });
+    const card = page.locator("li").filter({ has: page.locator(`a[href="/projects/${PROJECT_ID}"]`) }).first();
+    await expect(card, "the known project is not listed on Projects").toBeVisible({ timeout: 20_000 });
+    const projectName = ((await card.locator("h2").first().textContent()) ?? "").trim();
+    // Choosing it saves the current project in this browser and on the server; wait for both before leaving the page.
+    const persisted = page.waitForResponse((r) => r.url().includes("/api/user/behavior-state") && r.request().method() === "PATCH" && (r.request().postData() ?? "").includes(PROJECT_ID), { timeout: 15_000 });
+    await card.getByRole("button", { name: /More options for/ }).click();
+    await card.getByRole("button", { name: /Make this the current project/ }).click();
+    await expect(card.getByText("Current", { exact: true }), "the project never showed Current").toBeVisible({ timeout: 15_000 });
+    expect((await persisted).ok(), "the current project was not saved").toBe(true);
+
     await page.goto("/today");
+    await expect(page.getByText(FIXTURE_CHECK).first()).toBeVisible({ timeout: 20_000 });
+    // The saved task belongs to the project we chose (the server's copy, read with the signed-in session).
+    const saved = await (await page.request.get("/api/user/behavior-state?keys=today_action_cache")).json() as { values?: { today_action_cache?: { projectId?: string; data?: { action?: string } } } };
+    expect(saved.values?.today_action_cache?.projectId, `Today's saved task is not for ${projectName || PROJECT_ID}`).toBe(PROJECT_ID);
+    expect(saved.values?.today_action_cache?.data?.action).toBe(FIXTURE_CHECK);
+
     await page.reload();
     await expect(page.getByText(FIXTURE_CHECK).first()).toBeVisible({ timeout: 20_000 });
     expect(paidCalls.slice(callsAfterClearing).filter((u) => u.includes("today-action")), "Today generated a replacement instead of reading the approved check").toEqual([]);
-    expect(await page.getByText(FIXTURE_CHECK).count(), "the saved check should still be Today's task").toBeGreaterThan(0);
     test.info().annotations.push({ type: "blocked third-party hosts", description: [...blocked].join(", ") || "none" });
     expect(researchServed).toBeGreaterThan(0); // the synthetic fixture, not a provider, supplied the evidence
   });
