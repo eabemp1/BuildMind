@@ -7,7 +7,7 @@
 --   * the same approval id sent twice, or at the same time, returns the stored receipt and changes nothing ('already');
 --   * a retry of an approval whose receipt exists never writes again, so it cannot touch a newer decision or task;
 --   * Today's task is replaced only if its revision (updated_at) is still the one the founder confirmed ('conflict').
--- Reached only through the API with the service role (no policies, RLS on).
+-- Reached only through the API with the service role (no policies, RLS on); EXECUTE is limited to service_role at the end of this file.
 --
 -- Rollback (safe at any time; nothing else reads them):
 --   drop function if exists public.discovery_approve(uuid, uuid, uuid, uuid, text, text, timestamptz, jsonb, text);
@@ -89,8 +89,16 @@ begin
 end;
 $$;
 
+-- Only the API (service role) may call it. Supabase grants EXECUTE on every new function in public to anon and authenticated by default
+-- (explicit grants, separate from PUBLIC), so revoking from PUBLIC alone is not enough: revoke from all three, then grant service_role.
+-- Each role is checked first so the file also runs on plain Postgres.
 revoke all on function public.discovery_approve(uuid, uuid, uuid, uuid, text, text, timestamptz, jsonb, text) from public;
-do $$ begin
+do $$ declare r text; begin
+  foreach r in array array['anon', 'authenticated'] loop
+    if exists (select 1 from pg_roles where rolname = r) then
+      execute format('revoke all on function public.discovery_approve(uuid, uuid, uuid, uuid, text, text, timestamptz, jsonb, text) from %I', r);
+    end if;
+  end loop;
   if exists (select 1 from pg_roles where rolname = 'service_role') then
     grant execute on function public.discovery_approve(uuid, uuid, uuid, uuid, text, text, timestamptz, jsonb, text) to service_role;
   end if;

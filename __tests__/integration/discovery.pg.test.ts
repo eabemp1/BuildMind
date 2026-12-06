@@ -173,6 +173,19 @@ suite("approving a Discovery check on real Postgres", () => {
     } finally { h.db = admin; }
   });
 
+  it("only service_role can execute discovery_approve: anon and authenticated cannot, even with Supabase's default grants", async () => {
+    const sig = "public.discovery_approve(uuid, uuid, uuid, uuid, text, text, timestamptz, jsonb, text)";
+    const can = async (role: string) => (await q("select has_function_privilege($1, $2, 'execute') as ok", [role, sig]))[0].ok;
+    expect(await can("anon")).toBe(false);
+    expect(await can("authenticated")).toBe(false);
+    expect(await can("service_role")).toBe(true);
+    // Not only the catalog: a session running as each role is refused / allowed.
+    const as = async (role: string) => { const c = await admin.pool.connect(); try { await c.query(`set role ${role}`); return await c.query(`select public.discovery_approve($1,$2,$3,$4,$5,$6,null,null,null)`, [A, EX, P1, "ffffffff-0000-4000-8000-0000000000aa", TODAY, "x"]).then(() => "allowed", (e: { message: string }) => e.message); } finally { await c.query("reset role").catch(() => undefined); c.release(); } };
+    expect(await as("anon")).toMatch(/permission denied/);
+    expect(await as("authenticated")).toMatch(/permission denied/);
+    expect(await as("service_role")).toBe("allowed");
+  });
+
   it("a different check under an existing approval id is refused and changes nothing", async () => {
     expect((await call(ap(20))).status).toBe(200);
     const before = await wholeState();

@@ -1,6 +1,17 @@
 -- The tables these checks touch, as the code uses them. break_predictions and prepared_work are not created by
 -- migrations in this repo (they exist in the live database), so THIS FILE IS AN ASSUMPTION of their shape, not a copy.
 -- Run against an isolated database only. The new columns come from the real migrations applied afterwards.
+-- Supabase-compatible roles and default privileges: on Supabase every NEW function in public is granted EXECUTE to anon, authenticated and
+-- service_role by default, so "revoke ... from public" alone is not enough. The grant check in discovery.pg.test.ts relies on this.
+do $$ begin
+  if not exists (select 1 from pg_roles where rolname = 'anon') then create role anon nologin; end if;
+  if not exists (select 1 from pg_roles where rolname = 'authenticated') then create role authenticated nologin; end if;
+  if not exists (select 1 from pg_roles where rolname = 'service_role') then create role service_role nologin; end if;
+end $$;
+grant usage on schema public to anon, authenticated, service_role;
+alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
+alter default privileges in schema public grant all on tables to anon, authenticated, service_role; -- as on Supabase; RLS (no policies) is what keeps anon/authenticated out of the tables
+alter role service_role bypassrls;
 create schema if not exists auth;
 create table if not exists auth.users (id uuid primary key); -- stand-in for Supabase auth, so the real Discovery migrations (which reference it) apply
 drop table if exists break_predictions, prepared_work, projects, user_behavior_state cascade;
