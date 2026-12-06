@@ -27,7 +27,7 @@ const pages = [
   { url: NOMAIL, title: "Kumasi Staffing", text: "Kumasi Staffing matches artisans with building firms in Kumasi, Ghana. Visit our office on Adum Road." },
 ];
 const snippets = [{ url: SNIP, title: "Osu Recruitment", snippet: "Osu Recruitment matches job seekers with employers in Accra, Ghana.", source_type: "web" as const }];
-const sources: Source[] = [...pages.map((p) => ({ url: p.url, title: p.title, text: p.text })), ...snippets.map((s) => ({ url: s.url, title: s.title, text: s.snippet }))];
+const sources: Source[] = [...pages.map((p) => ({ url: p.url, title: p.title, text: p.text, kind: "page" as const })), ...snippets.map((s) => ({ url: s.url, title: s.title, text: s.snippet, kind: "snippet" as const }))];
 
 const raw: Lead[] = [
   lead({ name: "Tru Staffing", url: TRU, where: "Accra, Ghana", evidence: "Tru Staffing places candidates with employers across the country.", fit_proof: "Tru Staffing places candidates with employers across the country." }),

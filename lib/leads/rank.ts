@@ -10,7 +10,8 @@
  */
 import type { Lead } from "@/lib/leads/validate";
 
-export interface Source { url: string; title?: string; text: string }
+/** `kind` says where the text came from; a snippet is not an opened source. Missing means unspecified (treated as opened here, never enough for a draft). */
+export interface Source { url: string; title?: string; text: string; kind?: "page" | "map" | "snippet" }
 
 export const norm = (v: string) => v.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 const host = (u: string) => { try { return new URL(u).hostname.replace(/^www\./, "").toLowerCase(); } catch { return u.toLowerCase(); } };
@@ -121,7 +122,9 @@ export function refineLeads(leads: Lead[], all: Source[]): { leads: Lead[]; stat
     if (!nameInSource(raw.name, srcs)) { stats.droppedName++; continue; }
     if (!quoteInSource(raw.evidence, srcs)) { stats.droppedEvidence++; continue; }
     const sameSite = all.filter((s) => host(s.url) === host(raw.url) && key(s.url) !== key(raw.url));
-    const contact = verifyContact(raw.claimed_contact, raw, srcs, sameSite);
+    // A contact route must be printed on an opened source (page or map listing); a search snippet alone does not support one.
+    const opened = srcs.filter((s) => s.kind !== "snippet");
+    const contact: NonNullable<Lead["contact"]> = opened.length ? verifyContact(raw.claimed_contact, raw, opened, sameSite.filter((s) => s.kind !== "snippet")) : { kind: "none", value: "" };
     const fitOk = Boolean(raw.fit_proof) && quoteInSource(raw.fit_proof!, srcs);
     const referral = looksLikeReferral(raw) || !fitOk;
     const tier: NonNullable<Lead["tier"]> = referral ? "referral" : contact.kind === "none" ? "no_contact" : "ready";
@@ -156,12 +159,12 @@ export const leadCounts = (leads: Array<Pick<Lead, "tier" | "location">>) => ({ 
 /**
  * Whether an outreach draft may be shown or copied for this lead. Only a lead whose page was read (or whose map listing was
  * found), whose place its own source confirms, and that has a contact route printed on its source. A search snippet is not enough,
- * and neither is a business with no verified way to reach it. (Leads saved before `source` existed are judged on tier and place.)
+ * and neither is a business with no verified way to reach it. A lead with no recorded source is treated as unknown and gets no draft.
  */
 export function draftBlockedReason(l: Pick<Lead, "tier" | "location" | "source">): string | null {
   if (l.tier === "referral") return null; // a referral source gets the neutral introduction request instead; see lib/leads/referral.ts
   if (l.location !== "confirmed") return "place";
-  if (l.source === "snippet") return "snippet";
+  if (l.source !== "page" && l.source !== "map") return "snippet"; // a snippet, or a source we cannot tell: no draft
   if (l.tier !== "ready") return "contact";
   return null;
 }

@@ -14,7 +14,7 @@ import CustomersPage from "@/app/(dashboard)/customers/page";
 
 type Row = { id: string; lead_name: string; lead_kind: string; lead_url: string; status: string; channel: null; country: string; city: string; created_at: string; payload: Record<string, unknown> };
 const row = (id: string, name: string, over: Record<string, unknown> = {}): Row => ({ id, lead_name: name, lead_kind: "business", lead_url: `https://${id}.example/`, status: "saved", channel: null, country: "Ghana", city: "Accra", created_at: "2026-12-05T10:00:00Z",
-  payload: { tier: "ready", location: "confirmed", why_fit: "Fits", first_message: `Hello ${name}, one question about your day.`, ...over } });
+  payload: { tier: "ready", location: "confirmed", source: "page", why_fit: "Fits", first_message: `Hello ${name}, one question about your day.`, ...over } });
 
 let host: HTMLDivElement; let root: Root;
 let handlers: Array<(url: string, init?: { method?: string; body?: string }) => Promise<Response> | Response | undefined>;
@@ -103,7 +103,7 @@ describe("Find customers page", () => {
     expect(text()).toContain("Hello Page Co, one question about your day.");
     expect(text()).not.toContain("Hello Snippet Co");
     expect(text()).not.toContain("Hello No Route Co");
-    expect(text()).toContain("Only a search snippet was read, not their page");
+    expect(text()).toContain("Their page was not opened here");
     expect(text()).toContain("shows no email, phone number or contact page");
     expect(Array.from(host.querySelectorAll("button")).filter((b) => /Copy message/.test(b.textContent ?? ""))).toHaveLength(1); // only Page Co can be copied
     expect(text()).toContain("3 local prospects to verify");

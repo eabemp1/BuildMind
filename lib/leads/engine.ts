@@ -91,7 +91,8 @@ async function pass(i: LeadInput, queries: string[], osmTags: OsmTag[], seen: Se
     // One map lookup per run: later rounds would only repeat it.
     withPlaces ? within(findPlaces(i.city, i.country, osmTags), left(), [] as OsmPlace[]) : Promise.resolve([] as OsmPlace[]),
   ]);
-  const pages: Page[] = chosen.map((r, n) => ({ ...r, text: read[n].text || r.snippet || "", links: read[n].links })).filter((p) => p.text.length > 40);
+  // A page is only a page if it was really opened. A failed read leaves the result as a snippet; its snippet is never passed off as page text.
+  const pages: Page[] = chosen.map((r, n) => ({ ...r, text: read[n].text, links: read[n].links })).filter((p) => p.text.length > 40);
   return { pages, places, searches: searches.length, searchFailed: failed, snippets: results.filter((r) => !r.unread), resultsFound: results.length };
 }
 
@@ -181,9 +182,9 @@ Rules:
       ], { role: att.role, temperature: 0.2, maxTokens: 3000 });
       const proposed = Array.isArray(out?.leads) ? out.leads.length : 0;
       const sources: Source[] = [
-        ...pages.map((p) => ({ url: p.url, title: p.title, text: p.text })),
-        ...snippets.map((x) => ({ url: x.url, title: x.title, text: x.snippet ?? "" })),
-        ...places.map((x) => ({ url: x.url, title: x.name, text: `${x.name} ${x.type} ${x.phone ?? ""} ${x.website ?? ""}` })),
+        ...pages.map((p) => ({ url: p.url, title: p.title, text: p.text, kind: "page" as const })),
+        ...snippets.map((x) => ({ url: x.url, title: x.title, text: x.snippet ?? "", kind: "snippet" as const })),
+        ...places.map((x) => ({ url: x.url, title: x.name, kind: "map" as const, text: `${x.name} ${x.type} ${x.phone ?? ""} ${x.website ?? ""}` })),
       ];
       const placed = checkPlaces(validateLeads(out?.leads, allowed, 12, allowFounders), i, pages, snippets, places);
       const checked = refineLeads(placed.leads, sources);

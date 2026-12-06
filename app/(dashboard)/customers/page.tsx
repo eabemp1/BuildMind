@@ -230,7 +230,7 @@ export default function CustomersPage() {
                 if (blocked) return <p className="mt-2 text-[13px] leading-relaxed text-[var(--bm-text2)]">{blocked === "place"
                   ? `No message drafted yet. Check on their page that they work in ${placeLabel || "your area"}, then run the search again with a local town to confirm it.`
                   : blocked === "snippet"
-                    ? "No message drafted. Only a search snippet was read, not their page. Open the page and check how to reach them first."
+                    ? "No message drafted. Their page was not opened here (only a search snippet, or an unknown source). Open the page and check how to reach them first."
                     : "No message drafted. Their page shows no email, phone number or contact page to reach them with. Find a verified way to reach them first."}</p>;
                 const text = isReferral ? referralAsk({ sourceName: l.name, customers: customer, place: placeLabel }) : l.first_message;
                 if (!text) return null;
