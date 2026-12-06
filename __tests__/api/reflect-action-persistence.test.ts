@@ -9,6 +9,9 @@ const state = vi.hoisted(() => ({
   byKey: null as null | { id: string },
   byKeyError: null as null | { message: string },
   keyLookupFilters: [] as unknown[][],
+  keyLookups: 0,
+  /** The first key lookup (before the insert) finds nothing: another request wins the insert in between. */
+  raceOnly: false,
   insight: vi.fn(async () => null),
   fallbackSucceeds: false,
   swap: vi.fn(async (..._args: unknown[]) => undefined),
@@ -40,12 +43,13 @@ vi.mock("../../lib/supabase/admin", () => ({
         if (table === "reflections") {
           if (insert) return state.fallbackSucceeds && state.inserts.length > 1
             ? { data: { id: "fallback-reflection" }, error: null } : state.inserted;
-          if (keyLookup) state.keyLookupFilters = filters;
+          if (keyLookup) { state.keyLookupFilters = filters; if (state.raceOnly && state.keyLookups++ === 0) return { data: null, error: null }; }
           return { data: keyLookup ? state.byKey : state.duplicate, error: keyLookup ? state.byKeyError : state.duplicateError };
         }
         // The founder owns this project, and this task belongs to it.
         if (table === "projects") return { data: { name: "Project A" }, error: null };
-        if (table === "tasks") return { data: { id: "22222222-2222-4222-8222-222222222222", project_id: "11111111-1111-4111-8111-111111111111" }, error: null };
+        if (table === "tasks") return { data: { id: "22222222-2222-4222-8222-222222222222", milestone_id: "m1" }, error: null };
+        if (table === "milestones") return { data: { project_id: "11111111-1111-4111-8111-111111111111" }, error: null };
         return { data: null, error: null };
       };
       // Force a downstream failure after task update, to prove a persisted row
@@ -80,6 +84,8 @@ beforeEach(() => {
   state.byKey = null;
   state.byKeyError = null;
   state.keyLookupFilters = [];
+  state.keyLookups = 0;
+  state.raceOnly = false;
   state.insight.mockClear();
   state.fallbackSucceeds = false;
   state.swap.mockClear();
@@ -137,6 +143,7 @@ it("preserves compatibility fallback only for confirmed missing idempotency colu
   expect(state.inserts[1]).not.toHaveProperty("idempotency_key");
 });
 it("reuses a confirmed idempotency conflict without repeating side effects", async () => {
+  state.raceOnly = true;
   state.inserted = { data: null, error: { code: "23505", message: "duplicate key" } };
   state.byKey = { id: "first-request-reflection" };
   const body = await send({ ...base, idempotencyKey: "same-request-key" });
@@ -172,6 +179,7 @@ it.each([
 });
 
 it("does not treat a failed conflict lookup as confirmation even if data is present", async () => {
+  state.raceOnly = true;
   state.inserted = { data: null, error: { code: "23505", message: "duplicate key" } };
   state.byKey = { id: "unconfirmed-existing" };
   state.byKeyError = { message: "lookup failed" };

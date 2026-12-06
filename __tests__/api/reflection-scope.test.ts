@@ -53,7 +53,9 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}")));
   h.db = new FakeDb({
     projects: [{ id: P1, user_id: A, name: "PotentialOS" }, { id: P2, user_id: A, name: "PlayForge" }, { id: PB, user_id: B, name: "Other" }],
-    tasks: [{ id: T1, user_id: A, project_id: P1, title: TASK, status: "pending" }, { id: T2, user_id: A, project_id: P2, title: TASK, status: "pending" }],
+    // Like the real schema: a task has no project column, it belongs to a project through its milestone.
+    milestones: [{ id: "m1", user_id: A, project_id: P1 }, { id: "m2", user_id: A, project_id: P2 }],
+    tasks: [{ id: T1, user_id: A, milestone_id: "m1", title: TASK, status: "pending" }, { id: T2, user_id: A, milestone_id: "m2", title: TASK, status: "pending" }],
     reflections: [], founder_context: [], user_behavior_state: [],
   });
 });
@@ -108,6 +110,43 @@ describe("local day", () => {
   it("a day key far from now is not trusted: it falls back to the server day", async () => {
     await send(body(P1, T1, { dayKey: "2031-01-01" }));
     expect(rows()[0].day_key).toBe(day(new Date().toISOString()));
+  });
+});
+
+describe("identical saves around local midnight", () => {
+  const at = (iso: string) => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(iso)); };
+  // UTC-5: 23:59:40 on 7 Dec local is 04:59:40Z on 8 Dec; 00:00:20 on 8 Dec local is 05:00:20Z.
+  it("an identical keyless save 40 seconds apart across midnight is two reflections, one per local day", async () => {
+    at("2026-12-08T04:59:40Z");
+    await send(body(P1, T1, { dayKey: "2026-12-07", idempotencyKey: undefined }));
+    at("2026-12-08T05:00:20Z");
+    await send(body(P1, T1, { dayKey: "2026-12-08", idempotencyKey: undefined }));
+    expect(rows().map((r) => r.day_key).sort()).toEqual(["2026-12-07", "2026-12-08"]);
+    // ...and a double tap inside one local day is still one.
+    await send(body(P1, T1, { dayKey: "2026-12-08", idempotencyKey: undefined }));
+    expect(rows()).toHaveLength(2);
+  });
+
+  it("a keyed retry of the original save, sent after midnight with the pinned day, is the same save", async () => {
+    at("2026-12-08T04:59:40Z");
+    const original = await send(body(P1, T1, { dayKey: "2026-12-07" }));
+    at("2026-12-08T05:00:20Z");
+    const retry = await send(body(P1, T1, { dayKey: "2026-12-07" })); // the page kept the day it first tried to save
+    expect(retry.reflectionId).toBe(original.reflectionId);
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0].day_key).toBe("2026-12-07");
+    expect(String(rows()[0].idempotency_key)).toBe(`${P1}:${T1}:2026-12-07:page-key-0001`); // the exact scoped key
+    // The same words saved on purpose in the new day (a fresh key) are a new reflection.
+    const next = await send(body(P1, T1, { dayKey: "2026-12-08", idempotencyKey: "page-key-0002" }));
+    expect(next.reflectionId).not.toBe(original.reflectionId);
+    expect(rows()).toHaveLength(2);
+  });
+
+  it("the keyed lookup uses the exact scoped key: another day's or project's row with the same raw key is never returned", async () => {
+    await send(body(P1, T1, { dayKey: day(new Date().toISOString()) }));
+    const other = await send(body(P2, T2, { dayKey: day(new Date().toISOString()) })); // same raw key
+    expect(other.reflectionId).not.toBe(rows().find((r) => r.project_id === P1)!.id);
+    expect(rows().map((r) => r.idempotency_key).sort()).toEqual([`${P1}:${T1}:${day(new Date().toISOString())}:page-key-0001`, `${P2}:${T2}:${day(new Date().toISOString())}:page-key-0001`].sort());
   });
 });
 

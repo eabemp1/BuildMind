@@ -321,8 +321,12 @@ export async function POST(request: Request) {
         // The task, when one is named, must belong to this founder AND to this project: two projects can
         // carry tasks with identical wording, and a task id from the other project must not be accepted.
         if (taskId) {
-          const { data: ownedTask } = await supabase.from("tasks").select("id, project_id").eq("id", taskId).eq("user_id", verifiedUserId).maybeSingle();
-          if (!ownedTask || ownedTask.project_id !== projectId) throw new Error("task-not-in-project");
+          // Tasks have no project column; a task belongs to a project through its milestone.
+          const { data: ownedTask } = await supabase.from("tasks").select("id, milestone_id").eq("id", taskId).eq("user_id", verifiedUserId).maybeSingle();
+          const { data: milestone } = ownedTask?.milestone_id
+            ? await supabase.from("milestones").select("project_id").eq("id", ownedTask.milestone_id).eq("user_id", verifiedUserId).maybeSingle()
+            : { data: null };
+          if (!ownedTask || milestone?.project_id !== projectId) throw new Error("task-not-in-project");
         }
         {
           projectContext = `
@@ -357,14 +361,24 @@ Target users: ${project.target_users ?? "Not specified"}`;
         // Double-submit guard (double tap, retry after a slow response): an identical
         // reflection from this user in the last 60s is the same reflection, not a new one.
         let duplicateReflectionId: string | null = null;
+        const reflectionDay = resolveDayKey(body.dayKey);
+        // The client's key is scoped to project, task and day on the server, so the same key (or one reused
+        // by a page that stayed open) can never match a reflection from another project or day.
+        const scopedKey = body.idempotencyKey ? `${projectId}:${taskId ?? "-"}:${reflectionDay}:${body.idempotencyKey}` : undefined;
         // A test run's reflections are marked on the record itself, so nothing downstream mistakes them for real evidence.
         const storedNote = (await loadTestMode(supabase, verifiedUserId).catch(() => false)) ? markTestRun(note ?? "") : (note ?? "");
         try {
+          // A keyed save is matched by its exact scoped key only; the content match below is for clients that send no key.
+          if (scopedKey) {
+            const { data: byKey, error: keyError } = await supabase.from("reflections").select("id").eq("user_id", verifiedUserId).eq("project_id", projectId).eq("idempotency_key", scopedKey).maybeSingle();
+            if (!keyError && typeof byKey?.id === "string" && byKey.id) duplicateReflectionId = byKey.id;
+          } else {
           const dupBase = supabase
             .from("reflections")
             .select("id")
             .eq("user_id", verifiedUserId)
             .eq("project_id", projectId) // same wording in another project is a different reflection
+            .eq("day_key", reflectionDay) // and the same wording on another local day is a different reflection
             .eq("outcome", outcome)
             .eq("today_action", todayAction)
             .eq("note", storedNote)
@@ -374,11 +388,8 @@ Target users: ${project.target_users ?? "Not specified"}`;
           const dupQuery = taskId ? dupBase.eq("task_id", taskId) : dupBase.is("task_id", null);
           const { data: dup, error: duplicateError } = await dupQuery.maybeSingle();
           if (!duplicateError && typeof dup?.id === "string" && dup.id) duplicateReflectionId = dup.id;
+          }
         } catch { /* best effort: fall through to a normal insert */ }
-        const reflectionDay = resolveDayKey(body.dayKey);
-        // The client's key is scoped to project, task and day on the server, so the same key (or one reused
-        // by a page that stayed open) can never match a reflection from another project or day.
-        const scopedKey = body.idempotencyKey ? `${projectId}:${taskId ?? "-"}:${reflectionDay}:${body.idempotencyKey}` : undefined;
         const reflectionRowValues = {
           user_id:      verifiedUserId,
           project_id:   projectId,
@@ -462,7 +473,6 @@ Target users: ${project.target_users ?? "Not specified"}`;
               .update({ status: taskStatus, is_completed: taskStatus === "completed", completed_at: taskStatus === "completed" ? new Date().toISOString() : null })
               .eq("id", taskId)
               .eq("user_id", verifiedUserId)
-              .eq("project_id", projectId)
               .then(() => {}, (err) => logError("reflect-action/task-status-update", err, { taskId, verifiedUserId }));
             await syncMilestoneForTask(supabase, taskId, verifiedUserId);
           }

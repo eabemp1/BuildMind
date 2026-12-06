@@ -70,12 +70,29 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       const r = eveningToReflection({ outcome: b.outcome, blocker: b.blocker ?? null, note: b.note, tomorrow: b.tomorrow ?? null, task: b.task ?? null });
       const row = { ...r, blocker_category: r.blocker ? classifyBlocker(r.blocker) : null };
 
-      // One close-out per project per day: another project's close-out is a different row and is never overwritten here.
-      const scoped = admin.from("reflections").select("id").eq("user_id", user.userId).eq("what_tried", EVENING_MARK).gte("created_at", dayStart);
-      const { data: today } = await (b.projectId ? scoped.eq("project_id", b.projectId) : scoped.is("project_id", null)).limit(1).maybeSingle();
-      const write = today?.id
-        ? await admin.from("reflections").update(row).eq("id", today.id).eq("user_id", user.userId)
-        : await admin.from("reflections").insert({ user_id: user.userId, project_id: b.projectId ?? null, ...row, created_at: now });
+      // One close-out per project per FOUNDER-LOCAL day: another project's close-out is a different row and is never
+      // overwritten here, and one saved just after local midnight is the new day's, not yesterday's.
+      const day = resolveDayKey(b.dayKey);
+      const missingDay = (e: { code?: string; message?: string } | null) => Boolean(e && ["42703", "PGRST204"].includes(String(e.code ?? "")) && String(e.message ?? "").includes("day_key"));
+      const find = async (byDay: boolean) => {
+        let q = admin.from("reflections").select("id").eq("user_id", user.userId).eq("what_tried", EVENING_MARK);
+        q = byDay ? q.eq("day_key", day) : q.gte("created_at", dayStart);
+        return (b.projectId ? q.eq("project_id", b.projectId) : q.is("project_id", null)).limit(1).maybeSingle();
+      };
+      let found = await find(true);
+      // Until the day_key migration is applied the lookup falls back to the UTC day, as before.
+      let withDay = true;
+      if (found.error && missingDay(found.error as { message?: string })) { withDay = false; found = await find(false); }
+      const today = found.data as { id?: string } | null;
+      const dayRow = withDay ? { ...row, day_key: day } : row;
+      let write = today?.id
+        ? await admin.from("reflections").update(dayRow).eq("id", today.id).eq("user_id", user.userId)
+        : await admin.from("reflections").insert({ user_id: user.userId, project_id: b.projectId ?? null, ...dayRow, created_at: now });
+      if (withDay && write.error && missingDay(write.error as { message?: string })) {
+        write = today?.id
+          ? await admin.from("reflections").update(row).eq("id", today.id).eq("user_id", user.userId)
+          : await admin.from("reflections").insert({ user_id: user.userId, project_id: b.projectId ?? null, ...row, created_at: now });
+      }
       saved = !write.error;
 
       const tomorrow = (b.tomorrow ?? "").trim();

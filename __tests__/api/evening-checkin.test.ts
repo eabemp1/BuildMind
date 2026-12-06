@@ -46,6 +46,26 @@ describe("evening close-out is scoped to the project and the account", () => {
     expect(reflections().find((r) => r.project_id === P2)!.outcome).toBe("blocked");
   });
 
+  it("close-out follows the founder's local day: one row per local day, across the UTC date change, and one per day after midnight", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    // UTC-5. 18:00 and 23:30 on 7 Dec local are 23:00Z on the 7th and 04:30Z on the 8th: different UTC dates, ONE local day.
+    vi.setSystemTime(new Date("2026-12-07T23:00:00Z"));
+    await send(closeout(P1, { dayKey: "2026-12-07" }));
+    vi.setSystemTime(new Date("2026-12-08T04:30:00Z"));
+    await send(closeout(P1, { dayKey: "2026-12-07", note: "Sent to six people actually" }));
+    expect(reflections()).toHaveLength(1);
+    expect(reflections()[0].day_key).toBe("2026-12-07");
+    expect(String(reflections()[0].note)).toContain("six");
+    // Just after local midnight the identical close-out is the new day's.
+    vi.setSystemTime(new Date("2026-12-08T05:00:20Z"));
+    await send(closeout(P1, { dayKey: "2026-12-08", note: "Sent to six people actually" }));
+    expect(reflections().map((r) => r.day_key).sort()).toEqual(["2026-12-07", "2026-12-08"]);
+    // Retrying the new day's close-out edits it; it does not add a third.
+    await send(closeout(P1, { dayKey: "2026-12-08", note: "Sent to six people actually" }));
+    expect(reflections()).toHaveLength(2);
+    vi.useRealTimers();
+  });
+
   it("a project the account does not own is refused before anything is written", async () => {
     const r = await send(closeout(PB));
     expect(r.status).toBe(404);

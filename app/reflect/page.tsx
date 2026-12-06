@@ -81,6 +81,8 @@ function reflectDayKey(date = new Date()): string {
 export default function ReflectPage() {
   // One key per form visit: a double tap or a retry after a slow response is the same reflection.
   const reflectKeyRef = useRef<string>(newReflectKey());
+  // The local day is pinned when a save is first attempted and kept for its retries, so a retry after midnight is the SAME save.
+  const attemptDayRef = useRef<string | null>(null);
   const router = useRouter();
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   // FIX: outcome used to be freely re-pickable here even when it arrived
@@ -360,7 +362,7 @@ export default function ReflectPage() {
             idempotencyKey: reflectKeyRef.current,
             signal: signal.kind && outcome !== "blocked" ? { kind: signal.kind, count: signal.kind === "none" ? 0 : signal.count } : undefined,
             proof: signal.kind && signal.kind !== "none" && outcome !== "blocked" && signal.proof?.trim() ? signal.proof.trim() : undefined,
-            dayKey: reflectDayKey(),
+            dayKey: (attemptDayRef.current ??= reflectDayKey()),
           }),
         });
         if (res.ok) {
@@ -373,7 +375,7 @@ export default function ReflectPage() {
           const payload = d.data ?? d;
           savedToAccount = payload.notSaved !== true;
           setSavedId(typeof payload.reflectionId === "string" ? payload.reflectionId : null);
-          if (payload.notSaved !== true) reflectKeyRef.current = newReflectKey(); // the next reflection is a new one; a retry before this point keeps the key
+          if (payload.notSaved !== true) { reflectKeyRef.current = newReflectKey(); attemptDayRef.current = null; } // the next reflection is a new one; a retry before this point keeps the key
           caus = payload.causality || caus;
           next = payload.nextAction || "";
           witness = payload.witnessed || witness;
