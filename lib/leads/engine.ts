@@ -212,7 +212,8 @@ export function checkPlaces(leads: Lead[], i: { country: string; city?: string }
     const fromSource = placeVerdict(source, i);
     const contradicted = fromSource === "wrong" || (fromSource !== "confirmed" && foreignSigns(claim, i.country) !== null);
     if (contradicted) { console.warn(`[leads] dropped, wrong place: ${l.name}`); rejected++; continue; }
-    out.push({ ...l, location: fromSource === "confirmed" ? "confirmed" : "unconfirmed", ...(servesPlaceFromElsewhere(source, i) ? { hq_elsewhere: true } : {}) });
+    const from: NonNullable<Lead["source"]> = pages.some((p) => key(p.url) === k) ? "page" : places.some((p) => key(p.url) === k) ? "map" : "snippet";
+    out.push({ ...l, source: from, location: fromSource === "confirmed" ? "confirmed" : "unconfirmed", ...(servesPlaceFromElsewhere(source, i) ? { hq_elsewhere: true } : {}) });
   }
   return { leads: out, rejected };
 }
@@ -256,13 +257,13 @@ function thinReasonBase(found: number, st: ThinStats): string {
   if ((st.modelFailed ?? 0) > 0 && found === 0 && unverified + referral === 0) return `I found pages to read, but the AI step failed twice, so nothing could be turned into leads.${st.modelError ? ` Reason: ${st.modelError}` : ""} This is usually a model quota or outage. Try again in a few minutes.`;
   if (st.resultsFound === 0 && st.places === 0) return "The search services returned nothing, so there was nothing to read. This usually means a search key is missing or out of quota, or the place name was not recognised.";
   if (st.pagesRead === 0 && st.places === 0) return "Searches found pages, but none of them could be opened and read.";
-  // Something survived, but nothing is a verified buyer in this place: say what, and why, instead of "no valid quote".
+  // Something survived, but nothing is a local prospect to verify in this place: say what, and why, instead of "no valid quote".
   if (found === 0 && unverified + referral > 0) {
     const where = st.place ? ` in ${st.place}` : "";
     const kept = [referral ? `${plural(referral, "referral source", "referral sources")} (directories, associations or lists to ask for introductions)` : "", unverified ? `${plural(unverified, "possible buyer", "possible buyers")} whose own page does not name the country, so they are not counted` : ""].filter(Boolean).join(" and ");
     const rejected = wrong ? ` ${plural(wrong, "suggestion was", "suggestions were")} rejected because their page shows another country.` : "";
     const query = st.customer && st.place ? ` Try searching for "${st.customer.slice(0, 60)}" with a local town or the country name, so pages say where they work.` : "";
-    return `No verified direct buyer${where} yet. I read ${st.pagesRead} pages and kept ${kept}.${rejected}${query}`;
+    return `No local prospect to verify${where} yet. I read ${st.pagesRead} pages and kept ${kept}.${rejected}${query}`;
   }
   if ((st.proposed ?? 0) > 0 && found === 0 && wrong > 0 && wrong >= (st.proposed ?? 0) - (st.dropped ?? 0)) return `I read ${st.pagesRead} pages and the AI suggested ${st.proposed} leads, but their own pages show another country${st.place ? ` than ${st.place}` : ""}, so none were kept. Try naming the country and a local town.`;
   if ((st.proposed ?? 0) > 0 && found === 0) return `I read ${st.pagesRead} pages and the AI suggested ${st.proposed} leads, but none had a link and a quoted fact I could check, so I dropped them rather than show you guesses. Try describing your customers differently.`;

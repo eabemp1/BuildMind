@@ -80,16 +80,49 @@ describe("Find customers page", () => {
       row("r1", "Referral Org", { tier: "referral", first_message: "Hi, want a pilot of our product?" }),
     ] }) : undefined));
     await act(async () => { root.render(<CustomersPage />); }); await flush();
-    expect(text()).toContain("1 verified buyer");
+    expect(text()).toContain("1 local prospect to verify");
+    expect(text()).not.toMatch(/verified buyer/i); // local is not the same as a buyer
     expect(text()).toContain("1 unverified");
     expect(text()).toContain("1 referral source");
-    expect(text()).toContain("Possible buyers, place not confirmed (1)");
+    expect(text()).toContain("Possible prospects, place not confirmed (1)");
     expect(text()).toContain("Hello Direct Co, one question about your day.");
     expect(text()).not.toContain("Hello Unverified Co"); // no draft for a lead whose place is not confirmed
     expect(text()).toContain("No message drafted yet");
     expect(text()).toContain("Ask for an introduction");
     expect(text()).not.toContain("want a pilot"); // the model's pitch is not shown to a referral source
     expect(text()).toMatch(/point me to one member or organiser/);
+  });
+
+  it("shows no draft, and offers nothing to copy, for a snippet-only result or a business with no verified contact route", async () => {
+    handlers.push((u) => (u.includes("/api/leads?") ? json({ ok: true, working: [], run: null, oneoffs: [], leads: [
+      row("p1", "Page Co", { source: "page" }),
+      row("s1", "Snippet Co", { source: "snippet" }),
+      row("n1", "No Route Co", { tier: "no_contact", source: "page" }),
+    ] }) : undefined));
+    await act(async () => { root.render(<CustomersPage />); }); await flush();
+    expect(text()).toContain("Hello Page Co, one question about your day.");
+    expect(text()).not.toContain("Hello Snippet Co");
+    expect(text()).not.toContain("Hello No Route Co");
+    expect(text()).toContain("Only a search snippet was read, not their page");
+    expect(text()).toContain("shows no email, phone number or contact page");
+    expect(Array.from(host.querySelectorAll("button")).filter((b) => /Copy message/.test(b.textContent ?? ""))).toHaveLength(1); // only Page Co can be copied
+    expect(text()).toContain("3 local prospects to verify");
+  });
+
+  it("the empty state says no local prospect to verify, and a failed search is shown as a failure, not as zero matches", async () => {
+    handlers.push((u) => (u.includes("/api/leads?") ? json({ ok: true, working: [], oneoffs: [], leads: [row("r1", "Referral Org", { tier: "referral" })],
+      run: { id: "run1", status: "done", lead_count: 0, reason: "No local prospect to verify in Accra yet.", error: null } }) : undefined));
+    await act(async () => { root.render(<CustomersPage />); }); await flush();
+    expect(text()).toContain("No local prospect to verify in");
+    expect(text()).not.toMatch(/verified buyer/i);
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    handlers.length = 0;
+    handlers.push((u) => (u.includes("/api/leads?") ? json({ ok: true, working: [], oneoffs: [], leads: [],
+      run: { id: "run2", status: "failed", lead_count: 0, reason: null, error: "The search services did not answer (every search failed)." } }) : undefined));
+    await act(async () => { root.render(<CustomersPage />); }); await flush();
+    expect(text()).toContain("every search failed");
+    expect(text()).not.toContain("No local prospect to verify");
   });
 
   it("a rejected clipboard write shows selectable text instead of 'Copied'", async () => {

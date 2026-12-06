@@ -35,7 +35,7 @@ describe("FC01: saved PotentialOS Ghana run", () => {
     const counts = leadCounts(kept);
     expect(counts).toEqual({ direct: 0, unverified: 0, referral: 1 });
     const why = thinReason(0, { resultsFound: 8, pagesRead: 5, places: 0, proposed: 3, dropped: 0, wrongPlace: 2, ...counts, place: "Accra, Ghana", customer: "talent matchers" });
-    expect(why).toContain("No verified direct buyer in Accra, Ghana");
+    expect(why).toContain("No local prospect to verify in Accra, Ghana");
     expect(why).toContain("1 referral source");
     expect(why).toContain("2 suggestions were rejected because their page shows another country");
     expect(why).not.toMatch(/no link and a quoted fact/);
@@ -67,7 +67,7 @@ describe("FC01: same-name places and unknown geography", () => {
     expect(r.leads.map((l) => l.name)).toEqual(["Bike Workshop"]);
     expect(r.leads[0].location).toBe("unconfirmed");
   });
-  it("a lead that is unconfirmed is counted as unverified, never as a direct buyer", () => {
+  it("a lead that is unconfirmed is counted as unverified, never as a local prospect", () => {
     const kept = checkPlaces([ukShop], uk, pages, [], []).leads.map((l) => ({ ...l, tier: "ready" as const }));
     expect(directLeads(kept)).toHaveLength(0);
     expect(unverifiedLeads(kept)).toHaveLength(1);

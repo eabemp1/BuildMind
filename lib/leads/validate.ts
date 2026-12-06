@@ -18,6 +18,8 @@ export interface Lead {
   first_message: string;
   /** "confirmed" only when the lead's OWN source names the requested country. Text the model wrote never confirms it; a city name alone does not. */
   location?: "confirmed" | "unconfirmed";
+  /** What the lead came from: a page that was read, a map listing, or only a search snippet (the page itself was not read). */
+  source?: "page" | "map" | "snippet";
   /** The source also shows a head office or number abroad: the served market is confirmed, the head office is elsewhere. */
   hq_elsewhere?: boolean;
   /** Filled by lib/leads/rank.ts after every claim is checked against the source. */

@@ -3,6 +3,7 @@ import React from "react";
 
 import { plainUrl } from "@/lib/leads/save";
 import { referralAsk } from "@/lib/leads/referral";
+import { draftBlockedReason } from "@/lib/leads/rank";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useProjectSummariesQuery } from "@/lib/queries";
@@ -18,7 +19,7 @@ type Channel = "whatsapp" | "facebook" | "phone" | "visit" | "email" | "other";
 interface LeadRow {
   id: string | null; name: string; kind: string; where: string; url: string; location?: "confirmed" | "unconfirmed";
   why_fit: string; evidence: string; how_to_reach: string; first_message: string;
-  tier?: "ready" | "no_contact" | "referral"; fit_proof?: string; already_has?: string; distinct_reason?: string; score?: number;
+  tier?: "ready" | "no_contact" | "referral"; source?: "page" | "map" | "snippet"; fit_proof?: string; already_has?: string; distinct_reason?: string; score?: number;
   status: Status; channel: Channel | null;
   country?: string; city?: string; created_at?: string;
 }
@@ -90,7 +91,7 @@ export default function CustomersPage() {
         id: l.id, country: l.country, city: l.city, created_at: l.created_at, name: l.lead_name, kind: l.lead_kind, url: plainUrl(l.lead_url), status: l.status, channel: l.channel,
         where: l.payload?.where ?? "", location: l.payload?.location, why_fit: l.payload?.why_fit ?? "", evidence: l.payload?.evidence ?? "",
         how_to_reach: l.payload?.how_to_reach ?? "", first_message: l.payload?.first_message ?? "",
-        tier: l.payload?.tier, fit_proof: l.payload?.fit_proof ?? "", already_has: l.payload?.already_has ?? "", distinct_reason: l.payload?.distinct_reason ?? "", score: l.payload?.score,
+        tier: l.payload?.tier, source: l.payload?.source, fit_proof: l.payload?.fit_proof ?? "", already_has: l.payload?.already_has ?? "", distinct_reason: l.payload?.distinct_reason ?? "", score: l.payload?.score,
       })));
     }
   }
@@ -181,7 +182,7 @@ export default function CustomersPage() {
     if (!g) groups.push((g = { key, leads: [], todo: 0, referrals: [], unverified: [] }));
     // Directories and general groups are introductions, not leads: kept apart and out of the count.
     if (l.tier === "referral") { g.referrals.push(l); continue; }
-    // Plausible but unverified: nothing on its own page ties it to the place searched. Shown apart, never counted as a local buyer.
+    // Plausible but unverified: nothing on its own page ties it to the place searched. Shown apart, never counted as a local prospect.
     // Results saved before this check carry no place verdict and are treated the same way.
     if (l.location !== "confirmed") { g.unverified.push(l); continue; }
     g.leads.push(l);
@@ -225,8 +226,12 @@ export default function CustomersPage() {
                 // A directory or association is asked for an introduction, never pitched. A lead whose place is unconfirmed gets no
                 // draft until the founder has checked it is in their area.
                 const isReferral = l.tier === "referral";
-                const unconfirmed = !isReferral && l.location !== "confirmed";
-                if (unconfirmed) return <p className="mt-2 text-[13px] leading-relaxed text-[var(--bm-text2)]">No message drafted yet. Check on their page that they work in {placeLabel || "your area"}, then run the search again with a local town to confirm it.</p>;
+                const blocked = isReferral ? null : draftBlockedReason(l);
+                if (blocked) return <p className="mt-2 text-[13px] leading-relaxed text-[var(--bm-text2)]">{blocked === "place"
+                  ? `No message drafted yet. Check on their page that they work in ${placeLabel || "your area"}, then run the search again with a local town to confirm it.`
+                  : blocked === "snippet"
+                    ? "No message drafted. Only a search snippet was read, not their page. Open the page and check how to reach them first."
+                    : "No message drafted. Their page shows no email, phone number or contact page to reach them with. Find a verified way to reach them first."}</p>;
                 const text = isReferral ? referralAsk({ sourceName: l.name, customers: customer, place: placeLabel }) : l.first_message;
                 if (!text) return null;
                 return (
@@ -362,15 +367,15 @@ export default function CustomersPage() {
           <details key={g.key} open={gi === 0} className="rounded-[12px] border border-[var(--bm-border)] p-3 sm:p-4">
             <summary className="flex min-h-[44px] cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 text-[13px] font-semibold text-[var(--bm-text)]">
               <span>{searchLabel(g.leads[0] ?? g.unverified[0] ?? g.referrals[0])}</span>
-              <span className="text-[12px] font-normal text-[var(--bm-text3)]">{g.leads.length} verified {g.leads.length === 1 ? "buyer" : "buyers"}{g.leads.length === 0 ? "" : g.todo > 0 ? `, ${g.todo} not contacted yet` : ", all followed up"}{g.unverified.length > 0 ? ` · ${g.unverified.length} unverified` : ""}{g.referrals.length > 0 ? ` · ${g.referrals.length} referral ${g.referrals.length === 1 ? "source" : "sources"}` : ""}</span>
+              <span className="text-[12px] font-normal text-[var(--bm-text3)]">{g.leads.length} local {g.leads.length === 1 ? "prospect" : "prospects"} to verify{g.leads.length === 0 ? "" : g.todo > 0 ? `, ${g.todo} not contacted yet` : ", all followed up"}{g.unverified.length > 0 ? ` · ${g.unverified.length} unverified` : ""}{g.referrals.length > 0 ? ` · ${g.referrals.length} referral ${g.referrals.length === 1 ? "source" : "sources"}` : ""}</span>
             </summary>
             <ul className="mt-3 flex flex-col gap-3">
         {g.leads.map(renderLead)}
             </ul>
             {g.unverified.length > 0 && (
               <details className="mt-4">
-                <summary className="min-h-[44px] cursor-pointer text-[13px] font-semibold text-[var(--bm-text)]">Possible buyers, place not confirmed ({g.unverified.length})</summary>
-                <p className="mt-1 text-[12px] text-[var(--bm-text3)]">They fit what you described, but nothing on their own page says they work in {placeLabel || "your area"}. They are not counted as local buyers. Check before you reach out.</p>
+                <summary className="min-h-[44px] cursor-pointer text-[13px] font-semibold text-[var(--bm-text)]">Possible prospects, place not confirmed ({g.unverified.length})</summary>
+                <p className="mt-1 text-[12px] text-[var(--bm-text3)]">They fit what you described, but nothing on their own page says they work in {placeLabel || "your area"}. They are not counted as local prospects. Check before you reach out.</p>
                 <ul className="mt-3 flex flex-col gap-3">{g.unverified.map(renderLead)}</ul>
               </details>
             )}
@@ -381,7 +386,7 @@ export default function CustomersPage() {
                 <ul className="mt-3 flex flex-col gap-3">{g.referrals.map(renderLead)}</ul>
               </details>
             )}
-            {g.leads.length === 0 && (g.referrals.length > 0 || g.unverified.length > 0) && <p className="mt-3 text-[13px] text-[var(--bm-text2)]">No verified buyer in {placeLabel || "this place"} was found in this search. The groups below are what it did find.</p>}
+            {g.leads.length === 0 && (g.referrals.length > 0 || g.unverified.length > 0) && <p className="mt-3 text-[13px] text-[var(--bm-text2)]">No local prospect to verify in {placeLabel || "this place"} was found in this search. The groups below are what it did find.</p>}
             <p className="mt-3 text-[11.5px] text-[var(--bm-text3)]">Searches run on the same day for the same place are shown together.</p>
           </details>
         ))}
