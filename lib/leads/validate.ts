@@ -16,8 +16,10 @@ export interface Lead {
   evidence: string;
   how_to_reach: string;
   first_message: string;
-  /** "unconfirmed" when nothing in the page ties the lead to the requested country or city. */
+  /** "confirmed" only when the lead's OWN source names the requested country. Text the model wrote never confirms it; a city name alone does not. */
   location?: "confirmed" | "unconfirmed";
+  /** The source also shows a head office or number abroad: the served market is confirmed, the head office is elsewhere. */
+  hq_elsewhere?: boolean;
   /** Filled by lib/leads/rank.ts after every claim is checked against the source. */
   tier?: "ready" | "no_contact" | "referral";
   contact?: { kind: "email" | "phone" | "form" | "page_message" | "none"; value: string };

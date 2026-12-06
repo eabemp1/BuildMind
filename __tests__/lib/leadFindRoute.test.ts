@@ -57,7 +57,7 @@ vi.mock("@/lib/search", () => ({
 vi.mock("@/lib/leads/pageReader", async (orig) => ({
   ...(await orig<typeof import("@/lib/leads/pageReader")>()),
   readPage: vi.fn(async () => "x".repeat(200)),
-  readPageWithLinks: vi.fn(async () => ({ text: "Directory of 40 game studios in Bengaluru. Write to hello@games.example.in. Studio group 1 Studio group 2 Studio group 3 Studio group 4 Studio group 5 Studio group 6 Studio group 7 Studio group 8 Studio group 9 Bengaluru Game Devs. ".repeat(4), links: [] })),
+  readPageWithLinks: vi.fn(async () => ({ text: "Directory of 40 game studios in Bengaluru, India. Write to hello@games.example.in. Studio group 1 Studio group 2 Studio group 3 Studio group 4 Studio group 5 Studio group 6 Studio group 7 Studio group 8 Studio group 9 Bengaluru Game Devs. ".repeat(4), links: [] })),
 }));
 vi.mock("@/lib/leads/osm", () => ({ findPlaces: vi.fn(async () => []), overpassQuery: vi.fn(), parsePlaces: vi.fn() }));
 

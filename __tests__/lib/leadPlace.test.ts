@@ -16,9 +16,9 @@ describe("placeVerdict", () => {
     expect(foreignSigns("Shop at BS7 8AE", "Ghana")).toBe("united kingdom");
     expect(foreignSigns("Shop at BS7 8AE", "United Kingdom")).toBeNull();
   });
-  it("accepts UK, England and city aliases for a UK search", () => {
+  it("accepts UK and England aliases for a UK search; a city name alone is not enough", () => {
     expect(placeVerdict("Repairs across England", uk)).toBe("confirmed");
-    expect(placeVerdict("Our shop in Bristol sells and repairs bikes", uk)).toBe("confirmed");
+    expect(placeVerdict("Our shop in Bristol sells and repairs bikes", uk)).toBe("unknown"); // a city name alone does not establish the country
   });
   it("says unknown, not wrong, when the page shows no place at all", () => {
     expect(placeVerdict("Family run bike shop. Open Monday to Saturday.", uk)).toBe("unknown");

@@ -140,5 +140,14 @@ export function refineLeads(leads: Lead[], all: Source[]): { leads: Lead[]; stat
   return { leads: out, stats };
 }
 
-/** Leads that count as direct leads: they fit, and are not referral sources. */
-export const directLeads = (leads: Array<Pick<Lead, "tier">>) => leads.filter((l) => l.tier !== "referral");
+/**
+ * Direct prospects: they fit, are not referral sources, AND their own source names the requested country. A lead whose place is
+ * not confirmed by its source is "plausible but unverified": shown apart and never counted as a local buyer.
+ */
+export const directLeads = (leads: Array<Pick<Lead, "tier" | "location">>) => leads.filter((l) => l.tier !== "referral" && l.location === "confirmed");
+/** They fit and could be reached, but nothing on their own page ties them to the requested place. */
+export const unverifiedLeads = <T extends Pick<Lead, "tier" | "location">>(leads: T[]) => leads.filter((l) => l.tier !== "referral" && l.location !== "confirmed");
+/** Directories, lists and general groups: introductions, not buyers. */
+export const referralLeads = <T extends Pick<Lead, "tier">>(leads: T[]) => leads.filter((l) => l.tier === "referral");
+/** The four numbers shown and stored separately. Rejected (another country on the page) is counted by the search, not here. */
+export const leadCounts = (leads: Array<Pick<Lead, "tier" | "location">>) => ({ direct: directLeads(leads).length, unverified: unverifiedLeads(leads).length, referral: referralLeads(leads).length });

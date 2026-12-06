@@ -11,8 +11,8 @@ import { readPage, readPageWithLinks, isAllowedUrl, type PageLink } from "@/lib/
 import { findPlaces, type OsmPlace } from "@/lib/leads/osm";
 import { cleanInput, cleanQueries, cleanOsmTags, fallbackQueries, productLine, targetsFounders, type LeadInput, type OsmTag } from "@/lib/leads/plan";
 import { validateLeads, type Lead } from "@/lib/leads/validate";
-import { directLeads, refineLeads, type Source } from "@/lib/leads/rank";
-import { placeVerdict } from "@/lib/leads/place";
+import { directLeads, leadCounts, refineLeads, type Source } from "@/lib/leads/rank";
+import { foreignSigns, placeVerdict, servesPlaceFromElsewhere } from "@/lib/leads/place";
 import { isGenericLead } from "@/lib/leads/generic";
 
 export interface LeadRun {
@@ -21,7 +21,7 @@ export interface LeadRun {
   /** Why it came back thin, in plain words (null when it did not). */
   reason: string | null;
   queries: string[];
-  stats: { searches: number; resultsFound: number; pagesRead: number; places: number; rounds: number; proposed: number; dropped: number; modelFailed: number; followed: number; modelError?: string; searchFailed?: number };
+  stats: { searches: number; resultsFound: number; pagesRead: number; places: number; rounds: number; proposed: number; dropped: number; modelFailed: number; followed: number; modelError?: string; searchFailed?: number; wrongPlace?: number };
 }
 
 const MAX_PAGES = 10;
@@ -144,7 +144,7 @@ ${shortlist.map((l) => `- ${l.text || "(no text)"} | ${l.url}`).join("\n")}` },
     .filter((p) => p.text.length > 40) as Page[];
 }
 
-export async function extractLeads(i: LeadInput, pages: Page[], places: OsmPlace[], snippets: SearchResult[]): Promise<{ leads: Lead[]; proposed: number; failed: boolean; error?: string; dropped?: number }> {
+export async function extractLeads(i: LeadInput, pages: Page[], places: OsmPlace[], snippets: SearchResult[]): Promise<{ leads: Lead[]; proposed: number; failed: boolean; error?: string; dropped?: number; wrongPlace?: number }> {
   const allowed = [...pages.map((p) => p.url), ...snippets.map((s) => s.url), ...places.map((p) => p.url)];
   if (!pages.length && !places.length) return { leads: [], proposed: 0, failed: false };
   const system = `You find real places a founder can reach their first customers. Use ONLY the material given. Return JSON: {"leads": [up to 12 of {"name","kind","where","url","why_fit","evidence","role","how_to_reach","contact","fit_proof","already_has","distinct_reason","hook","first_message"}]}.
@@ -185,8 +185,9 @@ Rules:
         ...snippets.map((x) => ({ url: x.url, title: x.title, text: x.snippet ?? "" })),
         ...places.map((x) => ({ url: x.url, title: x.name, text: `${x.name} ${x.type} ${x.phone ?? ""} ${x.website ?? ""}` })),
       ];
-      const checked = refineLeads(keepRightPlace(validateLeads(out?.leads, allowed, 12, allowFounders), i, pages, snippets, places), sources);
-      return { leads: checked.leads, proposed, failed: false, dropped: checked.stats.droppedName + checked.stats.droppedEvidence };
+      const placed = checkPlaces(validateLeads(out?.leads, allowed, 12, allowFounders), i, pages, snippets, places);
+      const checked = refineLeads(placed.leads, sources);
+      return { leads: checked.leads, proposed, failed: false, dropped: checked.stats.droppedName + checked.stats.droppedEvidence, wrongPlace: placed.rejected };
     } catch (e) {
       lastError = String((e as Error)?.message ?? e).replace(/\s+/g, " ").slice(0, 200);
       console.error(`[leads] extract attempt=${n + 1} failed:`, lastError);
@@ -195,19 +196,28 @@ Rules:
   return { leads: [], proposed: 0, failed: true, error: lastError };
 }
 
-/** Drop leads whose page clearly belongs to another country; mark the ones nothing ties to the requested place. */
-export function keepRightPlace(leads: Lead[], i: { country: string; city?: string }, pages: Array<{ url: string; title?: string; text: string }>, snippets: SearchResult[], places: OsmPlace[]): Lead[] {
+/**
+ * Drop leads whose own source clearly belongs to another country; mark the ones the source does not tie to the requested place.
+ * Only the lead's SOURCE (its page, snippet or map listing) can confirm the place. What the model wrote about it (where, evidence,
+ * name) can contradict it but never confirm it, so a model that writes "Ghana" next to a California address confirms nothing.
+ */
+export function checkPlaces(leads: Lead[], i: { country: string; city?: string }, pages: Array<{ url: string; title?: string; text: string }>, snippets: SearchResult[], places: OsmPlace[]): { leads: Lead[]; rejected: number } {
   const key = (u: string) => { try { const x = new URL(u); return `${x.hostname.replace(/^www\./, "")}${x.pathname.replace(/\/$/, "")}`.toLowerCase(); } catch { return u.toLowerCase(); } };
   const out: Lead[] = [];
+  let rejected = 0;
   for (const l of leads) {
     const k = key(l.url);
-    const text = [l.where, l.evidence, l.name, ...pages.filter((p) => key(p.url) === k).map((p) => `${p.title ?? ""} ${p.text.slice(0, 4000)}`), ...snippets.filter((s) => key(s.url) === k).map((s) => `${s.title} ${s.snippet}`), ...places.filter((p) => key(p.url) === k).map((p) => JSON.stringify(p))].join(" \n ");
-    const v = placeVerdict(text, i);
-    if (v === "wrong") { console.warn(`[leads] dropped, wrong place: ${l.name}`); continue; }
-    out.push({ ...l, location: v === "confirmed" ? "confirmed" : "unconfirmed" });
+    const source = [...pages.filter((p) => key(p.url) === k).map((p) => `${p.title ?? ""} ${p.text.slice(0, 4000)}`), ...snippets.filter((s) => key(s.url) === k).map((s) => `${s.title} ${s.snippet}`), ...places.filter((p) => key(p.url) === k).map((p) => JSON.stringify(p))].join(" \n ");
+    const claim = [l.where, l.evidence, l.name].join(" \n ");
+    const fromSource = placeVerdict(source, i);
+    const contradicted = fromSource === "wrong" || (fromSource !== "confirmed" && foreignSigns(claim, i.country) !== null);
+    if (contradicted) { console.warn(`[leads] dropped, wrong place: ${l.name}`); rejected++; continue; }
+    out.push({ ...l, location: fromSource === "confirmed" ? "confirmed" : "unconfirmed", ...(servesPlaceFromElsewhere(source, i) ? { hq_elsewhere: true } : {}) });
   }
-  return out;
+  return { leads: out, rejected };
 }
+
+export const keepRightPlace = (leads: Lead[], i: { country: string; city?: string }, pages: Array<{ url: string; title?: string; text: string }>, snippets: SearchResult[], places: OsmPlace[]): Lead[] => checkPlaces(leads, i, pages, snippets, places).leads;
 
 /** The text sent to the model: capped pages, each cut short, a few snippets, and the map listings. Pure. */
 export function buildLeadMaterial(
@@ -226,19 +236,35 @@ export function buildLeadMaterial(
   ].filter(Boolean).join("\n\n");
 }
 
-export function thinReason(found: number, st: Parameters<typeof thinReasonBase>[1]): string {
+type ThinStats = { resultsFound: number; pagesRead: number; places: number; proposed?: number; dropped?: number; modelFailed?: number; modelError?: string; searches?: number; searchFailed?: number;
+  /** Leads that survived, by kind (see leadCounts), and how many were rejected because their own page showed another country. */
+  unverified?: number; referral?: number; wrongPlace?: number; place?: string; customer?: string };
+
+export function thinReason(found: number, st: ThinStats): string {
   const base = thinReasonBase(found, st);
   const f = st.searchFailed ?? 0;
   // Some searches failed or ran out of time: say the check is incomplete, so a thin result is not read as "no customers".
   return f > 0 && f < (st.searches ?? 0) ? `${base} ${f} of ${st.searches} searches did not answer in time, so this check is incomplete.` : base;
 }
 
-function thinReasonBase(found: number, st: { resultsFound: number; pagesRead: number; places: number; proposed?: number; dropped?: number; modelFailed?: number; modelError?: string; searches?: number; searchFailed?: number }): string {
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+function thinReasonBase(found: number, st: ThinStats): string {
+  const unverified = st.unverified ?? 0, referral = st.referral ?? 0, wrong = st.wrongPlace ?? 0;
   // A search service that failed is not the same as customers that do not exist.
   if ((st.searchFailed ?? 0) > 0 && (st.searchFailed ?? 0) >= (st.searches ?? 0) && st.resultsFound === 0 && st.places === 0) return "The search services did not answer (every search failed), so this says nothing about whether customers exist. Nothing was found because nothing could be searched. Try again in a few minutes.";
-  if ((st.modelFailed ?? 0) > 0 && found === 0) return `I found pages to read, but the AI step failed twice, so nothing could be turned into leads.${st.modelError ? ` Reason: ${st.modelError}` : ""} This is usually a model quota or outage. Try again in a few minutes.`;
+  if ((st.modelFailed ?? 0) > 0 && found === 0 && unverified + referral === 0) return `I found pages to read, but the AI step failed twice, so nothing could be turned into leads.${st.modelError ? ` Reason: ${st.modelError}` : ""} This is usually a model quota or outage. Try again in a few minutes.`;
   if (st.resultsFound === 0 && st.places === 0) return "The search services returned nothing, so there was nothing to read. This usually means a search key is missing or out of quota, or the place name was not recognised.";
   if (st.pagesRead === 0 && st.places === 0) return "Searches found pages, but none of them could be opened and read.";
+  // Something survived, but nothing is a verified buyer in this place: say what, and why, instead of "no valid quote".
+  if (found === 0 && unverified + referral > 0) {
+    const where = st.place ? ` in ${st.place}` : "";
+    const kept = [referral ? `${plural(referral, "referral source", "referral sources")} (directories, associations or lists to ask for introductions)` : "", unverified ? `${plural(unverified, "possible buyer", "possible buyers")} whose own page does not name the country, so they are not counted` : ""].filter(Boolean).join(" and ");
+    const rejected = wrong ? ` ${plural(wrong, "suggestion was", "suggestions were")} rejected because their page shows another country.` : "";
+    const query = st.customer && st.place ? ` Try searching for "${st.customer.slice(0, 60)}" with a local town or the country name, so pages say where they work.` : "";
+    return `No verified direct buyer${where} yet. I read ${st.pagesRead} pages and kept ${kept}.${rejected}${query}`;
+  }
+  if ((st.proposed ?? 0) > 0 && found === 0 && wrong > 0 && wrong >= (st.proposed ?? 0) - (st.dropped ?? 0)) return `I read ${st.pagesRead} pages and the AI suggested ${st.proposed} leads, but their own pages show another country${st.place ? ` than ${st.place}` : ""}, so none were kept. Try naming the country and a local town.`;
   if ((st.proposed ?? 0) > 0 && found === 0) return `I read ${st.pagesRead} pages and the AI suggested ${st.proposed} leads, but none had a link and a quoted fact I could check, so I dropped them rather than show you guesses. Try describing your customers differently.`;
   if ((st.dropped ?? 0) > 0) return `I read ${st.pagesRead} pages. ${st.dropped} suggested leads were dropped because their name or quote was not on the page they cited, and only ${found} could be checked and reached directly. Referral sources, if any, are listed separately.`;
   return `I read ${st.pagesRead} pages${st.places ? ` and ${st.places} map listings` : ""}, but only ${found} held a real customer I could check. Try a bigger city, or describe your customers by what they sell or where they work.`;
@@ -279,7 +305,7 @@ export async function findLeads(input: Partial<LeadInput>, deadline = Date.now()
   const b = leadBudget(light);
   // The run's own work budget can only shorten the caller's deadline, never extend it.
   const stopAt = Math.min(deadline, Date.now() + b.workMs);
-  const stats = { searches: 0, resultsFound: 0, pagesRead: 0, places: 0, rounds: 0, proposed: 0, dropped: 0, modelFailed: 0, followed: 0, searchFailed: 0, modelError: undefined as string | undefined };
+  const stats = { searches: 0, resultsFound: 0, pagesRead: 0, places: 0, rounds: 0, proposed: 0, dropped: 0, modelFailed: 0, followed: 0, searchFailed: 0, wrongPlace: 0, modelError: undefined as string | undefined };
   const maxRounds = light ? 1 : 3;
   const allQueries: string[] = [];
   // Pages the founder already has from earlier searches: skipped, so "find more" finds new ones.
@@ -305,8 +331,8 @@ export async function findLeads(input: Partial<LeadInput>, deadline = Date.now()
     stats.searches += got.searches; stats.searchFailed += got.searchFailed; stats.resultsFound += got.resultsFound; stats.pagesRead += pages.length; stats.places += got.places.length; stats.followed += followed.length; stats.rounds = round;
     // Keep what was read before the model is asked to write, so a refusal or a timeout does not throw the search away.
     if (sink) sink.material = toSaved([...(sink.material ? fromSaved(sink.material).pages : []), ...pages].filter((p, n, all) => all.findIndex((q) => q.url === p.url) === n), [...got.snippets], got.places);
-    const { leads: found, proposed, failed, error, dropped } = await extractLeads(i, pages, got.places, got.snippets);
-    stats.proposed += proposed; stats.dropped += dropped ?? 0; stats.modelFailed += failed ? 1 : 0; if (error) stats.modelError = error;
+    const { leads: found, proposed, failed, error, dropped, wrongPlace } = await extractLeads(i, pages, got.places, got.snippets);
+    stats.proposed += proposed; stats.dropped += dropped ?? 0; stats.wrongPlace += wrongPlace ?? 0; stats.modelFailed += failed ? 1 : 0; if (error) stats.modelError = error;
     console.log(`[leads] round=${round} light=${light} results=${got.resultsFound} searchFailed=${got.searchFailed} pages=${got.pages.length} followed=${followed.length} places=${got.places.length} proposed=${proposed} kept=${found.length} modelFailed=${failed} budget=${b.queries}q/${b.pages}p/${Number.isFinite(b.workMs) ? b.workMs : "inf"}ms`);
     const have = new Set(leads.map((l) => l.url));
     const haveName = new Set(leads.map((l) => l.name.toLowerCase()));
@@ -316,5 +342,5 @@ export async function findLeads(input: Partial<LeadInput>, deadline = Date.now()
   }
   const direct = directLeads(leads).length;
   const thin = direct < 3;
-  return { leads, thin, reason: thin ? thinReason(direct, stats) : null, queries: allQueries, stats };
+  return { leads, thin, reason: thin ? thinReason(direct, { ...stats, ...leadCounts(leads), place: [i.city, i.country].filter(Boolean).join(", "), customer: i.customer }) : null, queries: allQueries, stats };
 }

@@ -11,7 +11,7 @@ import { getRouteUser } from "@/app/api/ai/_planCheck";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { extractLeads, fromSaved, thinReason, type SavedMaterial } from "@/lib/leads/engine";
 import { cleanInput } from "@/lib/leads/plan";
-import { directLeads } from "@/lib/leads/rank";
+import { directLeads, leadCounts } from "@/lib/leads/rank";
 import { generationFailure, saveLeads } from "@/lib/leads/save";
 
 export const runtime = "nodejs";
@@ -57,9 +57,10 @@ async function postInner(req: NextRequest) {
       const projectId = (run.project_id as string | null) ?? null;
       const failedSaves = await saveLeads(admin, { userId, projectId, country: input.country, city: input.city, product: projectId ? undefined : input.product, leads: out.leads });
       if (out.leads.length > 0 && failedSaves === out.leads.length) return await fail("Leads were written but could not be saved. Try again.");
-      const st = { ...keep, proposed: out.proposed, modelFailed: 0, modelError: undefined };
+      const counts = leadCounts(out.leads);
+      const st = { ...keep, proposed: out.proposed, modelFailed: 0, modelError: undefined, wrongPlace: out.wrongPlace ?? 0, counts };
       const direct = directLeads(out.leads).length;
-      const reason = direct < 3 ? thinReason(direct, { resultsFound: Number(keep.resultsFound ?? 0), pagesRead: m.pages.length, places: m.places.length, proposed: out.proposed, dropped: out.dropped, modelFailed: 0 }) : null;
+      const reason = direct < 3 ? thinReason(direct, { resultsFound: Number(keep.resultsFound ?? 0), pagesRead: m.pages.length, places: m.places.length, proposed: out.proposed, dropped: out.dropped, modelFailed: 0, unverified: counts.unverified, referral: counts.referral, wrongPlace: out.wrongPlace, place: [input.city, input.country].filter(Boolean).join(", "), customer: input.customer }) : null;
       await admin.from("lead_runs").update({ status: "done", stats: st, lead_count: direct, reason, error: null, finished_at: new Date().toISOString() }).eq("id", run.id);
     } catch (e) {
       await fail(generationFailure(String((e as Error)?.message ?? e)));

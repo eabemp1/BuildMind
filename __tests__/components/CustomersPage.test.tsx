@@ -1,0 +1,103 @@
+// @vitest-environment jsdom
+import React, { act } from "react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { createRoot, type Root } from "react-dom/client";
+
+vi.mock("@/lib/queries", () => ({ useProjectSummariesQuery: () => ({ data: [{ id: "pa", name: "Project A", target_users: "stallholders", description: "A" }, { id: "pb", name: "Project B", target_users: "", description: "B" }], isLoading: false }) }));
+vi.mock("@/lib/api", () => ({ getActiveProjectId: () => "pa" }));
+vi.mock("next/link", () => ({ default: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a> }));
+vi.mock("@/components/customers/DemandCheck", () => ({ DemandCheck: () => null }));
+import CustomersPage from "@/app/(dashboard)/customers/page";
+
+(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(globalThis as unknown as { React: typeof React }).React = React;
+
+type Row = { id: string; lead_name: string; lead_kind: string; lead_url: string; status: string; channel: null; country: string; city: string; created_at: string; payload: Record<string, unknown> };
+const row = (id: string, name: string, over: Record<string, unknown> = {}): Row => ({ id, lead_name: name, lead_kind: "business", lead_url: `https://${id}.example/`, status: "saved", channel: null, country: "Ghana", city: "Accra", created_at: "2026-12-05T10:00:00Z",
+  payload: { tier: "ready", location: "confirmed", why_fit: "Fits", first_message: `Hello ${name}, one question about your day.`, ...over } });
+
+let host: HTMLDivElement; let root: Root;
+let handlers: Array<(url: string, init?: { method?: string; body?: string }) => Promise<Response> | Response | undefined>;
+const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status });
+const flush = async () => { await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };
+const text = () => host.textContent ?? "";
+const setVal = (el: HTMLInputElement | HTMLSelectElement, v: string) => { const proto = el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, v); el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? "change" : "input", { bubbles: true })); };
+const field = (label: RegExp) => Array.from(host.querySelectorAll("label")).find((l) => label.test(l.textContent ?? ""))!.querySelector("input,select,textarea") as HTMLInputElement & HTMLSelectElement;
+
+beforeEach(async () => {
+  handlers = [];
+  try { localStorage.clear(); } catch { /* ignore */ }
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
+    for (const h of handlers) { const r = h(String(url), init); if (r) return r; }
+    return json({ ok: true, leads: [], working: [], run: null, oneoffs: [] });
+  }));
+  host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
+});
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
+
+describe("Find customers page", () => {
+  it("an older request for project A finishing late does not replace project B's results", async () => {
+    let releaseA!: () => void;
+    handlers.push((u) => (u.includes("projectId=pa") ? new Promise<Response>((res) => { releaseA = () => res(json({ ok: true, leads: [row("a1", "A Lead")], working: [], run: null, oneoffs: [] })); }) : undefined));
+    handlers.push((u) => (u.includes("projectId=pb") ? json({ ok: true, leads: [row("b1", "B Lead")], working: [], run: null, oneoffs: [] }) : undefined));
+    await act(async () => { root.render(<CustomersPage />); }); await flush();
+    await act(async () => { setVal(field(/^Product/), "p:pb"); }); await flush();
+    expect(text()).toContain("B Lead");
+    await act(async () => { releaseA(); }); await flush();
+    expect(text()).toContain("B Lead");
+    expect(text()).not.toContain("A Lead");
+  });
+
+  it("project B starts empty: A's place and audience are neither shown nor saved under B", async () => {
+    await act(async () => { root.render(<CustomersPage />); }); await flush();
+    await act(async () => { setVal(field(/^Country/), "Ghana"); setVal(field(/^City or area/), "Accra"); setVal(field(/^Who are your customers/), "market stallholders"); }); await flush();
+    expect(JSON.parse(localStorage.getItem("bm_find_customers_pa") ?? "{}").country).toBe("Ghana");
+    await act(async () => { setVal(field(/^Product/), "p:pb"); }); await flush();
+    expect(field(/^Country/).value).toBe("");
+    expect(field(/^City or area/).value).toBe("");
+    expect(field(/^Who are your customers/).value).toBe("");
+    expect(localStorage.getItem("bm_find_customers_pb")).toBeNull();
+  });
+
+  it("a failed status save is put back and says so; a saved one stays", async () => {
+    handlers.push((u) => (u.includes("/api/leads?") ? json({ ok: true, leads: [row("a1", "A Lead")], working: [], run: null, oneoffs: [] }) : undefined));
+    handlers.push((u, init) => (u === "/api/leads" && init?.method === "POST" ? json({ ok: false, error: "Could not save." }, 500) : undefined));
+    await act(async () => { root.render(<CustomersPage />); }); await flush();
+    const status = () => field(/^What happened/);
+    expect(status().value).toBe("saved");
+    await act(async () => { setVal(status(), "contacted"); }); await flush();
+    expect(status().value).toBe("saved");
+    expect(text()).toContain("We couldn't save the change for A Lead");
+    handlers.unshift((u, init) => (u === "/api/leads" && init?.method === "POST" ? json({ ok: true }) : undefined));
+    await act(async () => { setVal(status(), "contacted"); }); await flush();
+    expect(status().value).toBe("contacted");
+  });
+
+  it("verified buyers, unverified ones and referral sources are shown apart; unverified get no draft and referrals get a neutral ask", async () => {
+    handlers.push((u) => (u.includes("/api/leads?") ? json({ ok: true, working: [], run: null, oneoffs: [], leads: [
+      row("d1", "Direct Co"),
+      row("u1", "Unverified Co", { location: "unconfirmed" }),
+      row("r1", "Referral Org", { tier: "referral", first_message: "Hi, want a pilot of our product?" }),
+    ] }) : undefined));
+    await act(async () => { root.render(<CustomersPage />); }); await flush();
+    expect(text()).toContain("1 verified buyer");
+    expect(text()).toContain("1 unverified");
+    expect(text()).toContain("1 referral source");
+    expect(text()).toContain("Possible buyers, place not confirmed (1)");
+    expect(text()).toContain("Hello Direct Co, one question about your day.");
+    expect(text()).not.toContain("Hello Unverified Co"); // no draft for a lead whose place is not confirmed
+    expect(text()).toContain("No message drafted yet");
+    expect(text()).toContain("Ask for an introduction");
+    expect(text()).not.toContain("want a pilot"); // the model's pitch is not shown to a referral source
+    expect(text()).toMatch(/point me to one member or organiser/);
+  });
+
+  it("a rejected clipboard write shows selectable text instead of 'Copied'", async () => {
+    handlers.push((u) => (u.includes("/api/leads?") ? json({ ok: true, leads: [row("d1", "Direct Co")], working: [], run: null, oneoffs: [] }) : undefined));
+    vi.stubGlobal("navigator", { clipboard: { writeText: () => Promise.reject(new Error("denied")) } });
+    await act(async () => { root.render(<CustomersPage />); }); await flush();
+    await act(async () => { (Array.from(host.querySelectorAll("button")).find((b) => /Copy message/.test(b.textContent ?? "")) as HTMLButtonElement).click(); }); await flush();
+    expect(text()).toContain("Select the text above and copy it");
+    expect(text()).not.toContain("Copied");
+  });
+});
