@@ -47,6 +47,12 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     const b = parsed.data;
 
     const admin = createAdminClient();
+    // The project must be the caller's own. Checked before anything is written, so a forged or stale id changes nothing.
+    if (b.projectId) {
+      const { data: owned, error: ownErr } = await admin.from("projects").select("id").eq("id", b.projectId).eq("user_id", user.userId).maybeSingle();
+      if (ownErr) return NextResponse.json({ ok: false, error: "Could not check the project" }, { status: 500 });
+      if (!owned) return NextResponse.json({ ok: false, error: "Project not found" }, { status: 404 });
+    }
     const now = new Date().toISOString();
     const dayStart = `${now.slice(0, 10)}T00:00:00.000Z`;
 
@@ -64,8 +70,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       const r = eveningToReflection({ outcome: b.outcome, blocker: b.blocker ?? null, note: b.note, tomorrow: b.tomorrow ?? null, task: b.task ?? null });
       const row = { ...r, blocker_category: r.blocker ? classifyBlocker(r.blocker) : null };
 
-      const { data: today } = await admin.from("reflections").select("id")
-        .eq("user_id", user.userId).eq("what_tried", EVENING_MARK).gte("created_at", dayStart).limit(1).maybeSingle();
+      // One close-out per project per day: another project's close-out is a different row and is never overwritten here.
+      const scoped = admin.from("reflections").select("id").eq("user_id", user.userId).eq("what_tried", EVENING_MARK).gte("created_at", dayStart);
+      const { data: today } = await (b.projectId ? scoped.eq("project_id", b.projectId) : scoped.is("project_id", null)).limit(1).maybeSingle();
       const write = today?.id
         ? await admin.from("reflections").update(row).eq("id", today.id).eq("user_id", user.userId)
         : await admin.from("reflections").insert({ user_id: user.userId, project_id: b.projectId ?? null, ...row, created_at: now });
