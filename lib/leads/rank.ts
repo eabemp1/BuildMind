@@ -10,7 +10,8 @@
  */
 import type { Lead } from "@/lib/leads/validate";
 
-export interface Source { url: string; title?: string; text: string }
+/** `kind` says where the text came from; a snippet is not an opened source. Missing means unspecified (treated as opened here, never enough for a draft). */
+export interface Source { url: string; title?: string; text: string; kind?: "page" | "map" | "snippet" }
 
 export const norm = (v: string) => v.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 const host = (u: string) => { try { return new URL(u).hostname.replace(/^www\./, "").toLowerCase(); } catch { return u.toLowerCase(); } };
@@ -121,7 +122,9 @@ export function refineLeads(leads: Lead[], all: Source[]): { leads: Lead[]; stat
     if (!nameInSource(raw.name, srcs)) { stats.droppedName++; continue; }
     if (!quoteInSource(raw.evidence, srcs)) { stats.droppedEvidence++; continue; }
     const sameSite = all.filter((s) => host(s.url) === host(raw.url) && key(s.url) !== key(raw.url));
-    const contact = verifyContact(raw.claimed_contact, raw, srcs, sameSite);
+    // A contact route must be printed on an opened source (page or map listing); a search snippet alone does not support one.
+    const opened = srcs.filter((s) => s.kind !== "snippet");
+    const contact: NonNullable<Lead["contact"]> = opened.length ? verifyContact(raw.claimed_contact, raw, opened, sameSite.filter((s) => s.kind !== "snippet")) : { kind: "none", value: "" };
     const fitOk = Boolean(raw.fit_proof) && quoteInSource(raw.fit_proof!, srcs);
     const referral = looksLikeReferral(raw) || !fitOk;
     const tier: NonNullable<Lead["tier"]> = referral ? "referral" : contact.kind === "none" ? "no_contact" : "ready";
@@ -140,5 +143,32 @@ export function refineLeads(leads: Lead[], all: Source[]): { leads: Lead[]; stat
   return { leads: out, stats };
 }
 
-/** Leads that count as direct leads: they fit, and are not referral sources. */
-export const directLeads = (leads: Array<Pick<Lead, "tier">>) => leads.filter((l) => l.tier !== "referral");
+/**
+ * Local prospects to verify: they fit, are not referral sources, AND their own source names the requested country. Being local is
+ * not being a buyer: nothing here says anyone will pay, so the founder still has to verify. A lead whose place is not confirmed by
+ * its source is "plausible but unverified": shown apart and never counted as a local prospect.
+ */
+export const directLeads = (leads: Array<Pick<Lead, "tier" | "location">>) => leads.filter((l) => l.tier !== "referral" && l.location === "confirmed");
+/** They fit and could be reached, but nothing on their own page ties them to the requested place. */
+export const unverifiedLeads = <T extends Pick<Lead, "tier" | "location">>(leads: T[]) => leads.filter((l) => l.tier !== "referral" && l.location !== "confirmed");
+/** Directories, lists and general groups: introductions, not buyers. */
+export const referralLeads = <T extends Pick<Lead, "tier">>(leads: T[]) => leads.filter((l) => l.tier === "referral");
+/** The four numbers shown and stored separately. Rejected (another country on the page) is counted by the search, not here. */
+export const leadCounts = (leads: Array<Pick<Lead, "tier" | "location">>) => ({ direct: directLeads(leads).length, unverified: unverifiedLeads(leads).length, referral: referralLeads(leads).length });
+
+/** A snippet long enough to say what a business does. Shorter ones are only a link and a title. */
+export const usableSnippet = (s: { snippet?: string | null }) => (s.snippet ?? "").trim().length > 40;
+
+/**
+ * Whether an outreach draft may be shown or copied for this lead. Only a lead whose page was read (or whose map listing was
+ * found), whose place its own source confirms, and that has a contact route printed on its source. A search snippet is not enough,
+ * and neither is a business with no verified way to reach it. A lead with no recorded source is treated as unknown and gets no draft.
+ */
+export function draftBlockedReason(l: Pick<Lead, "tier" | "location" | "source">): string | null {
+  if (l.tier === "referral") return null; // a referral source gets the neutral introduction request instead; see lib/leads/referral.ts
+  if (l.location !== "confirmed") return "place";
+  if (l.source !== "page" && l.source !== "map") return "snippet"; // a snippet, or a source we cannot tell: no draft
+  if (l.tier !== "ready") return "contact";
+  return null;
+}
+export const canDraftOutreach = (l: Pick<Lead, "tier" | "location" | "source">) => l.tier !== "referral" && draftBlockedReason(l) === null;

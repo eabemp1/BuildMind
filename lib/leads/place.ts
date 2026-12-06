@@ -43,11 +43,20 @@ function mentions(text: string, words: string[]): boolean {
   return words.some((w) => new RegExp(`(^|[^a-z])${w.replace(/\./g, "\\.")}($|[^a-z])`, "i").test(t));
 }
 
+/**
+ * What a page says about the requested place. The country must be NAMED in the text (a city name alone is shared by places in
+ * different countries: Bristol, UK and Bristol, Tennessee). Foreign details alongside the requested country are a head office
+ * elsewhere, not a contradiction: see servesPlaceFromElsewhere.
+ */
 export function placeVerdict(text: string, place: { country: string; city?: string }): PlaceVerdict {
   const want = canonCountry(place.country);
   const confirmsCountry = mentions(text, ALIASES[want] ?? [want]);
   if (foreignSigns(text, place.country) && !confirmsCountry) return "wrong";
   if (confirmsCountry) return "confirmed";
-  if (place.city && mentions(text, [place.city.toLowerCase()])) return "confirmed";
   return "unknown";
+}
+
+/** True when the page names the requested country AND carries details of another (for example a head office abroad with a local branch). Pure. */
+export function servesPlaceFromElsewhere(text: string, place: { country: string }): boolean {
+  return placeVerdict(text, place) === "confirmed" && foreignSigns(text, place.country) !== null;
 }

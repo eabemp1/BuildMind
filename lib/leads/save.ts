@@ -4,6 +4,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Lead } from "@/lib/leads/validate";
 import type { ProductBrief } from "@/lib/leads/plan";
+import { usableSnippet } from "@/lib/leads/rank";
 
 /** Why the AI step failed, in words a founder can act on. Pure. */
 export function generationFailure(modelError: string | undefined, timedOut = false): string {
@@ -60,7 +61,14 @@ export function sameProduct(a?: string | null, b?: string | null): boolean {
   return n(a) !== "" && n(a) === n(b);
 }
 
-/** True when a search read something a retry can work from. Pure. */
-export function hasMaterial(sink: { material?: { pages?: unknown[]; places?: unknown[] } }): boolean {
-  return Boolean(sink.material && ((sink.material.pages?.length ?? 0) > 0 || (sink.material.places?.length ?? 0) > 0));
+/** Saved-material version: 2 keeps pages that were really opened apart from snippets. Older saves are unversioned. */
+export const MATERIAL_VERSION = 2;
+
+/** Shown when an older saved search cannot be retried because we cannot verify how its pages were obtained. */
+export const LEGACY_RETRY = "This search was saved by an older version, so I can't verify how its pages were read. Run it again.";
+
+/** True when a search kept something a retry can work from: an opened page, a map listing, or a usable snippet. Pure. */
+export function hasMaterial(sink: { material?: { pages?: unknown[]; places?: unknown[]; snippets?: Array<{ snippet?: string }> } }): boolean {
+  const m = sink.material;
+  return Boolean(m && ((m.pages?.length ?? 0) > 0 || (m.places?.length ?? 0) > 0 || (m.snippets ?? []).some(usableSnippet)));
 }

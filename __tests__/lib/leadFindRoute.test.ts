@@ -47,27 +47,30 @@ vi.mock("@/lib/ai-providers", () => ({
     if (system.includes("plan web searches")) return { queries: ["game studios Bengaluru directory", "indie game developers Bengaluru community", "Bengaluru game jam events"], osm: [] };
     if (failWriting) throw new Error("GROQ_429 rate limit reached");
     const product = /Product: ([A-Za-z]+)/.exec(user)?.[1] ?? "none";
-    return { leads: [{ name: `Studio group ${seq}`, kind: "association", where: "Bengaluru", url: `https://games.example.in/b${seq}`, why_fit: `Fits ${product}.`, evidence: "Directory of 40 game studios in Bengaluru.", fit_proof: "Directory of 40 game studios in Bengaluru.", contact: { kind: "email", value: "hello@games.example.in" }, how_to_reach: "Message the page", first_message: `Hello, I am building ${product}. Could I ask two questions?` }] };
+    return { leads: [{ name: `Studio group ${seq}`, kind: snippetOnly ? "business" : "association", where: "Bengaluru", url: `https://games.example.in/b${seq}`, why_fit: `Fits ${product}.`, evidence: "Directory of 40 game studios in Bengaluru.", fit_proof: "Directory of 40 game studios in Bengaluru.", contact: { kind: "email", value: "hello@games.example.in" }, how_to_reach: "Message the page", first_message: `Hello, I am building ${product}. Could I ask two questions?` }] };
   }),
 }));
 vi.mock("@/lib/search", () => ({
-  webSearch: vi.fn(async () => ({ provider: "serper", results: [{ title: "Game studios Bengaluru", url: `https://games.example.in/b${seq}`, snippet: "Studios in Bengaluru", source_type: "web" }] })),
+  webSearch: vi.fn(async () => ({ provider: "serper", results: [{ title: "Game studios Bengaluru", url: `https://games.example.in/b${seq}`, snippet: snippetOnly ? `Studio group ${seq}. Directory of 40 game studios in Bengaluru, India. Write to hello@games.example.in.` : "Studios in Bengaluru", source_type: "web" }] })),
   discussionSearch: vi.fn(async () => ({ provider: "serper", results: [] })),
 }));
 vi.mock("@/lib/leads/pageReader", async (orig) => ({
   ...(await orig<typeof import("@/lib/leads/pageReader")>()),
   readPage: vi.fn(async () => "x".repeat(200)),
-  readPageWithLinks: vi.fn(async () => ({ text: "Directory of 40 game studios in Bengaluru. Write to hello@games.example.in. Studio group 1 Studio group 2 Studio group 3 Studio group 4 Studio group 5 Studio group 6 Studio group 7 Studio group 8 Studio group 9 Bengaluru Game Devs. ".repeat(4), links: [] })),
+  readPageWithLinks: vi.fn(async () => snippetOnly ? { text: "", links: [] } : ({ text: "Directory of 40 game studios in Bengaluru, India. Write to hello@games.example.in. Studio group 1 Studio group 2 Studio group 3 Studio group 4 Studio group 5 Studio group 6 Studio group 7 Studio group 8 Studio group 9 Bengaluru Game Devs. ".repeat(4), links: [] })),
 }));
 vi.mock("@/lib/leads/osm", () => ({ findPlaces: vi.fn(async () => []), overpassQuery: vi.fn(), parsePlaces: vi.fn() }));
 
 const seen: string[] = [];
 let failWriting = false;
+let snippetOnly = false; // every page read comes back empty, so the only material is the search snippet
 
 import { NextRequest } from "next/server";
 import { POST as find } from "@/app/api/leads/find/route";
 import { POST as retry } from "@/app/api/leads/retry/route";
 import { GET as list } from "@/app/api/leads/route";
+import { canDraftOutreach } from "@/lib/leads/rank";
+import { LEGACY_RETRY } from "@/lib/leads/save";
 
 const BM = "11111111-1111-4111-8111-111111111111";
 const post = (url: string, body: unknown) => new NextRequest(`http://x${url}`, { method: "POST", body: JSON.stringify(body) });
@@ -75,7 +78,7 @@ async function drain() { while (pending.length) await pending.shift()!(); }
 
 beforeEach(() => {
   for (const k of Object.keys(db)) delete db[k];
-  writes.length = 0; pending.length = 0; seen.length = 0; failWriting = false; seq = 0;
+  writes.length = 0; pending.length = 0; seen.length = 0; failWriting = false; snippetOnly = false; seq = 0;
   db.projects = [{ id: BM, user_id: "u1", name: "BuildMind", description: "An execution coach for solo founders", problem: "Founders stall" }];
 });
 
@@ -181,5 +184,53 @@ describe("when writing the leads fails", () => {
     expect(db.lead_runs[0].status).toBe("done");
     const again = await retry(post("/api/leads/retry", { runId: id }));
     expect(again.status).toBe(409);
+  });
+});
+
+describe("retry with snippet-only or legacy material", () => {
+  const search = async () => (await import("@/lib/search")).webSearch as unknown as { mock: { calls: unknown[] } };
+  const status = async () => (await (await list(new NextRequest("http://x/api/leads?scope=oneoff&brief=PLAYFORGE"))).json()).run;
+
+  it("a snippet-only run keeps Retry after a writing failure, retries without a new search, and still gives no draft or Copy button", async () => {
+    snippetOnly = true; failWriting = true;
+    await find(post("/api/leads/find", { ...form, brief: { name: "PLAYFORGE", what: "Playtest marketplace" } }));
+    await drain();
+    const run = db.lead_runs[0] as { id: string; status: string; stats: { material: { v: number; pages: unknown[]; snippets: unknown[] } } };
+    expect(run.status).toBe("failed");
+    expect(run.stats.material.pages).toHaveLength(0); // nothing was opened...
+    expect(run.stats.material.snippets.length).toBeGreaterThan(0); // ...but the usable snippet was kept
+    expect(run.stats.material.v).toBe(2);
+    expect((await status()).retryable).toBe(true);
+
+    const before = (await search()).mock.calls.length;
+    failWriting = false;
+    expect((await (await retry(post("/api/leads/retry", { runId: run.id }))).json()).ok).toBe(true);
+    await drain();
+    expect((await search()).mock.calls.length).toBe(before); // no new search
+    expect(db.lead_runs[0].status).toBe("done");
+    const lead = db.lead_results[0] as { payload: Record<string, unknown> };
+    expect(lead.payload.source).toBe("snippet");
+    expect(canDraftOutreach(lead.payload as never)).toBe(false); // the page shows no draft and no Copy button for this
+  });
+
+  it("a legacy, unversioned run cannot be retried or unlock a draft; it asks for a new search", async () => {
+    failWriting = true;
+    await find(post("/api/leads/find", { ...form, brief: { name: "PLAYFORGE", what: "Playtest marketplace" } }));
+    await drain();
+    const run = db.lead_runs[0] as { id: string; stats: { material: { v?: number } } };
+    delete run.stats.material.v; // what an older save looks like: pages that may really be snippets
+    const shown = await status();
+    expect(shown.retryable).toBe(false);
+    expect(shown.error).toBe(LEGACY_RETRY);
+
+    const before = (await search()).mock.calls.length;
+    failWriting = false;
+    const res = await retry(post("/api/leads/retry", { runId: run.id }));
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toBe(LEGACY_RETRY);
+    await drain();
+    expect(db.lead_runs[0].status).toBe("failed"); // not claimed, not re-run
+    expect(db.lead_results ?? []).toHaveLength(0); // no lead, so no draft
+    expect((await search()).mock.calls.length).toBe(before);
   });
 });

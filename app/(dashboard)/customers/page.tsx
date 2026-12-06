@@ -2,6 +2,8 @@
 import React from "react";
 
 import { plainUrl } from "@/lib/leads/save";
+import { referralAsk } from "@/lib/leads/referral";
+import { draftBlockedReason } from "@/lib/leads/rank";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useProjectSummariesQuery } from "@/lib/queries";
@@ -17,7 +19,7 @@ type Channel = "whatsapp" | "facebook" | "phone" | "visit" | "email" | "other";
 interface LeadRow {
   id: string | null; name: string; kind: string; where: string; url: string; location?: "confirmed" | "unconfirmed";
   why_fit: string; evidence: string; how_to_reach: string; first_message: string;
-  tier?: "ready" | "no_contact" | "referral"; fit_proof?: string; already_has?: string; distinct_reason?: string; score?: number;
+  tier?: "ready" | "no_contact" | "referral"; source?: "page" | "map" | "snippet"; fit_proof?: string; already_has?: string; distinct_reason?: string; score?: number;
   status: Status; channel: Channel | null;
   country?: string; city?: string; created_at?: string;
 }
@@ -50,6 +52,7 @@ export default function CustomersPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
     const [copied, setCopied] = useState<string | null>(null);
+    const [copyFailed, setCopyFailed] = useState<string | null>(null);
 
   useEffect(() => {
     const id = getActiveProjectId();
@@ -60,19 +63,26 @@ export default function CustomersPage() {
   useEffect(() => {
     if (project && !oneoff && !customer) setCustomer(project.target_users ?? "");
   }, [project]); // eslint-disable-line react-hooks/exhaustive-deps
+  const loadSeq = React.useRef(0);
+  const scopeNow = React.useRef("");
   // The product behind the search: the chosen project, or the one-off brief.
   const productName = oneoff ? oneoff.name.trim() : String(project?.name ?? project?.title ?? "");
   const productWhat = oneoff ? oneoff.what.trim() : String(project?.description ?? project?.problem ?? "");
   const hasProduct = oneoff ? oneoff.name.trim().length >= 2 : !!project;
   const scopeUrl = oneoff ? `scope=oneoff&brief=${encodeURIComponent(oneoff.name.trim())}` : project ? `projectId=${project.id}` : "";
+  scopeNow.current = hasProduct ? scopeUrl : "";
 
   type RunInfo = { id: string; status: "running" | "done" | "failed"; lead_count: number; reason: string | null; error: string | null; retryable?: boolean; stats?: { searches?: number; resultsFound?: number; pagesRead?: number; places?: number; proposed?: number } };
   const [run, setRun] = useState<RunInfo | null>(null);
 
+  // Only the newest request for the screen's CURRENT scope may change the screen: an older request, or one started for another
+  // project, finishes later and is ignored instead of overwriting what the founder is looking at.
   async function loadSaved(replace = false) {
     if (!scopeUrl || !hasProduct) return;
+    const seq = ++loadSeq.current;
+    const forScope = scopeUrl;
     const r = await fetch(`/api/leads?${scopeUrl}&country=${encodeURIComponent(country)}`, { cache: "no-store" }).then((x) => x.json()).catch(() => null);
-    if (!r?.ok) return;
+    if (!r?.ok || seq !== loadSeq.current || forScope !== scopeNow.current) return;
     if (Array.isArray(r.oneoffs)) setSavedOneoffs(r.oneoffs);
     setWorking(r.working ?? []);
     setRun(r.run ?? null);
@@ -81,24 +91,27 @@ export default function CustomersPage() {
         id: l.id, country: l.country, city: l.city, created_at: l.created_at, name: l.lead_name, kind: l.lead_kind, url: plainUrl(l.lead_url), status: l.status, channel: l.channel,
         where: l.payload?.where ?? "", location: l.payload?.location, why_fit: l.payload?.why_fit ?? "", evidence: l.payload?.evidence ?? "",
         how_to_reach: l.payload?.how_to_reach ?? "", first_message: l.payload?.first_message ?? "",
-        tier: l.payload?.tier, fit_proof: l.payload?.fit_proof ?? "", already_has: l.payload?.already_has ?? "", distinct_reason: l.payload?.distinct_reason ?? "", score: l.payload?.score,
+        tier: l.payload?.tier, source: l.payload?.source, fit_proof: l.payload?.fit_proof ?? "", already_has: l.payload?.already_has ?? "", distinct_reason: l.payload?.distinct_reason ?? "", score: l.payload?.score,
       })));
     }
   }
   const formKey = oneoff ? (oneoff.name.trim() ? `oneoff_${oneoff.name.trim().toLowerCase()}` : "") : (project?.id ?? "");
   // Keep the form across navigation: restore what was typed for this product.
+  // The form belongs to ONE product. Switching product starts from that product's own saved form (or empty), never the previous
+  // product's place or audience, and nothing is written under the new key until its own form has been loaded.
+  const [formOwner, setFormOwner] = useState("");
   useEffect(() => {
     if (!formKey) return;
-    try {
-      const saved = JSON.parse(localStorage.getItem(`bm_find_customers_${formKey}`) ?? "null") as { country?: string; city?: string; customer?: string } | null;
-      if (saved) { if (saved.country) setCountry(saved.country.slice(0, 60)); if (saved.city) setCity(saved.city.slice(0, 60)); if (saved.customer) setCustomer(saved.customer.slice(0, 160)); }
-    } catch { /* storage unavailable */ }
+    let saved: { country?: string; city?: string; customer?: string } | null = null;
+    try { saved = JSON.parse(localStorage.getItem(`bm_find_customers_${formKey}`) ?? "null"); } catch { /* storage unavailable */ }
+    setCountry((saved?.country ?? "").slice(0, 60)); setCity((saved?.city ?? "").slice(0, 60)); setCustomer((saved?.customer ?? "").slice(0, 160));
+    setFormOwner(formKey);
   }, [formKey]);
   useEffect(() => {
-    if (!formKey || (!country && !city && !customer)) return;
+    if (!formKey || formOwner !== formKey || (!country && !city && !customer)) return;
     try { localStorage.setItem(`bm_find_customers_${formKey}`, JSON.stringify({ country, city, customer })); } catch { /* ignore */ }
-  }, [formKey, country, city, customer]);
-  useEffect(() => { void loadSaved(true); }, [formKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [formKey, formOwner, country, city, customer]);
+  useEffect(() => { if (formOwner === formKey) void loadSaved(true); }, [formKey, formOwner]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // While a search runs in the background, check on it every few seconds. It keeps running if you leave this page.
   const running = run?.status === "running";
@@ -144,30 +157,41 @@ export default function CustomersPage() {
 
   async function mark(l: LeadRow, status: Status, channel?: Channel | null) {
     if (!l.id) return;
+    const before = { status: l.status, channel: l.channel };
     setLeads((all) => all.map((x) => (x.id === l.id ? { ...x, status, channel: channel ?? x.channel } : x)));
-    await fetch("/api/leads", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: l.id, status, channel: channel ?? l.channel }) }).catch(() => {});
+    // Shown as changed only if the server says it saved: otherwise put it back and say so.
+    const saved = await fetch("/api/leads", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: l.id, status, channel: channel ?? l.channel }) })
+      .then(async (r) => r.ok && ((await r.json().catch(() => null)) as { ok?: boolean } | null)?.ok === true).catch(() => false);
+    if (!saved) {
+      setLeads((all) => all.map((x) => (x.id === l.id ? { ...x, ...before } : x)));
+      setError(`We couldn't save the change for ${l.name}. It is back to how it was. Try again.`);
+    }
   }
 
   async function copy(l: LeadRow) {
-    try { await navigator.clipboard.writeText(l.first_message); setCopied(l.url); setTimeout(() => setCopied(null), 1500); } catch { /* ignore */ }
+    try { await navigator.clipboard.writeText(l.first_message); setCopyFailed(null); setCopied(l.url); setTimeout(() => setCopied(null), 1500); } catch { setCopyFailed(l.url); }
   }
 
   const ready = country.trim().length >= 2 && customer.trim().length >= 3 && !busy && !running && hasProduct;
 
   // Group by search (date + place), newest first. Inside a search, leads not yet contacted come first.
-  const groups: Array<{ key: string; leads: LeadRow[]; todo: number; referrals: LeadRow[] }> = [];
+  const groups: Array<{ key: string; leads: LeadRow[]; todo: number; referrals: LeadRow[]; unverified: LeadRow[] }> = [];
   for (const l of leads) {
     const key = searchKey(l);
     let g = groups.find((x) => x.key === key);
-    if (!g) groups.push((g = { key, leads: [], todo: 0, referrals: [] }));
+    if (!g) groups.push((g = { key, leads: [], todo: 0, referrals: [], unverified: [] }));
     // Directories and general groups are introductions, not leads: kept apart and out of the count.
     if (l.tier === "referral") { g.referrals.push(l); continue; }
+    // Plausible but unverified: nothing on its own page ties it to the place searched. Shown apart, never counted as a local prospect.
+    // Results saved before this check carry no place verdict and are treated the same way.
+    if (l.location !== "confirmed") { g.unverified.push(l); continue; }
     g.leads.push(l);
     if (l.status === "saved") g.todo++;
   }
   groups.sort((x, y) => y.key.localeCompare(x.key));
   for (const g of groups) g.leads.sort((x, y) => Number(y.status === "saved") - Number(x.status === "saved") || (y.score ?? 0) - (x.score ?? 0));
 
+  const placeLabel = [city.trim(), country.trim()].filter(Boolean).join(", ");
   const renderLead = (l: LeadRow) => (
           <li key={l.id ?? l.url}>
             <Card className="p-4 sm:p-5">
@@ -198,15 +222,29 @@ export default function CustomersPage() {
                 {l.tier === "referral" ? "Open the page" : "Open the source that backs this up"} <ExternalLink size={13} />
               </a>
 
-              {l.first_message && (
-                <div className="mt-2 rounded-[10px] p-3.5" style={{ background: "var(--bm-bg3)" }}>
-                  <p className="text-[12px] font-medium text-[var(--bm-text3)]">First message</p>
-                  <p className="mt-1 whitespace-pre-wrap break-words text-[14px] leading-relaxed text-[var(--bm-text)]">{l.first_message}</p>
-                  <Button variant="secondary" size="sm" className="mt-3 min-h-[44px] w-full sm:w-auto" onClick={() => void copy(l)}>
-                    {copied === l.url ? <><Check size={14} /> Copied</> : <><Copy size={14} /> Copy message</>}
-                  </Button>
-                </div>
-              )}
+              {(() => {
+                // A directory or association is asked for an introduction, never pitched. A lead whose place is unconfirmed gets no
+                // draft until the founder has checked it is in their area.
+                const isReferral = l.tier === "referral";
+                const blocked = isReferral ? null : draftBlockedReason(l);
+                if (blocked) return <p className="mt-2 text-[13px] leading-relaxed text-[var(--bm-text2)]">{blocked === "place"
+                  ? `No message drafted yet. Check on their page that they work in ${placeLabel || "your area"}, then run the search again with a local town to confirm it.`
+                  : blocked === "snippet"
+                    ? "No message drafted. Their page was not opened here (only a search snippet, or an unknown source). Open the page and check how to reach them first."
+                    : "No message drafted. Their page shows no email, phone number or contact page to reach them with. Find a verified way to reach them first."}</p>;
+                const text = isReferral ? referralAsk({ sourceName: l.name, customers: customer, place: placeLabel }) : l.first_message;
+                if (!text) return null;
+                return (
+                  <div className="mt-2 rounded-[10px] p-3.5" style={{ background: "var(--bm-bg3)" }}>
+                    <p className="text-[12px] font-medium text-[var(--bm-text3)]">{isReferral ? "Ask for an introduction" : "First message"}</p>
+                    <p className="mt-1 select-text whitespace-pre-wrap break-words text-[14px] leading-relaxed text-[var(--bm-text)]">{text}</p>
+                    <Button variant="secondary" size="sm" className="mt-3 min-h-[44px] w-full sm:w-auto" onClick={() => void copy({ ...l, first_message: text })}>
+                      {copied === l.url ? <><Check size={14} /> Copied</> : <><Copy size={14} /> Copy message</>}
+                    </Button>
+                    {copyFailed === l.url && <p role="status" className="mt-2 text-[12px] text-[var(--bm-text2)]">Your browser blocked copying. Select the text above and copy it.</p>}
+                  </div>
+                );
+              })()}
 
               <div className="mt-4 grid gap-2 border-t border-[var(--bm-border)] pt-3 sm:grid-cols-2">
                 <label className="text-[12px] text-[var(--bm-text3)]">What happened?
@@ -328,12 +366,19 @@ export default function CustomersPage() {
         {groups.map((g, gi) => (
           <details key={g.key} open={gi === 0} className="rounded-[12px] border border-[var(--bm-border)] p-3 sm:p-4">
             <summary className="flex min-h-[44px] cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 text-[13px] font-semibold text-[var(--bm-text)]">
-              <span>{searchLabel(g.leads[0] ?? g.referrals[0])}</span>
-              <span className="text-[12px] font-normal text-[var(--bm-text3)]">{g.leads.length} {g.leads.length === 1 ? "lead" : "leads"}{g.leads.length === 0 ? "" : g.todo > 0 ? `, ${g.todo} not contacted yet` : ", all followed up"}{g.referrals.length > 0 ? `, ${g.referrals.length} referral ${g.referrals.length === 1 ? "source" : "sources"}` : ""}</span>
+              <span>{searchLabel(g.leads[0] ?? g.unverified[0] ?? g.referrals[0])}</span>
+              <span className="text-[12px] font-normal text-[var(--bm-text3)]">{g.leads.length} local {g.leads.length === 1 ? "prospect" : "prospects"} to verify{g.leads.length === 0 ? "" : g.todo > 0 ? `, ${g.todo} not contacted yet` : ", all followed up"}{g.unverified.length > 0 ? ` · ${g.unverified.length} unverified` : ""}{g.referrals.length > 0 ? ` · ${g.referrals.length} referral ${g.referrals.length === 1 ? "source" : "sources"}` : ""}</span>
             </summary>
             <ul className="mt-3 flex flex-col gap-3">
         {g.leads.map(renderLead)}
             </ul>
+            {g.unverified.length > 0 && (
+              <details className="mt-4">
+                <summary className="min-h-[44px] cursor-pointer text-[13px] font-semibold text-[var(--bm-text)]">Possible prospects, place not confirmed ({g.unverified.length})</summary>
+                <p className="mt-1 text-[12px] text-[var(--bm-text3)]">They fit what you described, but nothing on their own page says they work in {placeLabel || "your area"}. They are not counted as local prospects. Check before you reach out.</p>
+                <ul className="mt-3 flex flex-col gap-3">{g.unverified.map(renderLead)}</ul>
+              </details>
+            )}
             {g.referrals.length > 0 && (
               <details className="mt-4">
                 <summary className="min-h-[44px] cursor-pointer text-[13px] font-semibold text-[var(--bm-text)]">Referral sources ({g.referrals.length})</summary>
@@ -341,7 +386,8 @@ export default function CustomersPage() {
                 <ul className="mt-3 flex flex-col gap-3">{g.referrals.map(renderLead)}</ul>
               </details>
             )}
-            {g.leads.length === 0 && g.referrals.length > 0 && <p className="mt-3 text-[13px] text-[var(--bm-text2)]">No group with proof it fits and a way to reach it was found in this search.</p>}
+            {g.leads.length === 0 && (g.referrals.length > 0 || g.unverified.length > 0) && <p className="mt-3 text-[13px] text-[var(--bm-text2)]">No local prospect to verify in {placeLabel || "this place"} was found in this search. The groups below are what it did find.</p>}
+            <p className="mt-3 text-[11.5px] text-[var(--bm-text3)]">Searches run on the same day for the same place are shown together.</p>
           </details>
         ))}
       </div>
