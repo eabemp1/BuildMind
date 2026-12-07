@@ -139,11 +139,17 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
   const channelRef = React.useRef<Channel | null>(null);
   const [channelSave, setChannelSave] = React.useState<"" | "saving" | "saved" | "failed" | "unstored">("");
   const [copyFailed, setCopyFailed] = React.useState(false);
-  const [rewrite, setRewrite] = React.useState<{ busy: boolean; channel: Channel; proposal?: { subject: string; text: string }; error?: string } | null>(null);
+  const [rewrite, setRewrite] = React.useState<{ busy: boolean; channel: Channel; variant: string; key: string; proposal?: { subject: string; text: string }; error?: string } | null>(null);
   const prepIdRef = React.useRef<string | null>(null);
   const copyTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const editor = React.useRef<HTMLTextAreaElement>(null);
   channelRef.current = channel;
+  // A rewrite belongs to ONE draft, channel, variant and text revision. revKey names the variant and its text now; revRef counts every
+  // change to either (so an edit that is typed and then undone still counts). Anything that changes them drops the proposal.
+  const revKey = `${active}\u0000${texts[active] ?? ""}`;
+  const revKeyRef = React.useRef(revKey); const revRef = React.useRef(0); const activeRef = React.useRef(active);
+  revKeyRef.current = revKey; activeRef.current = active;
+  React.useEffect(() => { revRef.current += 1; setRewrite((r) => (r && r.key !== revKey ? null : r)); }, [revKey]);
 
   liveTexts.current = texts; liveActive.current = active;
   // Only the newest load may update the page: a slow answer for another project or task must not replace it.
@@ -262,16 +268,18 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
   }
   async function askRewrite() {
     if (!prep!.id || !channel) return;
-    const id = prep!.id as string, ch = channel;
-    setRewrite({ busy: true, channel: ch });
-    const r = await post<{ subject?: string; text: string }>("/api/ai/prep/rewrite", { id, channel: ch, text });
-    // A slow answer for another draft or another channel is dropped.
-    if (prepIdRef.current !== id || channelRef.current !== ch) return;
-    if (!r.ok || !r.data?.text) return setRewrite({ busy: false, channel: ch, error: `${r.error ?? "Could not rewrite this just now."} Your draft is unchanged.`.replace("Your draft is unchanged. Your draft is unchanged.", "Your draft is unchanged.") });
-    setRewrite({ busy: false, channel: ch, proposal: { subject: r.data.subject ?? "", text: r.data.text } });
+    const id = prep!.id as string, ch = channel, variant = current.id, key = revKeyRef.current, rev = revRef.current;
+    setRewrite({ busy: true, channel: ch, variant, key });
+    const r = await post<{ subject?: string; text: string; channel?: string }>("/api/ai/prep/rewrite", { id, channel: ch, text });
+    // The answer is for this draft, channel, variant and text revision only. If any of them moved on, it is dropped and the newer text is left alone.
+    if (prepIdRef.current !== id || channelRef.current !== ch || activeRef.current !== variant || revRef.current !== rev || revKeyRef.current !== key) return;
+    if (r.ok && r.data?.channel && r.data.channel !== ch) return setRewrite(null);
+    if (!r.ok || !r.data?.text) return setRewrite({ busy: false, channel: ch, variant, key, error: `${r.error ?? "Could not rewrite this just now."} Your draft is unchanged.`.replace("Your draft is unchanged. Your draft is unchanged.", "Your draft is unchanged.") });
+    setRewrite({ busy: false, channel: ch, variant, key, proposal: { subject: r.data.subject ?? "", text: r.data.text } });
   }
   function useRewrite() {
     if (!rewrite?.proposal || !current) return;
+    if (rewrite.key !== revKeyRef.current || rewrite.channel !== channel || rewrite.variant !== current.id) return setRewrite(null); // stale: never applied
     const next = rewrite.channel === "email" ? joinEmail(rewrite.proposal.subject, rewrite.proposal.text) : rewrite.proposal.text;
     typedSeq.current = nextSaveSeq(); setTexts((t) => ({ ...t, [current.id]: next })); setCopied(false); setCopyFailed(false); setRewrite(null);
     bump("edited"); void record("edited", { finalText: next });

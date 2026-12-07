@@ -19,22 +19,23 @@ const D2 = "99999999-0000-4000-8000-000000000002";
 const KIT = "99999999-0000-4000-8000-000000000003";
 const TASK = "Message three founders about how they pick what to drop";
 
-type Row = { id: string; project: string; kind: string; channel?: string; finalText: string | null; text: string };
+type Row = { id: string; project: string; kind: string; channel?: string; finalText: string | null; text: string; text2?: string };
 let rows: Record<string, Row>;
 let calls: Array<{ url: string; body: Record<string, unknown> }>;
 let failRecord: boolean;
+let gate: Promise<void> | null; // holds the rewrite answer back until a test releases it
 let rewriteReply: { ok: boolean; status?: number; body: Record<string, unknown> };
 let root: Root; let host: HTMLDivElement; let errors: unknown[];
 const origError = console.error;
 
 const prepOf = (r: Row) => ({
   id: r.id, matchesToday: true, day: "2026-12-07", cached: true, kind: r.kind, chosenVariant: r.finalText ? "v1" : null, finalText: r.finalText, status: "prepared", outcome: null, corrections: 0, learned: [], performance: null,
-  prepared: { kind: r.kind, title: "Outreach", summary: "", sections: [], facts: [], needs: [], learned: [], platform: "other", ...(r.channel ? { channel: r.channel } : {}), variants: [{ id: "v1", label: "Personal", text: r.text }] },
+  prepared: { kind: r.kind, title: "Outreach", summary: "", sections: [], facts: [], needs: [], learned: [], platform: "other", ...(r.channel ? { channel: r.channel } : {}), variants: [{ id: "v1", label: "Personal", text: r.text }, ...(r.text2 ? [{ id: "v2", label: "Direct", text: r.text2 }] : [])] },
 });
 const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status });
 
 beforeEach(() => {
-  errors = []; calls = []; failRecord = false; rewriteReply = { ok: true, body: { ok: true, channel: "whatsapp", subject: "", text: "Hi Sam. How do you pick what to drop?" } };
+  errors = []; calls = []; failRecord = false; gate = null; rewriteReply = { ok: true, body: { ok: true, channel: "whatsapp", subject: "", text: "Hi Sam. How do you pick what to drop?" } };
   rows = {
     [D1]: { id: D1, project: P1, kind: "outreach", text: "Project one starting text.", finalText: null },
     [D2]: { id: D2, project: P2, kind: "outreach", text: "Project two starting text.", finalText: null, channel: "email" },
@@ -57,7 +58,7 @@ beforeEach(() => {
       else if (typeof body.finalText === "string") r.finalText = body.finalText;
       return json({ ok: true });
     }
-    if (url === "/api/ai/prep/rewrite") return json(rewriteReply.body, rewriteReply.status ?? 200);
+    if (url === "/api/ai/prep/rewrite") { if (gate) await gate; return json(rewriteReply.body, rewriteReply.status ?? 200); }
     return json({ ok: true });
   }));
   host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
@@ -277,5 +278,90 @@ describe("keyboard and motion", () => {
     const outside = css.replace(/@media \(prefers-reduced-motion:no-preference\)\{[\s\S]*$/, "");
     expect(css).toContain("@media (prefers-reduced-motion:no-preference)");
     expect(outside).not.toMatch(/animation/);
+  });
+});
+
+describe("a rewrite is bound to its draft, channel, variant and text revision", () => {
+  const PROPOSAL = "Hi Sam. How do you pick what to drop?";
+  const hold = () => { let release!: () => void; gate = new Promise<void>((r) => { release = r; }); return release; };
+  const button = (name: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === name) ?? null;
+  const tab = (name: string) => [...host.querySelectorAll('[role="tab"]')].find((b) => b.textContent === name) ?? null;
+  const area = () => host.querySelector("textarea") as HTMLTextAreaElement;
+  const settle = async (release: () => void) => { await act(async () => { release(); }); await flush(); await flush(); };
+  const startRewrite = async () => { await click(button("Rewrite for WhatsApp")); };
+  const setup = async () => { rows[D1].text2 = "Second variant text."; await open(D1); await choose("WhatsApp"); };
+
+  it("editing the text while the rewrite is in flight drops the answer and keeps the newer text", async () => {
+    await setup(); const release = hold();
+    await startRewrite();
+    expect(buttons()).toContain("Rewriting…");
+    await act(async () => { setValue(area(), "Newer text I typed meanwhile."); });
+    await settle(release);
+    expect(host.textContent).not.toContain("Use this rewrite");
+    expect(host.textContent).not.toContain("Your draft is not changed yet");
+    expect(area().value).toBe("Newer text I typed meanwhile.");
+    expect(buttons()).toContain("Rewrite for WhatsApp"); // free to ask again
+  });
+
+  it("an edit that is typed and then undone still counts as a change", async () => {
+    await setup(); const release = hold();
+    await startRewrite();
+    await act(async () => { setValue(area(), "Something else."); });
+    await act(async () => { setValue(area(), "Project one starting text."); });
+    await settle(release);
+    expect(host.textContent).not.toContain("Use this rewrite");
+    expect(area().value).toBe("Project one starting text.");
+  });
+
+  it("switching variant while the rewrite is in flight drops the answer and touches neither variant", async () => {
+    await setup(); const release = hold();
+    await startRewrite();
+    await click(tab("Direct"));
+    await settle(release);
+    expect(host.textContent).not.toContain("Use this rewrite");
+    expect(area().value).toBe("Second variant text.");
+    await click(tab("Personal"));
+    expect(area().value).toBe("Project one starting text.");
+    expect(host.textContent).not.toContain("Use this rewrite"); // not revived by switching back
+    expect(rows[D1].finalText).toBeNull();
+  });
+
+  it("changing channel while the rewrite is in flight drops the answer", async () => {
+    await setup(); const release = hold();
+    await startRewrite();
+    await choose("LinkedIn DM");
+    await settle(release);
+    expect(host.textContent).not.toContain("Use this rewrite");
+    expect(area().value).toBe("Project one starting text.");
+  });
+
+  it("a proposal already on screen is discarded when the text is edited, and its Use button cannot overwrite the edit", async () => {
+    await setup();
+    await startRewrite();
+    expect(host.textContent).toContain("Use this rewrite");
+    await act(async () => { setValue(area(), "My edit after the proposal."); });
+    expect(host.textContent).not.toContain("Use this rewrite");
+    expect(area().value).toBe("My edit after the proposal.");
+    expect(rows[D1].finalText).not.toBe(PROPOSAL);
+  });
+
+  it("a proposal already on screen is discarded when the variant changes", async () => {
+    await setup();
+    await startRewrite();
+    expect(host.textContent).toContain("Use this rewrite");
+    await click(tab("Direct"));
+    expect(host.textContent).not.toContain("Use this rewrite");
+    expect(area().value).toBe("Second variant text.");
+  });
+
+  it("with nothing changed, the answer is shown and applies only to the variant it was asked for", async () => {
+    await setup(); const release = hold();
+    await click(tab("Direct"));
+    await startRewrite();
+    await settle(release);
+    await click(button("Use this rewrite"));
+    expect(area().value).toBe(PROPOSAL);
+    await click(tab("Personal"));
+    expect(area().value).toBe("Project one starting text.");
   });
 });
