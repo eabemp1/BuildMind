@@ -337,7 +337,7 @@ Target users: ${project.target_users ?? "Not specified"}`;
         }
 
         // Empty task from the client (no same-day check-in snapshot): attach the
-        // reflection to the latest task Today really showed in the last 36h -
+        // reflection to the latest task Today really showed for THIS project in the last 36h -
         // the AI "today_action:" row, not an archetype template or a briefing.
         if (!todayAction.trim()) {
           try {
@@ -345,12 +345,14 @@ Target users: ${project.target_users ?? "Not specified"}`;
               .from("reflexion_learning_log")
               .select("action_shown, session_id, prediction_source, created_at")
               .eq("user_id", verifiedUserId)
+              .eq("project_id", projectId) // another project's newest task must never become this project's task
               .gte("created_at", new Date(Date.now() - 36 * 60 * 60 * 1000).toISOString())
               .order("created_at", { ascending: false })
               .limit(20);
             const shown = (shownRows ?? []).find((r: { session_id?: string | null; prediction_source?: string | null }) =>
               typeof r.session_id === "string" && r.session_id.startsWith("today_action:") && r.prediction_source !== "founder_intelligence");
             if (shown?.action_shown) todayAction = String(shown.action_shown).slice(0, 2000);
+            // No entry for this project: the task stays blank.
           } catch { /* best-effort - an empty task is no worse than before */ }
         }
 

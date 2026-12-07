@@ -56,7 +56,7 @@ beforeEach(() => {
     // Like the real schema: a task has no project column, it belongs to a project through its milestone.
     milestones: [{ id: "m1", user_id: A, project_id: P1 }, { id: "m2", user_id: A, project_id: P2 }],
     tasks: [{ id: T1, user_id: A, milestone_id: "m1", title: TASK, status: "pending" }, { id: T2, user_id: A, milestone_id: "m2", title: TASK, status: "pending" }],
-    reflections: [], founder_context: [], user_behavior_state: [],
+    reflections: [], founder_context: [], user_behavior_state: [], reflexion_learning_log: [],
   });
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -110,6 +110,28 @@ describe("local day", () => {
   it("a day key far from now is not trusted: it falls back to the server day", async () => {
     await send(body(P1, T1, { dayKey: "2031-01-01" }));
     expect(rows()[0].day_key).toBe(day(new Date().toISOString()));
+  });
+});
+
+describe("empty-task fallback is scoped to the project", () => {
+  const shown = (project: string, action: string, minutesAgo: number) => ({
+    id: `rll-${project}-${minutesAgo}`, user_id: A, project_id: project, session_id: `today_action:${project}`, action_shown: action,
+    prediction_source: "today", created_at: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
+  });
+  it("A and B both have tasks, B is newer: a reflection on A takes A's task, and one on B takes B's", async () => {
+    db().rows("reflexion_learning_log").push(shown(P1, "Message five hawkers about change", 120), shown(P2, "Book three playtests", 5)); // B is newer
+    await send(body(P1, undefined, { todayAction: "" }));
+    await send(body(P2, undefined, { todayAction: "", idempotencyKey: "page-key-0002" }));
+    expect(rows().find((r) => r.project_id === P1)!.today_action).toBe("Message five hawkers about change");
+    expect(rows().find((r) => r.project_id === P2)!.today_action).toBe("Book three playtests");
+  });
+
+  it("only B has a task: a reflection on A leaves the task blank instead of borrowing B's", async () => {
+    db().rows("reflexion_learning_log").push(shown(P2, "Book three playtests", 5));
+    await send(body(P1, undefined, { todayAction: "" }));
+    const saved = rows().find((r) => r.project_id === P1)!;
+    expect(saved.today_action ?? "").toBe("");
+    expect(JSON.stringify(rows())).not.toContain("Book three playtests");
   });
 });
 
