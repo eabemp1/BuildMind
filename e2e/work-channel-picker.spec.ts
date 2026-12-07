@@ -75,6 +75,7 @@ test.describe("work channel picker (synthetic, local)", () => {
     const u = new URL(page.url());
     expect(u.searchParams.get("project")).toBe(P1);
     expect(u.searchParams.get("prep")).toBe(D1);
+    expect(u.searchParams.get("src")).toBe("today");
     expect(u.searchParams.get("ch")).toBeNull();
     const pill = page.locator(".bm-ch-pill");
     await expect(pill).toHaveText("Choose channel", { timeout: 20_000 });

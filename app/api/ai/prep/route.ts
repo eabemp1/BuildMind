@@ -36,6 +36,8 @@ const Body = z.object({
   prepId: z.string().uuid().optional(),
   /** Set when the link named a project (Today to Work): a saved draft of any other project is refused, never shown under this one. */
   expectProject: z.string().uuid().optional(),
+  /** The link came from Today's button (not Work history). The draft id is only honoured if it is still today's canonical action for this project and local day. */
+  fromToday: z.boolean().optional(),
   /** The founder's local calendar day (YYYY-MM-DD). The draft is keyed to it, not to the server's UTC day. */
   dayKey: z.string().max(10).optional(),
 });
@@ -76,7 +78,8 @@ export async function POST(request: Request) {
   if (!user) return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   const parsed = Body.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) return NextResponse.json({ ok: false, error: "Invalid request" }, { status: 400 });
-  const { task, missionKind, projectId, firstStep, regenerate, idea, prepId, expectProject } = parsed.data;
+  const { task, missionKind, projectId, firstStep, regenerate, idea, expectProject, fromToday } = parsed.data;
+  let prepId = parsed.data.prepId;
   const utcDay = new Date().toISOString().slice(0, 10);
 
   if (!hasAdminEnv()) return NextResponse.json({ ok: true, prep: null, reason: "unavailable" });
@@ -101,6 +104,17 @@ export async function POST(request: Request) {
   // A draft picked by id keeps ITS kind. Guessing the kind again from the task text turned a saved interview kit
   // into three new outreach drafts (the task reads like outreach), and a draft from an earlier day was never found.
   let forced: PrepKind | null = null;
+  if (prepId && fromToday && expectProject) {
+    // A draft id from Today's button is only a hint. It must match the current canonical action, project and local day;
+    // otherwise (the task was replaced after the link was built) it is ignored and today's own task is opened instead.
+    // Opening from Work history sends no fromToday, so it still reopens exactly the draft picked.
+    const { data: hint } = await admin.from("prepared_work").select("kind,day,task_hash,project_id").eq("id", prepId).eq("user_id", user.userId).maybeSingle();
+    const h = hint as { kind: string; day: string; task_hash: string; project_id: string | null } | null;
+    const canonical = `${await resolveActionId(admin, user.userId, { projectId: expectProject, dayKey: day, task })}|${h?.kind}`;
+    const current = Boolean(h) && h!.project_id === expectProject && h!.day === day && (h!.task_hash === canonical || h!.task_hash === taskHash(task, h!.kind as PrepKind));
+    // Another project's draft is not "replaced": it falls through to the refusal below. Anything else that is not current is ignored.
+    if (!current && !(h?.project_id && h.project_id !== expectProject)) prepId = undefined;
+  }
   if (prepId) {
     const { data: row } = await admin.from("prepared_work").select("id,kind,payload,chosen_variant,final_text,status,outcome,corrections,day,task_hash,project_id,task_text").eq("id", prepId).eq("user_id", user.userId).maybeSingle();
     const r = row as Row | null;

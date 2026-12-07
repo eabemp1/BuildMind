@@ -22,7 +22,7 @@ type Project = { name: string; targetUsers: string; problem: string; description
 type View =
   | { name: "catalog" }
   | { name: "brief"; specId: string; given?: Record<string, string>; regenerateId?: string | null }
-  | { name: "existing"; kind: string; task: string; missionKind?: string | null; firstStep?: string; fromToday?: boolean; prepId?: string; projectId?: string; channel?: string }
+  | { name: "existing"; kind: string; task: string; missionKind?: string | null; firstStep?: string; fromToday?: boolean; prepId?: string; projectId?: string; channel?: string; todayLink?: boolean }
   | { name: "visual"; kind: "stress" | "pmf" | "market" | "investor" }
   | { name: "tool"; kind: "screenshot" }
   | { name: "result"; item: WorkItem };
@@ -69,7 +69,7 @@ export default function WorkApp() {
       const task = (p.get("task") ?? "").slice(0, 400);
       const prepId = /^[0-9a-f-]{36}$/i.test(p.get("prep") ?? "") ? (p.get("prep") as string) : undefined;
       const uuid = (v: string | null) => (/^[0-9a-f-]{36}$/i.test(v ?? "") ? (v as string) : undefined);
-      if (task) setView({ name: "existing", kind: p.get("pk") ?? "", task, prepId, projectId: uuid(p.get("project")), channel: isChannel(p.get("ch")) ? (p.get("ch") as string) : undefined, missionKind: p.get("mk") || null, firstStep: p.get("step")?.slice(0, 400) || undefined, fromToday: true });
+      if (task) setView({ name: "existing", kind: p.get("pk") ?? "", task, prepId, projectId: uuid(p.get("project")), todayLink: p.get("src") === "today", channel: isChannel(p.get("ch")) ? (p.get("ch") as string) : undefined, missionKind: p.get("mk") || null, firstStep: p.get("step")?.slice(0, 400) || undefined, fromToday: true });
       // A link such as /work?open=visual:market opens that drawn view straight away.
       const openId = p.get("open") ?? "";
       const open = VISUALS.find((v) => v.id === openId);
@@ -175,7 +175,7 @@ export default function WorkApp() {
           {view.fromToday && loaded !== undefined && (workItemLabel(loaded.matchesToday) === "Today's task"
             ? <Link href="/today" style={{ ...muted, fontSize: 13, width: "fit-content" }}>Today's task: {view.task}</Link>
             : <span style={{ ...muted, fontSize: 13 }}>Saved plan, prepared earlier: {view.task}</span>)}
-          <PreparedWork key={`${view.projectId ?? projectId ?? ""}|${view.prepId ?? view.task}`} task={view.task} missionKind={view.missionKind ?? null} prepId={view.prepId} kindHint={view.kind || undefined} firstStep={view.firstStep} projectId={view.projectId ?? projectId} lockProject={Boolean(view.projectId)} channelHint={view.channel} onLoaded={setLoaded} />
+          <PreparedWork key={`${view.projectId ?? projectId ?? ""}|${view.prepId ?? view.task}`} task={view.task} missionKind={view.missionKind ?? null} prepId={view.prepId} kindHint={view.kind || undefined} firstStep={view.firstStep} projectId={view.projectId ?? projectId} lockProject={Boolean(view.projectId)} fromToday={Boolean(view.todayLink && view.prepId && view.projectId)} channelHint={view.channel} onLoaded={setLoaded} />
         </div>
       )}
       {view.name === "tool" && view.kind === "screenshot" && <ScreenshotReview onBack={back} />}

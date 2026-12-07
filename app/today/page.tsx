@@ -12,6 +12,7 @@ import EnergyCheck from "@/components/today/EnergyCheck";
 import TrackedLinks from "@/components/today/TrackedLinks";
 import { inferSource, needsTrackedLink } from "@/lib/linkNudge";
 import { prepKindFor } from "@/lib/prep/kinds";
+import { useTodayDraft, workHrefFor } from "@/lib/today/useTodayDraft";
 import { draftLabel, type DraftShape } from "@/lib/today/draftLine";
 import { moodFor, MOOD_META, isCalm, nextTick } from "@/lib/today/mood";
 import MoodStrip from "@/components/today/MoodStrip";
@@ -1410,26 +1411,13 @@ function TodayContent() {
   }, [activeProjectId]);
 
   // Says on the button whether BuildMind has already drafted this task. Read-only: it never starts a draft.
-  const [draftShape, setDraftShape] = useState<DraftShape | null>(null);
+  // Today's saved draft for the task on screen, tagged to that exact task so a replaced task can never link the old one's draft.
   const draftTask = actionData?.action ?? null;
   const draftMk = actionData?.missionKind ?? null;
-  useEffect(() => {
-    setDraftShape(null); // a draft found for another project or task must not be linked from this one
-    if (!draftTask) return;
-    let live = true;
-    const qs = new URLSearchParams({ task: draftTask, day: localDayKey(), ...(activeProjectId ? { project: activeProjectId } : {}), ...(draftMk ? { mk: draftMk } : {}) });
-    fetch(`/api/today/draft?${qs}`, { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((j) => { if (live) setDraftShape(j?.draft ?? null); })
-      .catch(() => { if (live) setDraftShape(null); });
-    return () => { live = false; };
-  }, [draftTask, draftMk, activeProjectId]);
-  // Everything that opens the prepared work goes to the Work page, on this exact project and, when one is saved, this exact draft.
-  // The project and draft ids travel with the wording so Work never has to guess from the task text. Today has no channel
-  // choice of its own that it can trust (the older picker below is not saved anywhere), so none is passed.
-  const workHref = actionData?.action
-    ? `/work?${new URLSearchParams({ task: actionData.action, ...(activeProjectId ? { project: activeProjectId } : {}), ...(draftShape?.id ? { prep: draftShape.id } : {}), ...(actionData.missionKind ? { mk: actionData.missionKind } : {}), ...(actionData.firstStep ? { step: actionData.firstStep } : {}) }).toString()}`
-    : "/work";
+  const draftShape = useTodayDraft({ task: draftTask, missionKind: draftMk, projectId: activeProjectId, day: localDayKey(), instance: aiAction ?? null });
+  // Everything that opens the prepared work goes to the Work page, on this exact project and, when one is found for this task, this
+  // exact draft. Today has no channel choice it can trust (the older picker below is not saved anywhere), so none is passed.
+  const workHref = workHrefFor(actionData, activeProjectId, draftShape);
   const mood = moodFor(actionData?.missionKind, prepKind);
   // Active mood layer (lib/today/mood.ts): focus engages the page, calm moods fold the extras away,
   // and every mood change replays the entrance.

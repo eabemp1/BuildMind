@@ -168,3 +168,56 @@ describe("channel helpers", () => {
     expect(copyText("whatsapp", "Plain text")).toBe("Plain text");
   });
 });
+
+describe("a draft id from Today's button is only honoured while it is today's canonical action", () => {
+  const TODAY = new Date().toISOString().slice(0, 10);
+  const TASK_B = "Ask two customers what they would pay for this";
+  const setRow = (id: string, extra: Record<string, unknown>) => Object.assign(db().rows("prepared_work").find((r) => r.id === id)!, extra);
+  const key = async (project: string, task: string, day = TODAY) => `${(await import("@/lib/actionId")).actionIdFor({ projectId: project, dayKey: day, task })}|outreach`;
+  const fromToday = (body: Record<string, unknown>) => post(prep, { projectId: P1, expectProject: P1, fromToday: true, dayKey: TODAY, missionKind: "outreach", ...body });
+
+  it("opens the draft when it is this project's, this day's and this task's", async () => {
+    setRow(D1, { day: TODAY, task_hash: await key(P1, TASK) });
+    const r = await fromToday({ task: TASK, prepId: D1 });
+    expect(r.body.prep.id).toBe(D1);
+    expect(h.model).not.toHaveBeenCalled();
+  });
+
+  it("task A replaced by task B: A's id is ignored and B's own draft opens", async () => {
+    const B1 = "8e4c5f60-7182-4d9e-8fa0-2b3c4d5e6f70";
+    setRow(D1, { day: TODAY, task_hash: await key(P1, TASK) });
+    db().rows("prepared_work").push(mk(B1, P1, "outreach", { day: TODAY, task_text: TASK_B, task_hash: await key(P1, TASK_B) }));
+    const r = await fromToday({ task: TASK_B, prepId: D1 });
+    expect(r.status).toBe(200);
+    expect(r.body.prep.id).toBe(B1);
+    expect(r.body.prep.id).not.toBe(D1);
+  });
+
+  it("task A replaced by task B with no draft yet: A's id is ignored, never opened (B is generated, here by a mocked model)", async () => {
+    setRow(D1, { day: TODAY, task_hash: await key(P1, TASK) });
+    h.model.mockResolvedValue({ kind: "outreach", title: "Outreach", summary: "s", sections: [], variants: [{ id: "v1", label: "Personal", text: "Hi, a question about pricing?" }] });
+    const r = await fromToday({ task: TASK_B, prepId: D1 });
+    expect(r.body.prep?.id).not.toBe(D1);
+    expect(JSON.stringify(r.body)).not.toContain("how do you pick what to drop");
+  });
+
+  it("another day's draft is ignored", async () => {
+    setRow(D1, { day: "2020-01-01", task_hash: await key(P1, TASK, "2020-01-01") });
+    const r = await fromToday({ task: TASK, prepId: D1 });
+    expect(r.body.prep?.id).not.toBe(D1);
+  });
+
+  it("another project's draft is still refused", async () => {
+    setRow(D2, { day: TODAY, task_hash: await key(P2, TASK) });
+    expect((await fromToday({ task: TASK, prepId: D2 })).status).toBe(409);
+  });
+
+  it("history is unchanged: with no fromToday, the exact draft picked reopens whatever today's task is", async () => {
+    setRow(D1, { day: "2020-01-01", task_hash: await key(P1, TASK, "2020-01-01") });
+    const r = await post(prep, { task: TASK_B, projectId: P1, expectProject: P1, prepId: D1, dayKey: TODAY });
+    expect(r.body.prep.id).toBe(D1);
+    expect(h.model).not.toHaveBeenCalled();
+    const bare = await post(prep, { task: TASK_B, projectId: P1, prepId: D1 });
+    expect(bare.body.prep.id).toBe(D1);
+  });
+});

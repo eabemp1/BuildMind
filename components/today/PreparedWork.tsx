@@ -57,6 +57,8 @@ interface Props {
   onUseDraft?: (text: string) => void;
   /** The link named this project: a saved draft of any other project is refused, never shown under it. */
   lockProject?: boolean;
+  /** The link came from Today's button: the server only honours the draft id if it is still today's canonical action. */
+  fromToday?: boolean;
   /** A channel the handoff genuinely carried. Used only when the saved draft has none of its own. */
   channelHint?: string;
 }
@@ -95,7 +97,7 @@ async function persistChannel(id: string, channel: Channel): Promise<boolean> {
 let lastSaveSeq = 0;
 const nextSaveSeq = () => (lastSaveSeq = Math.max(Date.now(), lastSaveSeq + 1));
 
-export default function PreparedWork({ task, missionKind, firstStep, projectId, onUseDraft, idea, prepId, kindHint, onLoaded, lockProject, channelHint }: Props) {
+export default function PreparedWork({ task, missionKind, firstStep, projectId, onUseDraft, idea, prepId, kindHint, onLoaded, lockProject, channelHint, fromToday }: Props) {
   const kind = React.useMemo(() => (prepId && kindHint && kindHint in PREP_META ? (kindHint as PrepKind) : prepKindFor(task, missionKind)), [task, missionKind, prepId, kindHint]);
   const [prep, setPrep] = React.useState<Prep | null>(null);
   const [loading, setLoading] = React.useState(false);
@@ -160,7 +162,7 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
     // A Redo takes its place in the same save order as edits. If a newer edit is saved while the model is writing, the server drops this Redo.
     const redoSeq = regenerate ? nextSaveSeq() : undefined;
     setLoading(true); setNote(""); setRedoNote(""); setLoadError("");
-    const r = await post<{ prep: Prep | null; reason?: string }>("/api/ai/prep", { task, missionKind: missionKind ?? null, projectId: projectId ?? null, ...(lockProject && projectId ? { expectProject: projectId } : {}), firstStep, regenerate, ...(idea ? { idea } : {}), ...(prepId ? { prepId } : {}), ...(redoSeq ? { seq: redoSeq } : {}), dayKey: localDayKey() });
+    const r = await post<{ prep: Prep | null; reason?: string }>("/api/ai/prep", { task, missionKind: missionKind ?? null, projectId: projectId ?? null, ...(lockProject && projectId ? { expectProject: projectId } : {}), ...(fromToday ? { fromToday: true } : {}), firstStep, regenerate, ...(idea ? { idea } : {}), ...(prepId ? { prepId } : {}), ...(redoSeq ? { seq: redoSeq } : {}), dayKey: localDayKey() });
     if (mine !== loadToken.current) return;
     setLoading(false);
     if (!r.ok) { setLoadError(r.error ?? "Could not prepare this task."); if (regenerate) { setNote(r.error ?? ""); setRedoNote(`${r.error ?? "That did not finish."} Your earlier draft is still here. Tap Redo to try again.`); } return; }
@@ -187,7 +189,7 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
       if (typedAfter) { t[keep] = liveTexts.current[keep]; setRedoNote("You edited while this was being redone, so your edit was kept in the box. The new version is in the other options. Tap Redo again to replace your edit."); }
       setTexts(t); setOrigin(o); setActive(typedAfter ? keep : (p.chosenVariant ?? p.prepared.variants[0]?.id ?? "v1"));
     }
-  }, [kind, task, missionKind, projectId, firstStep, prepId, lockProject, channelHint]); // onLoaded is a notification only
+  }, [kind, task, missionKind, projectId, firstStep, prepId, lockProject, channelHint, fromToday]); // onLoaded is a notification only
 
   React.useEffect(() => {
     if (!kind || !task || lastTask.current === `${task}|${missionKind}|${prepId ?? ""}|${projectId ?? ""}`) return;
