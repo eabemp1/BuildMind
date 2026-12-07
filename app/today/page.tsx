@@ -1378,9 +1378,6 @@ function TodayContent() {
   // step aside.
   const prepKind = actionData?.action ? prepKindFor(actionData.action, actionData.missionKind ?? null) : null;
   // Everything that opens the prepared work goes to the Work page, on this task.
-  const workHref = actionData?.action
-    ? `/work?${new URLSearchParams({ task: actionData.action, ...(actionData.missionKind ? { mk: actionData.missionKind } : {}), ...(actionData.firstStep ? { step: actionData.firstStep } : {}) }).toString()}`
-    : "/work";
   // A test pinned from Break My Startup keeps steering Today until it is resolved or released. This lets the founder let it go.
   const [pin, setPin] = useState<{ predictionId: string; testId: string; title: string } | null>(null);
   const [pinBusy, setPinBusy] = useState(false);
@@ -1417,7 +1414,8 @@ function TodayContent() {
   const draftTask = actionData?.action ?? null;
   const draftMk = actionData?.missionKind ?? null;
   useEffect(() => {
-    if (!draftTask) { setDraftShape(null); return; }
+    setDraftShape(null); // a draft found for another project or task must not be linked from this one
+    if (!draftTask) return;
     let live = true;
     const qs = new URLSearchParams({ task: draftTask, day: localDayKey(), ...(activeProjectId ? { project: activeProjectId } : {}), ...(draftMk ? { mk: draftMk } : {}) });
     fetch(`/api/today/draft?${qs}`, { cache: "no-store" })
@@ -1426,6 +1424,12 @@ function TodayContent() {
       .catch(() => { if (live) setDraftShape(null); });
     return () => { live = false; };
   }, [draftTask, draftMk, activeProjectId]);
+  // Everything that opens the prepared work goes to the Work page, on this exact project and, when one is saved, this exact draft.
+  // The project and draft ids travel with the wording so Work never has to guess from the task text. Today has no channel
+  // choice of its own that it can trust (the older picker below is not saved anywhere), so none is passed.
+  const workHref = actionData?.action
+    ? `/work?${new URLSearchParams({ task: actionData.action, ...(activeProjectId ? { project: activeProjectId } : {}), ...(draftShape?.id ? { prep: draftShape.id } : {}), ...(actionData.missionKind ? { mk: actionData.missionKind } : {}), ...(actionData.firstStep ? { step: actionData.firstStep } : {}) }).toString()}`
+    : "/work";
   const mood = moodFor(actionData?.missionKind, prepKind);
   // Active mood layer (lib/today/mood.ts): focus engages the page, calm moods fold the extras away,
   // and every mood change replays the entrance.

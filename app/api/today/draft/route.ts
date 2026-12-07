@@ -27,15 +27,16 @@ export async function GET(request: Request) {
   const projectId = project && /^[0-9a-f-]{36}$/i.test(project) ? project : null;
   const day = acceptDayKey(url.searchParams.get("day"));
   const key = `${await resolveActionId(admin, user.userId, { projectId: projectId ?? "no-project", dayKey: day, task })}|${kind}`;
-  let { data, error } = await admin.from("prepared_work").select("payload").eq("user_id", user.userId).eq("day", day).eq("task_hash", key).maybeSingle();
+  let { data, error } = await admin.from("prepared_work").select("id,payload").eq("user_id", user.userId).eq("day", day).eq("task_hash", key).maybeSingle();
   if (!error && !data && projectId) {
     // A draft saved before ids were project-scoped, for this project only.
-    ({ data, error } = await admin.from("prepared_work").select("payload").eq("user_id", user.userId).eq("project_id", projectId).in("day", [day, new Date().toISOString().slice(0, 10)]).eq("task_hash", taskHash(task, kind)).maybeSingle());
+    ({ data, error } = await admin.from("prepared_work").select("id,payload").eq("user_id", user.userId).eq("project_id", projectId).in("day", [day, new Date().toISOString().slice(0, 10)]).eq("task_hash", taskHash(task, kind)).maybeSingle());
   }
   if (error || !data) return NextResponse.json({ ok: true, draft: null }, { headers: { "Cache-Control": "private, no-store" } });
+  const rowId = (data as { id?: string }).id;
   const p = (data as { payload?: { degraded?: boolean; variants?: unknown[]; sections?: unknown[] } }).payload ?? {};
   return NextResponse.json({
     ok: true,
-    draft: { degraded: Boolean(p.degraded), variants: Array.isArray(p.variants) ? p.variants.map(() => 1) : [], sections: Array.isArray(p.sections) ? p.sections.map(() => 1) : [] },
+    draft: { id: rowId ?? null, degraded: Boolean(p.degraded), variants: Array.isArray(p.variants) ? p.variants.map(() => 1) : [], sections: Array.isArray(p.sections) ? p.sections.map(() => 1) : [] },
   }, { headers: { "Cache-Control": "private, no-store" } });
 }

@@ -34,6 +34,8 @@ const Body = z.object({
   idea: z.string().max(1500).optional(),
   /** A saved draft chosen from search or the Library: open exactly this one, whatever day or kind the task text would suggest. */
   prepId: z.string().uuid().optional(),
+  /** Set when the link named a project (Today to Work): a saved draft of any other project is refused, never shown under this one. */
+  expectProject: z.string().uuid().optional(),
   /** The founder's local calendar day (YYYY-MM-DD). The draft is keyed to it, not to the server's UTC day. */
   dayKey: z.string().max(10).optional(),
 });
@@ -74,7 +76,7 @@ export async function POST(request: Request) {
   if (!user) return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   const parsed = Body.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) return NextResponse.json({ ok: false, error: "Invalid request" }, { status: 400 });
-  const { task, missionKind, projectId, firstStep, regenerate, idea, prepId } = parsed.data;
+  const { task, missionKind, projectId, firstStep, regenerate, idea, prepId, expectProject } = parsed.data;
   const utcDay = new Date().toISOString().slice(0, 10);
 
   if (!hasAdminEnv()) return NextResponse.json({ ok: true, prep: null, reason: "unavailable" });
@@ -105,6 +107,7 @@ export async function POST(request: Request) {
     // A saved draft that is not this founder's (or does not exist) is an error. It must never fall through to
     // generating a new draft under whatever project happens to be active.
     if (!r) return NextResponse.json({ ok: false, error: "That saved draft was not found.", reason: "prep_not_found" }, { status: 404 });
+    if (expectProject && r.project_id && r.project_id !== expectProject) return NextResponse.json({ ok: false, error: "That draft belongs to a different project, so it was not opened here.", reason: "prep_other_project" }, { status: 409 });
     forced = r.kind;
     if (!regenerate && r.payload) { // an ordinary open returns the saved draft as it is, including an edited starting structure
       const rows = PREP_META[r.kind].learns ? await loadLearnRows(admin, user.userId) : [];

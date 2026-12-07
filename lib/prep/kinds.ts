@@ -169,6 +169,8 @@ export interface Prepared {
   learned: string[];
   /** True when the draft could not be generated and this is only a starting structure. */
   degraded?: boolean;
+  /** Outreach only: where the founder is preparing to share this draft ("whatsapp" | "linkedin_dm" | "email"). Absent on older drafts. */
+  channel?: string;
   /** A video the founder recorded and linked (Loom or YouTube). */
   recorded?: { url: string; title: string; verified: boolean };
 }
