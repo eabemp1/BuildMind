@@ -35,6 +35,7 @@ const call = async (fn: (r: Request) => Promise<Response>, body: unknown) => {
 beforeEach(() => {
   process.env.NEXT_PUBLIC_DISCOVERY_ENABLED = "1";
   delete process.env.DISCOVERY_LIVE_RESEARCH;
+  process.env.TAVILY_API_KEY = "tvly-fixture"; // the provider itself is mocked below; the route only checks that a key exists
   h.uid = A;
   h.gather = async () => []; h.extract = async () => ({ claims: [] });
   h.db = new FakeDb({
@@ -42,7 +43,7 @@ beforeEach(() => {
     discovery_explorations: [{ id: EX, user_id: A, input: {}, routes: [] }],
   });
 });
-afterEach(() => { delete process.env.NEXT_PUBLIC_DISCOVERY_ENABLED; delete process.env.DISCOVERY_LIVE_RESEARCH; });
+afterEach(() => { delete process.env.NEXT_PUBLIC_DISCOVERY_ENABLED; delete process.env.DISCOVERY_LIVE_RESEARCH; delete process.env.TAVILY_API_KEY; });
 
 describe("flag off", () => {
   it("every route answers 404 and writes nothing", async () => {
