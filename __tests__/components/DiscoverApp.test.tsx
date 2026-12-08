@@ -95,6 +95,21 @@ describe("D01: requests that fail, repeat or arrive late", () => {
     expect(reqs.filter(research)).toHaveLength(2);
   });
 
+  it.each([
+    ["limit", "Daily search limit reached"],
+    ["unavailable", "Search unavailable"],
+  ])("when no new search can run (%s), the evidence already on screen stays and the reason is said", async (failure, text) => {
+    await startExploration([route("local:accra", "hawkers", "Accra")]);
+    handlers.unshift((r) => (research(r) ? json({ ok: true, result: result([claim({ text: "Evidence already held" })], { partial: true, note: "Reading the sources took too long. Try again." }) }) : undefined));
+    await click(/Search for evidence/);
+    expect(host.textContent).toContain("Evidence already held");
+    handlers.unshift((r) => (research(r) ? json({ ok: true, failure, note: text, result: null }) : undefined));
+    await click(/Search again/);
+    expect(host.textContent).toContain("Evidence already held");
+    expect(host.textContent).toContain(text);
+    expect(host.textContent).not.toContain("No readable sources");
+  });
+
   it("a reply for assumptions the founder has since edited never fills the card", async () => {
     await startExploration([route("local:accra", "hawkers", "Accra")]);
     const slow = deferred();

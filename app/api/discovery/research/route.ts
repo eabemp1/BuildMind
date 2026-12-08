@@ -3,6 +3,11 @@
  * Needs NEXT_PUBLIC_DISCOVERY_ENABLED=1 and DISCOVERY_LIVE_RESEARCH=1 (a separate switch, because it spends provider
  * money). Counted against the plan's AI allowance, bounded by lib/discovery/research.ts, and cached for 24 hours per
  * route and assumptions so a repeat view does not fetch again.
+ *
+ * Live search: one Tavily Basic query per new run, no retry and no fallback provider. A slot from the shared daily cap
+ * (lib/discovery/searchCap.ts, Discovery only) is reserved atomically BEFORE the provider is called; reopening a saved result
+ * uses none. When the cap is reached, the counter is unavailable, or Tavily fails, nothing is cached and any evidence already
+ * saved for this route is returned unchanged with a plain notice.
  */
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -14,6 +19,7 @@ import { discoveryGuard } from "@/lib/discovery/server";
 import { RESEARCH_RULES, liveResearchEnabled, runResearch, usableCachedResearch } from "@/lib/discovery/research";
 import { routeFingerprint } from "@/lib/discovery/edits";
 import { saveRouteResearch } from "@/lib/discovery/persist";
+import { reserveSearchSlot } from "@/lib/discovery/searchCap";
 import type { MarketRoute } from "@/lib/discovery/types";
 
 export const runtime = "nodejs";
@@ -46,7 +52,17 @@ export async function POST(request: Request) {
 
   const blocked = await gateAIUsage(g.userId, "general");
   if (blocked) return blocked;
+
+  // Evidence already saved for this route under today's rules and assumptions, however old: kept when no new search can run.
+  const existing = usableCachedResearch((ex.research as Record<string, { key: string; at: string; result: unknown }> | null)?.[route.id], key, Date.now(), Infinity);
+  const noSearch = (failure: "limit" | "unavailable") =>
+    NextResponse.json({ ok: true, cached: false, failure, note: failure === "limit" ? "Daily search limit reached" : "Search unavailable", result: existing, routeId: route.id, fingerprint });
+  const slot = await reserveSearchSlot(admin as never);
+  if (slot === "limit") return noSearch("limit");
+  if (slot === "unavailable") return noSearch("unavailable");
+
   const result = await runResearch(route, realDeps);
+  if (result.failure) return noSearch("unavailable"); // the slot stays used: attempts are counted, not successes
   // A failed or partial run is returned for a retry but not cached, so the next try fetches again.
   // The save is per route and conditional: it never replaces another route's result, and it is skipped (stale) if the founder
   // changed this route's assumptions while the search ran.

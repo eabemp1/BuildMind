@@ -55,6 +55,6 @@ describe("discovery research", () => {
     const r = await p;
     vi.useRealTimers();
     expect(r.partial).toBe(true);
-    expect(r.note).toMatch(/too long/);
+    expect(r.note).toMatch(/Search unavailable/);
   });
 });

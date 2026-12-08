@@ -67,15 +67,23 @@ export default function DiscoverApp() {
       return epoch.current === myEpoch && researchSeq.current[routeId] === mySeq && Boolean(now) && routeFingerprint(now!) === fp;
     };
     setPending((p) => ({ ...p, [routeId]: true })); note(routeId, null);
-    const r = await post<{ result: Research }>("/api/discovery/research", { explorationId: id, routeId });
+    const r = await post<{ result: Research | null; failure?: "limit" | "unavailable"; note?: string }>("/api/discovery/research", { explorationId: id, routeId });
     if (researchSeq.current[routeId] === mySeq && epoch.current === myEpoch) setPending((p) => ({ ...p, [routeId]: false }));
     if (!stillMine()) return;
     if (r.status === 503 || r.status === 404) return note(routeId, "Live research is not switched on here. The examples below show what a finished card looks like.");
     if (!r.body.ok) return note(routeId, r.body.error ?? "Research did not finish. Try again.");
+    // No new search ran (daily cap reached, or the search failed): whatever evidence is already on screen stays, and the reason is said.
+    if (r.body.failure) {
+      const saved: Research | null = r.body.result;
+      if (saved && saved.rules === RESEARCH_RULES) { const keep: Research = saved; setResearch((s) => (s[routeId] ? s : { ...s, [routeId]: { ...keep, fingerprint: fp } })); }
+      return note(routeId, r.body.note ?? (r.body.failure === "limit" ? "Daily search limit reached" : "Search unavailable"));
+    }
+    const fresh = r.body.result;
+    if (!fresh) return note(routeId, "Research did not finish. Try again.");
     // A result from older evidence rules (when a snippet of an unopened page counted as a source) is never shown.
-    if (r.body.result.rules !== RESEARCH_RULES) return note(routeId, "That result came from an older version and was not shown. Search again.");
-    setResearch((s) => ({ ...s, [routeId]: { ...r.body.result, fingerprint: fp } }));
-    if (r.body.result.note) note(routeId, r.body.result.note);
+    if (fresh.rules !== RESEARCH_RULES) return note(routeId, "That result came from an older version and was not shown. Search again.");
+    setResearch((s) => ({ ...s, [routeId]: { ...fresh, fingerprint: fp } }));
+    if (fresh.note) note(routeId, fresh.note);
   }
   async function signal(key: string) {
     const r = await post<{ alreadyCounted: boolean }>("/api/discovery/signal", { questionKey: key });
