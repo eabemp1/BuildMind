@@ -1,9 +1,12 @@
 /**
  * lib/discovery/independence.ts: how many INDEPENDENT sources stand behind a set of claims?
  * Three URLs are not three sources when they are one publisher, or one passage copied across sites. Claims are grouped by
- * publisher (registrable domain) and by near-identical wording; each group counts once.
+ * publisher (registrable domain), by near-identical wording, and by underlying survey: two publications that attribute
+ * their findings to the same named survey or organisation, or that state the same figures in similar words, are one source.
+ * Each group counts once.
  */
 import type { Claim } from "./types";
+import { sameOrigin } from "./support";
 
 const SECOND_LEVEL = new Set(["co", "com", "org", "gov", "ac", "net", "edu"]);
 
@@ -33,7 +36,8 @@ export function independentSources(claims: Claim[]): number {
   const pubs = claims.map((c) => publisherKey(c.sourceUrl));
   const ws = claims.map((c) => words(c.quote ?? c.text));
   for (let i = 0; i < claims.length; i++) for (let j = i + 1; j < claims.length; j++) {
-    if (pubs[i] === pubs[j] || jaccard(ws[i], ws[j]) >= 0.8) parent[find(i)] = find(j);
+    const sharedFigure = claims[i].figures?.some((f) => claims[j].figures?.includes(f)) ?? false;
+    if (pubs[i] === pubs[j] || jaccard(ws[i], ws[j]) >= 0.8 || sameOrigin(claims[i].origin, claims[j].origin) || (sharedFigure && jaccard(ws[i], ws[j]) >= 0.3)) parent[find(i)] = find(j);
   }
   return new Set(claims.map((_, i) => find(i))).size;
 }

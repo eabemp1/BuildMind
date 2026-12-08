@@ -19,6 +19,10 @@ export interface Claim {
   segment: string;
   /** The words in the source that support the claim. */
   quote?: string;
+  /** Who the passage attributes its findings to (a survey or organisation), lowercased. Two pages citing the same one are one source. */
+  origin?: string[];
+  /** Figures stated in the quote's own sentence. The same figures with the same wording on two pages point to one survey. */
+  figures?: string[];
 }
 
 export interface Assumption { key: "buyer" | "user" | "payer" | "geography" | "businessType" | "workflow"; value: string; source: "founder" | "inferred"; editable: true }

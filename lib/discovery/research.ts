@@ -9,6 +9,7 @@
 import type { Claim, ClaimType, EvidenceKind, MarketRoute, Section } from "./types";
 import { datesInText, toIsoDate } from "@/lib/marketWatch/freshness";
 import { placesIn, sameMarketPlaces } from "./markets";
+import { figuresOf, originsOf, supportGap, yearsIn } from "./support";
 
 /**
  * `opened` is true ONLY when the page itself was fetched and its text read. A search snippet of a page that was never opened,
@@ -19,7 +20,7 @@ export interface Source { n: number; title: string; url: string; text: string; a
  * A statement the model drew from an opened page that the page does not itself support (a wider population, a number, or a
  * conclusion such as willingness to pay). It is a hypothesis to test: shown as such, never counted as evidence.
  */
-export interface Hypothesis { text: string; sourceUrl: string; quote: string; reason: "wider_population" | "number_not_in_source" | "conclusion_not_in_source" | "contradicts_source" }
+export interface Hypothesis { text: string; sourceUrl: string; quote: string; reason: "wider_population" | "number_not_in_source" | "conclusion_not_in_source" | "contradicts_source" | "buyer_group_differs" | "product_or_behavior_differs" | "place_not_supported" | "date_not_supported" }
 /** A search result whose page was not opened. Shown to the founder as unverified; it supports no finding and moves no recommendation. */
 export interface Lead { title: string; url: string; host: string; snippet: string }
 export interface ResearchDeps {
@@ -41,7 +42,7 @@ export interface ResearchResult {
 }
 
 /** 1 = before opened pages were tracked (snippets of unopened pages were counted as sources). 2 = only opened pages count. */
-export const RESEARCH_RULES = 4;
+export const RESEARCH_RULES = 5;
 
 export const MAX_QUERIES = 3;
 export const DEADLINE_MS = 25000;
@@ -157,15 +158,24 @@ export function checkClaims(raw: unknown, sources: Source[], route?: MarketRoute
     const nearby = src.text.slice(Math.max(0, at.start - CONTEXT), at.end + CONTEXT);
 
     const publishedAt = toIsoDate(src.age ?? null);
+    const sentence = sentenceAround(src.text, at).replace(/\s+/g, " ").trim();
     const stated = typeof o.observedAt === "string" ? toIsoDate(o.observedAt) : null;
     let observedAt = stated && datesInText(nearby).includes(stated) ? stated : null;
+    // A date or place written in the quote's OWN sentence wins over one in a neighbouring sentence. A 2019 Lagos observation does
+    // not become a 2026 Accra one because the next sentence is about Accra in 2026.
+    let dateGap = false;
+    if (observedAt) {
+      const sentenceDates = datesInText(sentence), sentenceYears = yearsIn(sentence);
+      if ((sentenceDates.length && !sentenceDates.includes(observedAt)) || (sentenceYears.length && !sentenceYears.includes(+observedAt.slice(0, 4)))) { observedAt = null; dateGap = true; }
+    }
     if (observedAt) {
       const t = Date.parse(`${observedAt}T00:00:00Z`);
       if (t > now.getTime() + DAY_MS) observedAt = null;
       else if (publishedAt && t > Date.parse(`${publishedAt}T00:00:00Z`) + DAY_MS) observedAt = null; // an event cannot be observed after its report
     }
 
-    const named = placesIn(nearby);
+    const sentencePlaces = placesIn(sentence);
+    const named = sentencePlaces.length ? sentencePlaces : placesIn(nearby);
     const wanted = route?.geography.place ? sameMarketPlaces(route.geography.place) : [];
     let geography = "";
     if (route?.geography.place) {
@@ -175,10 +185,14 @@ export function checkClaims(raw: unknown, sources: Source[], route?: MarketRoute
       const said = typeof o.geography === "string" ? o.geography.trim().slice(0, 80) : "";
       geography = said && named.some((p) => p.toLowerCase() === said.toLowerCase()) ? said : named[0] ?? "";
     }
+    // The claim says it is about the route's place but the sentence itself names another place.
+    const claimedPlace = wanted.length > 0 && [text, typeof o.geography === "string" ? o.geography : ""].some((t) => placesIn(t).some((p) => wanted.includes(p.toLowerCase())));
+    const placeGap = claimedPlace && sentencePlaces.length > 0 && !sentencePlaces.some((p) => wanted.includes(p.toLowerCase()));
 
     const segment = typeof o.segment === "string" && o.segment.trim() ? o.segment.trim().slice(0, 120) : "";
-    const sentence = sentenceAround(src.text, at).replace(/\s+/g, " ").trim();
-    const why = overreach(text, sentence);
+    const origin = originsOf(nearby), figures = figuresOf(sentence);
+    const demandLike = o.type === "current_demand" || o.type === "price_or_cost";
+    const why = overreach(text, sentence) ?? (demandLike ? supportGap(text, sentence) : null) ?? (demandLike && placeGap ? "place_not_supported" as const : null) ?? (demandLike && dateGap ? "date_not_supported" as const : null);
     if (why) {
       // The page says something narrower than the claim. Keep the claim as a hypothesis to test, and keep what the page does say
       // as a plain observation (background: it describes what was seen, it is not demand), unless the same quote is already kept.
@@ -186,13 +200,13 @@ export function checkClaims(raw: unknown, sources: Source[], route?: MarketRoute
       kept.add(`r${src.n}-${i}`);
       out.push({
         id: `r${src.n}-${i}`, section: o.section as Section, text: sentence.slice(0, 300), type: "background", kind: o.kind as EvidenceKind,
-        sourceUrl: src.url, publishedAt, observedAt, geography, segment, quote: quote.slice(0, 300),
+        sourceUrl: src.url, publishedAt, observedAt, geography, segment, quote: quote.slice(0, 300), origin, figures,
       });
       return;
     }
     out.push({
       id: `r${src.n}-${i}`, section: o.section as Section, text, type: o.type as ClaimType, kind: o.kind as EvidenceKind,
-      sourceUrl: src.url, publishedAt, observedAt, geography, segment, quote: quote.slice(0, 300),
+      sourceUrl: src.url, publishedAt, observedAt, geography, segment, quote: quote.slice(0, 300), origin, figures,
     });
   });
   // A kept observation is dropped when a faithful claim already rests on the same quote, and kept only once per quote.
