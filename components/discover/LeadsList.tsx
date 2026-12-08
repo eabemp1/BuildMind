@@ -11,10 +11,10 @@ export function SourcesNote({ sourcesRead, leads, hypotheses = [] }: { sourcesRe
       {hypotheses.length > 0 && (
         <>
           <h3 style={{ margin: "12px 0 0", fontSize: 14, fontWeight: 600, color: "var(--bm-text)" }}>Hypotheses to test: not evidence</h3>
-          <p style={{ margin: "4px 0 0", fontSize: 12, color: "var(--bm-text3)" }}>The page does not say this. It said something narrower. These do not count toward the recommendation.</p>
+          <p style={{ margin: "4px 0 0", fontSize: 12, color: "var(--bm-text3)" }}>The page does not say this: it said something narrower, or the opposite. These are interpretations, not evidence, and do not count toward the recommendation.</p>
           <ul style={{ margin: "6px 0 0", paddingLeft: 18, fontSize: 13, lineHeight: 1.5, color: "var(--bm-text2)" }}>
             {hypotheses.map((h, i) => (
-              <li key={`${h.sourceUrl}-${i}`}>{h.text}<span style={{ display: "block", color: "var(--bm-text3)" }}>{`The page says: \u201C${h.quote}\u201D`}</span></li>
+              <li key={`${h.sourceUrl}-${i}`}>{h.text}<span style={{ display: "block", color: "var(--bm-text3)" }}>{`${h.reason === "contradicts_source" ? "The page says the opposite" : "The page says"}: \u201C${h.quote}\u201D`}</span></li>
             ))}
           </ul>
         </>

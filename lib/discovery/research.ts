@@ -19,7 +19,7 @@ export interface Source { n: number; title: string; url: string; text: string; a
  * A statement the model drew from an opened page that the page does not itself support (a wider population, a number, or a
  * conclusion such as willingness to pay). It is a hypothesis to test: shown as such, never counted as evidence.
  */
-export interface Hypothesis { text: string; sourceUrl: string; quote: string; reason: "wider_population" | "number_not_in_source" | "conclusion_not_in_source" }
+export interface Hypothesis { text: string; sourceUrl: string; quote: string; reason: "wider_population" | "number_not_in_source" | "conclusion_not_in_source" | "contradicts_source" }
 /** A search result whose page was not opened. Shown to the founder as unverified; it supports no finding and moves no recommendation. */
 export interface Lead { title: string; url: string; host: string; snippet: string }
 export interface ResearchDeps {
@@ -41,7 +41,7 @@ export interface ResearchResult {
 }
 
 /** 1 = before opened pages were tracked (snippets of unopened pages were counted as sources). 2 = only opened pages count. */
-export const RESEARCH_RULES = 3;
+export const RESEARCH_RULES = 4;
 
 export const MAX_QUERIES = 3;
 export const DEADLINE_MS = 25000;
@@ -114,7 +114,20 @@ const PAY_SOURCE = /\b(willing|would pay|will pay|pay(s)? (for|monthly|a fee)|pa
  * Narrower or hedged wording is fine ("some hawkers ran short of change" for "hawkers sometimes ran out of change"); a wider
  * population ("most"), a number the source does not give, or a conclusion the source does not state (willingness to pay) is not.
  */
+const PRED = "willing|pay|paid|paying|buy|bought|use|using|want|need|interested|adopt|subscribe|switch|ready|agree";
+const NEG = "not|no|never|\\w+n['\u2019]t|cannot|unable";
+const NEG_SCOPED = new RegExp(`\\b(?:${NEG})\\b(?:\\W+\\w+){0,4}?\\W+(?:${PRED})\\b`, "i");
+const NEG_WORD = /\b(unwilling|refus\w+|declin\w+|reluctant|rejected)\b/i;
+const PRED_RE = new RegExp(`\\b(?:${PRED})\\b|\\bunwilling\\b|\\brefus\\w+`, "i");
+const MIXED = /\b(but|however|although|whereas|while)\b/i;
+/** Whether the sentence says the thing did NOT happen (or is mixed: a "not" beside a "but"). Mixed counts as negative: it is not a clean yes. */
+function negated(t: string): boolean {
+  return NEG_SCOPED.test(t) || NEG_WORD.test(t) || (MIXED.test(t) && /\b(not|no|never|\w+n['\u2019]t)\b/i.test(t));
+}
+
 export function overreach(claimText: string, sourceSentence: string): Hypothesis["reason"] | null {
+  // Same subject, opposite direction: a refusal is not demand, and a yes is not a refusal.
+  if (PRED_RE.test(claimText) && PRED_RE.test(sourceSentence) && negated(claimText) !== negated(sourceSentence)) return "contradicts_source";
   if (STRONG.test(claimText) && !STRONG.test(sourceSentence)) return "wider_population";
   if (HEDGE.test(sourceSentence) && WIDE.test(claimText) && !WIDE.test(sourceSentence)) return "wider_population";
   const nums = (t: string) => new Set((t.match(/\d+(\.\d+)?/g) ?? []));
