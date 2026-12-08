@@ -36,7 +36,7 @@ const answer = async (i: number, id: string | null) => { await act(async () => {
 beforeEach(() => {
   pending = []; clicked = [];
   vi.stubGlobal("fetch", vi.fn((url: string) => new Promise<Response>((res) => {
-    pending.push({ url, resolve: (id) => res(new Response(JSON.stringify({ ok: true, draft: id ? { id, variants: [1] } : null }), { status: 200 })) });
+    pending.push({ url, resolve: (id) => res(new Response(JSON.stringify({ ok: true, draft: id ? { id, instance: `inst-${id}`, variants: [1] } : null }), { status: 200 })) });
   })));
   host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
 });
@@ -49,7 +49,7 @@ describe("Today to Work: the draft id only follows the task it was found for", (
     await answer(0, DA);
     await click();
     const p = q(clicked[0]);
-    expect([p.get("prep"), p.get("src"), p.get("project")]).toEqual([DA, "today", P]);
+    expect([p.get("prep"), p.get("inst"), p.get("src"), p.get("project")]).toEqual([DA, `inst-${DA}`, "today", P]);
   });
 
   it("replace task A with task B (identical wording), delay B's lookup, click immediately: A's draft is never linked", async () => {
@@ -61,6 +61,7 @@ describe("Today to Work: the draft id only follows the task it was found for", (
     await click();
     expect(clicked).toHaveLength(1);
     expect(q(clicked[0]).get("prep")).toBeNull();
+    expect(q(clicked[0]).get("inst")).toBeNull();
     expect(clicked[0]).not.toContain(DA);
     expect(q(clicked[0]).get("project")).toBe(P); // still opens Work on this project
     await answer(1, DB);
@@ -86,7 +87,8 @@ describe("Today to Work: the draft id only follows the task it was found for", (
     await answer(1, null);
     await click();
     expect(q(clicked[0]).get("prep")).toBeNull();
-    expect(q(clicked[0]).get("src")).toBeNull();
+    expect(q(clicked[0]).get("inst")).toBeNull();
+    expect(q(clicked[0]).get("src")).toBe("today"); // still marked from Today, so the server never opens a draft by wording
   });
 
   it("a different task or project never gets the previous draft either", async () => {

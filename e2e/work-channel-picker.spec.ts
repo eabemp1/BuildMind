@@ -35,7 +35,7 @@ function server(context: BrowserContext, activeProject: () => string) {
     const p = u.pathname; const body = req.postData() ? JSON.parse(req.postData()!) : {};
     if (req.method() !== "GET") seen.writes.push(`${req.method()} ${p}`);
     if (p === "/api/user/behavior-state" && req.method() === "GET") return json(route, { ok: true, values: { active_project_id: activeProject(), today_action_cache: { date: day(), projectId: activeProject(), stage: "Idea", data: { action: TASK, message: "Hi", why: "Talk to people", time: "20 min", missionKind: "outreach" } } } });
-    if (p === "/api/today/draft") { const proj = u.searchParams.get("project"); const r = Object.values(rows).find((x) => x.project === proj); return json(route, { ok: true, draft: r ? { id: r.id, variants: [1] , sections: [] } : null }); }
+    if (p === "/api/today/draft") { const proj = u.searchParams.get("project"); const r = Object.values(rows).find((x) => x.project === proj); return json(route, { ok: true, draft: r ? { id: r.id, instance: `inst-${r.id}`, variants: [1], sections: [] } : null }); }
     if (p === "/api/ai/prep") { const r = rows[body.prepId]; if (!r) return json(route, { ok: false, error: "nf" }, 404); if (body.expectProject && body.expectProject !== r.project) return json(route, { ok: false, error: "That draft belongs to a different project, so it was not opened here." }, 409); return json(route, { ok: true, prep: prepOf(r) }); }
     if (p === "/api/ai/prep/record") { const r = rows[body.id]; if (body.event === "channel") r.channel = body.channel; else if (typeof body.finalText === "string") r.finalText = body.finalText; return json(route, { ok: true }); }
     if (p === "/api/ai/usage-status") return json(route, { ok: true }); // a read-only counter, not a model call
@@ -76,6 +76,7 @@ test.describe("work channel picker (synthetic, local)", () => {
     expect(u.searchParams.get("project")).toBe(P1);
     expect(u.searchParams.get("prep")).toBe(D1);
     expect(u.searchParams.get("src")).toBe("today");
+    expect(u.searchParams.get("inst")).toBe(`inst-${D1}`);
     expect(u.searchParams.get("ch")).toBeNull();
     const pill = page.locator(".bm-ch-pill");
     await expect(pill).toHaveText("Choose channel", { timeout: 20_000 });

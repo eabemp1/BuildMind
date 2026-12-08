@@ -12,6 +12,7 @@ import EnergyCheck from "@/components/today/EnergyCheck";
 import TrackedLinks from "@/components/today/TrackedLinks";
 import { inferSource, needsTrackedLink } from "@/lib/linkNudge";
 import { prepKindFor } from "@/lib/prep/kinds";
+import { newActionInstance } from "@/lib/actionId";
 import { useTodayDraft, workHrefFor } from "@/lib/today/useTodayDraft";
 import { draftLabel, type DraftShape } from "@/lib/today/draftLine";
 import { moodFor, MOOD_META, isCalm, nextTick } from "@/lib/today/mood";
@@ -1120,7 +1121,7 @@ function TodayContent() {
                 // task text would stay excluded forever, including on
                 // tomorrow's fresh generation.
                 lastRejectedActionRef.current = null;
-                const cacheValue = { date: today, projectId, stage: currentStage, data: actionData };
+                const cacheValue = { date: today, projectId, stage: currentStage, data: actionData, instance: newActionInstance() };
                 const nowTs = Date.now().toString();
                 storage.setJSON(cacheKey, cacheValue);
                 if (userId) storage.set(`bm_today_action_cache_ts_${userId}`, nowTs);
@@ -1149,7 +1150,7 @@ function TodayContent() {
         setAiFetchFailed(false);
         lastGoodActionRef.current = actionData;
         lastRejectedActionRef.current = null;
-        const cacheValue = { date: today, projectId, stage: currentStage, data: actionData };
+        const cacheValue = { date: today, projectId, stage: currentStage, data: actionData, instance: newActionInstance() };
         storage.setJSON(cacheKey, cacheValue);
         if (userId) storage.set(`bm_today_action_cache_ts_${userId}`, Date.now().toString());
         persistBehaviorState({ today_action_cache: cacheValue });

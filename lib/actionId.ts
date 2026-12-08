@@ -25,6 +25,12 @@ function hash16(s: string): string {
   return ((a >>> 0).toString(16).padStart(8, "0") + (b >>> 0).toString(16).padStart(8, "0"));
 }
 
+/** A new id for each Today action as it is created or replaced. Persisted with the action; wording never stands in for it. */
+export function newActionInstance(): string {
+  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
+  return c?.randomUUID ? c.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+}
+
 export function actionIdFor(args: { projectId: string; dayKey: string; task: string; pinId?: string | null }): string {
   if (args.pinId) return `pin:${args.pinId}`;
   return `a:${hash16(`${args.projectId}|${args.dayKey}|${norm(args.task)}`)}`;

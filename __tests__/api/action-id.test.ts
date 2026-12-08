@@ -105,6 +105,8 @@ describe("two projects, same task wording and draft type", () => {
   });
 
   it("the Today button looks up the same row as Work does, per project", async () => {
+    // Today holds a stamped action (it has its own instance); Work and Today then key its draft the same way.
+    db().rows("user_behavior_state").push({ user_id: A, key: "today_action_cache", updated_at: "2026-12-07T08:00:00.000Z", value: { date: D, projectId: P1, stage: "Idea", data: { action: TASK }, instance: "inst-1" } });
     await open(P1);
     const get = (project: string) => draft(new Request(`http://x/api/today/draft?task=${encodeURIComponent(TASK)}&project=${project}&day=${D}`)).then((r) => r.json());
     expect((await get(P1)).draft).not.toBeNull();

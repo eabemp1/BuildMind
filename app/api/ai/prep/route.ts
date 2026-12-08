@@ -16,6 +16,7 @@ import { generatePrep, loadLearnRows } from "@/lib/prep/engine";
 import { fallbackPrep } from "@/lib/prep/fallback";
 import { PREP_META, prepKindFor, taskHash, type PrepKind, type Prepared } from "@/lib/prep/kinds";
 import { learnedLessons, performance } from "@/lib/prep/learning";
+import { draftKeyFor, ensureActionInstance, getActionInstance } from "@/lib/server/actionInstance";
 import { acceptDayKey } from "@/lib/actionId";
 import { resolveActionId, resolveTodayAction, draftIsTodays } from "@/lib/server/actionPin";
 
@@ -38,6 +39,8 @@ const Body = z.object({
   expectProject: z.string().uuid().optional(),
   /** The link came from Today's button (not Work history). The draft id is only honoured if it is still today's canonical action for this project and local day. */
   fromToday: z.boolean().optional(),
+  /** With fromToday: the action instance Today showed when the link was built. Must still be the current one. */
+  instance: z.string().max(80).optional(),
   /** The founder's local calendar day (YYYY-MM-DD). The draft is keyed to it, not to the server's UTC day. */
   dayKey: z.string().max(10).optional(),
 });
@@ -110,8 +113,12 @@ export async function POST(request: Request) {
     // Opening from Work history sends no fromToday, so it still reopens exactly the draft picked.
     const { data: hint } = await admin.from("prepared_work").select("kind,day,task_hash,project_id").eq("id", prepId).eq("user_id", user.userId).maybeSingle();
     const h = hint as { kind: string; day: string; task_hash: string; project_id: string | null } | null;
-    const canonical = `${await resolveActionId(admin, user.userId, { projectId: expectProject, dayKey: day, task })}|${h?.kind}`;
-    const current = Boolean(h) && h!.project_id === expectProject && h!.day === day && (h!.task_hash === canonical || h!.task_hash === taskHash(task, h!.kind as PrepKind));
+    // "Current" is decided by the persisted action INSTANCE, never by wording: the link's instance must still be Today's, and the
+    // draft's key must carry it. A draft saved before instances, or by wording alone, is not honoured from Today.
+    const linkAid = await resolveActionId(admin, user.userId, { projectId: expectProject, dayKey: day, task });
+    const linkPinned = linkAid.startsWith("pin:");
+    const linkInstance = linkPinned ? null : await getActionInstance(admin, user.userId, { projectId: expectProject, dayKey: day, task });
+    const current = Boolean(h) && h!.project_id === expectProject && h!.day === day && (linkPinned || (Boolean(linkInstance) && parsed.data.instance === linkInstance)) && h!.task_hash === draftKeyFor(linkAid, linkInstance, h!.kind);
     // Another project's draft is not "replaced": it falls through to the refusal below. Anything else that is not current is ignored.
     if (!current && !(h?.project_id && h.project_id !== expectProject)) prepId = undefined;
   }
@@ -156,7 +163,7 @@ export async function POST(request: Request) {
     if (redo.result === "superseded") return standing(r.id, "redo_superseded");
     const learnRows = PREP_META[r.kind].learns ? await loadLearnRows(admin, user.userId) : [];
     const i = (r.task_hash ?? "").lastIndexOf("|");
-    return NextResponse.json({ ok: true, prep: { actionId: i > 0 ? (r.task_hash as string).slice(0, i) : null, matchesToday: isTodays(r), id: r.id, day: r.day, kind: r.kind, prepared: made.prepared, chosenVariant: null, finalText: null, status: "prepared", outcome: null, corrections: 0, cached: false, learned: PREP_META[r.kind].learns ? learnedLessons(learnRows, r.kind) : [], performance: PREP_META[r.kind].learns ? performance(learnRows, r.kind) : null, guarded: redo.guarded } });
+    return NextResponse.json({ ok: true, prep: { actionId: i > 0 ? (r.task_hash as string).slice(0, i).split("~")[0] : null, matchesToday: isTodays(r), id: r.id, day: r.day, kind: r.kind, prepared: made.prepared, chosenVariant: null, finalText: null, status: "prepared", outcome: null, corrections: 0, cached: false, learned: PREP_META[r.kind].learns ? learnedLessons(learnRows, r.kind) : [], performance: PREP_META[r.kind].learns ? performance(learnRows, r.kind) : null, guarded: redo.guarded } });
   }
 
   const kind = forced ?? prepKindFor(task, missionKind);
@@ -165,7 +172,12 @@ export async function POST(request: Request) {
   // database key. Two projects with the same wording and kind get different rows. Kind stays in the key so the same
   // task can still have, say, a post and an action plan.
   const actionId = await resolveActionId(admin, user.userId, { projectId: projectId ?? "no-project", dayKey: day, task });
-  const hash = `${actionId}|${kind}`;
+  // Today's action has its own persisted instance, and its draft is saved under it, so a replaced task with identical wording gets
+  // its own draft and never the earlier one. From Today an action saved before instances is stamped now (never matched by wording).
+  const pinned = actionId.startsWith("pin:");
+  const instance = pinned || !projectId ? null : fromToday ? await ensureActionInstance(admin, user.userId, { projectId, dayKey: day, task }) : await getActionInstance(admin, user.userId, { projectId, dayKey: day, task });
+  if (fromToday && !pinned && projectId && !instance) return NextResponse.json({ ok: true, prep: null, reason: "action_changed" });
+  const hash = draftKeyFor(actionId, instance, kind);
 
   const summary = async () => {
     if (!PREP_META[kind].learns) return { learned: [] as string[], performance: null };
@@ -179,7 +191,7 @@ export async function POST(request: Request) {
       if (hitError) throw new Error(hitError.message);
       // A draft saved before ids were project-scoped is still served, but only for the project it was saved under.
       let found = hit as Row | null;
-      if (!found && projectId) {
+      if (!found && projectId && !fromToday && !instance) {
         const { data: old } = await admin.from("prepared_work").select("id,kind,payload,chosen_variant,final_text,status,outcome,corrections,day,task_hash,project_id").eq("user_id", user.userId).eq("project_id", projectId).in("day", [day, utcDay]).eq("task_hash", taskHash(task, kind)).maybeSingle();
         found = (old as Row | null) ?? null;
       }

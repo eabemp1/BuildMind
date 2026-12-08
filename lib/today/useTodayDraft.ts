@@ -36,7 +36,10 @@ export function workHrefFor(t: TodayTask | null | undefined, projectId: string |
   return `/work?${new URLSearchParams({
     task: t.action,
     ...(projectId ? { project: projectId } : {}),
-    ...(draft?.id && projectId ? { prep: draft.id, src: "today" } : {}),
+    // Always marked as from Today (the server then never opens a draft by wording alone). The draft id and the action instance it
+    // belongs to go together, only when a draft was found for this very task.
+    ...(projectId ? { src: "today" } : {}),
+    ...(draft?.id && draft.instance && projectId ? { prep: draft.id, inst: draft.instance } : {}),
     ...(t.missionKind ? { mk: t.missionKind } : {}),
     ...(t.firstStep ? { step: t.firstStep } : {}),
   }).toString()}`;

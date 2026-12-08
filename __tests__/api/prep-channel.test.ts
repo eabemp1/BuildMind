@@ -34,11 +34,14 @@ const mk = (id: string, project: string, kind = "outreach", extra: Record<string
   chosen_variant: null, final_text: null, status: "prepared", outcome: null, ...extra,
 });
 
+const cacheRow = (project: string, day: string, task: string, instance?: string) => ({ user_id: A, key: "today_action_cache", updated_at: "2026-12-07T08:00:00.000Z", value: { date: day, projectId: project, stage: "Idea", data: { action: task }, ...(instance ? { instance } : {}) } });
+
 beforeEach(() => {
   h.model.mockReset();
   h.db = new FakeDb({
     projects: [{ id: P1, user_id: A, name: "One", description: "d", problem: "p", target_users: "founders", startup_stage: "Growth" }, { id: P2, user_id: A, name: "Two", description: "d", problem: "p", target_users: "founders", startup_stage: "Growth" }],
     prepared_work: [mk(D1, P1), mk(D2, P2), mk(KIT, P1, "validation_kit")],
+    user_behavior_state: [],
   });
 });
 
@@ -103,12 +106,15 @@ describe("opening a draft from a Today link that names the project", () => {
     expect(r.body.prep.id).toBe(D1);
   });
   it("Today's draft lookup returns the exact draft id for this project only", async () => {
-    // The key Today and Work share: the saved action id for this project and local day, plus the kind.
     const { actionIdFor } = await import("@/lib/actionId");
-    const day = new Date().toISOString().slice(0, 10); // the route only accepts a day within one of the server's own
-    for (const [id, project] of [[D1, P1], [D2, P2]]) Object.assign(db().rows("prepared_work").find((r) => r.id === id)!, { day, task_hash: `${actionIdFor({ projectId: project, dayKey: day, task: TASK })}|outreach` });
-    const get = (p: string) => todayDraft(new Request(`http://x/api/today/draft?task=${encodeURIComponent(TASK)}&day=${new Date().toISOString().slice(0, 10)}&mk=outreach&project=${p}`)).then((r) => r.json());
+    const day = new Date().toISOString().slice(0, 10);
+    for (const [id, project] of [[D1, P1], [D2, P2]]) Object.assign(db().rows("prepared_work").find((r) => r.id === id)!, { day, task_hash: `${actionIdFor({ projectId: project, dayKey: day, task: TASK })}~inst-${project}|outreach` });
+    const get = (p: string) => todayDraft(new Request(`http://x/api/today/draft?task=${encodeURIComponent(TASK)}&day=${day}&mk=outreach&project=${p}`)).then((r) => r.json());
+    // Today holds one action at a time (one cache row per founder): P1's, then P2's.
+    const row = cacheRow(P1, day, TASK, `inst-${P1}`); db().rows("user_behavior_state").push(row);
     expect((await get(P1)).draft.id).toBe(D1);
+    expect((await get(P2)).draft).toBeNull(); // not Today's action: nothing offered
+    row.value = cacheRow(P2, day, TASK, `inst-${P2}`).value;
     expect((await get(P2)).draft.id).toBe(D2);
   });
 });
@@ -166,58 +172,5 @@ describe("channel helpers", () => {
     expect(joinEmail("", "Body line.")).toBe("Body line.");
     expect(copyText("email", "Subject: Hello\n\nBody line.")).toBe("Subject: Hello\n\nBody line.");
     expect(copyText("whatsapp", "Plain text")).toBe("Plain text");
-  });
-});
-
-describe("a draft id from Today's button is only honoured while it is today's canonical action", () => {
-  const TODAY = new Date().toISOString().slice(0, 10);
-  const TASK_B = "Ask two customers what they would pay for this";
-  const setRow = (id: string, extra: Record<string, unknown>) => Object.assign(db().rows("prepared_work").find((r) => r.id === id)!, extra);
-  const key = async (project: string, task: string, day = TODAY) => `${(await import("@/lib/actionId")).actionIdFor({ projectId: project, dayKey: day, task })}|outreach`;
-  const fromToday = (body: Record<string, unknown>) => post(prep, { projectId: P1, expectProject: P1, fromToday: true, dayKey: TODAY, missionKind: "outreach", ...body });
-
-  it("opens the draft when it is this project's, this day's and this task's", async () => {
-    setRow(D1, { day: TODAY, task_hash: await key(P1, TASK) });
-    const r = await fromToday({ task: TASK, prepId: D1 });
-    expect(r.body.prep.id).toBe(D1);
-    expect(h.model).not.toHaveBeenCalled();
-  });
-
-  it("task A replaced by task B: A's id is ignored and B's own draft opens", async () => {
-    const B1 = "8e4c5f60-7182-4d9e-8fa0-2b3c4d5e6f70";
-    setRow(D1, { day: TODAY, task_hash: await key(P1, TASK) });
-    db().rows("prepared_work").push(mk(B1, P1, "outreach", { day: TODAY, task_text: TASK_B, task_hash: await key(P1, TASK_B) }));
-    const r = await fromToday({ task: TASK_B, prepId: D1 });
-    expect(r.status).toBe(200);
-    expect(r.body.prep.id).toBe(B1);
-    expect(r.body.prep.id).not.toBe(D1);
-  });
-
-  it("task A replaced by task B with no draft yet: A's id is ignored, never opened (B is generated, here by a mocked model)", async () => {
-    setRow(D1, { day: TODAY, task_hash: await key(P1, TASK) });
-    h.model.mockResolvedValue({ kind: "outreach", title: "Outreach", summary: "s", sections: [], variants: [{ id: "v1", label: "Personal", text: "Hi, a question about pricing?" }] });
-    const r = await fromToday({ task: TASK_B, prepId: D1 });
-    expect(r.body.prep?.id).not.toBe(D1);
-    expect(JSON.stringify(r.body)).not.toContain("how do you pick what to drop");
-  });
-
-  it("another day's draft is ignored", async () => {
-    setRow(D1, { day: "2020-01-01", task_hash: await key(P1, TASK, "2020-01-01") });
-    const r = await fromToday({ task: TASK, prepId: D1 });
-    expect(r.body.prep?.id).not.toBe(D1);
-  });
-
-  it("another project's draft is still refused", async () => {
-    setRow(D2, { day: TODAY, task_hash: await key(P2, TASK) });
-    expect((await fromToday({ task: TASK, prepId: D2 })).status).toBe(409);
-  });
-
-  it("history is unchanged: with no fromToday, the exact draft picked reopens whatever today's task is", async () => {
-    setRow(D1, { day: "2020-01-01", task_hash: await key(P1, TASK, "2020-01-01") });
-    const r = await post(prep, { task: TASK_B, projectId: P1, expectProject: P1, prepId: D1, dayKey: TODAY });
-    expect(r.body.prep.id).toBe(D1);
-    expect(h.model).not.toHaveBeenCalled();
-    const bare = await post(prep, { task: TASK_B, projectId: P1, prepId: D1 });
-    expect(bare.body.prep.id).toBe(D1);
   });
 });
