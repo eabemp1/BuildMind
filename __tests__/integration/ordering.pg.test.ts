@@ -19,7 +19,7 @@ const D = new Date().toISOString().slice(0, 10);
 
 const h = vi.hoisted(() => ({ db: null as unknown, gen: vi.fn() }));
 vi.mock("@/app/api/ai/_planCheck", () => ({ getRouteUser: async () => ({ ok: true, userId: "0b328401-d620-482e-87b6-a2ad032cd683", plan: "free" }) }));
-vi.mock("@/app/api/ai/_usageGate", () => ({ gateAIUsage: async () => null }));
+vi.mock("@/app/api/ai/_usageGate", () => ({ gateAIUsage: async () => null, peekAIUsage: async () => null }));
 vi.mock("@/app/api/ai/_utils", () => ({ hasAdminEnv: () => true }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => h.db }));
 vi.mock("@/lib/prep/engine", () => ({ generatePrep: (...a: unknown[]) => h.gen(...a), loadLearnRows: async () => [] }));

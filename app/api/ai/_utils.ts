@@ -59,19 +59,8 @@ export function hasGroqKey(): boolean {
   return hasAIProvider();
 }
 
-export async function enforceAndTrackAIUsage(
-  userId: string,
-  planOverride?: string,
-  feature: AIUsageFeature = "general",
-) {
-  if (!hasAdminEnv()) return; // dev mode — skip limits
-  // FIX #1: Compute date values once at the top — prevents the const re-declaration
-  // bug where the second `const d` shadowed the first, making `month` and `today`
-  // derive from two different Date objects (potential TZ-boundary mismatch).
-  const now = new Date();
-  const month = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
-  const today = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}-${String(now.getUTCDate()).padStart(2, "0")}`;
-
+/** Who the caller is for AI limits: their plan, which allowance applies and what it is. Shared by the charge and the read-only check. */
+async function resolveAllowance(userId: string, planOverride: string | undefined, feature: AIUsageFeature) {
   // Look up a fresh auth user so stale JWT metadata cannot keep Builder users
   // trapped behind free-tier AI caps.
   let plan = normalizePlan(planOverride);
@@ -88,16 +77,48 @@ export async function enforceAndTrackAIUsage(
   // (see lib/aiLimits.ts). Paying customers are never treated as trial.
   const limitKey = plan === "builder" && isTrial ? "trial" : plan;
   const budgetTier: BudgetTier = limitKey === "trial" ? "trial" : plan === "builder" ? "paid" : "free";
+  const monthlyLimits = feature === "core" ? CORE_MONTHLY_LIMITS : PLAN_MONTHLY_LIMITS;
+  const dailyLimits    = feature === "core" ? CORE_DAILY_LIMITS   : PLAN_DAILY_LIMITS;
+  const monthlyLimit = monthlyLimits[limitKey] ?? monthlyLimits.free;
+  const dailyLimit   = dailyLimits[limitKey]   ?? dailyLimits.free;
+  const strict = plan === "free" || limitKey === "trial"; // counters unreachable: these fail CLOSED, paid users fail open
+  return { plan, limitKey, budgetTier, monthlyLimit, dailyLimit, strict };
+}
+
+function limitError(feature: AIUsageFeature, a: Awaited<ReturnType<typeof resolveAllowance>>, blocked: "daily" | "monthly"): Error {
+  if (blocked === "daily") {
+    const limitLabel = a.dailyLimit === -1 ? "unlimited" : String(a.dailyLimit);
+    const what = feature === "core" ? "today's action generation" : "AI Coach and other AI features";
+    return new Error(
+      `Daily AI limit reached for ${what} (${limitLabel} calls/day on the ${a.limitKey === "trial" ? "trial" : a.plan} plan). ` +
+      `Your limit resets at midnight UTC${a.strict ? ", or upgrade to Builder for a much higher ceiling" : ""}.`,
+    );
+  }
+  return new Error(`Monthly AI limit reached (${a.monthlyLimit} calls).${a.strict ? " Upgrade to Builder for far more AI." : ""}`);
+}
+
+const utcStamps = (now = new Date()) => {
+  const month = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
+  return { month, today: `${month}-${String(now.getUTCDate()).padStart(2, "0")}` };
+};
+
+export async function enforceAndTrackAIUsage(
+  userId: string,
+  planOverride?: string,
+  feature: AIUsageFeature = "general",
+) {
+  if (!hasAdminEnv()) return; // dev mode — skip limits
+  // FIX #1: Compute date values once at the top — prevents the const re-declaration
+  // bug where the second `const d` shadowed the first, making `month` and `today`
+  // derive from two different Date objects (potential TZ-boundary mismatch).
+  const { month, today } = utcStamps();
+  const a = await resolveAllowance(userId, planOverride, feature);
+  const { plan, limitKey, budgetTier, monthlyLimit, dailyLimit } = a;
 
   // Global budget guard: when today's total AI load is high, free and trial
   // traffic is paused first. Paying users are never blocked here.
   const budget = await checkBudget(budgetTier);
   if (!budget.allowed) throw new Error(budget.reason);
-
-  const monthlyLimits = feature === "core" ? CORE_MONTHLY_LIMITS : PLAN_MONTHLY_LIMITS;
-  const dailyLimits    = feature === "core" ? CORE_DAILY_LIMITS   : PLAN_DAILY_LIMITS;
-  const monthlyLimit = monthlyLimits[limitKey] ?? monthlyLimits.free;
-  const dailyLimit   = dailyLimits[limitKey]   ?? dailyLimits.free;
 
   // Every call is counted here, once, atomically: both caps are checked and
   // both counters incremented in a single step (see lib/server/aiUsageStore.ts).
@@ -118,17 +139,38 @@ export async function enforceAndTrackAIUsage(
     return;
   }
 
-  if (result.blocked === "daily") {
-    const limitLabel = dailyLimit === -1 ? "unlimited" : String(dailyLimit);
-    const what = feature === "core" ? "today's action generation" : "AI Coach and other AI features";
-    throw new Error(
-      `Daily AI limit reached for ${what} (${limitLabel} calls/day on the ${limitKey === "trial" ? "trial" : plan} plan). ` +
-      `Your limit resets at midnight UTC${plan === "free" || limitKey === "trial" ? ", or upgrade to Builder for a much higher ceiling" : ""}.`,
-    );
+  throw limitError(feature, a, result.blocked);
+}
+
+/**
+ * Would enforceAndTrackAIUsage let this person through right now? Reads only: it counts nothing and changes nothing. Used where a
+ * different scarce thing (Discovery's shared search slot) must be spent only for someone who can then be charged. The charge itself
+ * stays authoritative: two requests can both pass this check and only one pass the charge.
+ * Throws the same errors as enforceAndTrackAIUsage (limit reached, or AIUsageUnavailableError for a free/trial person whose counters cannot be read).
+ */
+export async function checkAIAllowance(userId: string, planOverride?: string, feature: AIUsageFeature = "general"): Promise<void> {
+  if (!hasAdminEnv()) return;
+  const { month, today } = utcStamps();
+  const a = await resolveAllowance(userId, planOverride, feature);
+  const budget = await checkBudget(a.budgetTier);
+  if (!budget.allowed) throw new Error(budget.reason);
+  if (a.dailyLimit === -1 && a.monthlyLimit === -1) return;
+  try {
+    const admin = createAdminClient();
+    const [d, m] = await Promise.all([
+      admin.from("ai_usage_by_day").select("count").eq("user_id", userId).eq("date", today).eq("feature", feature).maybeSingle(),
+      admin.from("ai_usage_by_month").select("count").eq("user_id", userId).eq("month", month).eq("feature", feature).maybeSingle(),
+    ]);
+    if (d.error || m.error) throw new Error((d.error ?? m.error)!.message);
+    const day = Number((d.data as { count?: number } | null)?.count ?? 0);
+    const mon = Number((m.data as { count?: number } | null)?.count ?? 0);
+    if (a.dailyLimit !== -1 && day >= a.dailyLimit) throw limitError(feature, a, "daily");
+    if (a.monthlyLimit !== -1 && mon >= a.monthlyLimit) throw limitError(feature, a, "monthly");
+  } catch (err) {
+    if (err instanceof Error && err.message.toLowerCase().includes("limit reached")) throw err;
+    console.error("[ai-usage] allowance check could not read counters:", err);
+    if (a.strict) throw new AIUsageUnavailableError();
   }
-  throw new Error(
-    `Monthly AI limit reached (${monthlyLimit} calls).${plan === "free" || limitKey === "trial" ? " Upgrade to Builder for far more AI." : ""}`,
-  );
 }
 
 /**

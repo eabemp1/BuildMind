@@ -14,7 +14,7 @@ const h = vi.hoisted(() => ({ db: null as unknown, uid: "0b328401-d620-482e-87b6
 vi.mock("@/app/api/ai/_planCheck", () => ({ getRouteUser: async () => (h.uid ? { ok: true, userId: h.uid, plan: "free" } : null) }));
 vi.mock("@/app/api/ai/_utils", () => ({ hasAdminEnv: () => true }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => h.db }));
-vi.mock("@/app/api/ai/_usageGate", () => ({ gateAIUsage: async () => null }));
+vi.mock("@/app/api/ai/_usageGate", () => ({ gateAIUsage: async () => null, peekAIUsage: async () => null }));
 vi.mock("@/lib/discovery/deps", () => ({ realDeps: { gather: (q: string[]) => h.gather(q), extract: (p: string) => h.extract(p) } }));
 
 import { POST as explore } from "@/app/api/discovery/explore/route";

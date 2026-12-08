@@ -11,7 +11,7 @@ const h = vi.hoisted(() => ({ db: null as unknown, pages: new Map<string, string
 vi.mock("@/app/api/ai/_planCheck", () => ({ getRouteUser: async () => ({ ok: true, userId: "0b328401-d620-482e-87b6-a2ad032cd683", plan: "free" }) }));
 vi.mock("@/app/api/ai/_utils", () => ({ hasAdminEnv: () => true }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => h.db }));
-vi.mock("@/app/api/ai/_usageGate", () => ({ gateAIUsage: async () => null }));
+vi.mock("@/app/api/ai/_usageGate", () => ({ gateAIUsage: async () => null, peekAIUsage: async () => null }));
 vi.mock("@/lib/ai-providers", () => ({ callModelJSON: (m: Array<{ content: string }>) => h.extract(m[0].content) }));
 vi.mock("@/lib/webResearch", () => ({ fetchReadable: async (u: string) => { const t = h.pages.get(u); return t ? { title: "page", text: t, url: u } : null; } }));
 

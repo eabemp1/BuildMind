@@ -13,13 +13,15 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createHash } from "crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { gateAIUsage } from "@/app/api/ai/_usageGate";
+import { gateAIUsage, peekAIUsage } from "@/app/api/ai/_usageGate";
+import { refundAIUsage } from "@/lib/server/aiUsageRefund";
 import { realDeps } from "@/lib/discovery/deps";
 import { discoveryGuard } from "@/lib/discovery/server";
 import { RESEARCH_RULES, liveResearchEnabled, runResearch, usableCachedResearch } from "@/lib/discovery/research";
 import { routeFingerprint } from "@/lib/discovery/edits";
 import { saveRouteResearch } from "@/lib/discovery/persist";
 import { reserveSearchSlot } from "@/lib/discovery/searchCap";
+import { tavilyConfigured } from "@/lib/discovery/tavily";
 import type { MarketRoute } from "@/lib/discovery/types";
 
 export const runtime = "nodejs";
@@ -50,19 +52,33 @@ export async function POST(request: Request) {
   const cached = usableCachedResearch((ex.research as Record<string, { key: string; at: string; result: unknown }> | null)?.[route.id], key, Date.now(), DAY);
   if (cached) return NextResponse.json({ ok: true, cached: true, result: cached, routeId: route.id, fingerprint });
 
-  const blocked = await gateAIUsage(g.userId, "general");
-  if (blocked) return blocked;
-
   // Evidence already saved for this route under today's rules and assumptions, however old: kept when no new search can run.
   const existing = usableCachedResearch((ex.research as Record<string, { key: string; at: string; result: unknown }> | null)?.[route.id], key, Date.now(), Infinity);
   const noSearch = (failure: "limit" | "unavailable") =>
     NextResponse.json({ ok: true, cached: false, failure, note: failure === "limit" ? "Daily search limit reached" : "Search unavailable", result: existing, routeId: route.id, fingerprint });
+  if (!tavilyConfigured()) return noSearch("unavailable"); // no key: no search, so no slot and no allowance are used
+  // Order matters, because two different things are spent here:
+  //  1. Can this person be charged at all? (read-only) An ineligible person never takes a search slot.
+  //  2. Reserve a slot from the shared daily cap, atomically. A refused request never charges the person's AI allowance.
+  //  3. Charge the allowance. If it is refused in that narrow race, no search is made (the slot stays used: never given back).
+  //  4. Only then call the provider.
+  // A cached result (above) does none of this: no allowance, no slot, no provider.
+  const ineligible = await peekAIUsage(g.userId, "general");
+  if (ineligible) return ineligible;
+
   const slot = await reserveSearchSlot(admin as never);
   if (slot === "limit") return noSearch("limit");
   if (slot === "unavailable") return noSearch("unavailable");
 
+  const blocked = await gateAIUsage(g.userId, "general");
+  if (blocked) return blocked;
+
   const result = await runResearch(route, realDeps);
-  if (result.failure) return noSearch("unavailable"); // the slot stays used: attempts are counted, not successes
+  if (result.failure) {
+    // The search never produced anything and no model call was made: the founder's allowance is given back. The slot is not (attempts are counted).
+    await refundAIUsage(g.userId, "general");
+    return noSearch("unavailable");
+  }
   // A failed or partial run is returned for a retry but not cached, so the next try fetches again.
   // The save is per route and conditional: it never replaces another route's result, and it is skipped (stale) if the founder
   // changed this route's assumptions while the search ran.

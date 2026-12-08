@@ -9,6 +9,8 @@ export class SearchUnavailable extends Error {
 }
 export interface TavilyHit { title: string; url: string; snippet: string; age?: string }
 export const TAVILY_TIMEOUT_MS = 8000;
+/** Checked before anything is spent: with no key there is no search, so no slot and no allowance are used. */
+export const tavilyConfigured = () => Boolean(process.env.TAVILY_API_KEY);
 
 export async function tavilyBasicSearch(query: string, fetchImpl: typeof fetch = fetch): Promise<TavilyHit[]> {
   const key = process.env.TAVILY_API_KEY;
