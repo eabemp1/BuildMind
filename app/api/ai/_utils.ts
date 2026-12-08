@@ -102,12 +102,27 @@ const utcStamps = (now = new Date()) => {
   return { month, today: `${month}-${String(now.getUTCDate()).padStart(2, "0")}` };
 };
 
+/**
+ * What a charge actually did. `charged` is true only when the counters confirmed one counted call; `month` and `today` are the UTC
+ * month and day it was counted against, fixed at the moment of the charge. A refund must use these, not the clock at refund time.
+ */
+export interface ChargeReceipt { charged: boolean; month: string; today: string }
+
 export async function enforceAndTrackAIUsage(
   userId: string,
   planOverride?: string,
   feature: AIUsageFeature = "general",
-) {
-  if (!hasAdminEnv()) return; // dev mode — skip limits
+): Promise<void> {
+  await chargeAIUsage(userId, planOverride, feature);
+}
+
+/** enforceAndTrackAIUsage, returning the receipt. Throws exactly what it throws. */
+export async function chargeAIUsage(
+  userId: string,
+  planOverride?: string,
+  feature: AIUsageFeature = "general",
+): Promise<ChargeReceipt> {
+  if (!hasAdminEnv()) return { charged: false, ...utcStamps() }; // dev mode — skip limits
   // FIX #1: Compute date values once at the top — prevents the const re-declaration
   // bug where the second `const d` shadowed the first, making `month` and `today`
   // derive from two different Date objects (potential TZ-boundary mismatch).
@@ -131,12 +146,12 @@ export async function enforceAndTrackAIUsage(
     // outage never blocks someone who is paying.
     console.error("[ai-usage] counter unavailable:", err);
     if (plan === "free" || limitKey === "trial") throw new AIUsageUnavailableError();
-    return;
+    return { charged: false, month, today }; // let through UNCOUNTED: there is nothing to refund
   }
 
   if (result.ok) {
     await recordCall(budgetTier); // global load counter (never throws)
-    return;
+    return { charged: true, month, today };
   }
 
   throw limitError(feature, a, result.blocked);

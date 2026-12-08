@@ -12,7 +12,7 @@
  * uncounted AI); paid users are let through by enforceAndTrackAIUsage itself.
  */
 import { NextResponse } from "next/server";
-import { checkAIAllowance, enforceAndTrackAIUsage, type AIUsageFeature } from "@/app/api/ai/_utils";
+import { checkAIAllowance, chargeAIUsage, enforceAndTrackAIUsage, type AIUsageFeature, type ChargeReceipt } from "@/app/api/ai/_utils";
 import { AIUsageUnavailableError } from "@/lib/server/aiUsageStore";
 
 export function isLimitError(err: unknown): err is Error {
@@ -46,5 +46,17 @@ export async function peekAIUsage(userId: string, feature: AIUsageFeature = "gen
     return null;
   } catch (err) {
     return refusal(err);
+  }
+}
+
+/**
+ * gateAIUsage, but handing back the receipt of what was counted, for a caller that may have to give it back. `receipt.charged` is
+ * false when the request was let through without being counted (paid account, counters unreachable): nothing to refund.
+ */
+export async function chargeAIUsageGate(userId: string, feature: AIUsageFeature = "general"): Promise<{ blocked: NextResponse } | { receipt: ChargeReceipt }> {
+  try {
+    return { receipt: await chargeAIUsage(userId, undefined, feature) };
+  } catch (err) {
+    return { blocked: refusal(err) };
   }
 }

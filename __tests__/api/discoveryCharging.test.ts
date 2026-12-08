@@ -9,10 +9,10 @@ import { FakeDb } from "../helpers/fakeAdmin";
 
 const A = "0b328401-d620-482e-87b6-a2ad032cd683";
 const EX = "eeeeeeee-0000-4000-8000-000000000001";
-const h = vi.hoisted(() => ({ db: null as unknown, order: [] as string[], refuseSpend: false, pages: new Map<string, string | null>() }));
+const h = vi.hoisted(() => ({ db: null as unknown, order: [] as string[], refuseSpend: false, spendThrows: false, plan: "free", pages: new Map<string, string | null>() }));
 vi.mock("@/app/api/ai/_planCheck", () => ({ getRouteUser: async () => ({ ok: true, userId: "0b328401-d620-482e-87b6-a2ad032cd683", plan: "free" }) }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => h.db }));
-vi.mock("@/lib/server/plan", () => ({ getPlanContext: async () => ({ plan: "free", trial: false }), getEffectivePlan: async () => "free" }));
+vi.mock("@/lib/server/plan", () => ({ getPlanContext: async () => ({ plan: h.plan, trial: false }), getEffectivePlan: async () => h.plan }));
 vi.mock("@/lib/server/aiBudget", () => ({ checkBudget: async () => ({ allowed: true }), recordCall: async () => {} }));
 vi.mock("@/lib/ai-providers", () => ({ callModel: async () => "", callModelJSON: async () => ({ claims: [] }), hasAIProvider: () => true }));
 vi.mock("@/lib/webResearch", () => ({ fetchReadable: async (u: string) => { const t = h.pages.get(u); return t ? { title: "page", text: t, url: u } : null; } }));
@@ -24,6 +24,7 @@ vi.mock("@/lib/server/aiUsageStore", async () => {
     spendAIUsage: async (a: { userId: string; feature: string; month: string; today: string; monthlyLimit: number; dailyLimit: number }) => {
       h.order.push("spend");
       const db = h.db as FakeDb;
+      if (h.spendThrows) throw new Error("counter down");
       if (h.refuseSpend) { h.refuseSpend = false; return { ok: false, blocked: "daily" }; }
       const get = (t: string, k: string, v: string) => db.rows(t).find((r) => r.user_id === a.userId && r[k] === v && r.feature === a.feature) ?? (db.rows(t).push({ user_id: a.userId, [k]: v, feature: a.feature, count: 0 }), db.rows(t)[db.rows(t).length - 1]);
       const d = get("ai_usage_by_day", "date", a.today), m = get("ai_usage_by_month", "month", a.month);
@@ -71,13 +72,13 @@ beforeEach(() => {
   process.env.NEXT_PUBLIC_DISCOVERY_ENABLED = "1"; process.env.DISCOVERY_LIVE_RESEARCH = "1"; process.env.TAVILY_API_KEY = "tvly-fixture";
   process.env.NEXT_PUBLIC_SUPABASE_URL = "http://localhost"; process.env.SUPABASE_SERVICE_ROLE_KEY = "test";
   delete process.env.DISCOVERY_SEARCH_DAILY_CAP;
-  h.order = []; h.refuseSpend = false; h.pages = new Map(URLS.map((u) => [u, PAGE]));
+  h.order = []; h.refuseSpend = false; h.spendThrows = false; h.plan = "free"; h.pages = new Map(URLS.map((u) => [u, PAGE]));
   provider = vi.fn(async (u: unknown) => { h.order.push("tavily"); void u; return okBody(); }); vi.stubGlobal("fetch", provider);
   h.db = new FakeDb({ discovery_explorations: [{ id: EX, user_id: A, input: {}, routes: [route], updated_at: new Date(Date.now() - 1000).toISOString() }] });
   const reserve = db().rpc.bind(db());
   db().rpc = (async (fn: string, a: Record<string, unknown>) => { if (fn === "reserve_discovery_search") h.order.push("reserve"); return reserve(fn, a); }) as never;
 });
-afterEach(() => { vi.unstubAllGlobals(); for (const k of ["NEXT_PUBLIC_DISCOVERY_ENABLED", "DISCOVERY_LIVE_RESEARCH", "TAVILY_API_KEY", "DISCOVERY_SEARCH_DAILY_CAP", "NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"]) delete process.env[k]; });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); for (const k of ["NEXT_PUBLIC_DISCOVERY_ENABLED", "DISCOVERY_LIVE_RESEARCH", "TAVILY_API_KEY", "DISCOVERY_SEARCH_DAILY_CAP", "NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"]) delete process.env[k]; });
 
 describe("a new run spends one slot, one allowance unit and one provider call, in that order", () => {
   it("counters and order", async () => {
@@ -216,5 +217,80 @@ describe("simultaneous requests", () => {
     expect(s.slots).toBe(3);
     expect(s.tavily).toBe(3);
     expect(s.day).toBe(3); // free allowance is 3 a day: the charge and the cap agree
+  });
+});
+
+describe("the refund is bound to the confirmed charge and the UTC day and month it was counted in", () => {
+  const rowAt = (table: "ai_usage_by_day" | "ai_usage_by_month", k: string) => Number(db().rows(table).find((r) => r.user_id === A && (r.date === k || r.month === k))?.count ?? 0);
+  const seed = (rows: Array<["ai_usage_by_day" | "ai_usage_by_month", string, number]>) => {
+    db().rows("ai_usage_by_day").splice(0); db().rows("ai_usage_by_month").splice(0);
+    for (const [t, k, n] of rows) db().rows(t).push({ user_id: A, [t === "ai_usage_by_day" ? "date" : "month"]: k, feature: "general", count: n });
+  };
+  /** The provider fails, but only after the clock has moved to `after`. */
+  const failAfter = (after: string) => provider.mockImplementation(async () => { h.order.push("tavily"); vi.setSystemTime(new Date(after)); return new Response("boom", { status: 500 }); });
+
+  it("a search that straddles midnight refunds the day it was charged, not the new day", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-12-08T23:59:58Z"));
+    seed([["ai_usage_by_day", "2026-12-08", 1], ["ai_usage_by_day", "2026-12-09", 2], ["ai_usage_by_month", "2026-12", 7]]);
+    failAfter("2026-12-09T00:00:03Z");
+    const r = await call();
+    expect(r.body.failure).toBe("unavailable");
+    expect(rowAt("ai_usage_by_day", "2026-12-08")).toBe(1); // charged to 2, refunded to 1
+    expect(rowAt("ai_usage_by_day", "2026-12-09")).toBe(2); // the new day was never touched
+    expect(rowAt("ai_usage_by_month", "2026-12")).toBe(7);
+  });
+
+  it("a search that straddles the end of the month refunds the month it was charged", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-12-31T23:59:58Z"));
+    seed([["ai_usage_by_day", "2026-12-31", 0], ["ai_usage_by_month", "2026-12", 4], ["ai_usage_by_month", "2027-01", 9], ["ai_usage_by_day", "2027-01-01", 9]]);
+    failAfter("2027-01-01T00:00:03Z");
+    await call();
+    expect(rowAt("ai_usage_by_month", "2026-12")).toBe(4); // 4 -> 5 -> 4
+    expect(rowAt("ai_usage_by_month", "2027-01")).toBe(9);
+    expect(rowAt("ai_usage_by_day", "2026-12-31")).toBe(0);
+    expect(rowAt("ai_usage_by_day", "2027-01-01")).toBe(9);
+  });
+
+  it("without crossing midnight it refunds exactly one unit", async () => {
+    seed([["ai_usage_by_day", TODAY, 2], ["ai_usage_by_month", MONTH, 6]]);
+    provider.mockImplementation(async () => new Response("boom", { status: 500 }));
+    await call();
+    expect(rowAt("ai_usage_by_day", TODAY)).toBe(2);
+    expect(rowAt("ai_usage_by_month", MONTH)).toBe(6);
+  });
+
+  it("a request where no charge succeeded refunds nothing: a paid account let through uncounted while the counter was down", async () => {
+    h.plan = "builder"; h.spendThrows = true;
+    seed([["ai_usage_by_day", TODAY, 5], ["ai_usage_by_month", MONTH, 5]]);
+    provider.mockImplementation(async () => new Response("boom", { status: 500 }));
+    const r = await call();
+    expect(r.body.failure).toBe("unavailable");
+    expect(spent().tavily).toBe(1); // it did search (paid accounts fail open)...
+    expect(rowAt("ai_usage_by_day", TODAY)).toBe(5); // ...but there was nothing to give back: still 5, not 4
+    expect(rowAt("ai_usage_by_month", MONTH)).toBe(5);
+  });
+
+  it("a charge refused at the last moment refunds nothing either", async () => {
+    seed([["ai_usage_by_day", TODAY, 2], ["ai_usage_by_month", MONTH, 2]]);
+    h.refuseSpend = true;
+    await call();
+    expect(rowAt("ai_usage_by_day", TODAY)).toBe(2);
+    expect(rowAt("ai_usage_by_month", MONTH)).toBe(2);
+  });
+
+  it("a free account whose counter is down is refused before any search, so there is nothing to refund", async () => {
+    h.spendThrows = true;
+    seed([["ai_usage_by_day", TODAY, 1], ["ai_usage_by_month", MONTH, 1]]);
+    const r = await call();
+    expect(r.status).toBe(503);
+    expect(spent().tavily).toBe(0);
+    expect(rowAt("ai_usage_by_day", TODAY)).toBe(1);
+  });
+
+  it("a successful search is not refunded", async () => {
+    seed([["ai_usage_by_day", TODAY, 1], ["ai_usage_by_month", MONTH, 1]]);
+    await call();
+    expect(rowAt("ai_usage_by_day", TODAY)).toBe(2);
+    expect(rowAt("ai_usage_by_month", MONTH)).toBe(2);
   });
 });

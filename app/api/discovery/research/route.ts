@@ -13,7 +13,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createHash } from "crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { gateAIUsage, peekAIUsage } from "@/app/api/ai/_usageGate";
+import { chargeAIUsageGate, peekAIUsage } from "@/app/api/ai/_usageGate";
 import { refundAIUsage } from "@/lib/server/aiUsageRefund";
 import { realDeps } from "@/lib/discovery/deps";
 import { discoveryGuard } from "@/lib/discovery/server";
@@ -70,13 +70,15 @@ export async function POST(request: Request) {
   if (slot === "limit") return noSearch("limit");
   if (slot === "unavailable") return noSearch("unavailable");
 
-  const blocked = await gateAIUsage(g.userId, "general");
-  if (blocked) return blocked;
+  const charge = await chargeAIUsageGate(g.userId, "general");
+  if ("blocked" in charge) return charge.blocked;
 
   const result = await runResearch(route, realDeps);
   if (result.failure) {
-    // The search never produced anything and no model call was made: the founder's allowance is given back. The slot is not (attempts are counted).
-    await refundAIUsage(g.userId, "general");
+    // The search never produced anything and no model call was made: the founder's allowance is given back, but only if a charge was
+    // CONFIRMED, and against the UTC day and month it was counted in (a search that straddles midnight must not refund the new day).
+    // The slot is not given back: attempts are counted.
+    if (charge.receipt.charged) await refundAIUsage(g.userId, "general", new Date(`${charge.receipt.today}T12:00:00Z`));
     return noSearch("unavailable");
   }
   // A failed or partial run is returned for a retry but not cached, so the next try fetches again.
