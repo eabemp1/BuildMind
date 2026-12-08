@@ -10,13 +10,31 @@ import type { Claim, ClaimType, EvidenceKind, MarketRoute, Section } from "./typ
 import { datesInText, toIsoDate } from "@/lib/marketWatch/freshness";
 import { placesIn, sameMarketPlaces } from "./markets";
 
-export interface Source { n: number; title: string; url: string; text: string; age?: string }
+/**
+ * `opened` is true ONLY when the page itself was fetched and its text read. A search snippet of a page that was never opened,
+ * or whose fetch failed, has `opened: false`: it is a lead to look at, never evidence, and it is never counted as a source read.
+ */
+export interface Source { n: number; title: string; url: string; text: string; age?: string; opened: boolean }
+/** A search result whose page was not opened. Shown to the founder as unverified; it supports no finding and moves no recommendation. */
+export interface Lead { title: string; url: string; host: string; snippet: string }
 export interface ResearchDeps {
   gather: (queries: string[]) => Promise<Source[]>;
   extract: (prompt: string) => Promise<unknown>;
   now?: () => Date;
 }
-export interface ResearchResult { claims: Claim[]; sourcesRead: number; partial: boolean; note: string | null; queries: string[] }
+export interface ResearchResult {
+  claims: Claim[];
+  /** Pages that were actually opened and read. Snippets of unopened pages are not counted. */
+  sourcesRead: number;
+  partial: boolean; note: string | null; queries: string[];
+  /** Search results whose pages were not opened: unverified leads only. */
+  leads: Lead[];
+  /** Which evidence rules produced this result. A stored result from older rules is never served (see usableCachedResearch). */
+  rules: number;
+}
+
+/** 1 = before opened pages were tracked (snippets of unopened pages were counted as sources). 2 = only opened pages count. */
+export const RESEARCH_RULES = 2;
 
 export const MAX_QUERIES = 3;
 export const DEADLINE_MS = 25000;
@@ -75,7 +93,8 @@ export function verifyClaims(raw: unknown, sources: Source[], route?: MarketRout
     const o = c as Record<string, unknown>;
     const src = sources.find((s) => s.n === o.source);
     const quote = typeof o.quote === "string" ? o.quote.trim() : "";
-    if (!src || quote.length < 12) return;
+    // A claim can rest only on a page that was really opened. A snippet is never a verified source.
+    if (!src || src.opened !== true || quote.length < 12) return;
     const at = locateQuote(src.text, quote);
     if (!at) return;
     if (!SECTIONS.includes(o.section as Section) || !TYPES.includes(o.type as ClaimType) || !KINDS.includes(o.kind as EvidenceKind)) return;
@@ -112,23 +131,43 @@ export function verifyClaims(raw: unknown, sources: Source[], route?: MarketRout
   return out;
 }
 
+const hostOf = (u: string) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return u.slice(0, 60); } };
+const toLead = (s: Source): Lead => ({ title: s.title.slice(0, 140), url: s.url, host: hostOf(s.url), snippet: s.text.replace(/\s+/g, " ").trim().slice(0, 240) });
+
 export async function runResearch(route: MarketRoute, deps: ResearchDeps): Promise<ResearchResult> {
   const queries = queriesFor(route);
+  const base = { queries, leads: [] as Lead[], rules: RESEARCH_RULES };
   const deadline = new Promise<"timeout">((r) => setTimeout(() => r("timeout"), DEADLINE_MS).unref?.());
   let sources: Source[] = [];
   try {
     const got = await Promise.race([deps.gather(queries), deadline]);
-    if (got === "timeout") return { claims: [], sourcesRead: 0, partial: true, note: "Research took too long. Nothing was saved from it. Try again.", queries };
+    if (got === "timeout") return { ...base, claims: [], sourcesRead: 0, partial: true, note: "Research took too long. Nothing was saved from it. Try again." };
     sources = got.slice(0, 6);
   } catch {
-    return { claims: [], sourcesRead: 0, partial: true, note: "The search provider did not answer. Nothing was lost. Try again.", queries };
+    return { ...base, claims: [], sourcesRead: 0, partial: true, note: "The search provider did not answer. Nothing was lost. Try again." };
   }
-  if (!sources.length) return { claims: [], sourcesRead: 0, partial: false, note: "No readable sources were found for this market.", queries };
+  if (!sources.length) return { ...base, claims: [], sourcesRead: 0, partial: false, note: "No readable sources were found for this market." };
+
+  // Only pages that were really opened are read for evidence and counted. The rest are kept as unverified leads.
+  const opened = sources.filter((s) => s.opened === true);
+  const leads = sources.filter((s) => s.opened !== true).map(toLead);
+  if (!opened.length) return { ...base, leads, claims: [], sourcesRead: 0, partial: true, note: "None of the pages could be opened, so nothing here is verified. The search results are leads only. Try again." };
   try {
-    const raw = await Promise.race([deps.extract(buildPrompt(route, sources)), deadline]);
-    if (raw === "timeout") return { claims: [], sourcesRead: sources.length, partial: true, note: "Reading the sources took too long. Try again.", queries };
-    return { claims: verifyClaims(raw, sources, route, deps.now?.()), sourcesRead: sources.length, partial: false, note: null, queries };
+    const raw = await Promise.race([deps.extract(buildPrompt(route, opened)), deadline]);
+    if (raw === "timeout") return { ...base, leads, claims: [], sourcesRead: opened.length, partial: true, note: "Reading the sources took too long. Try again." };
+    return { ...base, leads, claims: verifyClaims(raw, opened, route, deps.now?.()), sourcesRead: opened.length, partial: false, note: null };
   } catch {
-    return { claims: [], sourcesRead: sources.length, partial: true, note: "The sources were found but could not be read. Try again.", queries };
+    return { ...base, leads, claims: [], sourcesRead: opened.length, partial: true, note: "The sources were found but could not be read. Try again." };
   }
+}
+
+/**
+ * A stored result is served again only if it was produced under today's evidence rules. A result saved before opened pages were
+ * tracked cannot be re-checked (it does not record which pages opened), so it is not served: the route researches again.
+ */
+export function usableCachedResearch(entry: { key?: string; at?: string; result?: unknown } | null | undefined, key: string, now: number, maxAgeMs: number): ResearchResult | null {
+  if (!entry || entry.key !== key || typeof entry.at !== "string" || !(now - Date.parse(entry.at) < maxAgeMs)) return null;
+  const r = entry.result as Partial<ResearchResult> | null;
+  if (!r || r.rules !== RESEARCH_RULES || !Array.isArray(r.claims) || !Array.isArray(r.leads)) return null;
+  return r as ResearchResult;
 }

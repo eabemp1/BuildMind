@@ -20,6 +20,6 @@ export function fakeResearchResult() {
       claim({ id: "w", section: "who", text: "Who claim", sourceUrl: "https://alpha.example.org/1", quote: "hawkers lose sales when customers have no change at all" }),
       claim({ id: "d", section: "do_now", text: "Do now claim", sourceUrl: "https://beta.example.net/2", quote: "traders ask neighbours for change before opening each morning" }),
     ],
-    sourcesRead: 2, partial: false, note: null,
+    sourcesRead: 2, partial: false, note: null, leads: [], rules: 2,
   };
 }

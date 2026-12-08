@@ -11,7 +11,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { gateAIUsage } from "@/app/api/ai/_usageGate";
 import { realDeps } from "@/lib/discovery/deps";
 import { discoveryGuard } from "@/lib/discovery/server";
-import { liveResearchEnabled, runResearch } from "@/lib/discovery/research";
+import { RESEARCH_RULES, liveResearchEnabled, runResearch, usableCachedResearch } from "@/lib/discovery/research";
 import { routeFingerprint } from "@/lib/discovery/edits";
 import { saveRouteResearch } from "@/lib/discovery/persist";
 import type { MarketRoute } from "@/lib/discovery/types";
@@ -38,9 +38,11 @@ export async function POST(request: Request) {
   if (route.question) return NextResponse.json({ ok: false, needsAnswer: route.question, error: route.question.text }, { status: 422 });
 
   const fingerprint = routeFingerprint(route);
-  const key = createHash("sha1").update(fingerprint).digest("hex").slice(0, 12);
-  const cached = (ex.research as Record<string, { key: string; at: string; result: unknown }> | null)?.[route.id];
-  if (cached && cached.key === key && Date.now() - Date.parse(cached.at) < DAY) return NextResponse.json({ ok: true, cached: true, result: cached.result, routeId: route.id, fingerprint });
+  // The evidence rules version is part of the key AND checked on the stored result: a result saved under the old rules (when a
+  // snippet of an unopened page counted as a source) is never served, and is replaced by the next run.
+  const key = createHash("sha1").update(`${fingerprint}|rules${RESEARCH_RULES}`).digest("hex").slice(0, 12);
+  const cached = usableCachedResearch((ex.research as Record<string, { key: string; at: string; result: unknown }> | null)?.[route.id], key, Date.now(), DAY);
+  if (cached) return NextResponse.json({ ok: true, cached: true, result: cached, routeId: route.id, fingerprint });
 
   const blocked = await gateAIUsage(g.userId, "general");
   if (blocked) return blocked;
