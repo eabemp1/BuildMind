@@ -15,6 +15,11 @@ import { placesIn, sameMarketPlaces } from "./markets";
  * or whose fetch failed, has `opened: false`: it is a lead to look at, never evidence, and it is never counted as a source read.
  */
 export interface Source { n: number; title: string; url: string; text: string; age?: string; opened: boolean }
+/**
+ * A statement the model drew from an opened page that the page does not itself support (a wider population, a number, or a
+ * conclusion such as willingness to pay). It is a hypothesis to test: shown as such, never counted as evidence.
+ */
+export interface Hypothesis { text: string; sourceUrl: string; quote: string; reason: "wider_population" | "number_not_in_source" | "conclusion_not_in_source" }
 /** A search result whose page was not opened. Shown to the founder as unverified; it supports no finding and moves no recommendation. */
 export interface Lead { title: string; url: string; host: string; snippet: string }
 export interface ResearchDeps {
@@ -24,6 +29,8 @@ export interface ResearchDeps {
 }
 export interface ResearchResult {
   claims: Claim[];
+  /** Overreaching statements, kept apart from claims. They never count toward a recommendation. */
+  hypotheses: Hypothesis[];
   /** Pages that were actually opened and read. Snippets of unopened pages are not counted. */
   sourcesRead: number;
   partial: boolean; note: string | null; queries: string[];
@@ -34,7 +41,7 @@ export interface ResearchResult {
 }
 
 /** 1 = before opened pages were tracked (snippets of unopened pages were counted as sources). 2 = only opened pages count. */
-export const RESEARCH_RULES = 2;
+export const RESEARCH_RULES = 3;
 
 export const MAX_QUERIES = 3;
 export const DEADLINE_MS = 25000;
@@ -86,8 +93,42 @@ const DAY_MS = 86400000;
  *    source's own publication date. Publication and event dates are never confused or filled in from the day we looked.
  */
 export function verifyClaims(raw: unknown, sources: Source[], route?: MarketRoute, now: Date = new Date()): Claim[] {
+  return checkClaims(raw, sources, route, now).claims;
+}
+
+/** The sentence of `text` that contains the quote: what the source actually says, without the surrounding passage. */
+function sentenceAround(text: string, at: { start: number; end: number }): string {
+  const before = text.slice(0, at.start); const after = text.slice(at.end);
+  const s = Math.max(before.lastIndexOf(". "), before.lastIndexOf("\n"), before.lastIndexOf("? "), before.lastIndexOf("! "));
+  const e = after.search(/[.!?](\s|$)|\n/);
+  return text.slice(s < 0 ? 0 : s + 2, e < 0 ? text.length : at.end + e + 1);
+}
+const STRONG = /\b(most|majority|all|every|everyone|everybody|always|nearly all|almost all|vast|overwhelming)\b|\d+(\.\d+)?\s?%|\b\d+ (out of|in) \d+\b/i;
+const HEDGE = /\b(sometimes|some|a few|few|occasionally|rarely|at times|a handful|one|a couple)\b/i;
+const WIDE = /\b(most|majority|all|every|everyone|everybody|always|usually|typically|often|many|generally)\b/i;
+const PAY_CLAIM = /\b(would pay|will pay|willing to pay|ready to pay|would buy|would use|would switch|would adopt|would subscribe|pay for|want(s)? (an? )?app|need(s)? (an? )?app)\b/i;
+const PAY_SOURCE = /\b(willing|would pay|will pay|pay(s)? (for|monthly|a fee)|paying for|subscribe[sd]?|bought|buy|purchase[sd]?|would use|wants? (an? )?app|need(s)? (an? )?app)\b/i;
+
+/**
+ * The claim's own sentence must not say more than the source's sentence does. Returns why it does, or null when it is faithful.
+ * Narrower or hedged wording is fine ("some hawkers ran short of change" for "hawkers sometimes ran out of change"); a wider
+ * population ("most"), a number the source does not give, or a conclusion the source does not state (willingness to pay) is not.
+ */
+export function overreach(claimText: string, sourceSentence: string): Hypothesis["reason"] | null {
+  if (STRONG.test(claimText) && !STRONG.test(sourceSentence)) return "wider_population";
+  if (HEDGE.test(sourceSentence) && WIDE.test(claimText) && !WIDE.test(sourceSentence)) return "wider_population";
+  const nums = (t: string) => new Set((t.match(/\d+(\.\d+)?/g) ?? []));
+  const have = nums(sourceSentence);
+  if ([...nums(claimText)].some((n) => !have.has(n))) return "number_not_in_source";
+  if (PAY_CLAIM.test(claimText) && !PAY_SOURCE.test(sourceSentence)) return "conclusion_not_in_source";
+  return null;
+}
+
+export function checkClaims(raw: unknown, sources: Source[], route?: MarketRoute, now: Date = new Date()): { claims: Claim[]; hypotheses: Hypothesis[] } {
+  const hypotheses: Hypothesis[] = [];
+  const kept = new Set<string>();
   const list = (raw as { claims?: unknown[] } | null)?.claims;
-  if (!Array.isArray(list)) return [];
+  if (!Array.isArray(list)) return { claims: [], hypotheses };
   const out: Claim[] = [];
   list.slice(0, 30).forEach((c, i) => {
     const o = c as Record<string, unknown>;
@@ -122,13 +163,35 @@ export function verifyClaims(raw: unknown, sources: Source[], route?: MarketRout
       geography = said && named.some((p) => p.toLowerCase() === said.toLowerCase()) ? said : named[0] ?? "";
     }
 
+    const segment = typeof o.segment === "string" && o.segment.trim() ? o.segment.trim().slice(0, 120) : "";
+    const sentence = sentenceAround(src.text, at).replace(/\s+/g, " ").trim();
+    const why = overreach(text, sentence);
+    if (why) {
+      // The page says something narrower than the claim. Keep the claim as a hypothesis to test, and keep what the page does say
+      // as a plain observation (background: it describes what was seen, it is not demand), unless the same quote is already kept.
+      hypotheses.push({ text, sourceUrl: src.url, quote: quote.slice(0, 300), reason: why });
+      kept.add(`r${src.n}-${i}`);
+      out.push({
+        id: `r${src.n}-${i}`, section: o.section as Section, text: sentence.slice(0, 300), type: "background", kind: o.kind as EvidenceKind,
+        sourceUrl: src.url, publishedAt, observedAt, geography, segment, quote: quote.slice(0, 300),
+      });
+      return;
+    }
     out.push({
       id: `r${src.n}-${i}`, section: o.section as Section, text, type: o.type as ClaimType, kind: o.kind as EvidenceKind,
-      sourceUrl: src.url, publishedAt, observedAt, geography,
-      segment: typeof o.segment === "string" && o.segment.trim() ? o.segment.trim().slice(0, 120) : "", quote: quote.slice(0, 300),
+      sourceUrl: src.url, publishedAt, observedAt, geography, segment, quote: quote.slice(0, 300),
     });
   });
-  return out;
+  // A kept observation is dropped when a faithful claim already rests on the same quote, and kept only once per quote.
+  const key = (c: Claim) => `${c.sourceUrl}|${(c.quote ?? "").toLowerCase()}`;
+  const faithfulKeys = new Set(out.filter((c) => !kept.has(c.id)).map(key));
+  const seenKept = new Set<string>();
+  const claims = out.filter((c) => {
+    if (!kept.has(c.id)) return true;
+    if (faithfulKeys.has(key(c)) || seenKept.has(key(c))) return false;
+    seenKept.add(key(c)); return true;
+  });
+  return { claims, hypotheses: hypotheses.slice(0, 10) };
 }
 
 const hostOf = (u: string) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return u.slice(0, 60); } };
@@ -136,7 +199,7 @@ const toLead = (s: Source): Lead => ({ title: s.title.slice(0, 140), url: s.url,
 
 export async function runResearch(route: MarketRoute, deps: ResearchDeps): Promise<ResearchResult> {
   const queries = queriesFor(route);
-  const base = { queries, leads: [] as Lead[], rules: RESEARCH_RULES };
+  const base = { queries, leads: [] as Lead[], hypotheses: [] as Hypothesis[], rules: RESEARCH_RULES };
   const deadline = new Promise<"timeout">((r) => setTimeout(() => r("timeout"), DEADLINE_MS).unref?.());
   let sources: Source[] = [];
   try {
@@ -155,7 +218,8 @@ export async function runResearch(route: MarketRoute, deps: ResearchDeps): Promi
   try {
     const raw = await Promise.race([deps.extract(buildPrompt(route, opened)), deadline]);
     if (raw === "timeout") return { ...base, leads, claims: [], sourcesRead: opened.length, partial: true, note: "Reading the sources took too long. Try again." };
-    return { ...base, leads, claims: verifyClaims(raw, opened, route, deps.now?.()), sourcesRead: opened.length, partial: false, note: null };
+    const checked = checkClaims(raw, opened, route, deps.now?.());
+    return { ...base, leads, ...checked, sourcesRead: opened.length, partial: false, note: null };
   } catch {
     return { ...base, leads, claims: [], sourcesRead: opened.length, partial: true, note: "The sources were found but could not be read. Try again." };
   }
@@ -168,6 +232,6 @@ export async function runResearch(route: MarketRoute, deps: ResearchDeps): Promi
 export function usableCachedResearch(entry: { key?: string; at?: string; result?: unknown } | null | undefined, key: string, now: number, maxAgeMs: number): ResearchResult | null {
   if (!entry || entry.key !== key || typeof entry.at !== "string" || !(now - Date.parse(entry.at) < maxAgeMs)) return null;
   const r = entry.result as Partial<ResearchResult> | null;
-  if (!r || r.rules !== RESEARCH_RULES || !Array.isArray(r.claims) || !Array.isArray(r.leads)) return null;
+  if (!r || r.rules !== RESEARCH_RULES || !Array.isArray(r.claims) || !Array.isArray(r.leads) || !Array.isArray(r.hypotheses)) return null;
   return r as ResearchResult;
 }
