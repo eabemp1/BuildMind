@@ -9,6 +9,7 @@ const WHY: Record<Hypothesis["reason"], string> = {
   product_or_behavior_differs: "The page is about a different product or behavior",
   place_not_supported: "The page is about a different place",
   date_not_supported: "The page gives a different date",
+  action_product_not_linked: "The page does not link that action to that product in one statement",
 };
 /** What was actually read, and the search results whose pages were not opened. Those are leads to check yourself, not evidence. */
 export function SourcesNote({ sourcesRead, leads, hypotheses = [] }: { sourcesRead: number; leads: Lead[]; hypotheses?: Hypothesis[] }) {

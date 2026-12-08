@@ -39,7 +39,26 @@ export function objectOf(t: string): string | null {
   return /^(it|them|one|this|that|more|less|a|an|the)$/i.test(w) ? null : stem(w);
 }
 
-export type SupportGap = "buyer_group_differs" | "product_or_behavior_differs";
+export type SupportGap = "buyer_group_differs" | "product_or_behavior_differs" | "action_product_not_linked";
+
+const VERB = /\b(?:(?:pay(?:s|ing)?|paid) for|buy(?:s|ing)?|bought|purchas(?:e|es|ed|ing)|us(?:e|es|ed|ing)|adopt(?:s|ed|ing)?|subscrib(?:e|es|ed|ing) to|switch(?:es|ed|ing)? to)\s+((?:[\w-]+\s+){0,3}?[\w-]+)(?=\s+(?:on|in|at|for|to|when|because|by|from|with|instead|if|than|each|per)\b|[.,;:]|\s*$)/gi;
+const BUYING = /^(?:pay|paid|buy|bought|purchas)/i;
+export interface ActionPair { action: "buy" | "use"; object: string; groups: string[] }
+/**
+ * Each (action, thing) the statement says, clause by clause: "use a free payment app and would pay for maize sacks" is
+ * (use, app) and (buy, sacks). Paying for and buying are one action; using is another. `groups` is who that clause names.
+ */
+export function actionPairs(t: string): ActionPair[] {
+  const out: ActionPair[] = [];
+  for (const clause of t.split(/\b(?:and|but|while|whereas)\b|[;,]/i)) {
+    for (const m of clause.matchAll(VERB)) {
+      const head = m[1].trim().split(/\s+/).pop() ?? "";
+      if (!head || /^(it|them|one|this|that|more|less|a|an|the)$/i.test(head)) continue;
+      out.push({ action: BUYING.test(m[0]) ? "buy" : "use", object: stem(head), groups: groupsIn(clause) });
+    }
+  }
+  return out;
+}
 
 /**
  * Compare the claim's own words with the sentence the quote sits in.
@@ -53,9 +72,22 @@ export function supportGap(claimText: string, sourceSentence: string): SupportGa
   if (cg.length && sg.length && !cg.some((g) => sg.includes(g))) return "buyer_group_differs";
   const cp = productsIn(claimText), sp = productsIn(sourceSentence);
   if (cp.length && !cp.some((p) => sp.includes(p))) return "product_or_behavior_differs";
+  // Same statement: when the passage says what people do with specific things, the claim's action and its thing must be one pair
+  // in the passage, not an action from one clause and a thing from another.
+  const sp2 = actionPairs(sourceSentence), cp2 = actionPairs(claimText);
+  if (sp2.length && cp2.length) {
+    for (const cpair of cp2) {
+      const hit = sp2.find((x) => x.action === cpair.action && (x.object === cpair.object || sameProduct(x.object, cpair.object)));
+      if (!hit) return "action_product_not_linked";
+      if (cg.length && hit.groups.length && !cg.some((g) => hit.groups.includes(g))) return "buyer_group_differs";
+    }
+  }
   const obj = objectOf(claimText);
   if (obj && !new RegExp(`\\b${obj}(?:s|es)?\\b`, "i").test(sourceSentence) && !hasProductSynonym(obj, sourceSentence)) return "product_or_behavior_differs";
   return null;
+}
+function sameProduct(a: string, b: string): boolean {
+  return Object.values(PRODUCTS).some((terms) => terms.some((x) => stem(x) === a) && terms.some((x) => stem(x) === b));
 }
 function hasProductSynonym(obj: string, sentence: string): boolean {
   const fam = Object.values(PRODUCTS).find((terms) => terms.some((x) => stem(x) === obj));

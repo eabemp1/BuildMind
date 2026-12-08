@@ -19,7 +19,7 @@ import DiscoverApp from "@/components/discover/DiscoverApp";
 const route = (id: string, segment: string, place: string) => ({ id, label: `Local buyers: ${place}`, geography: { kind: "local", place }, segment, user: segment, payer: segment, businessType: "service", workflow: "payments", assumptions: [], question: null });
 const day = (n: number) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
 const claim = (o: Record<string, unknown>) => ({ id: "c", section: "who", text: "Claim text", type: "current_demand", kind: "self_report", sourceUrl: "https://a.example.org/1", publishedAt: day(20), observedAt: day(30), geography: "Accra", segment: "hawkers", quote: "quote one for the claim", ...o });
-const result = (claims: unknown[], extra: Record<string, unknown> = {}) => ({ claims, sourcesRead: 2, partial: false, note: null, leads: [], rules: 5, ...extra });
+const result = (claims: unknown[], extra: Record<string, unknown> = {}) => ({ claims, sourcesRead: 2, partial: false, note: null, leads: [], rules: 6, ...extra });
 
 type Req = { url: string; body: Record<string, unknown> };
 let reqs: Req[];

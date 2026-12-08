@@ -20,7 +20,7 @@ export interface Source { n: number; title: string; url: string; text: string; a
  * A statement the model drew from an opened page that the page does not itself support (a wider population, a number, or a
  * conclusion such as willingness to pay). It is a hypothesis to test: shown as such, never counted as evidence.
  */
-export interface Hypothesis { text: string; sourceUrl: string; quote: string; reason: "wider_population" | "number_not_in_source" | "conclusion_not_in_source" | "contradicts_source" | "buyer_group_differs" | "product_or_behavior_differs" | "place_not_supported" | "date_not_supported" }
+export interface Hypothesis { text: string; sourceUrl: string; quote: string; reason: "wider_population" | "number_not_in_source" | "conclusion_not_in_source" | "contradicts_source" | "buyer_group_differs" | "product_or_behavior_differs" | "place_not_supported" | "date_not_supported" | "action_product_not_linked" }
 /** A search result whose page was not opened. Shown to the founder as unverified; it supports no finding and moves no recommendation. */
 export interface Lead { title: string; url: string; host: string; snippet: string }
 export interface ResearchDeps {
@@ -42,7 +42,7 @@ export interface ResearchResult {
 }
 
 /** 1 = before opened pages were tracked (snippets of unopened pages were counted as sources). 2 = only opened pages count. */
-export const RESEARCH_RULES = 5;
+export const RESEARCH_RULES = 6;
 
 export const MAX_QUERIES = 3;
 export const DEADLINE_MS = 25000;

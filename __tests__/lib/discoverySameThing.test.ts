@@ -5,7 +5,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { runResearch, checkClaims, type Source } from "@/lib/discovery/research";
-import { independentSources } from "@/lib/discovery/independence";
+import { independentSources, independentSupport } from "@/lib/discovery/independence";
 import { inferMarkets } from "@/lib/discovery/markets";
 import { buildCard } from "@/lib/discovery/card";
 import { recommend } from "@/lib/discovery/recommend";
@@ -91,5 +91,84 @@ describe("same buyer group, product or behavior, conclusion, place and date", ()
     expect(r.hypotheses).toHaveLength(0);
     expect(independentSources(counts(r.claims))).toBe(2);
     expect(verdict(r.claims)).toBe("explore");
+  });
+});
+
+describe("one statement: the same buyer, action and product", () => {
+  const MIXED = src(1, "alpha.example.org", "In Accra, hawkers use a free payment app and would pay for maize sacks, a street survey on 3 October 2026 found.");
+  const Q = "hawkers use a free payment app and would pay for maize sacks";
+  const mk = (text: string, section = "do_now") => c({ source: 1, section, text, quote: Q, observedAt: "2026-10-03" });
+  const run = (text: string, section?: string) => checkClaims({ claims: [mk(text, section)] }, [MIXED], route, NOW);
+
+  it("the app is what they use and the sacks are what they would pay for: 'would pay for a payment app' is a hypothesis", () => {
+    const { claims, hypotheses } = run("Hawkers would pay for a payment app.");
+    expect(hypotheses).toHaveLength(1);
+    expect(hypotheses[0].reason).toBe("action_product_not_linked");
+    expect(counts(claims)).toHaveLength(0);
+    // The source's own words stay as background.
+    expect(claims[0]).toMatchObject({ type: "background" });
+    expect(claims[0].text).toMatch(/use a free payment app and would pay for maize sacks/);
+    expect(verdict(claims)).toBe("hold");
+  });
+
+  it("the other crossed pairing is a hypothesis too", () => {
+    expect(run("Hawkers use maize sacks.").hypotheses[0]?.reason).toBe("action_product_not_linked");
+  });
+
+  it("each pair the passage really connects still counts", () => {
+    const use = run("Hawkers use a free payment app.");
+    expect(use.hypotheses).toHaveLength(0);
+    expect(counts(use.claims)).toHaveLength(1);
+    const pay = run("Hawkers would pay for maize sacks.");
+    expect(pay.hypotheses).toHaveLength(0);
+    expect(counts(pay.claims)).toHaveLength(1);
+  });
+
+  it("a different group in the same sentence is not the buyer", () => {
+    const S = src(1, "alpha.example.org", "In Accra, hawkers use a free payment app and farmers would pay for maize sacks, a street survey on 3 October 2026 found.");
+    const r = checkClaims({ claims: [c({ source: 1, section: "do_now", text: "Hawkers would pay for maize sacks.", quote: "hawkers use a free payment app and farmers would pay for maize sacks", observedAt: "2026-10-03" })] }, [S], route, NOW);
+    expect(r.hypotheses).toHaveLength(1);
+    expect(counts(r.claims)).toHaveLength(0);
+  });
+});
+
+describe("Explore needs independent sources for the SAME finding", () => {
+  const O1 = "according to Kofi Research, in a survey on 3 October 2026";
+  const O2 = "the Ghana Statistical Service reported on 6 October 2026";
+  const claimsFor = (q1: string, q2: string, t1: string, t2: string) => [
+    c({ source: 1, section: "who", text: t1, quote: q1, observedAt: "2026-10-03" }),
+    c({ source: 1, section: "do_now", text: t1, quote: q1, observedAt: "2026-10-03" }),
+    c({ source: 2, section: "who", text: t2, quote: q2, observedAt: "2026-10-06" }),
+  ];
+  const decide = (a: Source, b: Source, claims: unknown[]) => runResearch(route, { gather: async () => [a, b], extract: async () => ({ claims }), now: () => NOW });
+
+  it("two independent sources about unrelated needs stay on Hold", async () => {
+    const A = src(1, "alpha.example.org", `In Accra, hawkers take mobile money transfers at the end of the day, ${O1}.`);
+    const B = src(2, "beta.example.net", `In Accra, hawkers say stall rent rose sharply last quarter, ${O2}.`);
+    const r = await decide(A, B, claimsFor("hawkers take mobile money transfers at the end of the day", "hawkers say stall rent rose sharply last quarter", "Hawkers take mobile money transfers.", "Stall rent rose sharply."));
+    expect(r.hypotheses).toHaveLength(0);
+    const current = counts(r.claims);
+    expect(independentSources(current)).toBe(2); // two real, independent sources...
+    expect(independentSupport(current)).toBe(1); // ...but not behind one finding
+    const rec = recommend(buildCard(route, r.claims, NOW));
+    expect(rec.action).toBe("hold");
+    expect(rec.reason).toMatch(/different needs/);
+  });
+
+  it("two independent sources supporting the same finding for the selected market qualify for Explore", async () => {
+    const A = src(1, "alpha.example.org", `In Accra, hawkers lose sales when they run out of change, ${O1}.`);
+    const B = src(2, "beta.example.net", `In Accra, hawkers turn customers away when they have no change, ${O2}.`);
+    const r = await decide(A, B, claimsFor("hawkers lose sales when they run out of change", "hawkers turn customers away when they have no change", "Hawkers lose sales when they run out of change.", "Hawkers turn customers away when they have no change."));
+    expect(r.hypotheses).toHaveLength(0);
+    expect(independentSupport(counts(r.claims))).toBe(2);
+    expect(verdict(r.claims)).toBe("explore");
+  });
+
+  it("the same finding from two pages of one survey is still one source", async () => {
+    const A = src(1, "alpha.example.org", `In Accra, hawkers lose sales when they run out of change, ${O1}.`);
+    const B = src(2, "beta.example.net", "In Accra, hawkers turn customers away when they have no change, Kofi Research said on 6 October 2026.");
+    const r = await decide(A, B, claimsFor("hawkers lose sales when they run out of change", "hawkers turn customers away when they have no change", "Hawkers lose sales when they run out of change.", "Hawkers turn customers away when they have no change."));
+    expect(independentSupport(counts(r.claims))).toBe(1);
+    expect(verdict(r.claims)).toBe("hold");
   });
 });

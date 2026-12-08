@@ -464,7 +464,7 @@ describe("research: a result cached under the old evidence rules cannot restore 
   let accra: MarketRoute;
   const stored = () => (db().rows("discovery_explorations")[0].research ?? {}) as Record<string, { key: string; at: string; result: { rules?: number; sourcesRead: number; claims: Claim[] } }>;
   const verdict = (claims: Claim[]) => recommend(buildCard(accra, claims, NOW)).action;
-  const seed = async (entry: (key: { old: string; current: string; v2: string; v3: string; v4: string }) => unknown) => {
+  const seed = async (entry: (key: { old: string; current: string; v2: string; v3: string; v4: string; v5: string }) => unknown) => {
     const { createHash } = await import("crypto");
     const { routeFingerprint } = await import("@/lib/discovery/edits");
     const { RESEARCH_RULES } = await import("@/lib/discovery/research");
@@ -472,7 +472,7 @@ describe("research: a result cached under the old evidence rules cannot restore 
     const sha = (s: string) => createHash("sha1").update(s).digest("hex").slice(0, 12);
     const ex = db().rows("discovery_explorations")[0];
     ex.routes = [accra]; ex.updated_at = new Date(Date.now() - 1000).toISOString();
-    ex.research = { [accra.id]: entry({ old: sha(fp), current: sha(`${fp}|rules${RESEARCH_RULES}`), v2: sha(`${fp}|rules2`), v3: sha(`${fp}|rules3`), v4: sha(`${fp}|rules4`) }) };
+    ex.research = { [accra.id]: entry({ old: sha(fp), current: sha(`${fp}|rules${RESEARCH_RULES}`), v2: sha(`${fp}|rules2`), v3: sha(`${fp}|rules3`), v4: sha(`${fp}|rules4`), v5: sha(`${fp}|rules5`) }) };
   };
   beforeEach(async () => {
     process.env.DISCOVERY_LIVE_RESEARCH = "1";
@@ -491,12 +491,12 @@ describe("research: a result cached under the old evidence rules cannot restore 
     expect(r.body.cached).toBe(false);
     expect(h.gather).toHaveBeenCalledTimes(1);
     expect(r.body.result.sourcesRead).toBe(1);
-    expect(r.body.result.rules).toBe(5);
+    expect(r.body.result.rules).toBe(6);
     expect(r.body.result.claims.some((c: Claim) => c.sourceUrl === FAILED.url)).toBe(false);
     expect(r.body.result.leads).toHaveLength(1);
     expect(verdict(r.body.result.claims)).toBe("hold");
     // The old entry is replaced, so it cannot come back later.
-    expect(stored()[accra.id].result.rules).toBe(5);
+    expect(stored()[accra.id].result.rules).toBe(6);
     expect(stored()[accra.id].result.claims.some((c) => c.sourceUrl === FAILED.url)).toBe(false);
   });
 
@@ -511,7 +511,7 @@ describe("research: a result cached under the old evidence rules cannot restore 
     await seed(({ v2 }) => ({ key: v2, at: new Date().toISOString(), result: { claims: oldClaims, sourcesRead: 2, partial: false, note: null, queries: [], leads: [], rules: 2 } }));
     const r = await call(research, { explorationId: EX, routeId: accra.id });
     expect(r.body.cached).toBe(false);
-    expect(r.body.result.rules).toBe(5);
+    expect(r.body.result.rules).toBe(6);
     expect(r.body.result.hypotheses).toEqual(expect.any(Array));
   });
 
@@ -519,21 +519,28 @@ describe("research: a result cached under the old evidence rules cannot restore 
     await seed(({ v3 }) => ({ key: v3, at: new Date().toISOString(), result: { claims: oldClaims, sourcesRead: 2, partial: false, note: null, queries: [], leads: [], hypotheses: [], rules: 3 } }));
     const r = await call(research, { explorationId: EX, routeId: accra.id });
     expect(r.body.cached).toBe(false);
-    expect(r.body.result.rules).toBe(5);
+    expect(r.body.result.rules).toBe(6);
   });
 
   it("a result saved under rules 4 (before the same-group/product/place/date and same-survey checks) is not served either", async () => {
     await seed(({ v4 }) => ({ key: v4, at: new Date().toISOString(), result: { claims: oldClaims, sourcesRead: 2, partial: false, note: null, queries: [], leads: [], hypotheses: [], rules: 4 } }));
     const r = await call(research, { explorationId: EX, routeId: accra.id });
     expect(r.body.cached).toBe(false);
-    expect(r.body.result.rules).toBe(5);
+    expect(r.body.result.rules).toBe(6);
+  });
+
+  it("a result saved under rules 5 (before one-statement linking and same-finding support) is not served either", async () => {
+    await seed(({ v5 }) => ({ key: v5, at: new Date().toISOString(), result: { claims: oldClaims, sourcesRead: 2, partial: false, note: null, queries: [], leads: [], hypotheses: [], rules: 5 } }));
+    const r = await call(research, { explorationId: EX, routeId: accra.id });
+    expect(r.body.cached).toBe(false);
+    expect(r.body.result.rules).toBe(6);
   });
 
   it("if the redo cannot open any page, the old Explore is still not shown: the founder gets an honest retry state", async () => {
     await seed(({ old }) => ({ key: old, at: new Date().toISOString(), result: { claims: oldClaims, sourcesRead: 2, partial: false, note: null, queries: [] } }));
     h.gather = vi.fn(async () => [FAILED]);
     const r = await call(research, { explorationId: EX, routeId: accra.id });
-    expect(r.body.result).toMatchObject({ sourcesRead: 0, claims: [], partial: true, rules: 5 });
+    expect(r.body.result).toMatchObject({ sourcesRead: 0, claims: [], partial: true, rules: 6 });
     expect(verdict(r.body.result.claims)).toBe("hold");
   });
 
@@ -548,6 +555,6 @@ describe("research: a result cached under the old evidence rules cannot restore 
     expect(again.body.cached).toBe(true);
     expect(h.gather).not.toHaveBeenCalled();
     expect(again.body.result.sourcesRead).toBe(2);
-    expect(again.body.result.rules).toBe(5);
+    expect(again.body.result.rules).toBe(6);
   });
 });

@@ -6,7 +6,8 @@
  * Each group counts once.
  */
 import type { Claim } from "./types";
-import { sameOrigin } from "./support";
+import { groupsIn, sameOrigin } from "./support";
+import { placesIn } from "./markets";
 
 const SECOND_LEVEL = new Set(["co", "com", "org", "gov", "ac", "net", "edu"]);
 
@@ -40,4 +41,41 @@ export function independentSources(claims: Claim[]): number {
     if (pubs[i] === pubs[j] || jaccard(ws[i], ws[j]) >= 0.8 || sameOrigin(claims[i].origin, claims[j].origin) || (sharedFigure && jaccard(ws[i], ws[j]) >= 0.3)) parent[find(i)] = find(j);
   }
   return new Set(claims.map((_, i) => find(i))).size;
+}
+
+/** Subjects people need something for. Two claims on one topic are the same finding even when worded differently. */
+const TOPICS: Record<string, RegExp> = {
+  digital_payment: /\b(mobile money|momo|digital payments?|pay(?:ing|s)? (?:by|with|via) (?:phone|mobile|qr|card)|paid by phone|qr|wallet|transfers?|pos|apps?|card payments?)\b/i,
+  cash_change: /\b(change|cash|coins?|notes)\b/i,
+  rent_costs: /\b(rent|levy|levies|toll|taxes|tax|fees?|prices?|costs?)\b/i,
+  stock: /\b(stock|inventory|supply|supplier|restock\w*)\b/i,
+  time: /\b(hours?|queues?|waiting|late|delays?|time)\b/i,
+  laundry: /\b(laundry|clothes|dry clean\w*|washing)\b/i,
+};
+const FILLER = new Set(["found", "survey", "said", "says", "reported", "week", "each", "their", "there", "about", "that", "this", "with", "from", "have", "were", "when", "than", "into", "often", "also", "most", "some", "what", "they", "them", "customers", "customer", "last", "after", "before", "interview", "interviews", "held", "report", "reports", "study"]);
+const topicsOf = (c: Claim) => Object.entries(TOPICS).filter(([, re]) => re.test(`${c.text} ${c.quote ?? ""}`)).map(([k]) => k);
+const contentWords = (c: Claim) => {
+  const skip = new Set([...placesIn(`${c.text} ${c.quote ?? ""}`).flatMap((p) => p.toLowerCase().split(" "))]);
+  return new Set([...words(`${c.text} ${c.quote ?? ""}`)].map((w) => w.replace(/(ies)$/, "y").replace(/s$/, "")).filter((w) => !FILLER.has(w) && !skip.has(w) && groupsIn(w).length === 0 && w.length > 3));
+};
+/** Do two claims support the same finding? Same topic, or at least two meaningful words in common. */
+export function sameFinding(a: Claim, b: Claim): boolean {
+  const ta = topicsOf(a), tb = topicsOf(b);
+  if (ta.some((t) => tb.includes(t))) return true;
+  const wa = contentWords(a), wb = contentWords(b);
+  let n = 0; for (const w of wa) if (wb.has(w)) n++;
+  return n >= 2;
+}
+
+/**
+ * The largest number of independent sources behind ONE finding. Two independent sources about unrelated needs are two leads,
+ * not two sources for the same thing: findings are the groups of claims that support each other, and each group is counted alone.
+ */
+export function independentSupport(claims: Claim[]): number {
+  const parent = claims.map((_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  for (let i = 0; i < claims.length; i++) for (let j = i + 1; j < claims.length; j++) if (sameFinding(claims[i], claims[j])) parent[find(i)] = find(j);
+  const groups = new Map<number, Claim[]>();
+  claims.forEach((c, i) => { const r = find(i); groups.set(r, [...(groups.get(r) ?? []), c]); });
+  return Math.max(0, ...[...groups.values()].map((g) => independentSources(g)));
 }
