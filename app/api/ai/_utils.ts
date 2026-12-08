@@ -106,7 +106,14 @@ const utcStamps = (now = new Date()) => {
  * What a charge actually did. `charged` is true only when the counters confirmed one counted call; `month` and `today` are the UTC
  * month and day it was counted against, fixed at the moment of the charge. A refund must use these, not the clock at refund time.
  */
-export interface ChargeReceipt { charged: boolean; month: string; today: string }
+export interface ChargeReceipt { charged: boolean; month: string; today: string; mode?: "v2" | "legacy" }
+
+/**
+ * `strict`: for a caller that spends something else it cannot get back (a provider search) and may have to refund the charge.
+ * Charges only the per-bucket counter (never the legacy shared ones, which have no refund) and fails CLOSED for every plan when
+ * counters cannot be read or charged: nothing is let through uncounted.
+ */
+export interface ChargeOptions { strict?: boolean }
 
 export async function enforceAndTrackAIUsage(
   userId: string,
@@ -121,6 +128,7 @@ export async function chargeAIUsage(
   userId: string,
   planOverride?: string,
   feature: AIUsageFeature = "general",
+  opts: ChargeOptions = {},
 ): Promise<ChargeReceipt> {
   if (!hasAdminEnv()) return { charged: false, ...utcStamps() }; // dev mode — skip limits
   // FIX #1: Compute date values once at the top — prevents the const re-declaration
@@ -139,19 +147,19 @@ export async function chargeAIUsage(
   // both counters incremented in a single step (see lib/server/aiUsageStore.ts).
   let result: SpendResult;
   try {
-    result = await spendAIUsage({ userId, feature, month, today, monthlyLimit, dailyLimit });
+    result = await spendAIUsage({ userId, feature, month, today, monthlyLimit, dailyLimit, ...(opts.strict ? { v2Only: true } : {}) });
   } catch (err) {
     // Counters unreachable. A free user fails CLOSED — otherwise a broken
     // counter would silently mean unlimited free AI. Paid users fail open so an
     // outage never blocks someone who is paying.
     console.error("[ai-usage] counter unavailable:", err);
-    if (plan === "free" || limitKey === "trial") throw new AIUsageUnavailableError();
+    if (opts.strict || plan === "free" || limitKey === "trial") throw new AIUsageUnavailableError();
     return { charged: false, month, today }; // let through UNCOUNTED: there is nothing to refund
   }
 
   if (result.ok) {
     await recordCall(budgetTier); // global load counter (never throws)
-    return { charged: true, month, today };
+    return { charged: true, month, today, mode: result.mode };
   }
 
   throw limitError(feature, a, result.blocked);
@@ -163,7 +171,7 @@ export async function chargeAIUsage(
  * stays authoritative: two requests can both pass this check and only one pass the charge.
  * Throws the same errors as enforceAndTrackAIUsage (limit reached, or AIUsageUnavailableError for a free/trial person whose counters cannot be read).
  */
-export async function checkAIAllowance(userId: string, planOverride?: string, feature: AIUsageFeature = "general"): Promise<void> {
+export async function checkAIAllowance(userId: string, planOverride?: string, feature: AIUsageFeature = "general", opts: ChargeOptions = {}): Promise<void> {
   if (!hasAdminEnv()) return;
   const { month, today } = utcStamps();
   const a = await resolveAllowance(userId, planOverride, feature);
@@ -184,7 +192,7 @@ export async function checkAIAllowance(userId: string, planOverride?: string, fe
   } catch (err) {
     if (err instanceof Error && err.message.toLowerCase().includes("limit reached")) throw err;
     console.error("[ai-usage] allowance check could not read counters:", err);
-    if (a.strict) throw new AIUsageUnavailableError();
+    if (a.strict || opts.strict) throw new AIUsageUnavailableError();
   }
 }
 

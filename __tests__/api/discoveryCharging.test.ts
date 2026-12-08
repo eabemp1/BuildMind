@@ -9,7 +9,7 @@ import { FakeDb } from "../helpers/fakeAdmin";
 
 const A = "0b328401-d620-482e-87b6-a2ad032cd683";
 const EX = "eeeeeeee-0000-4000-8000-000000000001";
-const h = vi.hoisted(() => ({ db: null as unknown, order: [] as string[], refuseSpend: false, spendThrows: false, plan: "free", pages: new Map<string, string | null>() }));
+const h = vi.hoisted(() => ({ db: null as unknown, order: [] as string[], refuseSpend: false, spendThrows: false, v2Missing: false, legacyCharges: 0, plan: "free", pages: new Map<string, string | null>() }));
 vi.mock("@/app/api/ai/_planCheck", () => ({ getRouteUser: async () => ({ ok: true, userId: "0b328401-d620-482e-87b6-a2ad032cd683", plan: "free" }) }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => h.db }));
 vi.mock("@/lib/server/plan", () => ({ getPlanContext: async () => ({ plan: h.plan, trial: false }), getEffectivePlan: async () => h.plan }));
@@ -25,6 +25,11 @@ vi.mock("@/lib/server/aiUsageStore", async () => {
       h.order.push("spend");
       const db = h.db as FakeDb;
       if (h.spendThrows) throw new Error("counter down");
+      if (h.v2Missing) {
+        // bm_ai_usage_spend not deployed: exactly what the real spendAIUsage does (see aiUsageStore.test.ts).
+        if ((a as { v2Only?: boolean }).v2Only) throw new actual.AIUsageUnavailableError();
+        h.legacyCharges++; return { ok: true, monthly: 1, mode: "legacy" };
+      }
       if (h.refuseSpend) { h.refuseSpend = false; return { ok: false, blocked: "daily" }; }
       const get = (t: string, k: string, v: string) => db.rows(t).find((r) => r.user_id === a.userId && r[k] === v && r.feature === a.feature) ?? (db.rows(t).push({ user_id: a.userId, [k]: v, feature: a.feature, count: 0 }), db.rows(t)[db.rows(t).length - 1]);
       const d = get("ai_usage_by_day", "date", a.today), m = get("ai_usage_by_month", "month", a.month);
@@ -72,7 +77,7 @@ beforeEach(() => {
   process.env.NEXT_PUBLIC_DISCOVERY_ENABLED = "1"; process.env.DISCOVERY_LIVE_RESEARCH = "1"; process.env.TAVILY_API_KEY = "tvly-fixture";
   process.env.NEXT_PUBLIC_SUPABASE_URL = "http://localhost"; process.env.SUPABASE_SERVICE_ROLE_KEY = "test";
   delete process.env.DISCOVERY_SEARCH_DAILY_CAP;
-  h.order = []; h.refuseSpend = false; h.spendThrows = false; h.plan = "free"; h.pages = new Map(URLS.map((u) => [u, PAGE]));
+  h.order = []; h.refuseSpend = false; h.spendThrows = false; h.v2Missing = false; h.legacyCharges = 0; h.plan = "free"; h.pages = new Map(URLS.map((u) => [u, PAGE]));
   provider = vi.fn(async (u: unknown) => { h.order.push("tavily"); void u; return okBody(); }); vi.stubGlobal("fetch", provider);
   h.db = new FakeDb({ discovery_explorations: [{ id: EX, user_id: A, input: {}, routes: [route], updated_at: new Date(Date.now() - 1000).toISOString() }] });
   const reserve = db().rpc.bind(db());
@@ -259,15 +264,39 @@ describe("the refund is bound to the confirmed charge and the UTC day and month 
     expect(rowAt("ai_usage_by_month", MONTH)).toBe(6);
   });
 
-  it("a request where no charge succeeded refunds nothing: a paid account let through uncounted while the counter was down", async () => {
+  it("a request where no charge succeeded is not searched at all, whatever the plan: a paid account is NOT let through uncounted", async () => {
     h.plan = "builder"; h.spendThrows = true;
     seed([["ai_usage_by_day", TODAY, 5], ["ai_usage_by_month", MONTH, 5]]);
-    provider.mockImplementation(async () => new Response("boom", { status: 500 }));
     const r = await call();
-    expect(r.body.failure).toBe("unavailable");
-    expect(spent().tavily).toBe(1); // it did search (paid accounts fail open)...
-    expect(rowAt("ai_usage_by_day", TODAY)).toBe(5); // ...but there was nothing to give back: still 5, not 4
+    expect(r.status).toBe(503);
+    expect(r.body.error).toMatch(/usage tracking is temporarily unavailable/i);
+    expect(spent().tavily).toBe(0);
+    expect(rowAt("ai_usage_by_day", TODAY)).toBe(5); // nothing charged, nothing refunded
     expect(rowAt("ai_usage_by_month", MONTH)).toBe(5);
+  });
+
+  it("legacy fallback: if only the legacy shared counters exist, Discovery stops before Tavily and charges neither counter", async () => {
+    h.v2Missing = true;
+    seed([["ai_usage_by_day", TODAY, 1], ["ai_usage_by_month", MONTH, 1]]);
+    const r = await call();
+    expect(r.status).toBe(503);
+    expect(r.body.error).toMatch(/usage tracking is temporarily unavailable/i);
+    expect(spent().tavily).toBe(0);
+    expect(h.legacyCharges).toBe(0); // the legacy counter was never charged, so there is nothing a refund could miss
+    expect(rowAt("ai_usage_by_day", TODAY)).toBe(1);
+    expect(h.order).toEqual(["reserve", "spend"]);
+  });
+
+  it("legacy fallback with the per-bucket tables unreadable (a real legacy database): refused before even a slot is taken", async () => {
+    h.v2Missing = true; h.plan = "builder";
+    const from = db().from.bind(db());
+    db().from = ((t: string) => (t.startsWith("ai_usage_by") ? { select: () => ({ eq: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: { message: "relation does not exist" } }) }) }) }) }) } : from(t))) as never;
+    const r = await call();
+    expect(r.status).toBe(503);
+    expect(spent().slots).toBe(0);
+    expect(spent().tavily).toBe(0);
+    expect(h.order).toEqual([]);
+    expect(h.legacyCharges).toBe(0);
   });
 
   it("a charge refused at the last moment refunds nothing either", async () => {

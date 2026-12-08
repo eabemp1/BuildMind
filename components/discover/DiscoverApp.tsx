@@ -16,7 +16,7 @@ type Held = Research & { fingerprint: string };
 const field = { width: "100%", boxSizing: "border-box", padding: "10px 12px", fontSize: 16, borderRadius: 8, border: "1px solid var(--bm-border)", background: "var(--bm-bg)", color: "var(--bm-text)" } as const;
 const btn = { padding: "10px 14px", fontSize: 14, fontWeight: 600, borderRadius: 8, border: "1px solid var(--bm-border)", background: "var(--bm-bg3)", color: "var(--bm-text)", cursor: "pointer", minHeight: 44 } as const;
 
-type Reply<T> = { status: number; body: T & { ok?: boolean; error?: string; needsConfirm?: boolean; existing?: unknown; alreadyApplied?: boolean; existingTask?: string; existingProjectName?: string | null; targetProjectName?: string | null; pinned?: boolean; replacedTask?: string | null } };
+type Reply<T> = { status: number; body: T & { ok?: boolean; error?: string; code?: string; needsConfirm?: boolean; existing?: unknown; alreadyApplied?: boolean; existingTask?: string; existingProjectName?: string | null; targetProjectName?: string | null; pinned?: boolean; replacedTask?: string | null } };
 /** A network failure is a result (status 0), never a thrown error that leaves the page stuck on "Working…". */
 async function post<T>(url: string, body: unknown): Promise<Reply<T>> {
   try {
@@ -45,8 +45,9 @@ export default function DiscoverApp() {
   const researchSeq = useRef<Record<string, number>>({});
   const setRoutes = (r: MarketRoute[]) => { routesRef.current = r; setRoutesState(r); };
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const [retry, setRetry] = useState<Record<string, boolean>>({});
   const note = (routeId: string, text: string | null) => setNotes((n) => { const next = { ...n }; if (text) next[routeId] = text; else delete next[routeId]; return next; });
-  function restart() { epoch.current++; setPath(null); setRoutes([]); setId(undefined); setResearch({}); setNotes({}); setPending({}); setMsg(null); setBusy(false); }
+  function restart() { epoch.current++; setPath(null); setRoutes([]); setId(undefined); setResearch({}); setNotes({}); setRetry({}); setPending({}); setMsg(null); setBusy(false); }
 
   async function explore(edits?: { routeId: string; key: "geography" | "buyer"; value: string }[]) {
     const mine = ++exploreSeq.current, myEpoch = epoch.current;
@@ -70,10 +71,13 @@ export default function DiscoverApp() {
     const r = await post<{ result: Research | null; failure?: "limit" | "unavailable"; note?: string }>("/api/discovery/research", { explorationId: id, routeId });
     if (researchSeq.current[routeId] === mySeq && epoch.current === myEpoch) setPending((p) => ({ ...p, [routeId]: false }));
     if (!stillMine()) return;
-    if (r.status === 503 || r.status === 404) return note(routeId, "Live research is not switched on here. The examples below show what a finished card looks like.");
-    if (!r.body.ok) return note(routeId, r.body.error ?? "Research did not finish. Try again.");
+    // Only the real "switched off" answers say so. Any other refusal (the allowance tracker being down, a used-up allowance) says what it is,
+    // and leaves whatever evidence is on screen with a manual retry.
+    if (r.status === 404 || r.body.code === "live_research_off" || (r.status === 503 && r.body.error === "Not available.")) return note(routeId, "Live research is not switched on here. The examples below show what a finished card looks like.");
+    if (!r.body.ok) { setRetry((m) => ({ ...m, [routeId]: true })); return note(routeId, r.body.error ?? "Research did not finish. Try again."); }
     // No new search ran (daily cap reached, or the search failed): whatever evidence is already on screen stays, and the reason is said.
     if (r.body.failure) {
+      setRetry((m) => ({ ...m, [routeId]: true })); // the card on screen may be an older one: a manual retry stays, for when search recovers
       const saved: Research | null = r.body.result;
       if (saved && saved.rules === RESEARCH_RULES) { const keep: Research = saved; setResearch((s) => (s[routeId] ? s : { ...s, [routeId]: { ...keep, fingerprint: fp } })); }
       return note(routeId, r.body.note ?? (r.body.failure === "limit" ? "Daily search limit reached" : "Search unavailable"));
@@ -82,6 +86,7 @@ export default function DiscoverApp() {
     if (!fresh) return note(routeId, "Research did not finish. Try again.");
     // A result from older evidence rules (when a snippet of an unopened page counted as a source) is never shown.
     if (fresh.rules !== RESEARCH_RULES) return note(routeId, "That result came from an older version and was not shown. Search again.");
+    setRetry((m) => ({ ...m, [routeId]: false }));
     setResearch((s) => ({ ...s, [routeId]: { ...fresh, fingerprint: fp } }));
     if (fresh.note) note(routeId, fresh.note);
   }
@@ -133,7 +138,7 @@ export default function DiscoverApp() {
                 const held = research[r.id]?.fingerprint === routeFingerprint(r) ? research[r.id] : undefined; // a result for other assumptions is never shown
                 const working = Boolean(pending[r.id]);
                 return (<>
-                  {(!held || held.partial) && <button style={btn} onClick={() => runResearch(r.id)} disabled={working}>{working ? "Searching…" : held ? "Search again" : "Search for evidence"}</button>}
+                  {(!held || held.partial || retry[r.id]) && <button style={btn} onClick={() => runResearch(r.id)} disabled={working}>{working ? "Searching…" : held ? "Search again" : "Search for evidence"}</button>}
                   {notes[r.id] && <p role="status" style={{ marginTop: 8, fontSize: 14, color: "var(--bm-text2)" }}>{notes[r.id]}</p>}
                   {held && (
                     <EvidenceCardView title={r.segment || r.label} route={r} claims={held.claims} mixedMarkets={routes.length > 1}

@@ -33,7 +33,7 @@ const DAY = 24 * 3600 * 1000;
 export async function POST(request: Request) {
   const g = await discoveryGuard();
   if ("res" in g) return g.res;
-  if (!liveResearchEnabled()) return NextResponse.json({ ok: false, error: "Live research is not switched on." }, { status: 503 });
+  if (!liveResearchEnabled()) return NextResponse.json({ ok: false, error: "Live research is not switched on.", code: "live_research_off" }, { status: 503 });
   const p = Body.safeParse(await request.json().catch(() => null));
   if (!p.success) return NextResponse.json({ ok: false, error: "Invalid request" }, { status: 400 });
   const admin = createAdminClient();
@@ -60,17 +60,18 @@ export async function POST(request: Request) {
   // Order matters, because two different things are spent here:
   //  1. Can this person be charged at all? (read-only) An ineligible person never takes a search slot.
   //  2. Reserve a slot from the shared daily cap, atomically. A refused request never charges the person's AI allowance.
-  //  3. Charge the allowance. If it is refused in that narrow race, no search is made (the slot stays used: never given back).
+  //  3. Charge the allowance, on the per-bucket counter ONLY and failing closed for every plan (strict): if that counter cannot be
+  //     charged, nothing is searched, so a refund always goes to the counter that was charged. If it is refused in that narrow race, no search is made (the slot stays used: never given back).
   //  4. Only then call the provider.
   // A cached result (above) does none of this: no allowance, no slot, no provider.
-  const ineligible = await peekAIUsage(g.userId, "general");
+  const ineligible = await peekAIUsage(g.userId, "general", { strict: true });
   if (ineligible) return ineligible;
 
   const slot = await reserveSearchSlot(admin as never);
   if (slot === "limit") return noSearch("limit");
   if (slot === "unavailable") return noSearch("unavailable");
 
-  const charge = await chargeAIUsageGate(g.userId, "general");
+  const charge = await chargeAIUsageGate(g.userId, "general", { strict: true });
   if ("blocked" in charge) return charge.blocked;
 
   const result = await runResearch(route, realDeps);
@@ -78,7 +79,7 @@ export async function POST(request: Request) {
     // The search never produced anything and no model call was made: the founder's allowance is given back, but only if a charge was
     // CONFIRMED, and against the UTC day and month it was counted in (a search that straddles midnight must not refund the new day).
     // The slot is not given back: attempts are counted.
-    if (charge.receipt.charged) await refundAIUsage(g.userId, "general", new Date(`${charge.receipt.today}T12:00:00Z`));
+    if (charge.receipt.charged && charge.receipt.mode === "v2") await refundAIUsage(g.userId, "general", new Date(`${charge.receipt.today}T12:00:00Z`));
     return noSearch("unavailable");
   }
   // A failed or partial run is returned for a retry but not cached, so the next try fetches again.
