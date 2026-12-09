@@ -7,12 +7,12 @@ import { FakeDb } from "../helpers/fakeAdmin";
 
 const A = "0b328401-d620-482e-87b6-a2ad032cd683";
 const EX = "eeeeeeee-0000-4000-8000-000000000001";
-const h = vi.hoisted(() => ({ db: null as unknown, pages: new Map<string, string | null>(), extract: (async () => ({ claims: [] })) as (p: string) => Promise<unknown> }));
+const h = vi.hoisted(() => ({ modelCalls: 0, db: null as unknown, pages: new Map<string, string | null>(), extract: (async () => ({ claims: [] })) as (p: string) => Promise<unknown> }));
 vi.mock("@/app/api/ai/_planCheck", () => ({ getRouteUser: async () => ({ ok: true, userId: "0b328401-d620-482e-87b6-a2ad032cd683", plan: "free" }) }));
 vi.mock("@/app/api/ai/_utils", () => ({ hasAdminEnv: () => true }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => h.db }));
 vi.mock("@/app/api/ai/_usageGate", () => ({ gateAIUsage: async () => null, peekAIUsage: async () => null, chargeAIUsageGate: async () => ({ receipt: { charged: false, month: "2026-12", today: "2026-12-08" } }) }));
-vi.mock("@/lib/ai-providers", () => ({ callModelJSON: (m: Array<{ content: string }>) => h.extract(m[0].content) }));
+vi.mock("@/lib/ai-providers", () => ({ callModelJSON: (m: Array<{ content: string }>) => { h.modelCalls++; return h.extract(m[0].content); } }));
 vi.mock("@/lib/webResearch", () => ({ fetchReadable: async (u: string) => { const t = h.pages.get(u); return t ? { title: "page", text: t, url: u } : null; } }));
 
 import { POST as research } from "@/app/api/discovery/research/route";
@@ -31,7 +31,7 @@ const call = async (body: unknown = { explorationId: EX, routeId: route.id }) =>
 const route = inferMarkets({ idea: "payment app for market hawkers", geography: "Accra" })[0] as MarketRoute;
 const PAGE = "In Accra, hawkers take mobile money transfers at the end of the day, according to Kofi Research, in a survey on 3 October 2026.";
 const URLS = ["https://alpha.example.org/a", "https://beta.example.net/b"];
-const TAVILY = { results: URLS.map((u, i) => ({ title: `Result ${i}`, url: u, content: "snippet text", published_date: "2026-10-05" })) };
+const TAVILY = { request_id: "req-fixture-1", usage: { credits: 1 }, results: URLS.map((u, i) => ({ title: `Result ${i}`, url: u, content: "snippet text", published_date: "2026-10-05" })) };
 const key = () => createHash("sha1").update(`${routeFingerprint(route)}|rules${RESEARCH_RULES}`).digest("hex").slice(0, 12);
 const usage = () => (db().rows("discovery_search_usage")[0]?.attempts ?? 0) as number;
 
@@ -41,12 +41,12 @@ const tavilyCalls = () => provider.mock.calls.filter((c) => String(c[0]).include
 
 beforeEach(() => {
   process.env.NEXT_PUBLIC_DISCOVERY_ENABLED = "1"; process.env.DISCOVERY_LIVE_RESEARCH = "1"; process.env.TAVILY_API_KEY = "tvly-fixture";
-  delete process.env.DISCOVERY_SEARCH_DAILY_CAP;
+  delete process.env.DISCOVERY_SEARCH_DAILY_CAP; delete process.env.DISCOVERY_EXTRACTION_FIXTURE; h.modelCalls = 0;
   provider = vi.fn(async () => ok()); vi.stubGlobal("fetch", provider);
   h.pages = new Map(URLS.map((u) => [u, PAGE])); h.extract = async () => ({ claims: [] });
   h.db = new FakeDb({ discovery_explorations: [{ id: EX, user_id: A, input: {}, routes: [route], updated_at: new Date(Date.now() - 1000).toISOString() }] });
 });
-afterEach(() => { vi.unstubAllGlobals(); for (const k of ["NEXT_PUBLIC_DISCOVERY_ENABLED", "DISCOVERY_LIVE_RESEARCH", "TAVILY_API_KEY", "DISCOVERY_SEARCH_DAILY_CAP"]) delete process.env[k]; });
+afterEach(() => { vi.unstubAllGlobals(); for (const k of ["NEXT_PUBLIC_DISCOVERY_ENABLED", "DISCOVERY_LIVE_RESEARCH", "TAVILY_API_KEY", "DISCOVERY_SEARCH_DAILY_CAP", "DISCOVERY_EXTRACTION_FIXTURE"]) delete process.env[k]; });
 
 describe("the daily cap", () => {
   it("is 10 by default and configurable; a bad value falls back to 10", () => {
@@ -204,5 +204,70 @@ describe("a failed search is not an empty search", () => {
     vi.useRealTimers();
     expect(r.body.failure).toBe("unavailable");
     expect(usage()).toBe(1);
+  });
+});
+
+
+describe("one Basic search, auto-parameters off, with Tavily's own receipt", () => {
+  const sent = () => JSON.parse(String(tavilyCalls()[0][1].body));
+
+  it("the request is one Basic search with auto_parameters off and usage requested", async () => {
+    await call();
+    expect(tavilyCalls()).toHaveLength(1);
+    expect(sent()).toMatchObject({ search_depth: "basic", auto_parameters: false, include_usage: true, include_answer: false, include_raw_content: false, max_results: 6 });
+    expect(tavilyCalls()[0][1].headers.Authorization).toBe("Bearer tvly-fixture");
+  });
+
+  it("Tavily's request_id and usage.credits are captured, returned and saved with the result", async () => {
+    const r = await call();
+    expect(r.body.search).toEqual({ requestId: "req-fixture-1", credits: 1, usage: "reported", extraction: "model" });
+    const saved = (db().rows("discovery_explorations")[0].research as Record<string, { result: { search: unknown } }>)[route.id].result;
+    expect(saved.search).toEqual(r.body.search);
+    const again = await call(); // reopening shows the same receipt and makes no call
+    expect(again.body.cached).toBe(true);
+    expect(again.body.result.search).toEqual(r.body.search);
+    expect(tavilyCalls()).toHaveLength(1);
+  });
+
+  it.each([
+    ["no usage and no id", { results: TAVILY.results }, { requestId: null, credits: null }],
+    ["an id but no usage", { request_id: "req-9", results: TAVILY.results }, { requestId: "req-9", credits: null }],
+    ["usage but no id", { usage: { credits: 1 }, results: TAVILY.results }, { requestId: null, credits: 1 }],
+    ["usage without credits", { request_id: "req-9", usage: {}, results: TAVILY.results }, { requestId: "req-9", credits: null }],
+    ["credits that are not a number", { request_id: "req-9", usage: { credits: "1" }, results: TAVILY.results }, { requestId: "req-9", credits: null }],
+    ["negative credits", { request_id: "req-9", usage: { credits: -1 }, results: TAVILY.results }, { requestId: "req-9", credits: null }],
+  ])("%s: usage is reported as unknown unless credits came back, the search still counts, and nothing is retried", async (_n, body, expected) => {
+    provider.mockImplementation(async () => ok(body));
+    const r = await call();
+    expect(r.body.failure).toBeUndefined();
+    expect(r.body.result.sourcesRead).toBe(2);
+    expect(r.body.search).toMatchObject({ ...expected, usage: expected.credits === null ? "unknown" : "reported" });
+    expect(tavilyCalls()).toHaveLength(1); // a missing receipt is not a reason to ask again
+    expect(usage()).toBe(1);
+  });
+
+  it("a failed search reports usage as unknown (no receipt), makes one call and is not retried", async () => {
+    provider.mockImplementation(async () => new Response("boom", { status: 500 }));
+    const r = await call();
+    expect(r.body.failure).toBe("unavailable");
+    expect(r.body.search).toEqual({ requestId: null, credits: null, usage: "unknown", extraction: "model" });
+    expect(tavilyCalls()).toHaveLength(1);
+  });
+});
+
+describe("the staging probe's fixed extraction", () => {
+  it("with the fixture on, a successful search never calls the model", async () => {
+    process.env.DISCOVERY_EXTRACTION_FIXTURE = "1";
+    const r = await call();
+    expect(r.body.result.sourcesRead).toBe(2);
+    expect(r.body.result.claims).toEqual([]);
+    expect(r.body.search.extraction).toBe("fixture");
+    expect(h.modelCalls).toBe(0);
+    expect(tavilyCalls()).toHaveLength(1);
+  });
+
+  it("with it off (the default), the model is used as before", async () => {
+    await call();
+    expect(h.modelCalls).toBe(1);
   });
 });

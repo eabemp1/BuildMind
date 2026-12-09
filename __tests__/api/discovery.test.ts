@@ -15,7 +15,7 @@ vi.mock("@/app/api/ai/_planCheck", () => ({ getRouteUser: async () => (h.uid ? {
 vi.mock("@/app/api/ai/_utils", () => ({ hasAdminEnv: () => true }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => h.db }));
 vi.mock("@/app/api/ai/_usageGate", () => ({ gateAIUsage: async () => null, peekAIUsage: async () => null, chargeAIUsageGate: async () => ({ receipt: { charged: false, month: "2026-12", today: "2026-12-08" } }) }));
-vi.mock("@/lib/discovery/deps", () => ({ realDeps: { gather: (q: string[]) => h.gather(q), extract: (p: string) => h.extract(p) } }));
+vi.mock("@/lib/discovery/deps", () => ({ createRealDeps: () => ({ deps: { gather: (q: string[]) => h.gather(q), extract: (p: string) => h.extract(p) }, receipt: () => null, extraction: "model" }) }));
 
 import { POST as explore } from "@/app/api/discovery/explore/route";
 import { POST as signal } from "@/app/api/discovery/signal/route";

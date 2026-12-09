@@ -9,6 +9,7 @@
 import type { Claim, ClaimType, EvidenceKind, MarketRoute, Section } from "./types";
 import { datesInText, toIsoDate } from "@/lib/marketWatch/freshness";
 import { placesIn, sameMarketPlaces } from "./markets";
+import type { SearchReceiptView } from "./tavily";
 import { figuresOf, originsOf, supportGap, yearsIn } from "./support";
 
 /**
@@ -35,6 +36,8 @@ export interface ResearchResult {
   /** Pages that were actually opened and read. Snippets of unopened pages are not counted. */
   sourcesRead: number;
   partial: boolean; note: string | null; queries: string[];
+  /** What Tavily reported for this run's one request (attached by the route, not by runResearch). */
+  search?: SearchReceiptView;
   /** Set when the search itself did not run: the provider failed or timed out. This is not "no results" and is never saved. */
   failure?: "unavailable";
   /** Search results whose pages were not opened: unverified leads only. */
