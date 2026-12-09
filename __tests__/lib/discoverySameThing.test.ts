@@ -155,6 +155,28 @@ describe("Explore needs independent sources for the SAME finding", () => {
     expect(rec.reason).toMatch(/different needs/);
   });
 
+  it("two independent sources that both mention an app but describe different needs stay on Hold", async () => {
+    const A = src(1, "alpha.example.org", `In Accra, hawkers keep their daily sales records in a phone app, ${O1}.`);
+    const B = src(2, "beta.example.net", `In Accra, hawkers book their stall space through a phone app, ${O2}.`);
+    const r = await decide(A, B, claimsFor("hawkers keep their daily sales records in a phone app", "hawkers book their stall space through a phone app", "Hawkers keep their daily sales records in a phone app.", "Hawkers book their stall space through a phone app."));
+    expect(r.hypotheses).toHaveLength(0);
+    const current = counts(r.claims);
+    expect(independentSources(current)).toBe(2);
+    expect(independentSupport(current)).toBe(1); // "app" alone is not a shared need
+    const rec = recommend(buildCard(route, r.claims, NOW));
+    expect(rec.action).toBe("hold");
+    expect(rec.reason).toMatch(/different needs/);
+  });
+
+  it("two independent sources describing the same need in different words, one naming an app and one not, reach Explore", async () => {
+    const A = src(1, "alpha.example.org", `In Accra, hawkers accept customer payments through a payment app at the stall, ${O1}.`);
+    const B = src(2, "beta.example.net", `In Accra, hawkers say customers keep asking to pay with mobile money at the stall, ${O2}.`);
+    const r = await decide(A, B, claimsFor("hawkers accept customer payments through a payment app at the stall", "customers keep asking to pay with mobile money at the stall", "Hawkers accept customer payments through a payment app at the stall.", "Hawkers say customers keep asking to pay with mobile money at the stall."));
+    expect(r.hypotheses).toHaveLength(0);
+    expect(independentSupport(counts(r.claims))).toBe(2);
+    expect(verdict(r.claims)).toBe("explore");
+  });
+
   it("two independent sources supporting the same finding for the selected market qualify for Explore", async () => {
     const A = src(1, "alpha.example.org", `In Accra, hawkers lose sales when they run out of change, ${O1}.`);
     const B = src(2, "beta.example.net", `In Accra, hawkers turn customers away when they have no change, ${O2}.`);

@@ -43,13 +43,14 @@ export function independentSources(claims: Claim[]): number {
   return new Set(claims.map((_, i) => find(i))).size;
 }
 
-/** Subjects people need something for. Two claims on one topic are the same finding even when worded differently. */
+/** Subjects people need something for. Two claims on one topic are the same finding even when worded differently.
+ *  A topic must name the need itself: a bare "app", "transfer" or "time" is a medium or a word, not a need, so it never links two claims. */
 const TOPICS: Record<string, RegExp> = {
-  digital_payment: /\b(mobile money|momo|digital payments?|pay(?:ing|s)? (?:by|with|via) (?:phone|mobile|qr|card)|paid by phone|qr|wallet|transfers?|pos|apps?|card payments?)\b/i,
+  digital_payment: /\b(mobile money|momo|digital payments?|pay(?:ing|s)? (?:by|with|via) (?:phone|mobile|qr|card)|paid by phone|qr|wallet|(?:bank|money) transfers?|pos|(?:payment|pay|money|wallet|banking) apps?|apps? (?:to|for) (?:accept|take|receive|collect|pay)\\w*|card payments?)\b/i,
   cash_change: /\b(change|cash|coins?|notes)\b/i,
   rent_costs: /\b(rent|levy|levies|toll|taxes|tax|fees?|prices?|costs?)\b/i,
   stock: /\b(stock|inventory|supply|supplier|restock\w*)\b/i,
-  time: /\b(hours?|queues?|waiting|late|delays?|time)\b/i,
+  time: /\b(hours?|queues?|waiting|delays?)\b/i,
   laundry: /\b(laundry|clothes|dry clean\w*|washing)\b/i,
 };
 const FILLER = new Set(["found", "survey", "said", "says", "reported", "week", "each", "their", "there", "about", "that", "this", "with", "from", "have", "were", "when", "than", "into", "often", "also", "most", "some", "what", "they", "them", "customers", "customer", "last", "after", "before", "interview", "interviews", "held", "report", "reports", "study"]);
