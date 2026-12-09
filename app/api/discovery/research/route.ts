@@ -11,13 +11,12 @@
  */
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { createHash } from "crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { chargeAIUsageGate, peekAIUsage } from "@/app/api/ai/_usageGate";
 import { refundAIUsage } from "@/lib/server/aiUsageRefund";
 import { createRealDeps } from "@/lib/discovery/deps";
 import { receiptView } from "@/lib/discovery/tavily";
-import { discoveryGuard } from "@/lib/discovery/server";
+import { discoveryGuard, researchKey } from "@/lib/discovery/server";
 import { RESEARCH_RULES, liveResearchEnabled, runResearch, usableCachedResearch } from "@/lib/discovery/research";
 import { routeFingerprint } from "@/lib/discovery/edits";
 import { saveRouteResearch } from "@/lib/discovery/persist";
@@ -49,7 +48,7 @@ export async function POST(request: Request) {
   const fingerprint = routeFingerprint(route);
   // The evidence rules version is part of the key AND checked on the stored result: a result saved under the old rules (when a
   // snippet of an unopened page counted as a source) is never served, and is replaced by the next run.
-  const key = createHash("sha1").update(`${fingerprint}|rules${RESEARCH_RULES}`).digest("hex").slice(0, 12);
+  const key = researchKey(fingerprint);
   const cached = usableCachedResearch((ex.research as Record<string, { key: string; at: string; result: unknown }> | null)?.[route.id], key, Date.now(), DAY);
   if (cached) return NextResponse.json({ ok: true, cached: true, result: cached, routeId: route.id, fingerprint });
 

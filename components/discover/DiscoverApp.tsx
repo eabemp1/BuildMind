@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { EvidenceCardView } from "./EvidenceCardView";
 import { SourcesNote } from "./LeadsList";
@@ -27,6 +27,11 @@ async function post<T>(url: string, body: unknown): Promise<Reply<T>> {
   }
 }
 
+/** The open exploration lives in the address (?e=), so a refresh reopens it. */
+function setAddress(id?: string) {
+  try { const u = new URL(window.location.href); if (id) u.searchParams.set("e", id); else u.searchParams.delete("e"); window.history.replaceState(null, "", u); } catch { /* the address is a convenience */ }
+}
+
 export default function DiscoverApp() {
   const [path, setPath] = useState<Path | null>(null);
   const [form, setForm] = useState({ idea: "", buyer: "", geography: "", workflow: "" });
@@ -47,7 +52,24 @@ export default function DiscoverApp() {
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const [retry, setRetry] = useState<Record<string, boolean>>({});
   const note = (routeId: string, text: string | null) => setNotes((n) => { const next = { ...n }; if (text) next[routeId] = text; else delete next[routeId]; return next; });
-  function restart() { epoch.current++; setPath(null); setRoutes([]); setId(undefined); setResearch({}); setNotes({}); setRetry({}); setPending({}); setMsg(null); setBusy(false); }
+  // Reopen a saved exploration after a refresh: read-only, so it never searches and never takes a search slot.
+  useEffect(() => {
+    const saved = new URLSearchParams(window.location.search).get("e");
+    if (!saved) return;
+    const myEpoch = epoch.current;
+    void fetch(`/api/discovery/explore?id=${encodeURIComponent(saved)}`).then(async (res) => {
+      const b = (await res.json().catch(() => ({}))) as { ok?: boolean; id?: string; input?: Partial<typeof form>; routes?: MarketRoute[]; research?: Record<string, Research> };
+      if (epoch.current !== myEpoch) return; // Back was pressed first
+      if (!b.ok || !b.id || !b.routes) { if (res.status === 404) setAddress(); return; }
+      setId(b.id); setPath("idea"); setForm((f) => ({ ...f, ...b.input }));
+      setRoutes(b.routes);
+      const held: Record<string, Held> = {};
+      for (const r of b.routes) { const x = b.research?.[r.id]; if (x && x.rules === RESEARCH_RULES) held[r.id] = { ...x, fingerprint: routeFingerprint(r) }; }
+      setResearch(held);
+    }).catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  function restart() { setAddress(); epoch.current++; setPath(null); setRoutes([]); setId(undefined); setResearch({}); setNotes({}); setRetry({}); setPending({}); setMsg(null); setBusy(false); }
 
   async function explore(edits?: { routeId: string; key: "geography" | "buyer"; value: string }[]) {
     const mine = ++exploreSeq.current, myEpoch = epoch.current;
@@ -56,7 +78,7 @@ export default function DiscoverApp() {
     if (mine !== exploreSeq.current || myEpoch !== epoch.current) return; // a newer request, or Back, replaced this one
     setBusy(false);
     if (!r.body.ok) return setMsg(r.body.error ?? "Could not save. Try again.");
-    setId(r.body.id); setRoutes(r.body.routes);
+    setId(r.body.id); setRoutes(r.body.routes); setAddress(r.body.id);
   }
   async function runResearch(routeId: string) {
     const route = routesRef.current.find((x) => x.id === routeId);
