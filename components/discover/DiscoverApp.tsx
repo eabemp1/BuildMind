@@ -49,29 +49,39 @@ export default function DiscoverApp() {
   const exploreSeq = useRef(0);
   const researchSeq = useRef<Record<string, number>>({});
   const setRoutes = (r: MarketRoute[]) => { routesRef.current = r; setRoutesState(r); };
-  const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const set = (k: keyof typeof form) => (e: { target: { value: string } }) => { touch(); setForm((f) => ({ ...f, [k]: e.target.value })); };
   const [retry, setRetry] = useState<Record<string, boolean>>({});
   const note = (routeId: string, text: string | null) => setNotes((n) => { const next = { ...n }; if (text) next[routeId] = text; else delete next[routeId]; return next; });
   // Reopen a saved exploration after a refresh: read-only, so it never searches and never takes a search slot.
-  useEffect(() => {
+  // Newer work always wins: once the founder types, picks a path, searches or goes Back, a late (or retried) restore is dropped.
+  const touched = useRef(false);
+  const restoreSeq = useRef(0);
+  const [restore, setRestore] = useState<"loading" | "failed" | "gone" | null>(null);
+  const touch = () => { touched.current = true; restoreSeq.current++; setRestore(null); };
+  async function restoreSaved() {
     const saved = new URLSearchParams(window.location.search).get("e");
-    if (!saved) return;
-    const myEpoch = epoch.current;
-    void fetch(`/api/discovery/explore?id=${encodeURIComponent(saved)}`).then(async (res) => {
-      const b = (await res.json().catch(() => ({}))) as { ok?: boolean; id?: string; input?: Partial<typeof form>; routes?: MarketRoute[]; research?: Record<string, Research> };
-      if (epoch.current !== myEpoch) return; // Back was pressed first
-      if (!b.ok || !b.id || !b.routes) { if (res.status === 404) setAddress(); return; }
-      setId(b.id); setPath("idea"); setForm((f) => ({ ...f, ...b.input }));
-      setRoutes(b.routes);
-      const held: Record<string, Held> = {};
-      for (const r of b.routes) { const x = b.research?.[r.id]; if (x && x.rules === RESEARCH_RULES) held[r.id] = { ...x, fingerprint: routeFingerprint(r) }; }
-      setResearch(held);
-    }).catch(() => undefined);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (!saved || touched.current) return;
+    const mine = ++restoreSeq.current;
+    setRestore("loading");
+    const current = () => restoreSeq.current === mine && !touched.current;
+    let res: Response, b: { ok?: boolean; id?: string; input?: Partial<typeof form>; routes?: MarketRoute[]; research?: Record<string, Research> };
+    try { res = await fetch(`/api/discovery/explore?id=${encodeURIComponent(saved)}`); b = await res.json().catch(() => ({})); } catch { if (current()) setRestore("failed"); return; }
+    if (!current()) return;
+    if (res.status === 404 || res.status === 400) { setAddress(); return setRestore("gone"); }
+    if (!b.ok || !b.id || !b.routes) return setRestore("failed");
+    setRestore(null);
+    setId(b.id); setPath("idea"); setForm((f) => ({ ...f, ...b.input }));
+    setRoutes(b.routes);
+    const held: Record<string, Held> = {};
+    for (const r of b.routes) { const x = b.research?.[r.id]; if (x && x.rules === RESEARCH_RULES) held[r.id] = { ...x, fingerprint: routeFingerprint(r) }; }
+    setResearch(held);
+  }
+  useEffect(() => { void restoreSaved(); // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  function restart() { setAddress(); epoch.current++; setPath(null); setRoutes([]); setId(undefined); setResearch({}); setNotes({}); setRetry({}); setPending({}); setMsg(null); setBusy(false); }
+  function restart() { touch(); setAddress(); epoch.current++; setPath(null); setRoutes([]); setId(undefined); setResearch({}); setNotes({}); setRetry({}); setPending({}); setMsg(null); setBusy(false); }
 
   async function explore(edits?: { routeId: string; key: "geography" | "buyer"; value: string }[]) {
+    touch();
     const mine = ++exploreSeq.current, myEpoch = epoch.current;
     setBusy(true); setMsg(null);
     const r = await post<{ id: string; routes: MarketRoute[] }>("/api/discovery/explore", { id, ...form, edits });
@@ -129,8 +139,8 @@ export default function DiscoverApp() {
 
       {!path && (
         <div style={{ display: "grid", gap: 10, marginTop: 16 }}>
-          <button style={btn} onClick={() => setPath("idea")}>I have an idea</button>
-          <button style={btn} onClick={() => setPath("problem")}>Help me find a problem</button>
+          <button style={btn} onClick={() => { touch(); setPath("idea"); }}>I have an idea</button>
+          <button style={btn} onClick={() => { touch(); setPath("problem"); }}>Help me find a problem</button>
         </div>
       )}
 
@@ -144,6 +154,15 @@ export default function DiscoverApp() {
           <div style={{ display: "flex", gap: 10 }}><button type="submit" style={btn} disabled={busy}>{busy ? "Working…" : "Find evidence"}</button><button type="button" style={btn} onClick={restart}>Back</button></div>
         </form>
       )}
+
+      {restore === "loading" && <p role="status" style={{ marginTop: 12, fontSize: 14, color: "var(--bm-text2)" }}>Reopening your saved search…</p>}
+      {restore === "failed" && (
+        <div role="alert" style={{ marginTop: 12, fontSize: 14, color: "var(--bm-text2)" }}>
+          <p style={{ margin: "0 0 8px" }}>We could not reopen your saved search. It is still saved.</p>
+          <button style={btn} onClick={() => void restoreSaved()}>Try again</button>
+        </div>
+      )}
+      {restore === "gone" && <p role="status" style={{ marginTop: 12, fontSize: 14, color: "var(--bm-text2)" }}>That saved search was not found. You can start a new one.</p>}
 
       {msg && <p role="status" style={{ marginTop: 12, fontSize: 14, color: "var(--bm-text2)" }}>{msg}</p>}
 
