@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const PROJECT = "aaaaaaaa-0000-4000-8000-000000000001";
+const mocks = vi.hoisted(() => ({ history: [] as object[], persist: vi.fn(), broadcast: vi.fn() }));
 const RECEIPT = "bbbbbbbb-0000-4000-8000-000000000002";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@/lib/supabase/client", () => ({
@@ -12,7 +13,7 @@ vi.mock("@/lib/supabase/client", () => ({
     from: (table: string) => {
       const query = {
         select: () => query, eq: () => query, order: () => query,
-        limit: async () => ({ data: table === "project_summaries" ? [{ id: PROJECT, startup_stage: "Idea" }] : [] }),
+        limit: async () => ({ data: table === "project_summaries" ? [{ id: PROJECT, startup_stage: "Idea" }] : mocks.history }),
         maybeSingle: async () => ({ data: null }),
       };
       return query;
@@ -20,11 +21,13 @@ vi.mock("@/lib/supabase/client", () => ({
   }),
 }));
 vi.mock("@/lib/userBehaviorState", () => ({
-  fetchBehaviorState: async () => ({}), persistBehaviorState: async () => true,
+  fetchBehaviorState: async () => ({}), persistBehaviorState: mocks.persist,
 }));
+vi.mock("@/lib/tabSync", () => ({ broadcastTabEvent: mocks.broadcast }));
 vi.mock("@/components/ReflectionCelebration", () => ({ default: () => null }));
 
 import ReflectPage from "@/app/reflect/page";
+import { storage } from "@/lib/storage";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 (globalThis as unknown as { React: typeof React }).React = React;
@@ -51,6 +54,9 @@ const clickSave = async () => {
 
 beforeEach(() => {
   localStorage.clear();
+  mocks.history = [];
+  mocks.persist.mockReset();
+  mocks.broadcast.mockReset();
   window.history.replaceState(null, "", `/reflect?project=${PROJECT}&outcome=blocked`);
   reads.length = saves.length = 0;
   vi.stubGlobal("fetch", vi.fn(async (input: string, options?: RequestInit) => {
@@ -76,6 +82,7 @@ afterEach(async () => {
   root = null;
   host.remove();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("saved reflection receipts", () => {
@@ -101,5 +108,34 @@ describe("saved reflection receipts", () => {
     expect(reads.at(-1)?.searchParams.get("reflectionId")).toBe(RECEIPT);
     expect(reads.at(-1)?.searchParams.get("projectId")).toBe(PROJECT);
     expect(host.textContent).toContain("Saved exact reflection");
+  });
+  it("credits a lost-response retry after midnight to the original day only", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 9, 23, 59));
+    await mount();
+    await act(async () => {
+      setField("What did you actually try?", "Visited the market");
+      setField("What exactly is blocking you?", "The shop was closed");
+    });
+    await clickSave();
+    vi.setSystemTime(new Date(2026, 11, 10, 0, 1));
+    await clickSave();
+    expect(saves.map((save) => save.dayKey)).toEqual(["2026-12-09", "2026-12-09"]);
+    expect(storage.get("bm_reflect_done_2026-12-09")).toBe("1");
+    expect(storage.get("bm_reflect_done_2026-12-10")).toBeNull();
+    expect(storage.get("bm_reflection_count_2026-12-09")).toBe("1");
+    expect(storage.get("bm_reflection_count_2026-12-10")).toBeNull();
+    expect(mocks.persist.mock.calls.some(([value]) => "reflect_done_date" in value || "today_action" in value)).toBe(false);
+    expect(mocks.broadcast).toHaveBeenCalledWith({ type: "reflection_done", date: "2026-12-09" });
+  });
+
+  it("reopens a receipt without requesting new synthesis, even with five history rows", async () => {
+    mocks.history = Array.from({ length: 5 }, () => ({
+      created_at: new Date().toISOString(), outcome: "learned", note: "Earlier note", confidence: 3,
+    }));
+    window.history.replaceState(null, "", `/reflect?project=${PROJECT}&dayKey=2026-12-09&reflectionId=${RECEIPT}`);
+    await mount();
+    expect(host.textContent).toContain("Saved exact reflection");
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/api/ai/reflect-synthesis"))).toBe(false);
   });
 });
