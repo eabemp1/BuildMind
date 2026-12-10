@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { useRouter } from "next/navigation";
 import { getAllNotifications, markRead, markAllRead, deleteNotification, type AppNotification, type NotifPriority } from "@/lib/notifications";
 import { Bell, Check, Trash2 } from "lucide-react";
+import { NotificationIcon } from "@/components/NotificationIcon";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { sanitizeOutput } from "@/lib/sanitizeOutput";
@@ -51,23 +52,16 @@ function NotifRow({ n, onRead, onDelete }: { n: AppNotification; onRead: (id: st
           style={{ position: "absolute", top: 18, left: -4, width: 8, height: 8, borderRadius: "50%", background: s.dot, boxShadow: `0 0 8px ${s.dot}` }} />
       )}
 
-      <div style={{
-        width: 42, height: 42, borderRadius: 12, flexShrink: 0,
-        background: isUnread ? "var(--bm-bg3)" : "var(--bm-bg2)",
-        border: `1px solid ${isUnread ? s.border : "var(--bm-border)"}`,
-        display: "flex", alignItems: "center", justifyContent: "center", fontSize: 20,
-      }}>
-        {n.emoji}
-      </div>
+      <NotificationIcon notification={n} size={40} />
 
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8, marginBottom: 4 }}>
-          <div style={{ fontSize: 13, fontWeight: isUnread ? 600 : 400, color: isUnread ? "var(--bm-text)" : "var(--bm-text3)", lineHeight: 1.3 }}>
+          <div style={{ fontSize: 13, fontWeight: isUnread ? 600 : 400, color: isUnread ? "var(--bm-text)" : "var(--bm-text2)", lineHeight: 1.3 }}>
             {sanitizeOutput(n.title)}
           </div>
           <span style={{ fontSize: 10, color: "var(--bm-text3)", flexShrink: 0, marginTop: 1 }}>{timeAgo(n.createdAt)}</span>
         </div>
-        <div style={{ fontSize: 12, color: isUnread ? "var(--bm-text2)" : "var(--bm-text3)", lineHeight: 1.6, marginBottom: n.actionLabel ? 8 : 0 }}>
+        <div style={{ fontSize: 12, color: "var(--bm-text2)", lineHeight: 1.6, marginBottom: n.actionLabel ? 8 : 0 }}>
           {sanitizeOutput(n.body)}
         </div>
         {n.actionLabel && (

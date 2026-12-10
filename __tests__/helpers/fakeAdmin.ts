@@ -13,6 +13,8 @@ export class FakeDb {
   beforeUpdate: { table: string; run: (db: FakeDb) => void } | null = null;
   /** Test hook: the next discovery_approve commits, but its response never reaches the caller (a network error). */
   loseNextRpcResponse = false;
+  /** The daily search counter cannot be reached. */
+  failReserve = false;
   beforeInsert: { table: string; run: (db: FakeDb, row: Row) => void } | null = null;
   constructor(seed: Record<string, Row[]> = {}) { this.tables = JSON.parse(JSON.stringify(seed)); }
   from(name: string) { return new Query(this, name); }
@@ -22,6 +24,19 @@ export class FakeDb {
    * Postgres in __tests__/integration/discovery.pg.test.ts; this is only a stand-in for the route tests). All or nothing: a failed write rolls everything back.
    */
   async rpc(fn: string, a: Row): Promise<{ data: unknown; error: { message: string } | null }> {
+    if (fn === "reserve_discovery_search") {
+      // The SQL (supabase/migrations/20261208120000_discovery_search_cap.sql) is proven on real Postgres in discovery.pg.test.ts. This
+      // stand-in takes the slot with no await in between, so concurrent callers are serialised exactly as the row lock does.
+      if (this.failReserve) return { data: null, error: { message: "connection refused" } };
+      const cap = a.p_cap as number;
+      if (!(cap > 0)) return { data: 0, error: null };
+      const day = new Date().toISOString().slice(0, 10);
+      let row = this.rows("discovery_search_usage").find((r) => r.day === day);
+      if (!row) { row = { day, attempts: 0 }; this.rows("discovery_search_usage").push(row); }
+      if ((row.attempts as number) >= cap) return { data: 0, error: null };
+      row.attempts = (row.attempts as number) + 1;
+      return { data: row.attempts, error: null };
+    }
     if (fn !== "discovery_approve") return { data: null, error: { message: `function ${fn} does not exist` } };
     const before = JSON.stringify(this.tables);
     const ts = new Date().toISOString();

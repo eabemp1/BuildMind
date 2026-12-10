@@ -221,3 +221,76 @@ suite("approving a Discovery check on real Postgres", () => {
     expect((await today())!.value.projectId).toBe(P1);
   });
 });
+
+// ── Daily search cap: reserve_discovery_search on real Postgres ───────────────────────────────────────────────────────
+import { reserveSearchSlot } from "@/lib/discovery/searchCap";
+
+suite("discovery daily search cap on real Postgres", () => {
+  let cap: ReturnType<typeof makePgAdmin>;
+  const cq = (sql: string, p: unknown[] = []) => cap.pool.query(sql, p).then((r: { rows: Record<string, unknown>[] }) => r.rows);
+  beforeAll(async () => { cap = makePgAdmin(URL_!); const [r] = await cq("select current_database() as d"); if (!SAFE.test(String(r.d))) throw new Error(`Refusing to truncate tables in "${r.d}"`); });
+  afterAll(async () => { await cap.end(); });
+  beforeEach(async () => { await cq("truncate discovery_search_usage"); });
+  const attempts = async () => Number((await cq("select coalesce(sum(attempts),0) as n from discovery_search_usage where day = (now() at time zone 'utc')::date"))[0].n);
+
+  it("two simultaneous requests for the last slot: exactly one gets it (30 rounds)", async () => {
+    for (let round = 0; round < 30; round++) {
+      await cq("truncate discovery_search_usage");
+      await cq("insert into discovery_search_usage (day, attempts) values ((now() at time zone 'utc')::date, 9)");
+      const out = await Promise.all([reserveSearchSlot(cap as never, 10), reserveSearchSlot(cap as never, 10)]);
+      expect(out.filter((o) => o === "reserved")).toHaveLength(1);
+      expect(out.filter((o) => o === "limit")).toHaveLength(1);
+      expect(await attempts()).toBe(10);
+    }
+  });
+
+  it("40 concurrent requests against a cap of 10 (including the first of the day): exactly 10 slots are given", async () => {
+    for (let round = 0; round < 10; round++) {
+      await cq("truncate discovery_search_usage");
+      const out = await Promise.all(Array.from({ length: 40 }, () => reserveSearchSlot(cap as never, 10)));
+      expect(out.filter((o) => o === "reserved")).toHaveLength(10);
+      expect(out.filter((o) => o === "limit")).toHaveLength(30);
+      expect(await attempts()).toBe(10);
+    }
+  });
+
+  it("slots are numbered 1..cap, and a full day stays full", async () => {
+    const nums = (await Promise.all(Array.from({ length: 5 }, () => cap.rpc("reserve_discovery_search", { p_cap: 5 })))).map((r) => r.data as number).sort();
+    expect(nums).toEqual([1, 2, 3, 4, 5]);
+    expect((await cap.rpc("reserve_discovery_search", { p_cap: 5 })).data).toBe(0);
+    expect(await attempts()).toBe(5);
+  });
+
+  it("a cap of 0 gives nothing and writes nothing; raising the cap mid-day gives the extra slots", async () => {
+    expect((await cap.rpc("reserve_discovery_search", { p_cap: 0 })).data).toBe(0);
+    expect(await cq("select * from discovery_search_usage")).toHaveLength(0);
+    expect((await cap.rpc("reserve_discovery_search", { p_cap: 1 })).data).toBe(1);
+    expect((await cap.rpc("reserve_discovery_search", { p_cap: 1 })).data).toBe(0);
+    expect((await cap.rpc("reserve_discovery_search", { p_cap: 2 })).data).toBe(2);
+  });
+
+  it("a new UTC day starts at zero: yesterday's full count does not carry over", async () => {
+    await cq("insert into discovery_search_usage (day, attempts) values ((now() at time zone 'utc')::date - 1, 10)");
+    expect((await cap.rpc("reserve_discovery_search", { p_cap: 10 })).data).toBe(1);
+  });
+
+  it("only service_role can execute it, even with Supabase's default grants", async () => {
+    const sig = "public.reserve_discovery_search(integer)";
+    const can = async (role: string) => (await cq("select has_function_privilege($1, $2, 'execute') as ok", [role, sig]))[0].ok;
+    expect(await can("anon")).toBe(false);
+    expect(await can("authenticated")).toBe(false);
+    expect(await can("service_role")).toBe(true);
+    const as = async (role: string) => { const c = await cap.pool.connect(); try { await c.query(`set role ${role}`); return await c.query("select public.reserve_discovery_search(10)").then(() => "allowed", (e: { message: string }) => e.message); } finally { await c.query("reset role").catch(() => undefined); c.release(); } };
+    expect(await as("anon")).toMatch(/permission denied/);
+    expect(await as("authenticated")).toMatch(/permission denied/);
+    expect(await as("service_role")).toBe("allowed");
+  });
+
+  it("the usage table is not readable by anon or authenticated (RLS on, no policies)", async () => {
+    await cq("insert into discovery_search_usage (day, attempts) values ((now() at time zone 'utc')::date, 3)");
+    for (const role of ["anon", "authenticated"]) {
+      const c = await cap.pool.connect();
+      try { await c.query(`set role ${role}`); expect((await c.query("select * from discovery_search_usage")).rows).toHaveLength(0); } finally { await c.query("reset role").catch(() => undefined); c.release(); }
+    }
+  });
+});

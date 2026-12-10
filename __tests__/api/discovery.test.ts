@@ -14,14 +14,17 @@ const h = vi.hoisted(() => ({ db: null as unknown, uid: "0b328401-d620-482e-87b6
 vi.mock("@/app/api/ai/_planCheck", () => ({ getRouteUser: async () => (h.uid ? { ok: true, userId: h.uid, plan: "free" } : null) }));
 vi.mock("@/app/api/ai/_utils", () => ({ hasAdminEnv: () => true }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => h.db }));
-vi.mock("@/app/api/ai/_usageGate", () => ({ gateAIUsage: async () => null }));
-vi.mock("@/lib/discovery/deps", () => ({ realDeps: { gather: (q: string[]) => h.gather(q), extract: (p: string) => h.extract(p) } }));
+vi.mock("@/app/api/ai/_usageGate", () => ({ gateAIUsage: async () => null, peekAIUsage: async () => null, chargeAIUsageGate: async () => ({ receipt: { charged: false, month: "2026-12", today: "2026-12-08" } }) }));
+vi.mock("@/lib/discovery/deps", () => ({ createRealDeps: () => ({ deps: { gather: (q: string[]) => h.gather(q), extract: (p: string) => h.extract(p) }, receipt: () => null, extraction: "model" }) }));
 
 import { POST as explore } from "@/app/api/discovery/explore/route";
 import { POST as signal } from "@/app/api/discovery/signal/route";
 import { POST as decide } from "@/app/api/discovery/decide/route";
 import { POST as research } from "@/app/api/discovery/research/route";
 import type { FakeDb as Db } from "../helpers/fakeAdmin";
+import { buildCard } from "@/lib/discovery/card";
+import { recommend } from "@/lib/discovery/recommend";
+import type { Claim, MarketRoute } from "@/lib/discovery/types";
 
 const db = () => h.db as Db;
 const call = async (fn: (r: Request) => Promise<Response>, body: unknown) => {
@@ -32,6 +35,7 @@ const call = async (fn: (r: Request) => Promise<Response>, body: unknown) => {
 beforeEach(() => {
   process.env.NEXT_PUBLIC_DISCOVERY_ENABLED = "1";
   delete process.env.DISCOVERY_LIVE_RESEARCH;
+  process.env.TAVILY_API_KEY = "tvly-fixture"; // the provider itself is mocked below; the route only checks that a key exists
   h.uid = A;
   h.gather = async () => []; h.extract = async () => ({ claims: [] });
   h.db = new FakeDb({
@@ -39,7 +43,7 @@ beforeEach(() => {
     discovery_explorations: [{ id: EX, user_id: A, input: {}, routes: [] }],
   });
 });
-afterEach(() => { delete process.env.NEXT_PUBLIC_DISCOVERY_ENABLED; delete process.env.DISCOVERY_LIVE_RESEARCH; });
+afterEach(() => { delete process.env.NEXT_PUBLIC_DISCOVERY_ENABLED; delete process.env.DISCOVERY_LIVE_RESEARCH; delete process.env.TAVILY_API_KEY; });
 
 describe("flag off", () => {
   it("every route answers 404 and writes nothing", async () => {
@@ -397,7 +401,7 @@ describe("research: saves are per route and never overwrite each other (D01)", (
   };
   beforeEach(() => { process.env.DISCOVERY_LIVE_RESEARCH = "1"; });
   const stored = () => (db().rows("discovery_explorations")[0].research ?? {}) as Record<string, unknown>;
-  const src = (n: number) => ({ n, title: "t", url: `https://s${n}.example.org/`, text: "Hawkers in Accra lose sales." });
+  const src = (n: number) => ({ n, opened: true, title: "t", url: `https://s${n}.example.org/`, text: "Hawkers in Accra lose sales." });
 
   it("two routes researched at the same time both end up saved", async () => {
     seedRoutes();
@@ -439,5 +443,137 @@ describe("research: saves are per route and never overwrite each other (D01)", (
     const r = await call(research, { explorationId: EX, routeId: "local:accra" });
     expect(r.body.saved).toBe(true);
     expect(Object.keys(stored()).sort()).toEqual(["international:germany", "international:other", "local:accra"]);
+  });
+});
+
+describe("research: a result cached under the old evidence rules cannot restore an invalid Explore", () => {
+  const NOW = new Date("2026-12-04T12:00:00Z");
+  const OPENED = { n: 1, opened: true, title: "Laundry habits report", url: "https://alpha.example.org/laundry", age: "2026-10-01", text: "In Accra, office workers lose hours each week on laundry. In Accra, they drop clothes at a dry cleaner on Saturdays instead. Interviews were held on 12 September 2026." };
+  const FAILED = { n: 2, opened: false, title: "Dry cleaner hours survey", url: "https://beta.example.net/hours", age: "2026-10-05", text: "In Accra, dry cleaners close before six in the evening on weekdays, say customers surveyed on 20 September 2026." };
+  const cl = (o: Record<string, unknown>) => ({ type: "current_demand", kind: "self_report", geography: "Accra", segment: "office workers", ...o });
+  const EXTRACT = { claims: [
+    cl({ source: 1, section: "who", text: "Office workers lose hours to laundry.", quote: "office workers lose hours each week on laundry", observedAt: "2026-09-12" }),
+    cl({ source: 1, section: "do_now", text: "They use a dry cleaner on Saturdays.", quote: "they drop clothes at a dry cleaner on Saturdays", observedAt: "2026-09-12" }),
+    cl({ source: 2, section: "who", text: "Dry cleaners close early on weekdays.", quote: "dry cleaners close before six in the evening on weekdays", observedAt: "2026-09-20" }),
+  ] };
+  // What the old code saved for this same search: the snippet counted as a second read source, so the claims stood.
+  const oldClaims = [
+    { id: "r1-0", section: "who", text: "Office workers lose hours to laundry.", type: "current_demand", kind: "self_report", sourceUrl: OPENED.url, publishedAt: "2026-10-01", observedAt: "2026-09-12", geography: "Accra", segment: "office workers", quote: "office workers lose hours each week on laundry" },
+    { id: "r1-1", section: "do_now", text: "They use a dry cleaner on Saturdays.", type: "current_demand", kind: "self_report", sourceUrl: OPENED.url, publishedAt: "2026-10-01", observedAt: "2026-09-12", geography: "Accra", segment: "office workers", quote: "they drop clothes at a dry cleaner on Saturdays" },
+    { id: "r2-2", section: "who", text: "Dry cleaners close early on weekdays.", type: "current_demand", kind: "self_report", sourceUrl: FAILED.url, publishedAt: "2026-10-05", observedAt: "2026-09-20", geography: "Accra", segment: "office workers", quote: "dry cleaners close before six in the evening on weekdays" },
+  ];
+  let accra: MarketRoute;
+  const stored = () => (db().rows("discovery_explorations")[0].research ?? {}) as Record<string, { key: string; at: string; result: { rules?: number; sourcesRead: number; claims: Claim[] } }>;
+  const verdict = (claims: Claim[]) => recommend(buildCard(accra, claims, NOW)).action;
+  const seed = async (entry: (key: { old: string; current: string; v2: string; v3: string; v4: string; v5: string; v6: string }) => unknown) => {
+    const { createHash } = await import("crypto");
+    const { routeFingerprint } = await import("@/lib/discovery/edits");
+    const { RESEARCH_RULES } = await import("@/lib/discovery/research");
+    const fp = routeFingerprint(accra);
+    const sha = (s: string) => createHash("sha1").update(s).digest("hex").slice(0, 12);
+    const ex = db().rows("discovery_explorations")[0];
+    ex.routes = [accra]; ex.updated_at = new Date(Date.now() - 1000).toISOString();
+    ex.research = { [accra.id]: entry({ old: sha(fp), current: sha(`${fp}|rules${RESEARCH_RULES}`), v2: sha(`${fp}|rules2`), v3: sha(`${fp}|rules3`), v4: sha(`${fp}|rules4`), v5: sha(`${fp}|rules5`), v6: sha(`${fp}|rules6`) }) };
+  };
+  beforeEach(async () => {
+    process.env.DISCOVERY_LIVE_RESEARCH = "1";
+    accra = (await import("@/lib/discovery/markets")).inferMarkets({ idea: "laundry service in Accra for office workers" })[0] as MarketRoute;
+    h.gather = vi.fn(async () => [OPENED, FAILED]); h.extract = async () => EXTRACT;
+  });
+
+  it("precondition: the old result really would have shown Explore", () => {
+    expect(verdict(oldClaims as unknown as Claim[])).toBe("explore");
+  });
+
+  it("a pre-fix cached result (same assumptions, under 24 hours old) is not served; the search is redone and the answer is Hold", async () => {
+    await seed(({ old }) => ({ key: old, at: new Date().toISOString(), result: { claims: oldClaims, sourcesRead: 2, partial: false, note: null, queries: [] } }));
+    const r = await call(research, { explorationId: EX, routeId: accra.id });
+    expect(r.status).toBe(200);
+    expect(r.body.cached).toBe(false);
+    expect(h.gather).toHaveBeenCalledTimes(1);
+    expect(r.body.result.sourcesRead).toBe(1);
+    expect(r.body.result.rules).toBe(7);
+    expect(r.body.result.claims.some((c: Claim) => c.sourceUrl === FAILED.url)).toBe(false);
+    expect(r.body.result.leads).toHaveLength(1);
+    expect(verdict(r.body.result.claims)).toBe("hold");
+    // The old entry is replaced, so it cannot come back later.
+    expect(stored()[accra.id].result.rules).toBe(7);
+    expect(stored()[accra.id].result.claims.some((c) => c.sourceUrl === FAILED.url)).toBe(false);
+  });
+
+  it("an old result that carries the new key but not the new rules marker is not served either", async () => {
+    await seed(({ current }) => ({ key: current, at: new Date().toISOString(), result: { claims: oldClaims, sourcesRead: 2, partial: false, note: null, queries: [] } }));
+    const r = await call(research, { explorationId: EX, routeId: accra.id });
+    expect(r.body.cached).toBe(false);
+    expect(verdict(r.body.result.claims)).toBe("hold");
+  });
+
+  it("a result saved under the previous rules (opened pages only, no support check) is not served either", async () => {
+    await seed(({ v2 }) => ({ key: v2, at: new Date().toISOString(), result: { claims: oldClaims, sourcesRead: 2, partial: false, note: null, queries: [], leads: [], rules: 2 } }));
+    const r = await call(research, { explorationId: EX, routeId: accra.id });
+    expect(r.body.cached).toBe(false);
+    expect(r.body.result.rules).toBe(7);
+    expect(r.body.result.hypotheses).toEqual(expect.any(Array));
+  });
+
+  it("a result saved under rules 3 (before the opposite-meaning check) is not served either", async () => {
+    await seed(({ v3 }) => ({ key: v3, at: new Date().toISOString(), result: { claims: oldClaims, sourcesRead: 2, partial: false, note: null, queries: [], leads: [], hypotheses: [], rules: 3 } }));
+    const r = await call(research, { explorationId: EX, routeId: accra.id });
+    expect(r.body.cached).toBe(false);
+    expect(r.body.result.rules).toBe(7);
+  });
+
+  it("a result saved under rules 4 (before the same-group/product/place/date and same-survey checks) is not served either", async () => {
+    await seed(({ v4 }) => ({ key: v4, at: new Date().toISOString(), result: { claims: oldClaims, sourcesRead: 2, partial: false, note: null, queries: [], leads: [], hypotheses: [], rules: 4 } }));
+    const r = await call(research, { explorationId: EX, routeId: accra.id });
+    expect(r.body.cached).toBe(false);
+    expect(r.body.result.rules).toBe(7);
+  });
+
+  it("a result saved under rules 5 (before one-statement linking and same-finding support) is not served either", async () => {
+    await seed(({ v5 }) => ({ key: v5, at: new Date().toISOString(), result: { claims: oldClaims, sourcesRead: 2, partial: false, note: null, queries: [], leads: [], hypotheses: [], rules: 5 } }));
+    const r = await call(research, { explorationId: EX, routeId: accra.id });
+    expect(r.body.cached).toBe(false);
+    expect(r.body.result.rules).toBe(7);
+  });
+
+  it("a rules-6 result that said Explore is not reused under rules 7: the search is redone and the fresh answer is Hold", async () => {
+    // Same assumptions, saved minutes ago, carrying the rules-6 key and marker, with claims that really did add up to Explore.
+    await seed(({ v6 }) => ({ key: v6, at: new Date().toISOString(), result: { claims: oldClaims, sourcesRead: 2, partial: false, note: null, queries: [], leads: [], hypotheses: [], rules: 6 } }));
+    const r = await call(research, { explorationId: EX, routeId: accra.id });
+    expect(r.body.cached).toBe(false);
+    expect(h.gather).toHaveBeenCalledTimes(1);
+    expect(r.body.result.rules).toBe(7);
+    expect(verdict(r.body.result.claims)).toBe("hold");
+    expect(stored()[accra.id].result.rules).toBe(7); // the rules-6 entry is replaced
+  });
+
+  it("a rules-6 marker under today's key is not served either (the marker alone is enough)", async () => {
+    await seed(({ current }) => ({ key: current, at: new Date().toISOString(), result: { claims: oldClaims, sourcesRead: 2, partial: false, note: null, queries: [], leads: [], hypotheses: [], rules: 6 } }));
+    const r = await call(research, { explorationId: EX, routeId: accra.id });
+    expect(r.body.cached).toBe(false);
+    expect(r.body.result.rules).toBe(7);
+  });
+
+  it("if the redo cannot open any page, the old Explore is still not shown: the founder gets an honest retry state", async () => {
+    await seed(({ old }) => ({ key: old, at: new Date().toISOString(), result: { claims: oldClaims, sourcesRead: 2, partial: false, note: null, queries: [] } }));
+    h.gather = vi.fn(async () => [FAILED]);
+    const r = await call(research, { explorationId: EX, routeId: accra.id });
+    expect(r.body.result).toMatchObject({ sourcesRead: 0, claims: [], partial: true, rules: 7 });
+    expect(verdict(r.body.result.claims)).toBe("hold");
+  });
+
+  it("a result saved under today's rules is still served from the cache, with no new search", async () => {
+    // Two opened pages make a complete (non-partial) result, which is the kind that gets saved.
+    h.gather = vi.fn(async () => [OPENED, { ...FAILED, opened: true }]);
+    await seed(() => undefined); // the exploration holds this route, with nothing cached yet
+    const first = await call(research, { explorationId: EX, routeId: accra.id });
+    expect(first.body.saved).toBe(true);
+    (h.gather as ReturnType<typeof vi.fn>).mockClear();
+    const again = await call(research, { explorationId: EX, routeId: accra.id });
+    expect(again.body.cached).toBe(true);
+    expect(h.gather).not.toHaveBeenCalled();
+    expect(again.body.result.sourcesRead).toBe(2);
+    expect(again.body.result.rules).toBe(7);
   });
 });

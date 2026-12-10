@@ -11,6 +11,7 @@ import { act } from "react";
 
 vi.mock("@/lib/queries", () => ({ useProjectsQuery: () => ({ data: [{ id: "p1", title: "Project One" }, { id: "p2", title: "Project Two" }] }) }));
 vi.mock("next/link", () => ({ default: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a> }));
+import { RESEARCH_RULES } from "@/lib/discovery/research";
 import DiscoverApp from "@/components/discover/DiscoverApp";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -19,7 +20,7 @@ import DiscoverApp from "@/components/discover/DiscoverApp";
 const route = (id: string, segment: string, place: string) => ({ id, label: `Local buyers: ${place}`, geography: { kind: "local", place }, segment, user: segment, payer: segment, businessType: "service", workflow: "payments", assumptions: [], question: null });
 const day = (n: number) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
 const claim = (o: Record<string, unknown>) => ({ id: "c", section: "who", text: "Claim text", type: "current_demand", kind: "self_report", sourceUrl: "https://a.example.org/1", publishedAt: day(20), observedAt: day(30), geography: "Accra", segment: "hawkers", quote: "quote one for the claim", ...o });
-const result = (claims: unknown[], extra: Record<string, unknown> = {}) => ({ claims, sourcesRead: 2, partial: false, note: null, ...extra });
+const result = (claims: unknown[], extra: Record<string, unknown> = {}) => ({ claims, sourcesRead: 2, partial: false, note: null, leads: [], rules: RESEARCH_RULES, ...extra });
 
 type Req = { url: string; body: Record<string, unknown> };
 let reqs: Req[];
@@ -93,6 +94,67 @@ describe("D01: requests that fail, repeat or arrive late", () => {
     expect(host.textContent).toContain("Retry found this claim");
     expect(buttons(/Search again/)).toHaveLength(0);
     expect(reqs.filter(research)).toHaveLength(2);
+  });
+
+  it.each([
+    ["limit", "Daily search limit reached"],
+    ["unavailable", "Search unavailable"],
+  ])("when no new search can run (%s), the evidence already on screen stays and the reason is said", async (failure, text) => {
+    await startExploration([route("local:accra", "hawkers", "Accra")]);
+    handlers.unshift((r) => (research(r) ? json({ ok: true, result: result([claim({ text: "Evidence already held" })], { partial: true, note: "Reading the sources took too long. Try again." }) }) : undefined));
+    await click(/Search for evidence/);
+    expect(host.textContent).toContain("Evidence already held");
+    handlers.unshift((r) => (research(r) ? json({ ok: true, failure, note: text, result: null }) : undefined));
+    await click(/Search again/);
+    expect(host.textContent).toContain("Evidence already held");
+    expect(host.textContent).toContain(text);
+    expect(host.textContent).not.toContain("No readable sources");
+  });
+
+  it.each([
+    ["limit", "Daily search limit reached"],
+    ["unavailable", "Search unavailable"],
+  ])("an older evidence card restored by a %s keeps a manual retry, which works once search recovers", async (failure, text) => {
+    await startExploration([route("local:accra", "hawkers", "Accra")]);
+    const older = result([claim({ text: "Older evidence" })]); // a complete, saved result: normally no retry button
+    handlers.unshift((r) => (research(r) ? json({ ok: true, failure, note: text, result: older }) : undefined));
+    await click(/Search for evidence/);
+    expect(host.textContent).toContain("Older evidence");
+    expect(host.textContent).toContain(text);
+    const again = () => Array.from(host.querySelectorAll("button")).find((b) => /Search again/.test(b.textContent ?? ""));
+    expect(again()).toBeTruthy(); // the retry is still there, on top of a card that is not partial
+    handlers.unshift((r) => (research(r) ? json({ ok: true, result: result([claim({ text: "Fresh evidence" })]) }) : undefined));
+    await click(/Search again/);
+    expect(host.textContent).toContain("Fresh evidence");
+    expect(again()).toBeUndefined(); // recovered: the card is current, the retry goes away
+  });
+
+  it("the tracker outage message itself is shown as-is (503), and the genuine 'switched off' answers still say so", async () => {
+    await startExploration([route("local:accra", "hawkers", "Accra")]);
+    const tracker = "AI usage tracking is temporarily unavailable. Please try again in a moment.";
+    handlers.unshift((r) => (research(r) ? json({ ok: false, success: false, error: tracker }, 503) : undefined));
+    await click(/Search for evidence/);
+    expect(host.textContent).toContain(tracker);
+    expect(host.textContent).not.toContain("not switched on");
+    for (const reply of [json({ ok: false, error: "Live research is not switched on.", code: "live_research_off" }, 503), json({ ok: false, error: "Not found" }, 404), json({ ok: false, error: "Not available." }, 503)]) {
+      const copy = reply.clone();
+      handlers.unshift((r) => (research(r) ? copy.clone() : undefined));
+      await click(/Search for evidence/);
+      expect(host.textContent).toContain("not switched on");
+    }
+  });
+
+  it("a refused retry (tracker outage or allowance used up) keeps the evidence on screen and the retry available", async () => {
+    await startExploration([route("local:accra", "hawkers", "Accra")]);
+    handlers.unshift((r) => (research(r) ? json({ ok: true, result: result([claim({ text: "Evidence already held" })], { partial: true, note: "Reading the sources took too long. Try again." }) }) : undefined));
+    await click(/Search for evidence/);
+    for (const [status, error] of [[503, "AI usage tracking is temporarily unavailable. Please try again in a moment."], [429, "Daily AI limit reached for AI Coach and other AI features (3 calls/day on the free plan)."]] as const) {
+      handlers.unshift((r) => (research(r) ? json({ ok: false, success: false, error }, status) : undefined));
+      await click(/Search again/);
+      expect(host.textContent).toContain("Evidence already held");
+      expect(host.textContent).toContain(error);
+      expect(Array.from(host.querySelectorAll("button")).some((b) => /Search again/.test(b.textContent ?? ""))).toBe(true);
+    }
   });
 
   it("a reply for assumptions the founder has since edited never fills the card", async () => {

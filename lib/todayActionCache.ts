@@ -1,3 +1,4 @@
+import { newActionInstance } from "@/lib/actionId";
 import { timeLabel } from "@/lib/today/minutes";
 import { buildPersonalizedTodayDraft } from "@/lib/todayDrafts";
 import type { summarizeFounderIntelligenceForClient } from "@/lib/founderIntelligence";
@@ -46,6 +47,8 @@ export type TodayActionCache = {
   stage: string;
   data: TodayActionData;
   generatedAt: string;
+  /** This action's own id, stamped when it is created or replaced (see lib/server/actionInstance.ts). Kept as it is on re-saves. */
+  instance?: string;
   source: "overnight" | "today-action";
   /** How many times this exact task has been served without a matching reflection. */
   shown_count?: number;
@@ -179,7 +182,7 @@ export async function upsertTodayActionCache(
       {
         user_id: userId,
         key: "today_action_cache",
-        value: { ...cache, shown_count: shownCount },
+        value: { ...cache, instance: cache.instance ?? newActionInstance(), shown_count: shownCount },
         updated_at: new Date().toISOString(),
       },
       { onConflict: "user_id,key" },
@@ -212,7 +215,7 @@ export async function commitBriefingActionCache(
     return observed && now.getTime() <= Date.parse(observed) ? new Date(Date.parse(observed) + 1).toISOString() : now.toISOString();
   };
   if (!row) {
-    const { error } = await db.from("user_behavior_state").insert({ user_id: userId, key: "today_action_cache", value: { ...cache, shown_count: 1 }, updated_at: stamp() });
+    const { error } = await db.from("user_behavior_state").insert({ user_id: userId, key: "today_action_cache", value: { ...cache, instance: cache.instance ?? newActionInstance(), shown_count: 1 }, updated_at: stamp() });
     if (!error) return "written";
     if (error.code === "23505" || /duplicate key|unique constraint/i.test(error.message ?? "")) return "conflict";
     throw new Error(error.message ?? "Failed to persist today_action_cache");
@@ -224,7 +227,7 @@ export async function commitBriefingActionCache(
     return held.projectId === cache.projectId ? "conflict" : "other_project";
   }
   const observed = (row.updated_at as string | null) ?? null;
-  let q = db.from("user_behavior_state").update({ value: { ...cache, shown_count: nextShownCount(row.value as TodayActionCache | null, cache) }, updated_at: stamp(observed) }).eq("user_id", userId).eq("key", "today_action_cache");
+  let q = db.from("user_behavior_state").update({ value: { ...cache, instance: cache.instance ?? newActionInstance(), shown_count: nextShownCount(row.value as TodayActionCache | null, cache) }, updated_at: stamp(observed) }).eq("user_id", userId).eq("key", "today_action_cache");
   q = observed === null ? q.is("updated_at", null) : q.eq("updated_at", observed);
   const { data: hit, error } = await q.select("user_id");
   if (error) throw new Error(error.message ?? "Failed to persist today_action_cache");

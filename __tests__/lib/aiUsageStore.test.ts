@@ -13,7 +13,7 @@ vi.mock("@/lib/supabase/admin", () => ({
   }),
 }));
 
-import { spendAIUsage, readAIUsage } from "@/lib/server/aiUsageStore";
+import { spendAIUsage, readAIUsage, AIUsageUnavailableError } from "@/lib/server/aiUsageStore";
 
 const args = { userId: "u1", feature: "general" as const, month: "2026-10", today: "2026-10-02", monthlyLimit: 30, dailyLimit: 3 };
 const missing = { code: "PGRST202", message: "Could not find the function public.bm_ai_usage_spend" };
@@ -40,6 +40,17 @@ describe("spendAIUsage", () => {
     expect(rpc.mock.calls.map((c) => c[0])).toEqual(["bm_ai_usage_spend", "increment_ai_usage_daily_capped", "increment_ai_usage_capped"]);
     // the legacy functions have no p_feature argument
     expect(rpc.mock.calls[1][1]).not.toHaveProperty("p_feature");
+  });
+
+  it("v2Only (a caller that may have to refund): the legacy shared counters are NEVER charged; it throws instead", async () => {
+    rpc.mockResolvedValueOnce({ data: null, error: missing });          // bm_ai_usage_spend is not deployed
+    await expect(spendAIUsage({ ...args, v2Only: true })).rejects.toBeInstanceOf(AIUsageUnavailableError);
+    expect(rpc.mock.calls.map((c) => c[0])).toEqual(["bm_ai_usage_spend"]); // no increment_ai_usage_* call at all
+  });
+
+  it("v2Only still charges the per-bucket counter when it is deployed", async () => {
+    rpc.mockResolvedValueOnce({ data: { ok: true, monthly: 2 }, error: null });
+    expect(await spendAIUsage({ ...args, v2Only: true })).toMatchObject({ ok: true, mode: "v2" });
   });
 
   it("legacy path hands the daily slot back when the monthly cap blocks", async () => {

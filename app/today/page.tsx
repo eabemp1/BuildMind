@@ -12,6 +12,8 @@ import EnergyCheck from "@/components/today/EnergyCheck";
 import TrackedLinks from "@/components/today/TrackedLinks";
 import { inferSource, needsTrackedLink } from "@/lib/linkNudge";
 import { prepKindFor } from "@/lib/prep/kinds";
+import { newActionInstance } from "@/lib/actionId";
+import { useTodayDraft, workHrefFor } from "@/lib/today/useTodayDraft";
 import { draftLabel, type DraftShape } from "@/lib/today/draftLine";
 import { moodFor, MOOD_META, isCalm, nextTick } from "@/lib/today/mood";
 import MoodStrip from "@/components/today/MoodStrip";
@@ -1128,7 +1130,7 @@ function TodayContent() {
                 // task text would stay excluded forever, including on
                 // tomorrow's fresh generation.
                 lastRejectedActionRef.current = null;
-                const cacheValue = { date: today, projectId, stage: currentStage, data: actionData };
+                const cacheValue = { date: today, projectId, stage: currentStage, data: actionData, instance: newActionInstance() };
                 const nowTs = Date.now().toString();
                 storage.setJSON(cacheKey, cacheValue);
                 if (userId) storage.set(`bm_today_action_cache_ts_${userId}`, nowTs);
@@ -1157,7 +1159,7 @@ function TodayContent() {
         setAiFetchFailed(false);
         lastGoodActionRef.current = actionData;
         lastRejectedActionRef.current = null;
-        const cacheValue = { date: today, projectId, stage: currentStage, data: actionData };
+        const cacheValue = { date: today, projectId, stage: currentStage, data: actionData, instance: newActionInstance() };
         storage.setJSON(cacheKey, cacheValue);
         if (userId) storage.set(`bm_today_action_cache_ts_${userId}`, Date.now().toString());
         persistBehaviorState({ today_action_cache: cacheValue });
@@ -1394,9 +1396,6 @@ function TodayContent() {
   // step aside.
   const prepKind = actionData?.action ? prepKindFor(actionData.action, actionData.missionKind ?? null) : null;
   // Everything that opens the prepared work goes to the Work page, on this task.
-  const workHref = actionData?.action
-    ? `/work?${new URLSearchParams({ task: actionData.action, ...(actionData.missionKind ? { mk: actionData.missionKind } : {}), ...(actionData.firstStep ? { step: actionData.firstStep } : {}) }).toString()}`
-    : "/work";
   // A test pinned from Break My Startup keeps steering Today until it is resolved or released. This lets the founder let it go.
   const [pin, setPin] = useState<{ predictionId: string; testId: string; title: string } | null>(null);
   const [pinBusy, setPinBusy] = useState(false);
@@ -1429,19 +1428,13 @@ function TodayContent() {
   }, [activeProjectId]);
 
   // Says on the button whether BuildMind has already drafted this task. Read-only: it never starts a draft.
-  const [draftShape, setDraftShape] = useState<DraftShape | null>(null);
+  // Today's saved draft for the task on screen, tagged to that exact task so a replaced task can never link the old one's draft.
   const draftTask = actionData?.action ?? null;
   const draftMk = actionData?.missionKind ?? null;
-  useEffect(() => {
-    if (!draftTask) { setDraftShape(null); return; }
-    let live = true;
-    const qs = new URLSearchParams({ task: draftTask, day: localDayKey(), ...(activeProjectId ? { project: activeProjectId } : {}), ...(draftMk ? { mk: draftMk } : {}) });
-    fetch(`/api/today/draft?${qs}`, { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((j) => { if (live) setDraftShape(j?.draft ?? null); })
-      .catch(() => { if (live) setDraftShape(null); });
-    return () => { live = false; };
-  }, [draftTask, draftMk, activeProjectId]);
+  const draftShape = useTodayDraft({ task: draftTask, missionKind: draftMk, projectId: activeProjectId, day: localDayKey(), instance: aiAction ?? null });
+  // Everything that opens the prepared work goes to the Work page, on this exact project and, when one is found for this task, this
+  // exact draft. Today has no channel choice it can trust (the older picker below is not saved anywhere), so none is passed.
+  const workHref = workHrefFor(actionData, activeProjectId, draftShape);
   const mood = moodFor(actionData?.missionKind, prepKind);
   // Active mood layer (lib/today/mood.ts): focus engages the page, calm moods fold the extras away,
   // and every mood change replays the entrance.
