@@ -240,23 +240,6 @@ export async function POST(request: Request) {
     return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
   }
 
-  // ── Usage enforcement ──────────────────────────────────────────────────────
-  try {
-    await enforceAndTrackAIUsage(routeUser.userId, routeUser.plan, "core");
-  } catch (usageErr) {
-    const msg = usageErr instanceof Error ? usageErr.message : String(usageErr);
-    if (msg.toLowerCase().includes("limit reached")) {
-      return NextResponse.json(
-        { success: false, error: msg, upgradeUrl: "/upgrade" },
-        { status: 429 },
-      );
-    }
-    // Counters unreachable: never serve uncounted AI to a free user (thrown only for free).
-    if (usageErr instanceof AIUsageUnavailableError) {
-      return NextResponse.json({ ok: false, success: false, error: usageErr.message }, { status: 503 });
-    }
-  }
-
   try {
     const rawBody = await request.json().catch(() => ({}));
     const parseResult = ReflectActionSchema.safeParse(rawBody);
@@ -267,6 +250,45 @@ export async function POST(request: Request) {
       );
     }
     const body: ReflectActionInput = parseResult.data;
+    const reflectionDay = resolveDayKey(body.dayKey);
+    const scopedKey = body.projectId && body.idempotencyKey
+      ? `${body.projectId}:${body.taskId ?? "-"}:${reflectionDay}:${body.idempotencyKey}`
+      : undefined;
+
+    // A committed retry only acknowledges the original reflection. It does not consume another allowance
+    // slot, rerun coaching, or replay any task/progress effects, even after local midnight.
+    if (scopedKey && body.projectId && hasAdminEnv()) {
+      const { data: receipt, error: receiptError } = await createAdminClient().from("reflections")
+        .select("id")
+        .eq("user_id", routeUser.userId)
+        .eq("project_id", body.projectId)
+        .eq("idempotency_key", scopedKey)
+        .maybeSingle();
+      if (!receiptError && typeof receipt?.id === "string" && receipt.id) {
+        return NextResponse.json({
+          success: true,
+          data: { ...FALLBACKS.learned, witnessed: "Your reflection was already saved.", reflectionId: receipt.id },
+        });
+      }
+    }
+
+    // ── Usage enforcement ──────────────────────────────────────────────────────
+    try {
+      await enforceAndTrackAIUsage(routeUser.userId, routeUser.plan, "core");
+    } catch (usageErr) {
+      const msg = usageErr instanceof Error ? usageErr.message : String(usageErr);
+      if (msg.toLowerCase().includes("limit reached")) {
+        return NextResponse.json(
+          { success: false, error: msg, upgradeUrl: "/upgrade" },
+          { status: 429 },
+        );
+      }
+      // Counters unreachable: never serve uncounted AI to a free user (thrown only for free).
+      if (usageErr instanceof AIUsageUnavailableError) {
+        return NextResponse.json({ ok: false, success: false, error: usageErr.message }, { status: 503 });
+      }
+    }
+
     const { note, what_tried, what_happened, what_learned, blocker, confidence, stage, streak, userId, projectId, taskId, recommendationId } = body;
     // Outcome honesty: "Nailed it" next to "I don't have any beta users" is not a
     // completed task. Downgrade only on strong textual evidence and tell the
@@ -363,10 +385,6 @@ Target users: ${project.target_users ?? "Not specified"}`;
         // Double-submit guard (double tap, retry after a slow response): an identical
         // reflection from this user in the last 60s is the same reflection, not a new one.
         let duplicateReflectionId: string | null = null;
-        const reflectionDay = resolveDayKey(body.dayKey);
-        // The client's key is scoped to project, task and day on the server, so the same key (or one reused
-        // by a page that stayed open) can never match a reflection from another project or day.
-        const scopedKey = body.idempotencyKey ? `${projectId}:${taskId ?? "-"}:${reflectionDay}:${body.idempotencyKey}` : undefined;
         // A test run's reflections are marked on the record itself, so nothing downstream mistakes them for real evidence.
         const storedNote = (await loadTestMode(supabase, verifiedUserId).catch(() => false)) ? markTestRun(note ?? "") : (note ?? "");
         try {
