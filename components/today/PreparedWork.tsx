@@ -148,6 +148,7 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
   const [channelSave, setChannelSave] = React.useState<"" | "saving" | "saved" | "failed" | "unstored">("");
   const [copyFailed, setCopyFailed] = React.useState(false);
   const [rewrite, setRewrite] = React.useState<{ busy: boolean; channel: Channel; variant: string; key: string; proposal?: { subject: string; text: string }; error?: string } | null>(null);
+  const rewriteToken = React.useRef(0);
   const prepIdRef = React.useRef<string | null>(null);
   const copyTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const editor = React.useRef<HTMLTextAreaElement>(null);
@@ -201,6 +202,7 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
     if (!kind || !task || lastTask.current === `${task}|${missionKind}|${prepId ?? ""}|${projectId ?? ""}`) return;
     lastTask.current = `${task}|${missionKind}|${prepId ?? ""}|${projectId ?? ""}`;
     // Another task or project: nothing of the last draft (its channel, copy confirmation or rewrite) may show on this one.
+    rewriteToken.current += 1;
     clearTimeout(copyTimer.current); prepIdRef.current = null;
     setPrep(null); setChannel(null); setChannelSave(""); setCopied(false); setCopyFailed(false); setRewrite(null);
     void load(false);
@@ -267,6 +269,7 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
   function chooseChannel(c: Channel) {
     // Only the channel changes: the text, edits and variant stay exactly as they are, and no model is called.
     clearTimeout(copyTimer.current);
+    rewriteToken.current += 1;
     setChannel(c); setCopied(false); setCopyFailed(false); setRewrite(null);
     if (!prep!.id) { setChannelSave("unstored"); return; }
     const id = prep!.id; setChannelSave("saving");
@@ -275,10 +278,11 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
   async function askRewrite() {
     if (!prep!.id || !channel) return;
     const id = prep!.id as string, ch = channel, variant = current.id, key = revKeyRef.current, rev = revRef.current;
+    const token = ++rewriteToken.current;
     setRewrite({ busy: true, channel: ch, variant, key });
     const r = await post<{ subject?: string; text: string; channel?: string }>("/api/ai/prep/rewrite", { id, channel: ch, text });
     // The answer is for this draft, channel, variant and text revision only. If any of them moved on, it is dropped and the newer text is left alone.
-    if (prepIdRef.current !== id || channelRef.current !== ch || activeRef.current !== variant || revRef.current !== rev || revKeyRef.current !== key) return;
+    if (token !== rewriteToken.current || prepIdRef.current !== id || channelRef.current !== ch || activeRef.current !== variant || revRef.current !== rev || revKeyRef.current !== key) return;
     if (r.ok && r.data?.channel && r.data.channel !== ch) return setRewrite(null);
     if (!r.ok || !r.data?.text) return setRewrite({ busy: false, channel: ch, variant, key, error: `${r.error ?? "Could not rewrite this just now."} Your draft is unchanged.`.replace("Your draft is unchanged. Your draft is unchanged.", "Your draft is unchanged.") });
     setRewrite({ busy: false, channel: ch, variant, key, proposal: { subject: r.data.subject ?? "", text: r.data.text } });
