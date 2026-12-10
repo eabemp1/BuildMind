@@ -2,6 +2,7 @@
  * lib/discovery/card.ts: builds the short evidence card from claims and says exactly what is missing.
  * No score, no market size, no willingness-to-pay number: if the evidence is not there, the card says what is absent.
  */
+import { hasCurrentWorkaround } from "./independence";
 import { judgeClaim, type FreshnessResult } from "./freshness";
 import type { Claim, MarketRoute, Section } from "./types";
 
@@ -17,6 +18,8 @@ export interface EvidenceCard {
   /** The one unknown that would change the decision. */
   unknown: string;
   hasCurrentDemand: boolean;
+  /** Recent, observed evidence of what people do about the same need today. */
+  hasCurrentWorkaround: boolean;
 }
 
 const placeholder = (u: string) => { try { return new URL(u).protocol.startsWith("http"); } catch { return false; } };
@@ -38,10 +41,12 @@ export function buildCard(route: MarketRoute, claims: Claim[], now: Date = new D
   const [who, doNow, alternatives, against] = (["who", "do_now", "alternatives", "against"] as Section[]).map(by);
   const hasCurrentDemand = usable.some((c) => c.type === "current_demand" && c.freshness.verdict === "current");
 
+  const currentDemand = usable.filter((c) => c.type === "current_demand" && c.freshness.verdict === "current");
+  const hasWorkaround = hasCurrentWorkaround(doNow, currentDemand);
   const missing: string[] = [];
   const where = route.geography.place ?? "this market";
   if (!who.length) missing.push(`No source yet says who has this problem among ${route.segment || "these buyers"} in ${where}.`);
-  if (!doNow.length) missing.push(`No source yet shows what ${route.segment || "they"} do about it today.`);
+  if (!hasWorkaround) missing.push(`No recent source shows what ${route.segment || "they"} do about this need today.${doNow.length ? " What is listed is older or about something else." : ""}`);
   if (!alternatives.length) missing.push("No existing alternatives found yet.");
   else if (!alternatives.some((c) => c.type === "price_or_cost" && c.freshness.verdict !== "unknown_date")) missing.push("No dated source states what the alternatives cost, so costs are unknown.");
   if (!against.length) missing.push("No evidence against the idea has been looked for or found. That does not mean none exists.");
@@ -54,5 +59,5 @@ export function buildCard(route: MarketRoute, claims: Claim[], now: Date = new D
     return "Would they change what they do today, and what would it cost them to switch?";
   })();
 
-  return { routeId: route.id, who, doNow, alternatives, against, missing, unknown, hasCurrentDemand };
+  return { routeId: route.id, who, doNow, alternatives, against, missing, unknown, hasCurrentDemand, hasCurrentWorkaround: hasWorkaround };
 }

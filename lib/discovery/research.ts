@@ -46,8 +46,8 @@ export interface ResearchResult {
   rules: number;
 }
 
-/** 1 = before opened pages were tracked (snippets of unopened pages were counted as sources). 2 = only opened pages count. */
-export const RESEARCH_RULES = 6;
+/** Bump whenever the evidence rules change, so results saved under older rules are never served. 7 = different workflows of one medium are different findings; "what people do today" needs a current workaround for the same need. */
+export const RESEARCH_RULES = 7;
 
 /** One live search per run (Tavily Basic, capped per day): only the first query is ever sent. */
 export const MAX_QUERIES = 1;

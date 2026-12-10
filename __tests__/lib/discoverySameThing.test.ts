@@ -155,6 +155,50 @@ describe("Explore needs independent sources for the SAME finding", () => {
     expect(rec.reason).toMatch(/different needs/);
   });
 
+  it("two independent sources that both mention an app but describe different needs stay on Hold", async () => {
+    const A = src(1, "alpha.example.org", `In Accra, hawkers keep their daily sales records in a phone app, ${O1}.`);
+    const B = src(2, "beta.example.net", `In Accra, hawkers book their stall space through a phone app, ${O2}.`);
+    const r = await decide(A, B, claimsFor("hawkers keep their daily sales records in a phone app", "hawkers book their stall space through a phone app", "Hawkers keep their daily sales records in a phone app.", "Hawkers book their stall space through a phone app."));
+    expect(r.hypotheses).toHaveLength(0);
+    const current = counts(r.claims);
+    expect(independentSources(current)).toBe(2);
+    expect(independentSupport(current)).toBe(1); // "app" alone is not a shared need
+    const rec = recommend(buildCard(route, r.claims, NOW));
+    expect(rec.action).toBe("hold");
+    expect(rec.reason).toMatch(/different needs/);
+  });
+
+  it("two independent sources describing the same need in different words, one naming an app and one not, reach Explore", async () => {
+    const A = src(1, "alpha.example.org", `In Accra, hawkers accept customer payments through a payment app at the stall, ${O1}.`);
+    const B = src(2, "beta.example.net", `In Accra, hawkers say customers keep asking to pay with mobile money at the stall, ${O2}.`);
+    const r = await decide(A, B, claimsFor("hawkers accept customer payments through a payment app at the stall", "customers keep asking to pay with mobile money at the stall", "Hawkers accept customer payments through a payment app at the stall.", "Hawkers say customers keep asking to pay with mobile money at the stall."));
+    expect(r.hypotheses).toHaveLength(0);
+    expect(independentSupport(counts(r.claims))).toBe(2);
+    expect(verdict(r.claims)).toBe("explore");
+  });
+
+  it("two sources about different mobile-money workflows (verifying receipts vs cashing out a wallet) stay on Hold", async () => {
+    const A = src(1, "alpha.example.org", `In Accra, hawkers verify mobile money payment receipts before handing over goods, ${O1}.`);
+    const B = src(2, "beta.example.net", `In Accra, hawkers cash out their mobile money wallet balance at an agent each evening, ${O2}.`);
+    const r = await decide(A, B, claimsFor("hawkers verify mobile money payment receipts before handing over goods", "hawkers cash out their mobile money wallet balance at an agent each evening", "Hawkers verify mobile money payment receipts before handing over goods.", "Hawkers cash out their mobile money wallet balance at an agent each evening."));
+    expect(r.hypotheses).toHaveLength(0);
+    const current = counts(r.claims);
+    expect(independentSources(current)).toBe(2);
+    expect(independentSupport(current)).toBe(1); // same market, same medium, different workflows
+    const rec = recommend(buildCard(route, r.claims, NOW));
+    expect(rec.action).toBe("hold");
+    expect(rec.reason).toMatch(/different needs/);
+  });
+
+  it("the same mobile-money need in different words from two independent sources still reaches Explore", async () => {
+    const A = src(1, "alpha.example.org", `In Accra, hawkers verify mobile money payment receipts before handing over goods, ${O1}.`);
+    const B = src(2, "beta.example.net", `In Accra, hawkers confirm that a payment alert is genuine before giving customers their goods, ${O2}.`);
+    const r = await decide(A, B, claimsFor("hawkers verify mobile money payment receipts before handing over goods", "hawkers confirm that a payment alert is genuine before giving customers their goods", "Hawkers verify mobile money payment receipts before handing over goods.", "Hawkers confirm that a payment alert is genuine before giving customers their goods."));
+    expect(r.hypotheses).toHaveLength(0);
+    expect(independentSupport(counts(r.claims))).toBe(2);
+    expect(verdict(r.claims)).toBe("explore");
+  });
+
   it("two independent sources supporting the same finding for the selected market qualify for Explore", async () => {
     const A = src(1, "alpha.example.org", `In Accra, hawkers lose sales when they run out of change, ${O1}.`);
     const B = src(2, "beta.example.net", `In Accra, hawkers turn customers away when they have no change, ${O2}.`);
@@ -170,5 +214,63 @@ describe("Explore needs independent sources for the SAME finding", () => {
     const r = await decide(A, B, claimsFor("hawkers lose sales when they run out of change", "hawkers turn customers away when they have no change", "Hawkers lose sales when they run out of change.", "Hawkers turn customers away when they have no change."));
     expect(independentSupport(counts(r.claims))).toBe(1);
     expect(verdict(r.claims)).toBe("hold");
+  });
+});
+
+describe("the recommendation only says what people do today when a current workaround for the same need is shown", () => {
+  const O1 = "according to Kofi Research, in a survey on 3 October 2026";
+  const O2 = "the Ghana Statistical Service reported on 6 October 2026";
+  const WHO1 = "hawkers verify mobile money payment receipts before handing over goods";
+  const WHO2 = "hawkers confirm that a payment alert is genuine before giving customers their goods";
+  const T = (q: string) => q[0].toUpperCase() + q.slice(1) + ".";
+  const demand = [
+    c({ source: 1, section: "who", text: T(WHO1), quote: WHO1, observedAt: "2026-10-03" }),
+    c({ source: 2, section: "who", text: T(WHO2), quote: WHO2, observedAt: "2026-10-06" }),
+  ];
+  const run = (extra: Array<{ quote: string; observedAt: string; section?: string }>, extraText: string) => {
+    const A = src(1, "alpha.example.org", `In Accra, ${WHO1}, ${O1}. ${extraText}`);
+    const B = src(2, "beta.example.net", `In Accra, ${WHO2}, ${O2}.`);
+    const more = extra.map((e) => c({ source: 1, section: e.section ?? "do_now", text: T(e.quote), quote: e.quote, observedAt: e.observedAt }));
+    return runResearch(route, { gather: async () => [A, B], extract: async () => ({ claims: [...demand, ...more] }), now: () => NOW });
+  };
+  const rec = (claims: Claim[]) => recommend(buildCard(route, claims, NOW));
+  const TODAY = /what people do about it today\./;
+  const UNSHOWN = /not yet shown by a recent source for the same need/;
+
+  it("an old workaround for the same need does not let the recommendation claim today's behaviour", async () => {
+    const q = "hawkers verified payment receipts by phoning the buyer";
+    const r = await run([{ quote: q, observedAt: "2022-05-05" }], `${q}, a street survey on 5 May 2022 found.`);
+    expect(r.hypotheses).toHaveLength(0);
+    const card = buildCard(route, r.claims, NOW);
+    expect(card.hasCurrentDemand).toBe(true);
+    expect(card.hasCurrentWorkaround).toBe(false);
+    expect(card.missing.join(" ")).toMatch(/No recent source shows what .* do about this need today/);
+    const x = rec(r.claims);
+    expect(x.action).toBe("explore"); // two independent current sources still justify a check
+    expect(x.reason).toMatch(UNSHOWN);
+    expect(x.reason).not.toMatch(TODAY);
+    expect(x.proposedCheck).toMatch(/do about this need today/);
+  });
+
+  it("a current workaround for a different need does not either", async () => {
+    const q = "hawkers restock vegetables from the wholesale market every Monday";
+    const r = await run([{ quote: q, observedAt: "2026-10-04" }], `${q}, according to Kofi Research, in a survey on 4 October 2026.`);
+    const card = buildCard(route, r.claims, NOW);
+    expect(card.doNow.length).toBeGreaterThan(0);
+    expect(card.hasCurrentWorkaround).toBe(false);
+    const x = rec(r.claims);
+    expect(x.reason).toMatch(UNSHOWN);
+    expect(x.reason).not.toMatch(TODAY);
+  });
+
+  it("a current workaround for the same need does support the claim", async () => {
+    const q = "hawkers check each payment alert against the account balance before handing over goods";
+    const r = await run([{ quote: q, observedAt: "2026-10-04" }], `${q}, according to Kofi Research, in a survey on 4 October 2026.`);
+    const card = buildCard(route, r.claims, NOW);
+    expect(card.hasCurrentWorkaround).toBe(true);
+    const x = rec(r.claims);
+    expect(x.action).toBe("explore");
+    expect(x.reason).toMatch(TODAY);
+    expect(x.reason).not.toMatch(UNSHOWN);
   });
 });
