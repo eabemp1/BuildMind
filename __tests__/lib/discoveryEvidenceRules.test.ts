@@ -10,7 +10,7 @@ import type { Claim, MarketRoute } from "@/lib/discovery/types";
 const NOW = new Date("2026-12-04T12:00:00Z");
 const accra = inferMarkets({ idea: "laundry service in Accra for office workers" })[0] as MarketRoute;
 const claim = (o: Record<string, unknown> = {}) => ({ source: 1, section: "who", type: "current_demand", kind: "self_report", text: "Office workers lose time on laundry.", quote: "office workers lose hours each week on laundry", geography: "Accra", segment: "office workers", observedAt: null, ...o });
-const src = (o: Partial<Source> = {}): Source => ({ n: 1, title: "Report", url: "https://alpha.example.org/a", age: "2026-10-01", text: "In Accra, office workers lose hours each week on laundry. Interviews were held on 12 September 2026.", ...o });
+const src = (o: Partial<Source> = {}): Source => ({ n: 1, opened: true, title: "Report", url: "https://alpha.example.org/a", age: "2026-10-01", text: "In Accra, office workers lose hours each week on laundry. Interviews were held on 12 September 2026.", ...o });
 const verify = (c: unknown, s: Source[]) => verifyClaims({ claims: [c] }, s, accra, NOW);
 
 describe("geography is judged from the passage, not from what the model says", () => {

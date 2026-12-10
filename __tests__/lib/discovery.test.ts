@@ -121,8 +121,8 @@ describe("evidence card", () => {
 describe("recommendations", () => {
   const route = inferMarkets({ idea: "laundry service in Accra for office workers" })[0];
   const twoSources = [
-    base({ id: "a", section: "who", sourceUrl: "https://alpha-news.example.org/1" }),
-    base({ id: "b", section: "do_now", sourceUrl: "https://beta-survey.example.com/2" }),
+    base({ id: "a", section: "who", sourceUrl: "https://alpha-news.example.org/1", text: "Office workers lose hours each week on laundry." }),
+    base({ id: "b", section: "do_now", sourceUrl: "https://beta-survey.example.com/2", text: "Waiting at the laundromat costs office workers time every weekend." }),
     base({ id: "c", section: "against", sourceUrl: "https://gamma-forum.example.net/3", text: "Some already use a free option." }),
   ];
   it("explores only with recent evidence from two sources, and then proposes a check, not a task", () => {

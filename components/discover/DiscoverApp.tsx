@@ -2,6 +2,8 @@
 import { useRef, useState } from "react";
 import Link from "next/link";
 import { EvidenceCardView } from "./EvidenceCardView";
+import { SourcesNote } from "./LeadsList";
+import { RESEARCH_RULES, type Hypothesis, type Lead } from "@/lib/discovery/research";
 import { EXAMPLES } from "@/lib/discovery/examples";
 import { routeFingerprint } from "@/lib/discovery/edits";
 import { localDayKey } from "@/lib/actionId";
@@ -9,7 +11,7 @@ import { useProjectsQuery } from "@/lib/queries";
 import type { Claim, MarketRoute } from "@/lib/discovery/types";
 
 type Path = "idea" | "problem";
-type Research = { claims: Claim[]; sourcesRead: number; partial: boolean; note: string | null };
+type Research = { claims: Claim[]; sourcesRead: number; partial: boolean; note: string | null; leads?: Lead[]; hypotheses?: Hypothesis[]; rules?: number };
 type Held = Research & { fingerprint: string };
 const field = { width: "100%", boxSizing: "border-box", padding: "10px 12px", fontSize: 16, borderRadius: 8, border: "1px solid var(--bm-border)", background: "var(--bm-bg)", color: "var(--bm-text)" } as const;
 const btn = { padding: "10px 14px", fontSize: 14, fontWeight: 600, borderRadius: 8, border: "1px solid var(--bm-border)", background: "var(--bm-bg3)", color: "var(--bm-text)", cursor: "pointer", minHeight: 44 } as const;
@@ -70,6 +72,8 @@ export default function DiscoverApp() {
     if (!stillMine()) return;
     if (r.status === 503 || r.status === 404) return note(routeId, "Live research is not switched on here. The examples below show what a finished card looks like.");
     if (!r.body.ok) return note(routeId, r.body.error ?? "Research did not finish. Try again.");
+    // A result from older evidence rules (when a snippet of an unopened page counted as a source) is never shown.
+    if (r.body.result.rules !== RESEARCH_RULES) return note(routeId, "That result came from an older version and was not shown. Search again.");
     setResearch((s) => ({ ...s, [routeId]: { ...r.body.result, fingerprint: fp } }));
     if (r.body.result.note) note(routeId, r.body.result.note);
   }
@@ -125,7 +129,9 @@ export default function DiscoverApp() {
                   {notes[r.id] && <p role="status" style={{ marginTop: 8, fontSize: 14, color: "var(--bm-text2)" }}>{notes[r.id]}</p>}
                   {held && (
                     <EvidenceCardView title={r.segment || r.label} route={r} claims={held.claims} mixedMarkets={routes.length > 1}
-                      actions={(rec) => <CheckDecision key={`${id}:${r.id}:${held.fingerprint}`} proposed={rec.proposedCheck} explorationId={id} onHold={() => decide("hold")} onDismiss={() => decide("dismissed")} />} />
+                      actions={(rec) => <CheckDecision key={`${id}:${r.id}:${held.fingerprint}`} proposed={rec.proposedCheck} explorationId={id} onHold={() => decide("hold")} onDismiss={() => decide("dismissed")} />}>
+                      <SourcesNote sourcesRead={held.sourcesRead} leads={held.leads ?? []} hypotheses={held.hypotheses ?? []} />
+                    </EvidenceCardView>
                   )}
                 </>);
               })()}
