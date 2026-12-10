@@ -41,5 +41,6 @@ export async function resolveTodayAction(admin: SupabaseClient, userId: string, 
 export function draftIsTodays(row: { task_hash?: string | null; project_id?: string | null; day?: string | null }, today: { actionId: string } | null, projectId: string, dayKey: string): boolean {
   if (!today || !row.task_hash || row.project_id !== projectId || row.day !== dayKey) return false;
   const i = row.task_hash.lastIndexOf("|");
-  return i > 0 && row.task_hash.slice(0, i) === today.actionId;
+  // The saved key is "<action id>[~<instance>]|<kind>"; the action id is what Today's own id is compared with.
+  return i > 0 && row.task_hash.slice(0, i).split("~")[0] === today.actionId;
 }

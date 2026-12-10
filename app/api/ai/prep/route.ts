@@ -16,6 +16,7 @@ import { generatePrep, loadLearnRows } from "@/lib/prep/engine";
 import { fallbackPrep } from "@/lib/prep/fallback";
 import { PREP_META, prepKindFor, taskHash, type PrepKind, type Prepared } from "@/lib/prep/kinds";
 import { learnedLessons, performance } from "@/lib/prep/learning";
+import { draftKeyFor, ensureActionInstance, getActionInstance } from "@/lib/server/actionInstance";
 import { acceptDayKey } from "@/lib/actionId";
 import { resolveActionId, resolveTodayAction, draftIsTodays } from "@/lib/server/actionPin";
 
@@ -34,6 +35,12 @@ const Body = z.object({
   idea: z.string().max(1500).optional(),
   /** A saved draft chosen from search or the Library: open exactly this one, whatever day or kind the task text would suggest. */
   prepId: z.string().uuid().optional(),
+  /** Set when the link named a project (Today to Work): a saved draft of any other project is refused, never shown under this one. */
+  expectProject: z.string().uuid().optional(),
+  /** The link came from Today's button (not Work history). The draft id is only honoured if it is still today's canonical action for this project and local day. */
+  fromToday: z.boolean().optional(),
+  /** With fromToday: the action instance Today showed when the link was built. Must still be the current one. */
+  instance: z.string().max(80).optional(),
   /** The founder's local calendar day (YYYY-MM-DD). The draft is keyed to it, not to the server's UTC day. */
   dayKey: z.string().max(10).optional(),
 });
@@ -74,7 +81,8 @@ export async function POST(request: Request) {
   if (!user) return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   const parsed = Body.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) return NextResponse.json({ ok: false, error: "Invalid request" }, { status: 400 });
-  const { task, missionKind, projectId, firstStep, regenerate, idea, prepId } = parsed.data;
+  const { task, missionKind, projectId, firstStep, regenerate, idea, expectProject, fromToday } = parsed.data;
+  let prepId = parsed.data.prepId;
   const utcDay = new Date().toISOString().slice(0, 10);
 
   if (!hasAdminEnv()) return NextResponse.json({ ok: true, prep: null, reason: "unavailable" });
@@ -99,12 +107,28 @@ export async function POST(request: Request) {
   // A draft picked by id keeps ITS kind. Guessing the kind again from the task text turned a saved interview kit
   // into three new outreach drafts (the task reads like outreach), and a draft from an earlier day was never found.
   let forced: PrepKind | null = null;
+  if (prepId && fromToday && expectProject) {
+    // A draft id from Today's button is only a hint. It must match the current canonical action, project and local day;
+    // otherwise (the task was replaced after the link was built) it is ignored and today's own task is opened instead.
+    // Opening from Work history sends no fromToday, so it still reopens exactly the draft picked.
+    const { data: hint } = await admin.from("prepared_work").select("kind,day,task_hash,project_id").eq("id", prepId).eq("user_id", user.userId).maybeSingle();
+    const h = hint as { kind: string; day: string; task_hash: string; project_id: string | null } | null;
+    // "Current" is decided by the persisted action INSTANCE, never by wording: the link's instance must still be Today's, and the
+    // draft's key must carry it. A draft saved before instances, or by wording alone, is not honoured from Today.
+    const linkAid = await resolveActionId(admin, user.userId, { projectId: expectProject, dayKey: day, task });
+    const linkPinned = linkAid.startsWith("pin:");
+    const linkInstance = linkPinned ? null : await getActionInstance(admin, user.userId, { projectId: expectProject, dayKey: day, task });
+    const current = Boolean(h) && h!.project_id === expectProject && h!.day === day && (linkPinned || (Boolean(linkInstance) && parsed.data.instance === linkInstance)) && h!.task_hash === draftKeyFor(linkAid, linkInstance, h!.kind);
+    // Another project's draft is not "replaced": it falls through to the refusal below. Anything else that is not current is ignored.
+    if (!current && !(h?.project_id && h.project_id !== expectProject)) prepId = undefined;
+  }
   if (prepId) {
     const { data: row } = await admin.from("prepared_work").select("id,kind,payload,chosen_variant,final_text,status,outcome,corrections,day,task_hash,project_id,task_text").eq("id", prepId).eq("user_id", user.userId).maybeSingle();
     const r = row as Row | null;
     // A saved draft that is not this founder's (or does not exist) is an error. It must never fall through to
     // generating a new draft under whatever project happens to be active.
     if (!r) return NextResponse.json({ ok: false, error: "That saved draft was not found.", reason: "prep_not_found" }, { status: 404 });
+    if (expectProject && r.project_id && r.project_id !== expectProject) return NextResponse.json({ ok: false, error: "That draft belongs to a different project, so it was not opened here.", reason: "prep_other_project" }, { status: 409 });
     forced = r.kind;
     if (!regenerate && r.payload) { // an ordinary open returns the saved draft as it is, including an edited starting structure
       const rows = PREP_META[r.kind].learns ? await loadLearnRows(admin, user.userId) : [];
@@ -139,7 +163,7 @@ export async function POST(request: Request) {
     if (redo.result === "superseded") return standing(r.id, "redo_superseded");
     const learnRows = PREP_META[r.kind].learns ? await loadLearnRows(admin, user.userId) : [];
     const i = (r.task_hash ?? "").lastIndexOf("|");
-    return NextResponse.json({ ok: true, prep: { actionId: i > 0 ? (r.task_hash as string).slice(0, i) : null, matchesToday: isTodays(r), id: r.id, day: r.day, kind: r.kind, prepared: made.prepared, chosenVariant: null, finalText: null, status: "prepared", outcome: null, corrections: 0, cached: false, learned: PREP_META[r.kind].learns ? learnedLessons(learnRows, r.kind) : [], performance: PREP_META[r.kind].learns ? performance(learnRows, r.kind) : null, guarded: redo.guarded } });
+    return NextResponse.json({ ok: true, prep: { actionId: i > 0 ? (r.task_hash as string).slice(0, i).split("~")[0] : null, matchesToday: isTodays(r), id: r.id, day: r.day, kind: r.kind, prepared: made.prepared, chosenVariant: null, finalText: null, status: "prepared", outcome: null, corrections: 0, cached: false, learned: PREP_META[r.kind].learns ? learnedLessons(learnRows, r.kind) : [], performance: PREP_META[r.kind].learns ? performance(learnRows, r.kind) : null, guarded: redo.guarded } });
   }
 
   const kind = forced ?? prepKindFor(task, missionKind);
@@ -148,7 +172,12 @@ export async function POST(request: Request) {
   // database key. Two projects with the same wording and kind get different rows. Kind stays in the key so the same
   // task can still have, say, a post and an action plan.
   const actionId = await resolveActionId(admin, user.userId, { projectId: projectId ?? "no-project", dayKey: day, task });
-  const hash = `${actionId}|${kind}`;
+  // Today's action has its own persisted instance, and its draft is saved under it, so a replaced task with identical wording gets
+  // its own draft and never the earlier one. From Today an action saved before instances is stamped now (never matched by wording).
+  const pinned = actionId.startsWith("pin:");
+  const instance = pinned || !projectId ? null : fromToday ? await ensureActionInstance(admin, user.userId, { projectId, dayKey: day, task }) : await getActionInstance(admin, user.userId, { projectId, dayKey: day, task });
+  if (fromToday && !pinned && projectId && !instance) return NextResponse.json({ ok: true, prep: null, reason: "action_changed" });
+  const hash = draftKeyFor(actionId, instance, kind);
 
   const summary = async () => {
     if (!PREP_META[kind].learns) return { learned: [] as string[], performance: null };
@@ -162,7 +191,7 @@ export async function POST(request: Request) {
       if (hitError) throw new Error(hitError.message);
       // A draft saved before ids were project-scoped is still served, but only for the project it was saved under.
       let found = hit as Row | null;
-      if (!found && projectId) {
+      if (!found && projectId && !fromToday && !instance) {
         const { data: old } = await admin.from("prepared_work").select("id,kind,payload,chosen_variant,final_text,status,outcome,corrections,day,task_hash,project_id").eq("user_id", user.userId).eq("project_id", projectId).in("day", [day, utcDay]).eq("task_hash", taskHash(task, kind)).maybeSingle();
         found = (old as Row | null) ?? null;
       }

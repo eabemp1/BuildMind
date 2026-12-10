@@ -16,7 +16,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { discoveryGuard } from "@/lib/discovery/server";
-import { actionIdFor, acceptDayKey } from "@/lib/actionId";
+import { actionIdFor, acceptDayKey, newActionInstance } from "@/lib/actionId";
 import { resolveTodayAction } from "@/lib/server/actionPin";
 
 export const runtime = "nodejs";
@@ -121,7 +121,7 @@ export async function POST(request: Request) {
     }
   }
   const cache = sameTask ? null : {
-    date: day, projectId, stage: (project.startup_stage as string) ?? "Idea", generatedAt: new Date().toISOString(), source: "today-action", shown_count: 1,
+    date: day, projectId, stage: (project.startup_stage as string) ?? "Idea", generatedAt: new Date().toISOString(), instance: newActionInstance(), source: "today-action", shown_count: 1,
     data: { action: b.approvedCheck, message: "", why: "You chose this check from your Discovery notes.", time: "", isAI: false },
   };
   return answer(await commit({ revision, cache, replaced: differs && holds ? holds.task : null }));

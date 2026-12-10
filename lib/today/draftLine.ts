@@ -4,7 +4,7 @@
  */
 export const DRAFT_CAN = "BuildMind can draft this for you";
 
-export interface DraftShape { degraded?: boolean; variants?: unknown[]; sections?: unknown[] }
+export interface DraftShape { id?: string | null; instance?: string | null; degraded?: boolean; variants?: unknown[]; sections?: unknown[] }
 
 export function draftLabel(p: DraftShape | null | undefined): string {
   if (!p || p.degraded) return DRAFT_CAN;

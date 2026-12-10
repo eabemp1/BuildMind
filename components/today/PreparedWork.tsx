@@ -12,6 +12,8 @@ import ConnectCard, { type KeyApp } from "@/components/integrations/ConnectCard"
 import type { ReplyAssist } from "@/lib/prep/reply";
 import type { NotesRead } from "@/lib/prep/notes";
 import { localDayKey } from "@/lib/actionId";
+import ChannelPill from "@/components/work/ChannelPill";
+import { CHANNEL_META, copyText, hasChannel, isChannel, joinEmail, splitEmail, type Channel } from "@/lib/prep/channels";
 
 /**
  * Today's task, already started. BuildMind detects what kind of work the task
@@ -53,6 +55,14 @@ interface Props {
   kindHint?: string;
   /** Puts a variant into the editable message box further down the page. */
   onUseDraft?: (text: string) => void;
+  /** The link named this project: a saved draft of any other project is refused, never shown under it. */
+  lockProject?: boolean;
+  /** The link came from Today's button: the server only honours the draft id if it is still today's canonical action. */
+  fromToday?: boolean;
+  /** With fromToday: the action instance Today showed when the link was built. */
+  todayInstance?: string;
+  /** A channel the handoff genuinely carried. Used only when the saved draft has none of its own. */
+  channelHint?: string;
 }
 
 const box: React.CSSProperties = { background: "var(--bm-bg2)", border: "1px solid var(--bm-border)", borderRadius: "var(--r-xl)", padding: "var(--space-4)", marginBottom: "var(--space-4)", display: "grid", gap: "var(--space-3)" };
@@ -83,7 +93,7 @@ async function post<T>(url: string, body: unknown): Promise<{ ok: boolean; data?
 let lastSaveSeq = 0;
 const nextSaveSeq = () => (lastSaveSeq = Math.max(Date.now(), lastSaveSeq + 1));
 
-export default function PreparedWork({ task, missionKind, firstStep, projectId, onUseDraft, idea, prepId, kindHint, onLoaded }: Props) {
+export default function PreparedWork({ task, missionKind, firstStep, projectId, onUseDraft, idea, prepId, kindHint, onLoaded, lockProject, channelHint, fromToday, todayInstance }: Props) {
   const kind = React.useMemo(() => (prepId && kindHint && kindHint in PREP_META ? (kindHint as PrepKind) : prepKindFor(task, missionKind)), [task, missionKind, prepId, kindHint]);
   const [prep, setPrep] = React.useState<Prep | null>(null);
   const [loading, setLoading] = React.useState(false);
@@ -103,6 +113,16 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
   // Hooks stay above every early return below (loading, nothing yet): a hook after one changes the hook count between
   // renders and React throws error #310 the moment the draft loads.
   const saveChain = React.useRef<Promise<unknown>>(Promise.resolve());
+  const queueRecord = React.useCallback((body: Record<string, unknown>) => {
+    const run = saveChain.current.then(() => post("/api/ai/prep/record", body));
+    saveChain.current = run.catch(() => undefined);
+    return run;
+  }, []);
+  // Text and channel changes share one server sequence, so both travel through the same queue.
+  const persistChannel = React.useCallback(async (id: string, channel: Channel) => {
+    const r = await queueRecord({ id, seq: nextSaveSeq(), event: "channel", channel });
+    return r.ok;
+  }, [queueRecord]);
   // What the founder has typed since a Redo was clicked (click order), and the live editor state the async Redo reads when it finishes.
   const typedSeq = React.useRef(0);
   const liveTexts = React.useRef<Record<string, string>>({});
@@ -122,6 +142,23 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
   // Keep every hook above the early returns below. This must be initialized
   // even while preparation is loading or no prep kind is available.
   const [followUp, setFollowUp] = React.useState("");
+  // Outreach channel, saved with the draft. Everything here belongs to ONE draft and is cleared when another opens.
+  const [channel, setChannel] = React.useState<Channel | null>(null);
+  const channelRef = React.useRef<Channel | null>(null);
+  const [channelSave, setChannelSave] = React.useState<"" | "saving" | "saved" | "failed" | "unstored">("");
+  const [copyFailed, setCopyFailed] = React.useState(false);
+  const [rewrite, setRewrite] = React.useState<{ busy: boolean; channel: Channel; variant: string; key: string; proposal?: { subject: string; text: string }; error?: string } | null>(null);
+  const rewriteToken = React.useRef(0);
+  const prepIdRef = React.useRef<string | null>(null);
+  const copyTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const editor = React.useRef<HTMLTextAreaElement>(null);
+  channelRef.current = channel;
+  // A rewrite belongs to ONE draft, channel, variant and text revision. revKey names the variant and its text now; revRef counts every
+  // change to either (so an edit that is typed and then undone still counts). Anything that changes them drops the proposal.
+  const revKey = `${active}\u0000${texts[active] ?? ""}`;
+  const revKeyRef = React.useRef(revKey); const revRef = React.useRef(0); const activeRef = React.useRef(active);
+  revKeyRef.current = revKey; activeRef.current = active;
+  React.useEffect(() => { revRef.current += 1; setRewrite((r) => (r && r.key !== revKey ? null : r)); }, [revKey]);
 
   liveTexts.current = texts; liveActive.current = active;
   // Only the newest load may update the page: a slow answer for another project or task must not replace it.
@@ -132,7 +169,7 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
     // A Redo takes its place in the same save order as edits. If a newer edit is saved while the model is writing, the server drops this Redo.
     const redoSeq = regenerate ? nextSaveSeq() : undefined;
     setLoading(true); setNote(""); setRedoNote(""); setLoadError("");
-    const r = await post<{ prep: Prep | null; reason?: string }>("/api/ai/prep", { task, missionKind: missionKind ?? null, projectId: projectId ?? null, firstStep, regenerate, ...(idea ? { idea } : {}), ...(prepId ? { prepId } : {}), ...(redoSeq ? { seq: redoSeq } : {}), dayKey: localDayKey() });
+    const r = await post<{ prep: Prep | null; reason?: string }>("/api/ai/prep", { task, missionKind: missionKind ?? null, projectId: projectId ?? null, ...(lockProject && projectId ? { expectProject: projectId } : {}), ...(fromToday ? { fromToday: true, ...(todayInstance ? { instance: todayInstance } : {}) } : {}), firstStep, regenerate, ...(idea ? { idea } : {}), ...(prepId ? { prepId } : {}), ...(redoSeq ? { seq: redoSeq } : {}), dayKey: localDayKey() });
     if (mine !== loadToken.current) return;
     setLoading(false);
     if (!r.ok) { setLoadError(r.error ?? "Could not prepare this task."); if (regenerate) { setNote(r.error ?? ""); setRedoNote(`${r.error ?? "That did not finish."} Your earlier draft is still here. Tap Redo to try again.`); } return; }
@@ -142,6 +179,12 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
     setUnsaved(r.data?.reason === "setup");
     setSaveDetail((r.data as { detail?: string } | null)?.detail ?? "");
     if (!p) { setLoadError("Nothing could be prepared for this task."); return; }
+    // The channel belongs to this draft: its own saved one; after a Redo, the one already chosen; or one the link genuinely carried.
+    const stored = isChannel(p.prepared.channel) ? p.prepared.channel : null;
+    const next: Channel | null = hasChannel(p.kind) ? (stored ?? (regenerate && p.id === prepIdRef.current ? channelRef.current : null) ?? (isChannel(channelHint) ? channelHint : null)) : null;
+    prepIdRef.current = p.id; setChannel(next); setCopied(false); setCopyFailed(false); setRewrite(null);
+    setChannelSave(next && next !== stored && !p.id ? "unstored" : "");
+    if (next && next !== stored && p.id) { const id = p.id; setChannelSave("saving"); void persistChannel(id, next).then((ok) => { if (prepIdRef.current === id) setChannelSave(ok ? "saved" : "failed"); }); }
     setPrep(p); setDiag(null); setExtra([]); onLoaded?.({ id: p.id, day: p.day, matchesToday: p.matchesToday });
     if (p) {
       const t: Record<string, string> = {}; const o: Record<string, string> = {};
@@ -153,12 +196,15 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
       if (typedAfter) { t[keep] = liveTexts.current[keep]; setRedoNote("You edited while this was being redone, so your edit was kept in the box. The new version is in the other options. Tap Redo again to replace your edit."); }
       setTexts(t); setOrigin(o); setActive(typedAfter ? keep : (p.chosenVariant ?? p.prepared.variants[0]?.id ?? "v1"));
     }
-  }, [kind, task, missionKind, projectId, firstStep, prepId]); // onLoaded is a notification only
+  }, [persistChannel, kind, task, missionKind, projectId, firstStep, prepId, lockProject, channelHint, fromToday, todayInstance]); // onLoaded is a notification only
 
   React.useEffect(() => {
-    if (!kind || !task || lastTask.current === `${task}|${missionKind}|${prepId ?? ""}`) return;
-    lastTask.current = `${task}|${missionKind}|${prepId ?? ""}`;
-    setPrep(null);
+    if (!kind || !task || lastTask.current === `${task}|${missionKind}|${prepId ?? ""}|${projectId ?? ""}`) return;
+    lastTask.current = `${task}|${missionKind}|${prepId ?? ""}|${projectId ?? ""}`;
+    // Another task or project: nothing of the last draft (its channel, copy confirmation or rewrite) may show on this one.
+    rewriteToken.current += 1;
+    clearTimeout(copyTimer.current); prepIdRef.current = null;
+    setPrep(null); setChannel(null); setChannelSave(""); setCopied(false); setCopyFailed(false); setRewrite(null);
     void load(false);
   }, [kind, task, missionKind, load]);
 
@@ -203,16 +249,50 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
     if (!prep.id) return Promise.resolve({ ok: false } as { ok: boolean });
     const body = { id: prep.id, seq: nextSaveSeq(), event, variantId: current?.id.startsWith("v") && prep.prepared.variants.some((v) => v.id === current.id) ? current.id : undefined, originalText: current ? origin[current.id] : undefined, finalText: text, ...more };
     setSaveState("saving");
-    const run = saveChain.current.then(() => post("/api/ai/prep/record", body));
-    saveChain.current = run.catch(() => undefined);
-    return run.then((r) => { setSaveState(r.ok ? "saved" : "failed"); if (!r.ok && (r as { status?: number }).status === 409) setNote("A newer version of this draft is already saved, so this older save was not applied. Reload to see it."); return r; });
+    return queueRecord(body).then((r) => { setSaveState(r.ok ? "saved" : "failed"); if (!r.ok && (r as { status?: number }).status === 409) setNote("A newer version of this draft is already saved, so this older save was not applied. Reload to see it."); return r; });
   };
 
   const bump = (s: Prep["status"]) => setPrep((p) => (p ? { ...p, status: (["prepared", "edited", "used", "sent"].indexOf(s) > ["prepared", "edited", "used", "sent"].indexOf(p.status) ? s : p.status) } : p));
 
   async function copy() {
-    try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1800); } catch { /* clipboard may be blocked */ }
+    clearTimeout(copyTimer.current);
+    try {
+      await navigator.clipboard.writeText(copyText(channel, text));
+    } catch {
+      // Blocked or unavailable: say so, select the text so it can be copied by hand, and do not count it as used.
+      setCopied(false); setCopyFailed(true); editor.current?.focus(); editor.current?.select();
+      return;
+    }
+    setCopyFailed(false); setCopied(true); copyTimer.current = setTimeout(() => setCopied(false), 2400);
     bump("used"); void record("used");
+  }
+  function chooseChannel(c: Channel) {
+    // Only the channel changes: the text, edits and variant stay exactly as they are, and no model is called.
+    clearTimeout(copyTimer.current);
+    rewriteToken.current += 1;
+    setChannel(c); setCopied(false); setCopyFailed(false); setRewrite(null);
+    if (!prep!.id) { setChannelSave("unstored"); return; }
+    const id = prep!.id; setChannelSave("saving");
+    void persistChannel(id, c).then((ok) => { if (prepIdRef.current === id && channelRef.current === c) setChannelSave(ok ? "saved" : "failed"); });
+  }
+  async function askRewrite() {
+    if (!prep!.id || !channel) return;
+    const id = prep!.id as string, ch = channel, variant = current.id, key = revKeyRef.current, rev = revRef.current;
+    const token = ++rewriteToken.current;
+    setRewrite({ busy: true, channel: ch, variant, key });
+    const r = await post<{ subject?: string; text: string; channel?: string }>("/api/ai/prep/rewrite", { id, channel: ch, text });
+    // The answer is for this draft, channel, variant and text revision only. If any of them moved on, it is dropped and the newer text is left alone.
+    if (token !== rewriteToken.current || prepIdRef.current !== id || channelRef.current !== ch || activeRef.current !== variant || revRef.current !== rev || revKeyRef.current !== key) return;
+    if (r.ok && r.data?.channel && r.data.channel !== ch) return setRewrite(null);
+    if (!r.ok || !r.data?.text) return setRewrite({ busy: false, channel: ch, variant, key, error: `${r.error ?? "Could not rewrite this just now."} Your draft is unchanged.`.replace("Your draft is unchanged. Your draft is unchanged.", "Your draft is unchanged.") });
+    setRewrite({ busy: false, channel: ch, variant, key, proposal: { subject: r.data.subject ?? "", text: r.data.text } });
+  }
+  function useRewrite() {
+    if (!rewrite?.proposal || !current) return;
+    if (rewrite.key !== revKeyRef.current || rewrite.channel !== channel || rewrite.variant !== current.id) return setRewrite(null); // stale: never applied
+    const next = rewrite.channel === "email" ? joinEmail(rewrite.proposal.subject, rewrite.proposal.text) : rewrite.proposal.text;
+    typedSeq.current = nextSaveSeq(); setTexts((t) => ({ ...t, [current.id]: next })); setCopied(false); setCopyFailed(false); setRewrite(null);
+    bump("edited"); void record("edited", { finalText: next });
   }
   // Marking work as sent also schedules the follow-up, so "did it work?" comes back on its own. Shown on Today when due.
   async function markDone() {
@@ -278,9 +358,17 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
   return (
     <div style={box}>
       <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
-        <div>
+        <div style={{ display: "grid", gap: 6 }}>
           <div style={{ fontSize: "var(--text-xs)", fontWeight: 700, color: "var(--bm-text3)" }}>Prepared for you</div>
           <div style={{ fontSize: "var(--text-base)", fontWeight: 600, color: "var(--bm-text)" }}>{meta.headline}</div>
+          {hasChannel(kind) && (
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <ChannelPill channel={channel} onChoose={chooseChannel} />
+              <span style={muted} role="status" aria-live="polite">
+                {channelSave === "saving" ? "Saving channel…" : channelSave === "failed" ? "Channel not saved. It is selected on this page only. Choose it again to retry." : channelSave === "unstored" ? "Channel not saved: this draft is not stored." : !channel ? "Where will you send this? You decide when." : ""}
+              </span>
+            </div>
+          )}
         </div>
         <button type="button" onClick={async () => { setBusy("redo"); await load(true); setBusy(""); }} disabled={busy !== ""} style={{ ...btn(), border: "none", color: "var(--bm-text3)" }}>{busy === "redo" ? "Redoing…" : "Redo"}</button>
       </div>
@@ -307,9 +395,16 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
               {variants.map((v) => <button key={v.id} role="tab" aria-selected={v.id === current.id} type="button" onClick={() => setActive(v.id)} style={btn(false, v.id === current.id)}>{v.label}</button>)}
             </div>
           )}
+          {channel === "email" && (
+            <input value={splitEmail(text).subject} aria-label="Email subject" placeholder="Subject" autoComplete="off" className="bm-ch-fade" key={`s-${channel}`}
+              onChange={(e) => { typedSeq.current = nextSaveSeq(); setCopied(false); setCopyFailed(false); setTexts((t) => ({ ...t, [current.id]: joinEmail(e.target.value, splitEmail(text).body) })); }}
+              onBlur={() => { if (text.trim() && text !== origin[current.id]) { bump("edited"); void record("edited"); } }}
+              style={{ width: "100%", boxSizing: "border-box", background: "var(--bm-bg3)", border: "1px solid var(--bm-border2)", borderRadius: 8, padding: "8px 12px", color: "var(--bm-text)", fontFamily: "inherit", fontSize: "var(--text-sm)", fontWeight: 600 }} />
+          )}
           <textarea
-            value={text} aria-label={`${current.label} draft`}
-            onChange={(e) => { typedSeq.current = nextSaveSeq(); setTexts((t) => ({ ...t, [current.id]: e.target.value })); }}
+            ref={editor} className="bm-ch-fade" key={`t-${channel ?? "none"}`}
+            value={channel === "email" ? splitEmail(text).body : text} aria-label={channel === "email" ? "Email body" : `${current.label} draft`}
+            onChange={(e) => { typedSeq.current = nextSaveSeq(); setCopied(false); setCopyFailed(false); const v = e.target.value; setTexts((t) => ({ ...t, [current.id]: channel === "email" ? joinEmail(splitEmail(text).subject, v) : v })); }}
             onBlur={() => { if (text.trim() && text !== origin[current.id]) { bump("edited"); void record("edited"); } }}
             rows={Math.min(14, Math.max(4, Math.ceil(text.length / 70) + text.split("\n").length))}
             style={{ width: "100%", boxSizing: "border-box", resize: "vertical", background: "var(--bm-bg3)", border: "1px solid var(--bm-border2)", borderRadius: "var(--mood-radius, 10px)", padding: "10px 12px", color: "var(--bm-text)", fontFamily: "inherit", fontSize: "var(--text-sm)", lineHeight: "var(--leading-relaxed)" }}
@@ -326,12 +421,28 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
             </div>
           )}
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-            <button type="button" onClick={copy} style={btn()}>{copied ? "Copied" : "Copy"}</button>
+            <button type="button" onClick={copy} style={btn(Boolean(channel))}>{copied ? "Copied" : channel ? CHANNEL_META[channel].copy : "Copy"}</button>
+            {hasChannel(kind) && channel && prep.id && <button type="button" onClick={askRewrite} disabled={rewrite?.busy || !text.trim()} style={btn()}>{rewrite?.busy ? "Rewriting…" : `Rewrite for ${CHANNEL_META[channel].label}`}</button>}
             {onUseDraft && kind === "outreach" && <button type="button" onClick={() => { onUseDraft(text); bump("used"); void record("used"); }} style={btn()}>Use in the box below</button>}
             {canFix && <button type="button" onClick={fix} disabled={busy !== ""} style={btn()}>{busy === "fix" ? "Reviewing…" : "Fix it"}</button>}
             {meta.doneVerb && !done && <button type="button" onClick={markDone} style={btn(true)}>{meta.doneVerb}</button>}
             {done && <span style={{ ...muted, color: "var(--bm-text2)" }}>Recorded.{followUp ? ` ${followUp}` : ""}</span>}
           </div>
+          <p style={muted} role="status" aria-live="polite">
+            {copied ? `Copied. Nothing was sent. You decide when and where.` : copyFailed ? "Could not copy automatically. The draft is selected, so copy it yourself." : ""}
+          </p>
+          {rewrite?.error && <p role="status" style={{ ...muted, color: "var(--bm-text2)" }}>{rewrite.error}</p>}
+          {rewrite?.proposal && (
+            <div style={{ border: "1px solid var(--bm-border2)", borderRadius: 10, padding: 10, display: "grid", gap: 8 }}>
+              <div style={{ fontSize: "var(--text-xs)", fontWeight: 700, color: "var(--bm-text3)" }}>Rewrite for {CHANNEL_META[rewrite.channel].label}. Your draft is not changed yet.</div>
+              {rewrite.proposal.subject && <p style={{ margin: 0, fontSize: "var(--text-sm)", fontWeight: 600, color: "var(--bm-text)" }}>Subject: {rewrite.proposal.subject}</p>}
+              <p style={{ margin: 0, fontSize: "var(--text-sm)", color: "var(--bm-text)", lineHeight: "var(--leading-relaxed)", whiteSpace: "pre-wrap" }}>{rewrite.proposal.text}</p>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button type="button" onClick={useRewrite} style={btn(true)}>Use this rewrite</button>
+                <button type="button" onClick={() => setRewrite(null)} style={btn()}>Keep my draft</button>
+              </div>
+            </div>
+          )}
           {kind === "landing" && text.trim() && <PublishPage draft={text} task={task} projectId={projectId} />}
         </div>
       )}
