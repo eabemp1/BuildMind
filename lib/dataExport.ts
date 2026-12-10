@@ -108,6 +108,7 @@ export const EXCLUDED_TABLES: ReadonlyArray<{ table: string; reason: string }> =
   { table: "owner_events", reason: "Internal operator analytics about the product, not your content." },
   { table: "funnel_events", reason: "Product analytics events used to improve onboarding." },
   { table: "briefing_opens", reason: "Email-open tracking used to time notifications." },
+  { table: "today_checkin_receipts", reason: "Internal receipts prevent a retry from counting a check-in twice. Your progress and action history are exported separately." },
   { table: "scheduled_job_log", reason: "A system log of background jobs." },
 ];
 

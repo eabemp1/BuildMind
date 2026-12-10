@@ -10,6 +10,7 @@
  *     no log_row_id is present — see PATCH 1 below for why the unconditional
  *     version was double-counting every completion.
  */
+import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { countsAsDone } from "@/lib/taskOutcome";
 import { createClient } from "@/lib/supabase/server";
@@ -29,8 +30,33 @@ export async function POST(req: Request) {
   const { data: { user }, error } = await supabase.auth.getUser();
   if (error || !user) return NextResponse.json({ ok: false }, { status: 401 });
 
-  const { stage = "", projectId = "", taskTitle = "", outcome = "completed", log_row_id = "", recommendation_id = "", dayKey: rawDayKey } = await req.json().catch(() => ({}));
+  const { stage = "", projectId = "", taskTitle = "", outcome = "completed", log_row_id = "", recommendation_id = "", dayKey: rawDayKey, operationId, confirmOnly } = await req.json().catch(() => ({}));
+  const keyed = operationId !== undefined;
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (confirmOnly !== undefined && (confirmOnly !== true || !keyed)) return NextResponse.json({ ok: false }, { status: 400 });
+  if (keyed && (
+    typeof operationId !== "string" || !uuid.test(operationId) ||
+    typeof projectId !== "string" || !uuid.test(projectId) ||
+    typeof stage !== "string" || stage.length > 100 ||
+    typeof taskTitle !== "string" || !taskTitle.trim() || taskTitle.length > 4000 ||
+    !["completed","partial","learned","blocked","skipped","abandoned"].includes(outcome) ||
+    typeof rawDayKey !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(rawDayKey) ||
+    !Number.isFinite(Date.parse(rawDayKey + "T00:00:00Z")) ||
+    (!confirmOnly && resolveDayKey(rawDayKey) !== rawDayKey) ||
+    new Date(rawDayKey + "T00:00:00Z").toISOString().slice(0,10) !== rawDayKey
+  )) return NextResponse.json({ ok: false, error: "Invalid check-in operation." }, { status: 400 });
   const admin = createAdminClient();
+  const actionIdentity = keyed
+    ? createHash("sha256").update(JSON.stringify([taskTitle, stage, log_row_id, recommendation_id])).digest("hex")
+    : null;
+  if (confirmOnly) {
+    const { data, error } = await admin.from("today_checkin_receipts").select("score_result")
+      .eq("user_id", user.id).eq("operation_id", operationId).eq("project_id", projectId)
+      .eq("day_key", rawDayKey).eq("outcome", outcome).eq("action_identity", actionIdentity).maybeSingle();
+    if (error) return NextResponse.json({ ok: false }, { status: 503 });
+    if (!data?.score_result) return NextResponse.json({ ok: false }, { status: 404 });
+    return NextResponse.json({ ok: true, lastCheckinDate: rawDayKey });
+  }
   const counts = countsAsDone(outcome);
 
   // Fetch context + founder_memory + recent task titles in parallel for pattern detection
@@ -110,7 +136,27 @@ export async function POST(req: Request) {
   };
 
   // A blocked or skipped check-in is recorded, but it earns no momentum, XP, streak day or completion.
-  const { data: taskResult, error: taskRpcError } = counts
+  type Receipt = CompleteTaskAtomicResult & { tasksCompletedTotal: number; isFirstTask: boolean; executionScore: number };
+  let receipt: Receipt | undefined;
+  if (keyed) {
+    const { data, error } = await admin.rpc("complete_today_checkin_once", {
+      p_user_id: user.id, p_operation_id: operationId, p_project_id: projectId,
+      p_day_key: today, p_outcome: outcome,
+      p_action_identity: actionIdentity,
+      p_signal: signal, p_days_since_last_update: daysSinceLastUpdate, p_stage: stage || null,
+    }).single<{ replayed: boolean; receipt: Receipt }>();
+    if (error || !data) {
+      return NextResponse.json({ ok: false, error: "Could not confirm check-in." }, { status: error?.code === "22023" ? 409 : 503 });
+    }
+    receipt = data.receipt;
+    if (data.replayed) return NextResponse.json({
+      ...receipt, ok: true, replayed: true, xpEarned: receipt.xp_earned,
+      consecutiveTasksCompleted: receipt.consecutive, lastCheckinDate: today, pattern: null,
+    });
+  }
+  const { data: taskResult, error: taskRpcError } = receipt
+    ? { data: receipt, error: null }
+    : counts
     ? await admin
         .rpc("complete_task_atomic", {
           p_user_id: user.id,
@@ -167,7 +213,7 @@ export async function POST(req: Request) {
   // current_stage — was already written atomically by complete_task_atomic.
   await admin.from("founder_context").upsert({
     user_id: user.id,
-    tasks_accepted_this_week: counts ? previousTaskCount + 1 : previousTaskCount,
+    ...(!keyed ? { tasks_accepted_this_week: counts ? previousTaskCount + 1 : previousTaskCount } : {}),
     ...(activePattern?.signal
       ? {
           active_pattern_signal: activePattern.signal,
@@ -419,7 +465,7 @@ export async function POST(req: Request) {
   // the client receives this 200 response and navigates to /reflect, any other
   // device querying fetchBehaviorState will already see the done state in Supabase.
   // Cross-device check-in sync depends entirely on this write completing first.
-  try {
+  if (!keyed) try {
     await admin.from("user_behavior_state")
       .upsert([{
         user_id: user.id,
@@ -434,9 +480,10 @@ export async function POST(req: Request) {
   return NextResponse.json({
     ok: true,
     momentum: newMomentum,
-    isFirstTask,
+    isFirstTask: receipt?.isFirstTask ?? isFirstTask,
+    ...(receipt ? { replayed: false, executionScore: receipt.executionScore } : {}),
     consecutiveTasksCompleted: newConsecutive,
-    tasksCompletedTotal: (ctx?.tasks_completed_total ?? 0) + (counts ? 1 : 0),
+    tasksCompletedTotal: receipt?.tasksCompletedTotal ?? ((ctx?.tasks_completed_total ?? 0) + (counts ? 1 : 0)),
     xpEarned,
     xp: newXP,
     streak: newStreak,
