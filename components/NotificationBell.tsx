@@ -8,10 +8,12 @@
  */
 
 import { useState, useEffect, useRef } from "react";
+import { Bell, X } from "lucide-react";
+import { NotificationIcon } from "@/components/NotificationIcon";
 import { motion, AnimatePresence } from "framer-motion";
 import { useRouter } from "next/navigation";
 import {
-  getAllNotifications, getUnreadCount, markRead, markAllRead, deleteNotification,
+  getAllNotifications, markRead, markAllRead, deleteNotification,
   syncInsightNotifications,
   type AppNotification, type NotifPriority,
 } from "@/lib/notifications";
@@ -43,7 +45,7 @@ function NotifItem({ n, onAction, onDelete }: {
       exit={{ opacity: 0, x: -12 }}
       style={{
         display: "flex", alignItems: "flex-start", gap: 10,
-        padding: "12px 14px", borderBottom: "1px solid #111",
+        padding: "12px 14px", borderBottom: "1px solid var(--bm-border)",
         background: isUnread ? "rgba(99,102,241,0.04)" : "transparent",
         cursor: "pointer", transition: "background 0.15s",
         position: "relative",
@@ -59,16 +61,16 @@ function NotifItem({ n, onAction, onDelete }: {
         }} />
       )}
 
-      <span style={{ fontSize: 18, flexShrink: 0, marginTop: 1 }}>{n.emoji}</span>
+      <NotificationIcon notification={n} size={32} />
 
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, marginBottom: 2 }}>
-          <div style={{ fontSize: 12, fontWeight: isUnread ? 600 : 400, color: isUnread ? "#fff" : "#aaa", lineHeight: 1.3 }}>
+          <div style={{ fontSize: 12, fontWeight: isUnread ? 600 : 400, color: isUnread ? "var(--bm-text)" : "var(--bm-text2)", lineHeight: 1.3 }}>
             {sanitizeOutput(n.title)}
           </div>
-          <div style={{ fontSize: 10, color: "#444", flexShrink: 0 }}>{timeAgo(n.createdAt)}</div>
+          <div style={{ fontSize: 10, color: "var(--bm-text2)", flexShrink: 0 }}>{timeAgo(n.createdAt)}</div>
         </div>
-        <div style={{ fontSize: 11, color: "#666", lineHeight: 1.5, marginBottom: n.actionLabel ? 6 : 0 }}>
+        <div style={{ fontSize: 11, color: "var(--bm-text2)", lineHeight: 1.5, marginBottom: n.actionLabel ? 6 : 0 }}>
           {sanitizeOutput(n.body)}
         </div>
         {n.actionLabel && (
@@ -79,9 +81,9 @@ function NotifItem({ n, onAction, onDelete }: {
       {/* Delete button */}
       <button
         onClick={(e) => { e.stopPropagation(); onDelete(n.id); }}
-        style={{ background: "transparent", border: "none", color: "#333", fontSize: 14, cursor: "pointer", padding: "0 2px", flexShrink: 0, lineHeight: 1, marginTop: 2 }}
+        style={{ background: "transparent", border: "none", color: "var(--bm-text2)", fontSize: 14, cursor: "pointer", padding: "0 2px", flexShrink: 0, lineHeight: 1, marginTop: 2 }}
         aria-label="Dismiss"
-      >×</button>
+      ><X size={14} strokeWidth={1.8} aria-hidden="true" /></button>
     </motion.div>
   );
 }
@@ -212,20 +214,20 @@ export default function NotificationBell() {
             style={{
               position: "absolute", top: "calc(100% + 8px)", right: 0,
               width: 340, maxHeight: 480, overflow: "hidden",
-              background: "#0d0d0d", border: "1px solid #1e1e1e",
+              background: "var(--bm-bg2)", border: "1px solid var(--bm-border2)",
               borderRadius: 14, boxShadow: "0 16px 48px rgba(0,0,0,0.6)",
               zIndex: 1000, display: "flex", flexDirection: "column",
               fontFamily: "system-ui, sans-serif",
             }}
           >
             {/* Header */}
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px 14px", borderBottom: "1px solid #111" }}>
-              <div style={{ fontSize: 13, fontWeight: 600, color: "#fff" }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px 14px", borderBottom: "1px solid var(--bm-border)" }}>
+              <div style={{ fontSize: 13, fontWeight: 600, color: "var(--bm-text)" }}>
                 Notifications {unread > 0 && <span style={{ fontSize: 10, color: "#a78bfa", marginLeft: 4 }}>({unread} unread)</span>}
               </div>
               {unread > 0 && (
                 <button onClick={handleMarkAll}
-                  style={{ background: "transparent", border: "none", color: "#555", fontSize: 11, cursor: "pointer", fontFamily: "inherit" }}>
+                  style={{ background: "transparent", border: "none", color: "var(--bm-text2)", fontSize: 11, cursor: "pointer", fontFamily: "inherit" }}>
                   Mark all read
                 </button>
               )}
@@ -235,8 +237,8 @@ export default function NotificationBell() {
             <div style={{ overflowY: "auto", flex: 1 }}>
               <AnimatePresence>
                 {notifs.length === 0 ? (
-                  <div style={{ padding: "32px 20px", textAlign: "center", color: "#333", fontSize: 13 }}>
-                    <div style={{ fontSize: 28, marginBottom: 10 }}>🔔</div>
+                  <div style={{ padding: "32px 20px", textAlign: "center", color: "var(--bm-text2)", fontSize: 13 }}>
+                    <Bell size={24} strokeWidth={1.8} aria-hidden="true" style={{ margin: "0 auto 10px" }} />
                     No notifications yet
                   </div>
                 ) : (
@@ -249,10 +251,10 @@ export default function NotificationBell() {
 
             {/* Footer */}
             {notifs.length > 0 && (
-              <div style={{ padding: "8px 14px", borderTop: "1px solid #111", display: "flex", justifyContent: "center" }}>
+              <div style={{ padding: "8px 14px", borderTop: "1px solid var(--bm-border)", display: "flex", justifyContent: "center" }}>
                 <button
                   onClick={() => { setOpen(false); router.push("/notifications"); }}
-                  style={{ background: "transparent", border: "none", color: "#555", fontSize: 11, cursor: "pointer", fontFamily: "inherit" }}>
+                  style={{ background: "transparent", border: "none", color: "var(--bm-text2)", fontSize: 11, cursor: "pointer", fontFamily: "inherit" }}>
                   View all notifications →
                 </button>
               </div>
