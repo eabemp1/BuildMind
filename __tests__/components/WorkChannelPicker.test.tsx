@@ -23,6 +23,8 @@ type Row = { id: string; project: string; kind: string; channel?: string; finalT
 let rows: Record<string, Row>;
 let calls: Array<{ url: string; body: Record<string, unknown> }>;
 let failRecord: boolean;
+let holdEdit: Promise<void> | null;
+let savedSeq: Record<string, number>;
 let gate: Promise<void> | null; // holds the rewrite answer back until a test releases it
 let rewriteReply: { ok: boolean; status?: number; body: Record<string, unknown> };
 let root: Root; let host: HTMLDivElement; let errors: unknown[];
@@ -35,7 +37,7 @@ const prepOf = (r: Row) => ({
 const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status });
 
 beforeEach(() => {
-  errors = []; calls = []; failRecord = false; gate = null; rewriteReply = { ok: true, body: { ok: true, channel: "whatsapp", subject: "", text: "Hi Sam. How do you pick what to drop?" } };
+  errors = []; calls = []; failRecord = false; gate = null; holdEdit = null; savedSeq = {}; rewriteReply = { ok: true, body: { ok: true, channel: "whatsapp", subject: "", text: "Hi Sam. How do you pick what to drop?" } };
   rows = {
     [D1]: { id: D1, project: P1, kind: "outreach", text: "Project one starting text.", finalText: null },
     [D2]: { id: D2, project: P2, kind: "outreach", text: "Project two starting text.", finalText: null, channel: "email" },
@@ -53,7 +55,12 @@ beforeEach(() => {
     }
     if (url === "/api/ai/prep/record") {
       if (failRecord) return json({ ok: false, error: "x" }, 500);
-      const r = rows[body.id as string];
+      if (body.event === "edited" && holdEdit) await holdEdit;
+      const id = body.id as string;
+      const seq = body.seq as number;
+      if (seq <= (savedSeq[id] ?? 0)) return json({ ok: false, error: "stale draft save" }, 409);
+      savedSeq[id] = seq;
+      const r = rows[id];
       if (body.event === "channel") r.channel = body.channel as string;
       else if (typeof body.finalText === "string") r.finalText = body.finalText;
       return json({ ok: true });
@@ -165,6 +172,27 @@ describe("channel control on an outreach draft", () => {
 });
 
 describe("saving and copying honestly", () => {
+  it("keeps both an in-flight text edit and a newly chosen channel after reopening", async () => {
+    await open(D1);
+    let release!: () => void;
+    holdEdit = new Promise<void>((resolve) => { release = resolve; });
+    try {
+      await act(async () => { setValue(ta(), "Keep this exact edit after reopening."); });
+      await blur(ta());
+      expect(recordCalls().map((c) => c.body.event)).toEqual(["edited"]);
+      await choose("WhatsApp");
+      expect(recordCalls().map((c) => c.body.event)).toEqual(["edited"]);
+    } finally {
+      release();
+      await flush();
+    }
+    expect(recordCalls().map((c) => c.body.event)).toEqual(["edited", "channel"]);
+    await open(D2);
+    await open(D1);
+    expect(ta().value).toBe("Keep this exact edit after reopening.");
+    expect(pill()!.textContent).toContain("WhatsApp");
+  });
+
   it("says the choice is not saved when the save fails, and keeps it selected on the page", async () => {
     await open(D1); failRecord = true;
     await choose("Email");
