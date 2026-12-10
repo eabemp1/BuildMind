@@ -2,19 +2,23 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { EvidenceCardView } from "./EvidenceCardView";
-import { SourcesNote } from "./LeadsList";
+import { SourcesNote, SourceSummary } from "./LeadsList";
 import { RESEARCH_RULES, type Hypothesis, type Lead } from "@/lib/discovery/research";
 import { EXAMPLES } from "@/lib/discovery/examples";
 import { routeFingerprint } from "@/lib/discovery/edits";
 import { localDayKey } from "@/lib/actionId";
 import { useProjectsQuery } from "@/lib/queries";
-import type { Claim, MarketRoute } from "@/lib/discovery/types";
+import type { Assumption, Claim, MarketRoute } from "@/lib/discovery/types";
+
+const ASSUMPTION_LABELS: Record<Assumption["key"], string> = {
+  buyer: "Buyer", user: "User", payer: "Payer", geography: "Location", businessType: "Business type", workflow: "Workflow",
+};
 
 type Path = "idea" | "problem";
 type Research = { claims: Claim[]; sourcesRead: number; partial: boolean; note: string | null; leads?: Lead[]; hypotheses?: Hypothesis[]; rules?: number };
 type Held = Research & { fingerprint: string };
-const field = { width: "100%", boxSizing: "border-box", padding: "10px 12px", fontSize: 16, borderRadius: 8, border: "1px solid var(--bm-border)", background: "var(--bm-bg)", color: "var(--bm-text)" } as const;
-const btn = { padding: "10px 14px", fontSize: 14, fontWeight: 600, borderRadius: 8, border: "1px solid var(--bm-border)", background: "var(--bm-bg3)", color: "var(--bm-text)", cursor: "pointer", minHeight: 44 } as const;
+const field = { width: "100%", boxSizing: "border-box", padding: "10px 12px", fontSize: 16, borderRadius: 8, border: "1px solid var(--bm-border2)", background: "var(--bm-bg)", color: "var(--bm-text)" } as const;
+const btn = { padding: "10px 14px", fontSize: 14, fontWeight: 600, borderRadius: 8, border: "1px solid var(--bm-border2)", background: "var(--bm-bg3)", color: "var(--bm-text)", cursor: "pointer", minHeight: 44 } as const;
 
 type Reply<T> = { status: number; body: T & { ok?: boolean; error?: string; code?: string; needsConfirm?: boolean; existing?: unknown; alreadyApplied?: boolean; existingTask?: string; existingProjectName?: string | null; targetProjectName?: string | null; pinned?: boolean; replacedTask?: string | null } };
 /** A network failure is a result (status 0), never a thrown error that leaves the page stuck on "Working…". */
@@ -133,7 +137,7 @@ export default function DiscoverApp() {
   }
 
   return (
-    <main style={{ maxWidth: 720, margin: "0 auto", padding: "24px 16px 64px", color: "var(--bm-text)" }}>
+    <main style={{ maxWidth: 720, margin: "0 auto", padding: "24px clamp(12px, 4vw, 24px) 64px", overflowWrap: "anywhere", lineHeight: 1.6, color: "var(--bm-text)" }}>
       <h1 style={{ fontSize: 24, margin: 0 }}>Find a problem worth checking</h1>
       <p style={{ fontSize: 14, lineHeight: 1.6, color: "var(--bm-text2)" }}>This is exploring, not a project. Nothing here creates a company, a project or a Today task unless you approve it.</p>
 
@@ -150,7 +154,7 @@ export default function DiscoverApp() {
           <label style={{ fontSize: 14 }}>{path === "idea" ? "Who is it for? (optional)" : "Which people or businesses do you want to understand?"}<input style={field} value={form.buyer} onChange={set("buyer")} maxLength={400} /></label>
           <label style={{ fontSize: 14 }}>Where are those buyers? (optional, a city, country or "overseas")<input style={field} value={form.geography} onChange={set("geography")} maxLength={400} /></label>
           <label style={{ fontSize: 14 }}>What do they do that you want to improve? (optional)<input style={field} value={form.workflow} onChange={set("workflow")} maxLength={400} /></label>
-          <p style={{ margin: 0, fontSize: 12, color: "var(--bm-text3)" }}>We use only what you type. We do not use your location, IP address or time zone.</p>
+          <p style={{ margin: 0, fontSize: 12, color: "var(--bm-text2)" }}>We use only what you type. We do not use your location, IP address or time zone.</p>
           <div style={{ display: "flex", gap: 10 }}><button type="submit" style={btn} disabled={busy}>{busy ? "Working…" : "Find evidence"}</button><button type="button" style={btn} onClick={restart}>Back</button></div>
         </form>
       )}
@@ -169,8 +173,14 @@ export default function DiscoverApp() {
       {routes.map((r) => (
         <section key={r.id} style={{ marginTop: 24 }}>
           <h2 style={{ fontSize: 17, margin: "0 0 4px" }}>{r.label}</h2>
-          <p style={{ fontSize: 13, color: "var(--bm-text3)", margin: "0 0 8px" }}>Local and international evidence are kept apart. What we assumed (edit anything that is wrong):</p>
-          <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, lineHeight: 1.6 }}>{r.assumptions.map((a) => <li key={a.key}>{a.key}: {a.value} ({a.source === "founder" ? "you set this" : "inferred from your text"})</li>)}</ul>
+          <details style={{ margin: "8px 0", fontSize: 14 }}>
+            <summary style={{ cursor: "pointer", fontWeight: 600 }}>Market assumptions</summary>
+            <p style={{ margin: "8px 0", color: "var(--bm-text2)" }}>Local and international evidence are kept apart.</p>
+            <dl style={{ display: "grid", gap: 10, margin: 0 }}>{r.assumptions.map((a) => (
+              <div key={a.key}><dt style={{ fontWeight: 600 }}>{ASSUMPTION_LABELS[a.key]}</dt>
+                <dd style={{ margin: 0, color: "var(--bm-text2)" }}>{a.value} <span>({a.source === "founder" ? "you set this" : "inferred"})</span></dd></div>
+            ))}</dl>
+          </details>
           {r.question ? (
             <QuestionForm text={r.question.text} k={r.question.key} onAnswer={(v) => explore([{ routeId: r.id, key: r.question!.key, value: v }])} signalled={Boolean(signalled[`${r.question.key}:${r.id}`])} onSignal={() => signal(`${r.question!.key}:${r.id}`.toLowerCase().replace(/[^a-z0-9:_-]/g, "-").slice(0, 80))} />
           ) : (
@@ -183,6 +193,7 @@ export default function DiscoverApp() {
                   {notes[r.id] && <p role="status" style={{ marginTop: 8, fontSize: 14, color: "var(--bm-text2)" }}>{notes[r.id]}</p>}
                   {held && (
                     <EvidenceCardView title={r.segment || r.label} route={r} claims={held.claims} mixedMarkets={routes.length > 1}
+                      summary={(displayedFindings) => <SourceSummary sourcesRead={held.sourcesRead} findings={displayedFindings} leads={held.leads?.length ?? 0} />}
                       actions={(rec) => <CheckDecision key={`${id}:${r.id}:${held.fingerprint}`} proposed={rec.proposedCheck} explorationId={id} onHold={() => decide("hold")} onDismiss={() => decide("dismissed")} />}>
                       <SourcesNote sourcesRead={held.sourcesRead} leads={held.leads ?? []} hypotheses={held.hypotheses ?? []} />
                     </EvidenceCardView>
@@ -194,11 +205,13 @@ export default function DiscoverApp() {
         </section>
       ))}
 
-      <h2 style={{ fontSize: 18, margin: "40px 0 4px" }}>Two worked examples</h2>
-      <p style={{ fontSize: 13, color: "var(--bm-text3)", margin: "0 0 12px" }}>These show what a finished card looks like. They are not live findings and do not show demand.</p>
+      <details style={{ marginTop: 36 }}>
+        <summary style={{ cursor: "pointer", fontSize: 18, fontWeight: 600 }}>Worked examples (not live findings)</summary>
+      <p style={{ fontSize: 13, color: "var(--bm-text2)", margin: "0 0 12px" }}>These show what a finished card looks like. They are not live findings and do not show demand.</p>
       <div style={{ display: "grid", gap: 16 }}>
         {EXAMPLES.map((ex) => <EvidenceCardView key={ex.id} title={ex.title} label={ex.label} route={ex.route} claims={ex.claims} caveats={[...ex.caveats, `Source wording checked on ${ex.checkedOn}.`]} />)}
       </div>
+      </details>
       <p style={{ marginTop: 24, fontSize: 13 }}><Link href="/today" style={{ color: "var(--bm-accent)" }}>Back to Today</Link></p>
     </main>
   );
@@ -214,7 +227,7 @@ function QuestionForm({ text, k, onAnswer, signalled, onSignal }: { text: string
         <button style={btn} disabled={!v.trim()} onClick={() => onAnswer(v.trim())}>Use this answer</button>
         <button style={btn} disabled={signalled} onClick={onSignal}>{signalled ? "Counted, thanks" : "I'd use an answer to this"}</button>
       </div>
-      <p style={{ margin: "6px 0 0", fontSize: 12, color: "var(--bm-text3)" }}>The second button only counts that you'd find an answer useful. It does not start research or show that anyone will pay.</p>
+      <p style={{ margin: "6px 0 0", fontSize: 12, color: "var(--bm-text2)" }}>The second button only counts that you'd find an answer useful. It does not start research or show that anyone will pay.</p>
     </div>
   );
 }
