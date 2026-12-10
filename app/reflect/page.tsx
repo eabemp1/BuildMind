@@ -109,7 +109,7 @@ export default function ReflectPage() {
   // Arrived on a day that already has a reflection: it can be redone only inside the undo window.
   const [lockedEarlier, setLockedEarlier] = useState(false);
   // Known from this device that today is reflected: wait for the server answer instead of showing the form first.
-  const [checkingDone, setCheckingDone] = useState(false);
+  const [checkingDone, setCheckingDone] = useState(true);
   const [undoMsg, setUndoMsg] = useState("");
   const [causality, setCausality] = useState("");
   const [witnessed, setWitnessed] = useState("");
@@ -186,7 +186,7 @@ export default function ReflectPage() {
       }
       // Whether THIS project already has a reflection today is read from the server for this project and day
       // (below). The shared "reflected today" flag is for the whole account, so it must not close this project's form.
-    }).catch(() => {}).finally(() => setCheckingDone(false));
+    }).catch(() => {});
     (async () => {
       try {
         const supabase = createClient();
@@ -234,9 +234,10 @@ export default function ReflectPage() {
           if (summariesRes.status === "fulfilled" && summariesRes.value.data?.[0]?.id) {
             const pid = summariesRes.value.data[0].id as string;
             setActiveProjectId(pid);
-            void loadSavedReflection(pid);
+            await loadSavedReflection(pid);
           }
 
+          setCheckingDone(false);
           if (reflectionsRes.status === "fulfilled" && reflectionsRes.value.data?.length) {
             const serverHistory = reflectionsRes.value.data.map((r) => ({
               date: new Date(r.created_at).getTime(),
@@ -285,7 +286,7 @@ export default function ReflectPage() {
             }
           }
         }
-      } catch {}
+      } catch {} finally { setCheckingDone(false); }
     })();
   }, []);
 
@@ -308,14 +309,20 @@ export default function ReflectPage() {
   }
 
   const [saveCheckFailed, setSaveCheckFailed] = useState(false);
+  const [receiptMissing, setReceiptMissing] = useState(false);
   // Reopen today's saved reflection for this project (its local day), after a refresh or from another device.
   async function loadSavedReflection(projectId: string) {
     try {
-      const res = await fetch(`/api/reflections/saved?projectId=${encodeURIComponent(projectId)}&dayKey=${reflectDayKey()}`);
+      const location = new URL(window.location.href);
+      const reflectionId = location.searchParams.get("reflectionId");
+      const dayKey = reflectionId ? location.searchParams.get("dayKey") ?? "" : reflectDayKey();
+      const params = new URLSearchParams({ projectId, dayKey });
+      if (reflectionId) params.set("reflectionId", reflectionId);
+      const res = await fetch(`/api/reflections/saved?${params}`);
       if (!res.ok) { setSaveCheckFailed(true); return; }
       const { reflection: r } = await res.json() as { reflection: null | { id: string; outcome: Outcome; what_tried?: string | null; what_happened?: string | null; what_learned?: string | null; blocker?: string | null; confidence?: number | null; created_at: string } };
       setSaveCheckFailed(false);
-      if (!r) return;
+      if (!r) { setReceiptMissing(Boolean(reflectionId)); return; }
       setOutcome(r.outcome); setWhatTried(r.what_tried ?? ""); setWhatHappened(r.what_happened ?? ""); setWhatLearned(r.what_learned ?? ""); setBlocker(r.blocker ?? "");
       if (typeof r.confidence === "number") setConfidence(r.confidence);
       if (withinUndoWindow(String(r.created_at))) setSavedId((cur) => cur ?? r.id); else setLockedEarlier(true);
@@ -366,16 +373,25 @@ export default function ReflectPage() {
           }),
         });
         if (res.ok) {
-          // confidence/outcome here feed computeStageReadiness's reflection
-          // signal directly — a submitted reflection can flip readiness
-          // from checklist_only to ready in one action, so the mascot
-          // should react now, not on next tab refocus.
-          window.dispatchEvent(new CustomEvent("bm:pulse-refresh"));
           const d = await res.json();
           const payload = d.data ?? d;
-          savedToAccount = payload.notSaved !== true;
-          setSavedId(typeof payload.reflectionId === "string" ? payload.reflectionId : null);
-          if (payload.notSaved !== true) { reflectKeyRef.current = newReflectKey(); attemptDayRef.current = null; } // the next reflection is a new one; a retry before this point keeps the key
+          const receiptId = typeof payload.reflectionId === "string" && payload.reflectionId ? payload.reflectionId : null;
+          savedToAccount = d.success === true && payload.notSaved !== true && receiptId !== null;
+          if (!savedToAccount || !receiptId) throw new Error("Missing saved reflection receipt.");
+          // Refresh progress only after the account confirms it saved.
+          window.dispatchEvent(new CustomEvent("bm:pulse-refresh"));
+          setSavedId(receiptId);
+          setReceiptMissing(false);
+          if (activeProjectId && attemptDayRef.current) {
+            const location = new URL(window.location.href);
+            location.searchParams.set("project", activeProjectId);
+            location.searchParams.set("dayKey", attemptDayRef.current);
+            location.searchParams.set("reflectionId", receiptId);
+            window.history.replaceState(null, "", location);
+          }
+          // Only a confirmed receipt ends this save attempt.
+          reflectKeyRef.current = newReflectKey();
+          attemptDayRef.current = null;
           caus = payload.causality || caus;
           next = payload.nextAction || "";
           witness = payload.witnessed || witness;
@@ -470,7 +486,13 @@ export default function ReflectPage() {
             Want to change it?{" "}
             <button type="button" style={{ minHeight: 32, textDecoration: "underline", color: "var(--bm-text)" }} onClick={async () => {
               const r = await fetch("/api/reflections/undo", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: savedId }) }).then((x) => x.json()).catch(() => null);
-              if (r?.success) { setSavedId(null); setDone(false); setShowCelebration(false); setUndoMsg(""); } else setUndoMsg(r?.error ?? "Could not undo that.");
+              if (r?.success) {
+                const location = new URL(window.location.href);
+                location.searchParams.delete("reflectionId");
+                location.searchParams.delete("dayKey");
+                window.history.replaceState(null, "", location);
+                setSavedId(null); setDone(false); setShowCelebration(false); setUndoMsg("");
+              } else setUndoMsg(r?.error ?? "Could not undo that.");
             }}>Undo it</button>
             <span style={{ display: "block", marginTop: 2 }}>Undo removes the reflection so you can write it again. It reopens its task and puts your streak back. Momentum and the learning log are not rolled back.</span>
             {undoMsg && <span role="alert" style={{ display: "block", color: "var(--bm-red)" }}>{undoMsg}</span>}
@@ -524,6 +546,9 @@ export default function ReflectPage() {
         />
       </motion.div>
 
+      {receiptMissing && (
+        <p role="status" className="mb-3 text-sm text-[var(--bm-text2)]">This saved reflection is no longer available for this project.</p>
+      )}
       {saveCheckFailed && (
         <p role="status" style={{ marginBottom: 12, fontSize: 13, color: "var(--bm-text3)" }}>We couldn't check whether you already saved a reflection for this project today. If you did, saving now would add another one.</p>
       )}
