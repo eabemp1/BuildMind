@@ -193,7 +193,7 @@ export default function DiscoverApp() {
                   {notes[r.id] && <p role="status" style={{ marginTop: 8, fontSize: 14, color: "var(--bm-text2)" }}>{notes[r.id]}</p>}
                   {held && (
                     <EvidenceCardView title={r.segment || r.label} route={r} claims={held.claims} mixedMarkets={routes.length > 1}
-                      summary={<SourceSummary sourcesRead={held.sourcesRead} findings={held.claims.length} leads={held.leads?.length ?? 0} />}
+                      summary={(displayedFindings) => <SourceSummary sourcesRead={held.sourcesRead} findings={displayedFindings} leads={held.leads?.length ?? 0} />}
                       actions={(rec) => <CheckDecision key={`${id}:${r.id}:${held.fingerprint}`} proposed={rec.proposedCheck} explorationId={id} onHold={() => decide("hold")} onDismiss={() => decide("dismissed")} />}>
                       <SourcesNote sourcesRead={held.sourcesRead} leads={held.leads ?? []} hypotheses={held.hypotheses ?? []} />
                     </EvidenceCardView>

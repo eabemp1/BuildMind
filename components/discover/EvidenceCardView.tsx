@@ -52,7 +52,7 @@ function Block({ title, claims, empty }: { title: string; claims: JudgedClaim[];
 export function EvidenceCardView({ title, label, route, claims, caveats, mixedMarkets, now, actions, children, summary }: {
   title: string; label?: string; route: MarketRoute; claims: Claim[]; caveats?: string[]; mixedMarkets?: boolean; now?: Date;
   /** Founder decision controls, rendered under the recommendation. */
-  actions?: ReactNode | ((rec: Recommendation) => ReactNode); children?: ReactNode; summary?: ReactNode;
+  actions?: ReactNode | ((rec: Recommendation) => ReactNode); children?: ReactNode; summary?: (displayedFindings: number) => ReactNode;
 }) {
   const card = buildCard(route, claims, now);
   const rec = recommend(card, { mixedMarkets });
@@ -61,7 +61,7 @@ export function EvidenceCardView({ title, label, route, claims, caveats, mixedMa
       {label && <p style={{ margin: "0 0 8px", fontSize: 14, fontWeight: 600, color: "var(--bm-accent)" }}>{label}</p>}
       <h2 style={{ margin: 0, fontSize: 20, lineHeight: 1.35, color: "var(--bm-text)" }}>{sentenceStart(title)}</h2>
       <p style={{ margin: "8px 0 0", fontSize: 14, color: "var(--bm-text2)" }}>{route.label}</p>
-      {summary}
+      {summary?.(card.who.length + card.doNow.length + card.alternatives.length + card.against.length)}
       <details open style={{ marginTop: 20 }}>
         <summary style={{ cursor: "pointer", fontWeight: 600, color: "var(--bm-text)" }}>Evidence by category</summary>
         <Block title="Who has the problem" claims={card.who} empty="No source yet." />
