@@ -252,7 +252,9 @@ export default function ReflectPage() {
             const reflectionCount = reflectionsRes.status === "fulfilled"
               ? (reflectionsRes.value.data?.length ?? 0)
               : 0;
-            if (reflectionCount >= 5) {
+            // Opening an exact saved receipt is a read, not a request for new coaching.
+            const receiptView = new URLSearchParams(window.location.search).has("reflectionId");
+            if (!receiptView && reflectionCount >= 5) {
               try {
                 const synthRes = await fetch("/api/ai/reflect-synthesis", {
                   method: "POST",
@@ -337,6 +339,7 @@ export default function ReflectPage() {
     if (!canSubmit || submitLock.current) return;
     submitLock.current = true;
     setSubmitting(true);
+    const attemptDay = (attemptDayRef.current ??= reflectDayKey());
     try {
       const richNote = [
         whatTried    ? `Tried: ${whatTried}` : "",
@@ -369,7 +372,7 @@ export default function ReflectPage() {
             idempotencyKey: reflectKeyRef.current,
             signal: signal.kind && outcome !== "blocked" ? { kind: signal.kind, count: signal.kind === "none" ? 0 : signal.count } : undefined,
             proof: signal.kind && signal.kind !== "none" && outcome !== "blocked" && signal.proof?.trim() ? signal.proof.trim() : undefined,
-            dayKey: (attemptDayRef.current ??= reflectDayKey()),
+            dayKey: attemptDay,
           }),
         });
         if (res.ok) {
@@ -382,10 +385,10 @@ export default function ReflectPage() {
           window.dispatchEvent(new CustomEvent("bm:pulse-refresh"));
           setSavedId(receiptId);
           setReceiptMissing(false);
-          if (activeProjectId && attemptDayRef.current) {
+          if (activeProjectId) {
             const location = new URL(window.location.href);
             location.searchParams.set("project", activeProjectId);
-            location.searchParams.set("dayKey", attemptDayRef.current);
+            location.searchParams.set("dayKey", attemptDay);
             location.searchParams.set("reflectionId", receiptId);
             window.history.replaceState(null, "", location);
           }
@@ -420,10 +423,14 @@ export default function ReflectPage() {
       const newHistory = [...history, entry].slice(-30);
       setHistory(newHistory);
       storage.setJSON("bm_reflect_history", newHistory);
-      persistBehaviorState({
-        today_action: { action: todayAction, outcome, note: richNote, confidence, witnessed },
-        reflect_done_date: reflectDayKey(),
-      });
+      // A late receipt belongs to its original day. Do not overwrite the
+      // account-global Today snapshot or a newer day's completion marker.
+      if (attemptDay === reflectDayKey()) {
+        persistBehaviorState({
+          today_action: { action: todayAction, outcome, note: richNote, confidence, witnessed, date: attemptDay },
+          reflect_done_date: attemptDay,
+        });
+      }
       const stats = getAchievementStats();
       updateAchievementStats({ ...stats, reflectionsLogged: (stats.reflectionsLogged ?? 0) + 1 });
       checkAndUnlockAchievements();
@@ -433,15 +440,14 @@ export default function ReflectPage() {
       notifyStreakMilestone(currentStreakForAchievements);
 
       trackFunnelStep("first_reflect");
-      const rfKey = `bm_reflect_done_${reflectDayKey()}`;
-      storage.set(rfKey, "1");
-      const todayStr = reflectDayKey();
+      storage.set(`bm_reflect_done_${attemptDay}`, "1");
       try {
-        const prev = parseInt(storage.get(`bm_reflection_count_${todayStr}`) ?? "0", 10);
-        storage.set(`bm_reflection_count_${todayStr}`, String(prev + 1));
+        const countKey = `bm_reflection_count_${attemptDay}`;
+        const prev = parseInt(storage.get(countKey) ?? "0", 10);
+        storage.set(countKey, String(prev + 1));
       } catch {}
       if (userId) storage.set(`bm_last_reflection_ts_${userId}`, Date.now().toString());
-      broadcastTabEvent({ type: "reflection_done", date: reflectDayKey() });
+      broadcastTabEvent({ type: "reflection_done", date: attemptDay });
       try { window.dispatchEvent(new CustomEvent("bm:loop-refresh")); } catch { /* status bar catches up on next load */ }
 
       const currentStreak = getStoredStreak();
