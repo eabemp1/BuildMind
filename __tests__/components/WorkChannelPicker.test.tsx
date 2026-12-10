@@ -65,7 +65,7 @@ beforeEach(() => {
       else if (typeof body.finalText === "string") r.finalText = body.finalText;
       return json({ ok: true });
     }
-    if (url === "/api/ai/prep/rewrite") { if (gate) await gate; return json(rewriteReply.body, rewriteReply.status ?? 200); }
+    if (url === "/api/ai/prep/rewrite") { const reply = rewriteReply; if (gate) await gate; return json(reply.body, reply.status ?? 200); }
     return json({ ok: true });
   }));
   host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
@@ -361,6 +361,25 @@ describe("a rewrite is bound to its draft, channel, variant and text revision", 
     await settle(release);
     expect(host.textContent).not.toContain("Use this rewrite");
     expect(area().value).toBe("Project one starting text.");
+  });
+
+  it("a late rewrite cannot replace the newer answer after switching away and back", async () => {
+    await setup();
+    rewriteReply = { ok: true, body: { ok: true, channel: "whatsapp", text: "Older rewrite A" } };
+    const releaseA = hold();
+    await startRewrite();
+    await choose("LinkedIn DM");
+    await choose("WhatsApp");
+    rewriteReply = { ok: true, body: { ok: true, channel: "whatsapp", text: "Newer rewrite B" } };
+    const releaseB = hold();
+    await startRewrite();
+    await settle(releaseB);
+    expect(host.textContent).toContain("Newer rewrite B");
+    await settle(releaseA);
+    expect(host.textContent).toContain("Newer rewrite B");
+    expect(host.textContent).not.toContain("Older rewrite A");
+    expect(area().value).toBe("Project one starting text.");
+    expect(rows[D1].finalText).toBeNull();
   });
 
   it("a proposal already on screen is discarded when the text is edited, and its Use button cannot overwrite the edit", async () => {
