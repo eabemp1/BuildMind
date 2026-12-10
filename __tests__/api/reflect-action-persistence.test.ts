@@ -9,8 +9,7 @@ const state = vi.hoisted(() => ({
   byKey: null as null | { id: string },
   byKeyError: null as null | { message: string },
   keyLookupFilters: [] as unknown[][],
-  keyLookups: 0,
-  /** The first key lookup (before the insert) finds nothing: another request wins the insert in between. */
+  /** Receipt probes see no row before the insert; a concurrent winner is visible only after the conflict. */
   raceOnly: false,
   insight: vi.fn(async () => null),
   fallbackSucceeds: false,
@@ -43,7 +42,7 @@ vi.mock("../../lib/supabase/admin", () => ({
         if (table === "reflections") {
           if (insert) return state.fallbackSucceeds && state.inserts.length > 1
             ? { data: { id: "fallback-reflection" }, error: null } : state.inserted;
-          if (keyLookup) { state.keyLookupFilters = filters; if (state.raceOnly && state.keyLookups++ === 0) return { data: null, error: null }; }
+          if (keyLookup) { state.keyLookupFilters = filters; if (state.raceOnly && state.inserts.length === 0) return { data: null, error: null }; }
           return { data: keyLookup ? state.byKey : state.duplicate, error: keyLookup ? state.byKeyError : state.duplicateError };
         }
         // The founder owns this project, and this task belongs to it.
@@ -84,7 +83,6 @@ beforeEach(() => {
   state.byKey = null;
   state.byKeyError = null;
   state.keyLookupFilters = [];
-  state.keyLookups = 0;
   state.raceOnly = false;
   state.insight.mockClear();
   state.fallbackSucceeds = false;
