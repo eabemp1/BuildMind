@@ -89,12 +89,6 @@ async function post<T>(url: string, body: unknown): Promise<{ ok: boolean; data?
   } catch { return { ok: false, error: "Could not reach BuildMind." }; }
 }
 
-/** Saves the channel with the draft (its own row, so it is scoped to that draft's project and task). The text is not sent. */
-async function persistChannel(id: string, channel: Channel): Promise<boolean> {
-  const r = await post("/api/ai/prep/record", { id, seq: nextSaveSeq(), event: "channel", channel });
-  return r.ok;
-}
-
 // Click order for saves, so the server can tell a slow old save from a newer one (also across reloads and tabs).
 let lastSaveSeq = 0;
 const nextSaveSeq = () => (lastSaveSeq = Math.max(Date.now(), lastSaveSeq + 1));
@@ -119,6 +113,16 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
   // Hooks stay above every early return below (loading, nothing yet): a hook after one changes the hook count between
   // renders and React throws error #310 the moment the draft loads.
   const saveChain = React.useRef<Promise<unknown>>(Promise.resolve());
+  const queueRecord = React.useCallback((body: Record<string, unknown>) => {
+    const run = saveChain.current.then(() => post("/api/ai/prep/record", body));
+    saveChain.current = run.catch(() => undefined);
+    return run;
+  }, []);
+  // Text and channel changes share one server sequence, so both travel through the same queue.
+  const persistChannel = React.useCallback(async (id: string, channel: Channel) => {
+    const r = await queueRecord({ id, seq: nextSaveSeq(), event: "channel", channel });
+    return r.ok;
+  }, [queueRecord]);
   // What the founder has typed since a Redo was clicked (click order), and the live editor state the async Redo reads when it finishes.
   const typedSeq = React.useRef(0);
   const liveTexts = React.useRef<Record<string, string>>({});
@@ -191,7 +195,7 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
       if (typedAfter) { t[keep] = liveTexts.current[keep]; setRedoNote("You edited while this was being redone, so your edit was kept in the box. The new version is in the other options. Tap Redo again to replace your edit."); }
       setTexts(t); setOrigin(o); setActive(typedAfter ? keep : (p.chosenVariant ?? p.prepared.variants[0]?.id ?? "v1"));
     }
-  }, [kind, task, missionKind, projectId, firstStep, prepId, lockProject, channelHint, fromToday, todayInstance]); // onLoaded is a notification only
+  }, [persistChannel, kind, task, missionKind, projectId, firstStep, prepId, lockProject, channelHint, fromToday, todayInstance]); // onLoaded is a notification only
 
   React.useEffect(() => {
     if (!kind || !task || lastTask.current === `${task}|${missionKind}|${prepId ?? ""}|${projectId ?? ""}`) return;
@@ -243,9 +247,7 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
     if (!prep.id) return Promise.resolve({ ok: false } as { ok: boolean });
     const body = { id: prep.id, seq: nextSaveSeq(), event, variantId: current?.id.startsWith("v") && prep.prepared.variants.some((v) => v.id === current.id) ? current.id : undefined, originalText: current ? origin[current.id] : undefined, finalText: text, ...more };
     setSaveState("saving");
-    const run = saveChain.current.then(() => post("/api/ai/prep/record", body));
-    saveChain.current = run.catch(() => undefined);
-    return run.then((r) => { setSaveState(r.ok ? "saved" : "failed"); if (!r.ok && (r as { status?: number }).status === 409) setNote("A newer version of this draft is already saved, so this older save was not applied. Reload to see it."); return r; });
+    return queueRecord(body).then((r) => { setSaveState(r.ok ? "saved" : "failed"); if (!r.ok && (r as { status?: number }).status === 409) setNote("A newer version of this draft is already saved, so this older save was not applied. Reload to see it."); return r; });
   };
 
   const bump = (s: Prep["status"]) => setPrep((p) => (p ? { ...p, status: (["prepared", "edited", "used", "sent"].indexOf(s) > ["prepared", "edited", "used", "sent"].indexOf(p.status) ? s : p.status) } : p));
