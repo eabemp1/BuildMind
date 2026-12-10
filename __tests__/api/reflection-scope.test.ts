@@ -14,10 +14,10 @@ const T1 = "cccccccc-0000-4000-8000-000000000001"; // P1's task
 const T2 = "cccccccc-0000-4000-8000-000000000002"; // P2's task, same wording as T1
 const TASK = "Message five hawkers about change";
 
-const h = vi.hoisted(() => ({ db: null as unknown, uid: "0b328401-d620-482e-87b6-a2ad032cd683" as string | null }));
+const h = vi.hoisted(() => ({ db: null as unknown, uid: "0b328401-d620-482e-87b6-a2ad032cd683" as string | null, charge: vi.fn() }));
 vi.mock("@/app/api/ai/_planCheck", () => ({ getRouteUser: async () => (h.uid ? { ok: true, userId: h.uid, plan: "free" } : null) }));
 vi.mock("@/app/api/ai/_utils", () => ({
-  enforceAndTrackAIUsage: async () => undefined,
+  enforceAndTrackAIUsage: h.charge,
   hasAdminEnv: () => true,
   groqJSON: async () => ({ witnessed: "You messaged them.", nextAction: "Follow up tomorrow." }),
 }));
@@ -50,6 +50,8 @@ const reopen = async (projectId: string, dayKey: string) => {
 
 beforeEach(() => {
   h.uid = A;
+  h.charge.mockReset();
+  h.charge.mockResolvedValue(undefined);
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}")));
   h.db = new FakeDb({
     projects: [{ id: P1, user_id: A, name: "PotentialOS" }, { id: P2, user_id: A, name: "PlayForge" }, { id: PB, user_id: B, name: "Other" }],
@@ -162,6 +164,24 @@ describe("identical saves around local midnight", () => {
     const next = await send(body(P1, T1, { dayKey: "2026-12-08", idempotencyKey: "page-key-0002" }));
     expect(next.reflectionId).not.toBe(original.reflectionId);
     expect(rows()).toHaveLength(2);
+  });
+
+  it("acknowledges a lost response after midnight even at the usage limit, without charging again", async () => {
+    at("2026-12-08T04:59:40Z");
+    const original = await send(body(P1, T1, { dayKey: "2026-12-07" }));
+    expect(original.reflectionId).toBeTruthy();
+    h.charge.mockRejectedValue(new Error("Daily limit reached"));
+    at("2026-12-08T05:00:20Z");
+    const retry = await send(body(P1, T1, { dayKey: "2026-12-07" }));
+    expect(retry.reflectionId).toBe(original.reflectionId);
+    expect(rows()).toHaveLength(1);
+    expect(h.charge).toHaveBeenCalledTimes(1);
+    const refused = await save(new Request("http://x/api/ai/reflect-action", {
+      method: "POST",
+      body: JSON.stringify(body(P2, T2, { dayKey: "2026-12-07" })),
+    }));
+    expect(refused.status).toBe(429);
+    expect(rows()).toHaveLength(1);
   });
 
   it("the keyed lookup uses the exact scoped key: another day's or project's row with the same raw key is never returned", async () => {
