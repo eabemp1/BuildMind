@@ -43,8 +43,8 @@ const send = async (b: Record<string, unknown>) => {
   const r = await save(new Request("http://x/api/ai/reflect-action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) }));
   return (await r.json()).data as { notSaved?: boolean; reflectionId?: string };
 };
-const reopen = async (projectId: string, dayKey: string) => {
-  const r = await saved(new Request(`http://x/api/reflections/saved?projectId=${projectId}&dayKey=${dayKey}`));
+const reopen = async (projectId: string, dayKey: string, reflectionId?: string) => {
+  const r = await saved(new Request(`http://x/api/reflections/saved?projectId=${projectId}&dayKey=${dayKey}${reflectionId ? `&reflectionId=${reflectionId}` : ""}`));
   return { status: r.status, body: await r.json() };
 };
 
@@ -237,6 +237,22 @@ describe("reopening after a refresh", () => {
     expect(r2).toMatchObject({ note: "P2 note", outcome: "blocked", task_id: T2 });
     h.uid = B;
     expect((await reopen(P1, today)).body.reflection).toBeNull();
+  });
+
+  it("reopens the exact receipt, not a newer same-day reflection or one outside its scope", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-07T12:00:00Z"));
+    const first = await send(body(P1, T1, { note: "First receipt" }));
+    vi.setSystemTime(new Date("2026-12-07T12:05:00Z"));
+    const second = await send(body(P1, T1, { note: "Newer reflection", idempotencyKey: "page-key-0002" }));
+    expect(first.reflectionId).toBeTruthy();
+    expect((await reopen(P1, "2026-12-07")).body.reflection.id).toBe(second.reflectionId);
+    expect((await reopen(P1, "2026-12-07", first.reflectionId)).body.reflection).toMatchObject({ id: first.reflectionId, note: "First receipt" });
+    expect((await reopen(P2, "2026-12-07", first.reflectionId)).body.reflection).toBeNull();
+    expect((await reopen(P1, "2026-12-08", first.reflectionId)).body.reflection).toBeNull();
+    expect((await reopen(P1, "2026-12-07", "not-an-id")).status).toBe(400);
+    h.uid = B;
+    expect((await reopen(P1, "2026-12-07", first.reflectionId)).body.reflection).toBeNull();
   });
 
   it("a failed read is a 503, not an empty answer; bad input is a 400; signed out is a 401", async () => {
