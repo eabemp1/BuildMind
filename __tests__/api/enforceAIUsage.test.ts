@@ -12,7 +12,7 @@ const checkBudget = vi.fn(async () => ({ allowed: true }) as { allowed: boolean;
 vi.mock("@/lib/server/aiBudget", () => ({ checkBudget: (...a: unknown[]) => (checkBudget as any)(...a), recordCall: async () => {} }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ auth: { admin: { getUserById: async () => ({ data: {} }) } } }) }));
 
-import { enforceAndTrackAIUsage } from "@/app/api/ai/_utils";
+import { enforceAndTrackAIUsage, chargeAIUsage } from "@/app/api/ai/_utils";
 import { AIUsageUnavailableError } from "@/lib/server/aiUsageStore";
 
 describe("enforceAndTrackAIUsage", () => {
@@ -49,6 +49,26 @@ describe("enforceAndTrackAIUsage", () => {
     plan = "builder";
     spend.mockRejectedValue(new Error("connection reset"));
     await expect(enforceAndTrackAIUsage("u1")).resolves.toBeUndefined();
+  });
+
+  it("strict (a caller that may refund): asks for the per-bucket counter only, and returns a receipt of the confirmed charge", async () => {
+    spend.mockResolvedValue({ ok: true, monthly: 1, mode: "v2" });
+    const rec = await chargeAIUsage("u1", undefined, "general", { strict: true });
+    expect(spend).toHaveBeenCalledWith(expect.objectContaining({ v2Only: true }));
+    expect(rec).toMatchObject({ charged: true, mode: "v2", today: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), month: expect.stringMatching(/^\d{4}-\d{2}$/) });
+  });
+
+  it("strict fails CLOSED for a PAID plan too: nothing is let through uncounted", async () => {
+    plan = "builder";
+    spend.mockRejectedValue(new Error("connection reset"));
+    await expect(chargeAIUsage("u1", undefined, "general", { strict: true })).rejects.toBeInstanceOf(AIUsageUnavailableError);
+  });
+
+  it("strict does not change the default: callers that do not ask for it keep the legacy fallback and the paid fail-open", async () => {
+    plan = "builder";
+    spend.mockRejectedValue(new Error("connection reset"));
+    expect(await chargeAIUsage("u1")).toMatchObject({ charged: false });
+    expect(spend).toHaveBeenLastCalledWith(expect.not.objectContaining({ v2Only: true }));
   });
 
   it("trial accounts get the smaller trial allowance, not full Builder limits", async () => {

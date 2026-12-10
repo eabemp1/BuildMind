@@ -14,8 +14,8 @@ const h = vi.hoisted(() => ({ db: null as unknown, uid: "0b328401-d620-482e-87b6
 vi.mock("@/app/api/ai/_planCheck", () => ({ getRouteUser: async () => (h.uid ? { ok: true, userId: h.uid, plan: "free" } : null) }));
 vi.mock("@/app/api/ai/_utils", () => ({ hasAdminEnv: () => true }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => h.db }));
-vi.mock("@/app/api/ai/_usageGate", () => ({ gateAIUsage: async () => null }));
-vi.mock("@/lib/discovery/deps", () => ({ realDeps: { gather: (q: string[]) => h.gather(q), extract: (p: string) => h.extract(p) } }));
+vi.mock("@/app/api/ai/_usageGate", () => ({ gateAIUsage: async () => null, peekAIUsage: async () => null, chargeAIUsageGate: async () => ({ receipt: { charged: false, month: "2026-12", today: "2026-12-08" } }) }));
+vi.mock("@/lib/discovery/deps", () => ({ createRealDeps: () => ({ deps: { gather: (q: string[]) => h.gather(q), extract: (p: string) => h.extract(p) }, receipt: () => null, extraction: "model" }) }));
 
 import { POST as explore } from "@/app/api/discovery/explore/route";
 import { POST as signal } from "@/app/api/discovery/signal/route";
@@ -35,6 +35,7 @@ const call = async (fn: (r: Request) => Promise<Response>, body: unknown) => {
 beforeEach(() => {
   process.env.NEXT_PUBLIC_DISCOVERY_ENABLED = "1";
   delete process.env.DISCOVERY_LIVE_RESEARCH;
+  process.env.TAVILY_API_KEY = "tvly-fixture"; // the provider itself is mocked below; the route only checks that a key exists
   h.uid = A;
   h.gather = async () => []; h.extract = async () => ({ claims: [] });
   h.db = new FakeDb({
@@ -42,7 +43,7 @@ beforeEach(() => {
     discovery_explorations: [{ id: EX, user_id: A, input: {}, routes: [] }],
   });
 });
-afterEach(() => { delete process.env.NEXT_PUBLIC_DISCOVERY_ENABLED; delete process.env.DISCOVERY_LIVE_RESEARCH; });
+afterEach(() => { delete process.env.NEXT_PUBLIC_DISCOVERY_ENABLED; delete process.env.DISCOVERY_LIVE_RESEARCH; delete process.env.TAVILY_API_KEY; });
 
 describe("flag off", () => {
   it("every route answers 404 and writes nothing", async () => {

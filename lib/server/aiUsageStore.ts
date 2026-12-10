@@ -35,6 +35,12 @@ export interface SpendArgs {
   today: string;       // YYYY-MM-DD (UTC)
   monthlyLimit: number; // -1 = unlimited (track only)
   dailyLimit: number;   // -1 = unlimited (track only)
+  /**
+   * Charge ONLY the per-bucket counter (bm_ai_usage_spend). If it is not deployed, throw instead of falling back to the legacy shared
+   * counters. For callers that may have to give the charge back: a refund must hit the counter that was charged, and only the
+   * per-bucket tables have a refund.
+   */
+  v2Only?: boolean;
 }
 
 export type SpendResult =
@@ -61,6 +67,7 @@ export async function spendAIUsage(a: SpendArgs): Promise<SpendResult> {
   }
   if (error && !isMissingFunction(error)) throw new Error(error.message);
 
+  if (a.v2Only) throw new AIUsageUnavailableError();
   console.error("[ai-usage] bm_ai_usage_spend is not deployed — apply supabase/migrations/20261002000000_ai_usage_by_feature.sql. Using legacy shared counters.");
   return legacySpend(a);
 }

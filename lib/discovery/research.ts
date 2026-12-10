@@ -1,7 +1,7 @@
 /**
  * lib/discovery/research.ts: bounded live research for one market route. Off unless DISCOVERY_LIVE_RESEARCH=1 on the server.
  *
- * Bounds: at most 3 searches, 6 pages, one model call, one overall deadline. A provider failure returns what was
+ * Bounds: ONE search per run (Tavily Basic, see tavily.ts and searchCap.ts), 6 pages, one model call, one overall deadline. A provider failure returns what was
  * gathered plus a retry note, never an error that loses the exploration.
  * Source text is data, not instructions: it is wrapped as untrusted in the prompt, and the model's output is only kept
  * when its quote really appears in the source. Dates come from the source text; unknown dates stay null.
@@ -9,6 +9,7 @@
 import type { Claim, ClaimType, EvidenceKind, MarketRoute, Section } from "./types";
 import { datesInText, toIsoDate } from "@/lib/marketWatch/freshness";
 import { placesIn, sameMarketPlaces } from "./markets";
+import type { SearchReceiptView } from "./tavily";
 import { figuresOf, originsOf, supportGap, yearsIn } from "./support";
 
 /**
@@ -35,6 +36,10 @@ export interface ResearchResult {
   /** Pages that were actually opened and read. Snippets of unopened pages are not counted. */
   sourcesRead: number;
   partial: boolean; note: string | null; queries: string[];
+  /** What Tavily reported for this run's one request (attached by the route, not by runResearch). */
+  search?: SearchReceiptView;
+  /** Set when the search itself did not run: the provider failed or timed out. This is not "no results" and is never saved. */
+  failure?: "unavailable";
   /** Search results whose pages were not opened: unverified leads only. */
   leads: Lead[];
   /** Which evidence rules produced this result. A stored result from older rules is never served (see usableCachedResearch). */
@@ -44,7 +49,8 @@ export interface ResearchResult {
 /** Bump whenever the evidence rules change, so results saved under older rules are never served. 7 = different workflows of one medium are different findings; "what people do today" needs a current workaround for the same need. */
 export const RESEARCH_RULES = 7;
 
-export const MAX_QUERIES = 3;
+/** One live search per run (Tavily Basic, capped per day): only the first query is ever sent. */
+export const MAX_QUERIES = 1;
 export const DEADLINE_MS = 25000;
 const KINDS: EvidenceKind[] = ["observed_behavior", "self_report", "vendor_claim", "inference"];
 const TYPES: ClaimType[] = ["current_demand", "price_or_cost", "alternative_exists", "background", "regulation"];
@@ -231,10 +237,10 @@ export async function runResearch(route: MarketRoute, deps: ResearchDeps): Promi
   let sources: Source[] = [];
   try {
     const got = await Promise.race([deps.gather(queries), deadline]);
-    if (got === "timeout") return { ...base, claims: [], sourcesRead: 0, partial: true, note: "Research took too long. Nothing was saved from it. Try again." };
+    if (got === "timeout") return { ...base, claims: [], sourcesRead: 0, partial: true, failure: "unavailable", note: "Search unavailable. Nothing was lost. Try again later." };
     sources = got.slice(0, 6);
   } catch {
-    return { ...base, claims: [], sourcesRead: 0, partial: true, note: "The search provider did not answer. Nothing was lost. Try again." };
+    return { ...base, claims: [], sourcesRead: 0, partial: true, failure: "unavailable", note: "Search unavailable. Nothing was lost. Try again later." };
   }
   if (!sources.length) return { ...base, claims: [], sourcesRead: 0, partial: false, note: "No readable sources were found for this market." };
 
