@@ -26,7 +26,7 @@ export function SourcesNote({ sourcesRead, leads, hypotheses = [] }: { sourcesRe
   return (
     <section style={{ marginTop: 18 }} aria-label="Sources">
       <p style={{ margin: 0, fontSize: 14, color: "var(--bm-text2)" }}>
-        {sourcesRead === 0 ? "No pages could be read." : sourcesRead === 1 ? "One page was read." : `${sourcesRead} pages were read.`}
+        <strong>Pages opened and read: {sourcesRead}.</strong>{sourcesRead === 0 && " No pages could be read."}
       </p>
       {hypotheses.length > 0 && (
         <details style={{ marginTop: 14 }}>
