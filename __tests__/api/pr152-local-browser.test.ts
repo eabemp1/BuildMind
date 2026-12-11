@@ -32,7 +32,7 @@ function adapter(db:any) {
     const q:any={};
     q.select=(s="*")=>{cols=s;return q};
     q.limit=(n:number)=>{cap=n;return q};
-    q.order=(s:string,o:any)=>{order=" ORDER BY "+ident(s)+(o?.ascending===false?" DESC":"");return q};
+    q.order=(s:string,o:any)=>{order+=(order?", ":" ORDER BY ")+ident(s)+(o?.ascending===false?" DESC":"");return q};
     for(const [m,op] of [["eq","="],["gte",">="],["lt","<"],["is","IS"]])q[m]=(c:string,v:unknown)=>{filters.push([c,op,v]);return q};
     q.not=(c:string,op:string,v:unknown)=>{if(op!=="is"||v!==null)throw Error("unsupported filter"); filters.push([c,"IS NOT",null]);return q};
     q.insert=(v:any)=>{mode="insert";input=v;return q};
@@ -62,7 +62,7 @@ function adapter(db:any) {
     }
     return q;
   },rpc:(name:string,args:any)=>{
-    if(!["complete_task_atomic","complete_today_checkin_once","update_streak_atomic","update_momentum_atomic"].includes(name))throw Error("Unexpected fixture RPC");
+    if(!["complete_task_atomic","complete_today_checkin_once","complete_today_checkin_with_handoff","update_streak_atomic","update_momentum_atomic"].includes(name))throw Error("Unexpected fixture RPC");
     const go=async()=>{try {const p=Object.values(args);const {rows}=await db.query("SELECT * FROM public."+ident(name)+"("+p.map((_,i)=>"$"+(i+1)).join(",")+")",p);
       return {data:name.startsWith("complete_")?rows[0]:rows[0][name],error:null};} catch(e:any) {return {data:null,error:{code:e.code,message:e.message}}}};
     return {single:go,then:(a:any,b:any)=>go().then(a,b)};
@@ -100,6 +100,7 @@ it.runIf(Boolean(process.env.PGLITE_PATH && process.env.PARITY_SQL && process.en
       ('${h.uid}','${pid}','2026-12-14','Monday week fixture',0,20,5,70,'active')`);
   await db.exec(await readFile("supabase/migrations/20261207000000_reflection_day_key.sql","utf8"));
   await db.exec(await readFile("supabase/migrations/20261210000000_today_checkin_receipts.sql","utf8"));
+  await db.exec(await readFile("supabase/migrations/20261211160000_today_reflection_handoff.sql","utf8"));
   await db.exec("SET ROLE service_role");h.db=adapter(db);
   const s=createServer(async(req,res)=>{
     if(req.method==="GET"){
@@ -145,6 +146,13 @@ it.runIf(Boolean(process.env.PGLITE_PATH && process.env.PARITY_SQL && process.en
     expect(first.data.executionScore).toBe(21);
     const scores=async()=>(await db.query("SELECT xp,streak,momentum_score,tasks_completed_total FROM founder_context")).rows[0];
     expect((await scores()).tasks_completed_total).toBe(1);
+    const reopenCheckin=async(project:string,day:string)=>{
+      const path="/saved?projectId="+project+"&dayKey="+day;
+      return page? page.evaluate(async p=>(await fetch(p)).json(),path):(await fetch(url+path)).json();
+    };
+    expect(await reopenCheckin(pid,dayKey)).toEqual({success:true,reflection:null,checkin:{action:check.taskTitle,outcome:"partial"}});
+    expect(await reopenCheckin("00000000-0000-4000-8000-000000000098",dayKey)).toEqual({success:true,reflection:null,checkin:null});
+    expect(await reopenCheckin(pid,"2026-12-14")).toEqual({success:true,reflection:null,checkin:null});
     const body={outcome:"partial",projectId:pid,stage:"Idea",todayAction:check.taskTitle,confidence:4,streak:1,note:"I drafted one of the two questions.",dayKey,idempotencyKey:"fixture-stable-request"};
     let receipt:string;
     if(page) {

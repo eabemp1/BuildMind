@@ -35,6 +35,7 @@ import { storage } from "@/lib/storage";
 let host: HTMLDivElement;
 let root: Root | null;
 const reads: URL[] = [];
+let checkin: { action: string; outcome: string } | null;
 const saves: Record<string, unknown>[] = [];
 const json = (value: unknown) => new Response(JSON.stringify(value));
 const mount = async () => {
@@ -59,13 +60,14 @@ beforeEach(() => {
   mocks.broadcast.mockReset();
   window.history.replaceState(null, "", `/reflect?project=${PROJECT}&outcome=blocked`);
   reads.length = saves.length = 0;
+  checkin = null;
   vi.stubGlobal("fetch", vi.fn(async (input: string, options?: RequestInit) => {
     const url = new URL(input, window.location.origin);
     if (url.pathname === "/api/reflections/saved") {
       reads.push(url);
       return json({ reflection: url.searchParams.get("reflectionId") === RECEIPT ? {
         id: RECEIPT, outcome: "blocked", what_tried: "Saved exact reflection", created_at: new Date().toISOString(),
-      } : null });
+      } : null, checkin });
     }
     if (url.pathname === "/api/ai/reflect-action") {
       saves.push(JSON.parse(String(options?.body)));
@@ -86,6 +88,20 @@ afterEach(async () => {
 });
 
 describe("saved reflection receipts", () => {
+  it("restores the committed check-in and never borrows an unscoped local task", async () => {
+    window.history.replaceState(null, "", `/reflect?project=${PROJECT}`);
+    storage.setJSON("bm_today_action", { action: "Unscoped advice from another project" });
+    checkin = { action: "Draft two bike-shop questions", outcome: "partial" };
+    await mount();
+    expect(host.textContent).toContain("Draft two bike-shop questions");
+    expect(host.textContent).not.toContain("Unscoped advice from another project");
+    expect(host.textContent).toContain("momentum and streak were already updated");
+    await act(async () => {
+      setField("What did you actually try?", "Drafted one question");
+    });
+    await clickSave();
+    expect(saves[0]).toMatchObject({ projectId: PROJECT, outcome: "partial", todayAction: checkin.action });
+  });
   it("keeps the note and retry key without a receipt, then refreshes the exact confirmed reflection", async () => {
     await mount();
     await act(async () => {

@@ -23,7 +23,8 @@ export async function GET(request: Request) {
   if (!UUID.test(projectId) || !DAY.test(dayKey) || (reflectionId !== null && !UUID.test(reflectionId))) {
     return NextResponse.json({ success: false, error: "Invalid reflection scope." }, { status: 400 });
   }
-  const scoped = createAdminClient()
+  const admin = createAdminClient();
+  const scoped = admin
     .from("reflections")
     .select("id, outcome, note, what_tried, what_happened, what_learned, blocker, confidence, task_id, today_action, day_key, created_at")
     .eq("user_id", u.userId)
@@ -33,5 +34,23 @@ export async function GET(request: Request) {
     ? scoped.eq("id", reflectionId)
     : scoped.order("created_at", { ascending: false }).limit(1)).maybeSingle();
   if (error) return NextResponse.json({ success: false, error: "Could not check for a saved reflection." }, { status: 503 });
-  return NextResponse.json({ success: true, reflection: data ?? null });
+  if (reflectionId || data) return NextResponse.json({ success: true, reflection: data ?? null });
+  const { data: checkin, error: checkinError } = await admin
+    .from("today_checkin_receipts")
+    .select("task_title, outcome")
+    .eq("user_id", u.userId)
+    .eq("project_id", projectId)
+    .eq("day_key", dayKey)
+    .not("task_title", "is", null)
+    .order("created_at", { ascending: false })
+    .order("operation_id", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (checkinError) return NextResponse.json({ success: false, error: "Could not check for today's completed check-in." }, { status: 503 });
+  const reviewable = ["completed", "partial", "blocked", "learned"];
+  return NextResponse.json({
+    success: true, reflection: null,
+    checkin: checkin?.task_title && reviewable.includes(checkin.outcome)
+      ? { action: checkin.task_title, outcome: checkin.outcome } : null,
+  });
 }

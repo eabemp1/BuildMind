@@ -139,11 +139,12 @@ export async function POST(req: Request) {
   type Receipt = CompleteTaskAtomicResult & { tasksCompletedTotal: number; isFirstTask: boolean; executionScore: number };
   let receipt: Receipt | undefined;
   if (keyed) {
-    const { data, error } = await admin.rpc("complete_today_checkin_once", {
+    const { data, error } = await admin.rpc("complete_today_checkin_with_handoff", {
       p_user_id: user.id, p_operation_id: operationId, p_project_id: projectId,
       p_day_key: today, p_outcome: outcome,
       p_action_identity: actionIdentity,
       p_signal: signal, p_days_since_last_update: daysSinceLastUpdate, p_stage: stage || null,
+      p_task_title: taskTitle,
     }).single<{ replayed: boolean; receipt: Receipt }>();
     if (error || !data) {
       return NextResponse.json({ ok: false, error: "Could not confirm check-in." }, { status: error?.code === "22023" ? 409 : 503 });

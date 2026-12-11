@@ -11,7 +11,7 @@ import ResolveTest from "@/components/reflect/ResolveTest";
 import { ChevronRight, Flame, Brain, ArrowRight, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { storage } from "@/lib/storage";
-import { fetchBehaviorState, persistBehaviorState } from "@/lib/userBehaviorState";
+import { persistBehaviorState } from "@/lib/userBehaviorState";
 import { broadcastTabEvent } from "@/lib/tabSync";
 import TestimonialModal, {
   shouldShowTestimonialModal,
@@ -165,28 +165,8 @@ export default function ReflectPage() {
     try {
       const saved = storage.getJSON("bm_reflect_history", []);
       setHistory(saved);
-      // Only trust the local snapshot if it was written TODAY by this check-in.
-      // An undated/older snapshot is the previous reflection's task: using it
-      // attached every new reflection to the same stale task text.
-      const action = storage.getJSON<{ action?: string; date?: string }>("bm_today_action", {});
-      setTodayAction(action?.date === reflectDayKey() ? (action?.action ?? "") : "");
-      setStreak(0); // Server is source of truth — will be set correctly in the async fetch below
+      setStreak(0); // Server is source of truth.
     } catch {}
-    fetchBehaviorState<{ today_action: { action?: string; date?: string }; reflect_done_date: string }>(["today_action", "reflect_done_date"]).then(values => {
-      // The Today check-in writes the local snapshot synchronously but the
-      // server copy in the background, so on arrival the server copy can still
-      // be the PREVIOUS day's task. A same-day local snapshot always wins; the
-      // server copy is only used when it is itself dated today.
-      let localSnap: { action?: string; date?: string } = {};
-      try { localSnap = storage.getJSON<{ action?: string; date?: string }>("bm_today_action", {}) ?? {}; } catch {}
-      const localIsToday = localSnap.date === reflectDayKey() && Boolean(localSnap.action);
-      if (!localIsToday && values.today_action?.action && values.today_action.date === reflectDayKey()) {
-        storage.setJSON("bm_today_action", values.today_action);
-        setTodayAction(values.today_action.action);
-      }
-      // Whether THIS project already has a reflection today is read from the server for this project and day
-      // (below). The shared "reflected today" flag is for the whole account, so it must not close this project's form.
-    }).catch(() => {});
     (async () => {
       try {
         const supabase = createClient();
@@ -322,9 +302,18 @@ export default function ReflectPage() {
       if (reflectionId) params.set("reflectionId", reflectionId);
       const res = await fetch(`/api/reflections/saved?${params}`);
       if (!res.ok) { setSaveCheckFailed(true); return; }
-      const { reflection: r } = await res.json() as { reflection: null | { id: string; outcome: Outcome; what_tried?: string | null; what_happened?: string | null; what_learned?: string | null; blocker?: string | null; confidence?: number | null; created_at: string } };
+      const { reflection: r, checkin } = await res.json() as { checkin?: { action: string; outcome: Outcome } | null; reflection: null | { id: string; outcome: Outcome; what_tried?: string | null; what_happened?: string | null; what_learned?: string | null; blocker?: string | null; confidence?: number | null; today_action?: string | null; created_at: string } };
       setSaveCheckFailed(false);
-      if (!r) { setReceiptMissing(Boolean(reflectionId)); return; }
+      if (!r) {
+        setReceiptMissing(Boolean(reflectionId));
+        if (checkin && !reflectionId) {
+          setTodayAction(checkin.action.slice(0, 2000));
+          setOutcome(checkin.outcome);
+          setOutcomeLocked(true);
+        }
+        return;
+      }
+      setTodayAction(r.today_action ?? "");
       setOutcome(r.outcome); setWhatTried(r.what_tried ?? ""); setWhatHappened(r.what_happened ?? ""); setWhatLearned(r.what_learned ?? ""); setBlocker(r.blocker ?? "");
       if (typeof r.confidence === "number") setConfidence(r.confidence);
       if (withinUndoWindow(String(r.created_at))) setSavedId((cur) => cur ?? r.id); else setLockedEarlier(true);
@@ -575,6 +564,7 @@ export default function ReflectPage() {
         </div>
         <div style={{ padding: "16px clamp(14px, 4vw, 22px) 18px" }}>
         <div style={{ fontSize: 14, fontWeight: 650, color: "var(--bm-text)", marginBottom: 4 }}>What happened?</div>
+        {todayAction && <p style={{ margin: "0 0 8px", fontSize: 13, overflowWrap: "anywhere", color: "var(--bm-text2)" }}>{todayAction}</p>}
         {outcomeLocked && (
           <div style={{ fontSize: 11, color: "var(--bm-text3)", marginBottom: 10 }}>
             Set from today's check-in — your momentum and streak were already updated for this outcome.
