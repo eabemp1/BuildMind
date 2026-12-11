@@ -61,6 +61,7 @@ export const EXPORT_CATEGORIES: ReadonlyArray<ExportCategory> = [
   { table: "discovery_approvals", ownerCol: "user_id", group: "work", label: "Discovery approvals (which check you put on Today, for which project and day)", orderBy: "created_at" },
   { table: "discovery_signals", ownerCol: "user_id", group: "work", label: "Discovery questions you marked \"I'd use an answer to this\"", orderBy: "created_at" },
   { table: "reflections", ownerCol: "user_id", group: "history", label: "Reflections", orderBy: "created_at" },
+  { table: "voice_reflection_pilot_attempts", ownerCol: "user_id", group: "history", label: "Voice transcription usage (date and duration only)", orderBy: "charged_day" },
   { table: "action_logs", ownerCol: "user_id", group: "history", label: "Action log", orderBy: "created_at" },
   { table: "activity_log", ownerCol: "user_id", group: "history", label: "Activity log", orderBy: "created_at" },
   { table: "today_feedback", ownerCol: "user_id", group: "history", label: "Feedback on Today tasks", orderBy: "created_at" },
