@@ -258,17 +258,28 @@ export async function POST(request: Request) {
     // A committed retry only acknowledges the original reflection. It does not consume another allowance
     // slot, rerun coaching, or replay any task/progress effects, even after local midnight.
     if (scopedKey && body.projectId && hasAdminEnv()) {
-      const { data: receipt, error: receiptError } = await createAdminClient().from("reflections")
-        .select("id")
-        .eq("user_id", routeUser.userId)
-        .eq("project_id", body.projectId)
-        .eq("idempotency_key", scopedKey)
-        .maybeSingle();
-      if (!receiptError && typeof receipt?.id === "string" && receipt.id) {
-        return NextResponse.json({
-          success: true,
-          data: { ...FALLBACKS.learned, witnessed: "Your reflection was already saved.", reflectionId: receipt.id },
-        });
+      const retryReceipt = () => NextResponse.json({
+        success: false,
+        code: "reflection_receipt_unavailable",
+        error: "We couldn't check whether your reflection was saved. Please retry.",
+        retryable: true,
+      }, { status: 503 });
+      try {
+        const { data: receipt, error: receiptError } = await createAdminClient().from("reflections")
+          .select("id")
+          .eq("user_id", routeUser.userId)
+          .eq("project_id", body.projectId)
+          .eq("idempotency_key", scopedKey)
+          .maybeSingle();
+        if (receiptError) return retryReceipt();
+        if (typeof receipt?.id === "string" && receipt.id) {
+          return NextResponse.json({
+            success: true,
+            data: { ...FALLBACKS.learned, witnessed: "Your reflection was already saved.", reflectionId: receipt.id },
+          });
+        }
+      } catch {
+        return retryReceipt();
       }
     }
 
