@@ -9,6 +9,8 @@ const state = vi.hoisted(() => ({
   byKey: null as null | { id: string },
   byKeyError: null as null | { message: string },
   keyLookupFilters: [] as unknown[][],
+  /** Receipt probes see no row before the insert; a concurrent winner is visible only after the conflict. */
+  raceOnly: false,
   insight: vi.fn(async () => null),
   fallbackSucceeds: false,
   swap: vi.fn(async (..._args: unknown[]) => undefined),
@@ -31,7 +33,7 @@ vi.mock("../../lib/supabase/admin", () => ({
       let keyLookup = false;
       const filters: unknown[][] = [];
       const query: Record<string, unknown> = {};
-      for (const method of ["select", "eq", "gte", "order", "limit"]) query[method] = () => query;
+      for (const method of ["select", "eq", "gte", "order", "limit", "is"]) query[method] = () => query;
       query.eq = (column: string, value: unknown) => { filters.push([column, value]); if (column === "idempotency_key") keyLookup = true; return query; };
       query.insert = (values: Record<string, unknown>) => { insert = true; state.mutations.push(`${table}:insert`); if (table === "reflections") state.inserts.push(values); return query; };
       query.update = () => { state.mutations.push(`${table}:update`); return query; };
@@ -40,9 +42,13 @@ vi.mock("../../lib/supabase/admin", () => ({
         if (table === "reflections") {
           if (insert) return state.fallbackSucceeds && state.inserts.length > 1
             ? { data: { id: "fallback-reflection" }, error: null } : state.inserted;
-          if (keyLookup) state.keyLookupFilters = filters;
+          if (keyLookup) { state.keyLookupFilters = filters; if (state.raceOnly && state.inserts.length === 0) return { data: null, error: null }; }
           return { data: keyLookup ? state.byKey : state.duplicate, error: keyLookup ? state.byKeyError : state.duplicateError };
         }
+        // The founder owns this project, and this task belongs to it.
+        if (table === "projects") return { data: { name: "Project A" }, error: null };
+        if (table === "tasks") return { data: { id: "22222222-2222-4222-8222-222222222222", milestone_id: "m1" }, error: null };
+        if (table === "milestones") return { data: { project_id: "11111111-1111-4111-8111-111111111111" }, error: null };
         return { data: null, error: null };
       };
       // Force a downstream failure after task update, to prove a persisted row
@@ -77,6 +83,7 @@ beforeEach(() => {
   state.byKey = null;
   state.byKeyError = null;
   state.keyLookupFilters = [];
+  state.raceOnly = false;
   state.insight.mockClear();
   state.fallbackSucceeds = false;
   state.swap.mockClear();
@@ -121,7 +128,7 @@ it("does not retry an ambiguous keyed insert without its idempotency key", async
   const body = await send({ ...base, idempotencyKey: "same-request-key" });
   expect(body.data.notSaved).toBe(true);
   expect(state.inserts).toHaveLength(1);
-  expect(state.inserts[0].idempotency_key).toBe("same-request-key");
+  expect(state.inserts[0].idempotency_key).toMatch(/^11111111-1111-4111-8111-111111111111:22222222-2222-4222-8222-222222222222:\d{4}-\d{2}-\d{2}:same-request-key$/); // scoped to project, task and day
   expect(state.mutations).toEqual(["reflections:insert"]);
 });
 it("preserves compatibility fallback only for confirmed missing idempotency column", async () => {
@@ -134,12 +141,13 @@ it("preserves compatibility fallback only for confirmed missing idempotency colu
   expect(state.inserts[1]).not.toHaveProperty("idempotency_key");
 });
 it("reuses a confirmed idempotency conflict without repeating side effects", async () => {
+  state.raceOnly = true;
   state.inserted = { data: null, error: { code: "23505", message: "duplicate key" } };
   state.byKey = { id: "first-request-reflection" };
   const body = await send({ ...base, idempotencyKey: "same-request-key" });
   expect(body.data.notSaved).toBeUndefined();
   expect(body.data.reflectionId).toBe("first-request-reflection");
-  expect(state.keyLookupFilters).toEqual([["user_id", "authenticated-user"], ["idempotency_key", "same-request-key"]]);
+  expect(state.keyLookupFilters).toEqual([["user_id", "authenticated-user"], ["project_id", "11111111-1111-4111-8111-111111111111"], ["idempotency_key", expect.stringMatching(/:same-request-key$/)]]);
   expect(state.mutations).toEqual(["reflections:insert"]);
   expect(state.swap).not.toHaveBeenCalled();
   expect(state.insight).not.toHaveBeenCalled();
@@ -169,6 +177,7 @@ it.each([
 });
 
 it("does not treat a failed conflict lookup as confirmation even if data is present", async () => {
+  state.raceOnly = true;
   state.inserted = { data: null, error: { code: "23505", message: "duplicate key" } };
   state.byKey = { id: "unconfirmed-existing" };
   state.byKeyError = { message: "lookup failed" };

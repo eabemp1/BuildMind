@@ -77,6 +77,11 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
   eq(c: string, v: unknown) { this.filters.push((r) => (c === "save_seq" ? Number(r[c] ?? 0) === Number(v) : r[c] === v) || (typeof v === "string" && typeof r[c] === "object" && r[c] !== null && JSON.stringify(r[c]) === v)); return this; }
   gte(c: string, v: unknown) { this.filters.push((r) => String(r[c] ?? "") >= String(v)); return this; }
   is(c: string, v: unknown) { this.filters.push((r) => (v === null ? r[c] == null : r[c] === v)); return this; }
+  not(c: string, op: string, v: unknown) {
+    if (op !== "is" || v !== null) throw new Error("Unsupported negation in fake Admin.");
+    this.filters.push((r) => r[c] != null);
+    return this;
+  }
   lt(c: string, v: unknown) { this.filters.push((r) => Number(r[c] ?? 0) < Number(v)); return this; }
   match(o: Record<string, unknown>) { for (const [k, v] of Object.entries(o)) this.filters.push((r) => r[k] === v); return this; }
   in(c: string, vs: unknown[]) { this.filters.push((r) => vs.includes(r[c])); return this; }
@@ -100,6 +105,8 @@ class Query implements PromiseLike<{ data: unknown; error: { message: string } |
       // Same unique key as prepared_work (user_id, day, task_hash): a second insert is a conflict, as in Postgres.
       if (this.table === "user_behavior_state" && rows.some((x) => x.user_id === this.upsertRow.user_id && x.key === this.upsertRow.key)) return { data: null, error: { message: 'duplicate key value violates unique constraint "user_behavior_state_user_id_key_key"', code: "23505" } as { message: string } };
       if (this.table === "prepared_work" && rows.some((x) => x.user_id === this.upsertRow.user_id && x.day === this.upsertRow.day && x.task_hash === this.upsertRow.task_hash)) return { data: null, error: { message: 'duplicate key value violates unique constraint "prepared_work_user_id_day_task_hash_key"', code: "23505" } as { message: string } };
+      // reflections.idempotency_key is unique per user in Postgres: a second insert with the same key is a conflict.
+      if (this.table === "reflections" && this.upsertRow.idempotency_key != null && rows.some((x) => x.user_id === this.upsertRow.user_id && x.idempotency_key === this.upsertRow.idempotency_key)) return { data: null, error: { message: 'duplicate key value violates unique constraint "reflections_idempotency_key_key"', code: "23505" } as { message: string } };
       const r = { id: randomUUID(), created_at: new Date().toISOString(), ...this.upsertRow }; rows.push(r); return { data: this.singleMode !== "none" || this.cols ? r : null, error: null };
     }
     if (this.mode === "upsert") {

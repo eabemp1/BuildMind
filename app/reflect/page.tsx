@@ -11,7 +11,7 @@ import ResolveTest from "@/components/reflect/ResolveTest";
 import { ChevronRight, Flame, Brain, ArrowRight, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { storage } from "@/lib/storage";
-import { fetchBehaviorState, persistBehaviorState } from "@/lib/userBehaviorState";
+import { persistBehaviorState } from "@/lib/userBehaviorState";
 import { broadcastTabEvent } from "@/lib/tabSync";
 import TestimonialModal, {
   shouldShowTestimonialModal,
@@ -66,6 +66,10 @@ function buildFallbackWitness(o: Outcome, whatTried: string): string {
   return "Today wasn't a shipped feature, but you're leaving it with something you didn't have this morning.";
 }
 
+function newReflectKey(): string {
+  return typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `r-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
 // Same day key the Today page stamps onto its check-in snapshot (local date).
 function reflectDayKey(date = new Date()): string {
   const y = date.getFullYear();
@@ -76,7 +80,9 @@ function reflectDayKey(date = new Date()): string {
 
 export default function ReflectPage() {
   // One key per form visit: a double tap or a retry after a slow response is the same reflection.
-  const reflectKeyRef = useRef<string>(typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `r-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  const reflectKeyRef = useRef<string>(newReflectKey());
+  // The local day is pinned when a save is first attempted and kept for its retries, so a retry after midnight is the SAME save.
+  const attemptDayRef = useRef<string | null>(null);
   const router = useRouter();
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   // FIX: outcome used to be freely re-pickable here even when it arrived
@@ -103,7 +109,7 @@ export default function ReflectPage() {
   // Arrived on a day that already has a reflection: it can be redone only inside the undo window.
   const [lockedEarlier, setLockedEarlier] = useState(false);
   // Known from this device that today is reflected: wait for the server answer instead of showing the form first.
-  const [checkingDone, setCheckingDone] = useState(() => { try { return storage.get(`bm_reflect_done_${new Date().toISOString().slice(0, 10)}`) === "1"; } catch { return false; } });
+  const [checkingDone, setCheckingDone] = useState(true);
   const [undoMsg, setUndoMsg] = useState("");
   const [causality, setCausality] = useState("");
   const [witnessed, setWitnessed] = useState("");
@@ -159,33 +165,8 @@ export default function ReflectPage() {
     try {
       const saved = storage.getJSON("bm_reflect_history", []);
       setHistory(saved);
-      // Only trust the local snapshot if it was written TODAY by this check-in.
-      // An undated/older snapshot is the previous reflection's task: using it
-      // attached every new reflection to the same stale task text.
-      const action = storage.getJSON<{ action?: string; date?: string }>("bm_today_action", {});
-      setTodayAction(action?.date === reflectDayKey() ? (action?.action ?? "") : "");
-      setStreak(0); // Server is source of truth — will be set correctly in the async fetch below
+      setStreak(0); // Server is source of truth.
     } catch {}
-    fetchBehaviorState<{ today_action: { action?: string; date?: string }; reflect_done_date: string }>(["today_action", "reflect_done_date"]).then(values => {
-      // The Today check-in writes the local snapshot synchronously but the
-      // server copy in the background, so on arrival the server copy can still
-      // be the PREVIOUS day's task. A same-day local snapshot always wins; the
-      // server copy is only used when it is itself dated today.
-      let localSnap: { action?: string; date?: string } = {};
-      try { localSnap = storage.getJSON<{ action?: string; date?: string }>("bm_today_action", {}) ?? {}; } catch {}
-      const localIsToday = localSnap.date === reflectDayKey() && Boolean(localSnap.action);
-      if (!localIsToday && values.today_action?.action && values.today_action.date === reflectDayKey()) {
-        storage.setJSON("bm_today_action", values.today_action);
-        setTodayAction(values.today_action.action);
-      }
-      const today = new Date().toISOString().slice(0, 10);
-      if (values.reflect_done_date === today) {
-        const rfKey = `bm_reflect_done_${today}`;
-        storage.set(rfKey, "1");
-        storage.set("bm_reflect_pending", "false");
-        setDone(true);
-      }
-    }).catch(() => {}).finally(() => setCheckingDone(false));
     (async () => {
       try {
         const supabase = createClient();
@@ -231,15 +212,13 @@ export default function ReflectPage() {
             setStartupStage(summariesRes.value.data[0].startup_stage);
           }
           if (summariesRes.status === "fulfilled" && summariesRes.value.data?.[0]?.id) {
-            setActiveProjectId(summariesRes.value.data[0].id);
+            const pid = summariesRes.value.data[0].id as string;
+            setActiveProjectId(pid);
+            await loadSavedReflection(pid);
           }
 
+          setCheckingDone(false);
           if (reflectionsRes.status === "fulfilled" && reflectionsRes.value.data?.length) {
-            const todays = reflectionsRes.value.data.find((r) => String(r.created_at).slice(0, 10) === new Date().toISOString().slice(0, 10)) as { id?: string; created_at: string } | undefined;
-            if (todays?.id) {
-              if (withinUndoWindow(String(todays.created_at))) setSavedId((cur) => cur ?? todays.id!);
-              else setLockedEarlier(true);
-            }
             const serverHistory = reflectionsRes.value.data.map((r) => ({
               date: new Date(r.created_at).getTime(),
               outcome: r.outcome,
@@ -253,7 +232,9 @@ export default function ReflectPage() {
             const reflectionCount = reflectionsRes.status === "fulfilled"
               ? (reflectionsRes.value.data?.length ?? 0)
               : 0;
-            if (reflectionCount >= 5) {
+            // Opening an exact saved receipt is a read, not a request for new coaching.
+            const receiptView = new URLSearchParams(window.location.search).has("reflectionId");
+            if (!receiptView && reflectionCount >= 5) {
               try {
                 const synthRes = await fetch("/api/ai/reflect-synthesis", {
                   method: "POST",
@@ -287,7 +268,7 @@ export default function ReflectPage() {
             }
           }
         }
-      } catch {}
+      } catch {} finally { setCheckingDone(false); }
     })();
   }, []);
 
@@ -309,6 +290,37 @@ export default function ReflectPage() {
     setExtracting(false);
   }
 
+  const [saveCheckFailed, setSaveCheckFailed] = useState(false);
+  const [receiptMissing, setReceiptMissing] = useState(false);
+  // Reopen today's saved reflection for this project (its local day), after a refresh or from another device.
+  async function loadSavedReflection(projectId: string) {
+    try {
+      const location = new URL(window.location.href);
+      const reflectionId = location.searchParams.get("reflectionId");
+      const dayKey = reflectionId ? location.searchParams.get("dayKey") ?? "" : reflectDayKey();
+      const params = new URLSearchParams({ projectId, dayKey });
+      if (reflectionId) params.set("reflectionId", reflectionId);
+      const res = await fetch(`/api/reflections/saved?${params}`);
+      if (!res.ok) { setSaveCheckFailed(true); return; }
+      const { reflection: r, checkin } = await res.json() as { checkin?: { action: string; outcome: Outcome } | null; reflection: null | { id: string; outcome: Outcome; what_tried?: string | null; what_happened?: string | null; what_learned?: string | null; blocker?: string | null; confidence?: number | null; today_action?: string | null; created_at: string } };
+      setSaveCheckFailed(false);
+      if (!r) {
+        setReceiptMissing(Boolean(reflectionId));
+        if (checkin && !reflectionId) {
+          setTodayAction(checkin.action.slice(0, 2000));
+          setOutcome(checkin.outcome);
+          setOutcomeLocked(true);
+        }
+        return;
+      }
+      setTodayAction(r.today_action ?? "");
+      setOutcome(r.outcome); setWhatTried(r.what_tried ?? ""); setWhatHappened(r.what_happened ?? ""); setWhatLearned(r.what_learned ?? ""); setBlocker(r.blocker ?? "");
+      if (typeof r.confidence === "number") setConfidence(r.confidence);
+      if (withinUndoWindow(String(r.created_at))) setSavedId((cur) => cur ?? r.id); else setLockedEarlier(true);
+      setDone(true);
+    } catch { setSaveCheckFailed(true); }
+  }
+
   // Set synchronously, so a fast double tap cannot save the same reflection twice before the button disables.
   const submitLock = useRef(false);
   const [saveError, setSaveError] = useState("");
@@ -316,6 +328,7 @@ export default function ReflectPage() {
     if (!canSubmit || submitLock.current) return;
     submitLock.current = true;
     setSubmitting(true);
+    const attemptDay = (attemptDayRef.current ??= reflectDayKey());
     try {
       const richNote = [
         whatTried    ? `Tried: ${whatTried}` : "",
@@ -348,19 +361,29 @@ export default function ReflectPage() {
             idempotencyKey: reflectKeyRef.current,
             signal: signal.kind && outcome !== "blocked" ? { kind: signal.kind, count: signal.kind === "none" ? 0 : signal.count } : undefined,
             proof: signal.kind && signal.kind !== "none" && outcome !== "blocked" && signal.proof?.trim() ? signal.proof.trim() : undefined,
-            dayKey: (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; })(),
+            dayKey: attemptDay,
           }),
         });
         if (res.ok) {
-          // confidence/outcome here feed computeStageReadiness's reflection
-          // signal directly — a submitted reflection can flip readiness
-          // from checklist_only to ready in one action, so the mascot
-          // should react now, not on next tab refocus.
-          window.dispatchEvent(new CustomEvent("bm:pulse-refresh"));
           const d = await res.json();
           const payload = d.data ?? d;
-          savedToAccount = payload.notSaved !== true;
-          setSavedId(typeof payload.reflectionId === "string" ? payload.reflectionId : null);
+          const receiptId = typeof payload.reflectionId === "string" && payload.reflectionId ? payload.reflectionId : null;
+          savedToAccount = d.success === true && payload.notSaved !== true && receiptId !== null;
+          if (!savedToAccount || !receiptId) throw new Error("Missing saved reflection receipt.");
+          // Refresh progress only after the account confirms it saved.
+          window.dispatchEvent(new CustomEvent("bm:pulse-refresh"));
+          setSavedId(receiptId);
+          setReceiptMissing(false);
+          if (activeProjectId) {
+            const location = new URL(window.location.href);
+            location.searchParams.set("project", activeProjectId);
+            location.searchParams.set("dayKey", attemptDay);
+            location.searchParams.set("reflectionId", receiptId);
+            window.history.replaceState(null, "", location);
+          }
+          // Only a confirmed receipt ends this save attempt.
+          reflectKeyRef.current = newReflectKey();
+          attemptDayRef.current = null;
           caus = payload.causality || caus;
           next = payload.nextAction || "";
           witness = payload.witnessed || witness;
@@ -389,10 +412,14 @@ export default function ReflectPage() {
       const newHistory = [...history, entry].slice(-30);
       setHistory(newHistory);
       storage.setJSON("bm_reflect_history", newHistory);
-      persistBehaviorState({
-        today_action: { action: todayAction, outcome, note: richNote, confidence, witnessed },
-        reflect_done_date: new Date().toISOString().slice(0, 10),
-      });
+      // A late receipt belongs to its original day. Do not overwrite the
+      // account-global Today snapshot or a newer day's completion marker.
+      if (attemptDay === reflectDayKey()) {
+        persistBehaviorState({
+          today_action: { action: todayAction, outcome, note: richNote, confidence, witnessed, date: attemptDay },
+          reflect_done_date: attemptDay,
+        });
+      }
       const stats = getAchievementStats();
       updateAchievementStats({ ...stats, reflectionsLogged: (stats.reflectionsLogged ?? 0) + 1 });
       checkAndUnlockAchievements();
@@ -402,15 +429,14 @@ export default function ReflectPage() {
       notifyStreakMilestone(currentStreakForAchievements);
 
       trackFunnelStep("first_reflect");
-      const rfKey = `bm_reflect_done_${new Date().toISOString().slice(0, 10)}`;
-      storage.set(rfKey, "1");
-      const todayStr = new Date().toISOString().slice(0, 10);
+      storage.set(`bm_reflect_done_${attemptDay}`, "1");
       try {
-        const prev = parseInt(storage.get(`bm_reflection_count_${todayStr}`) ?? "0", 10);
-        storage.set(`bm_reflection_count_${todayStr}`, String(prev + 1));
+        const countKey = `bm_reflection_count_${attemptDay}`;
+        const prev = parseInt(storage.get(countKey) ?? "0", 10);
+        storage.set(countKey, String(prev + 1));
       } catch {}
       if (userId) storage.set(`bm_last_reflection_ts_${userId}`, Date.now().toString());
-      broadcastTabEvent({ type: "reflection_done", date: new Date().toISOString().slice(0, 10) });
+      broadcastTabEvent({ type: "reflection_done", date: attemptDay });
       try { window.dispatchEvent(new CustomEvent("bm:loop-refresh")); } catch { /* status bar catches up on next load */ }
 
       const currentStreak = getStoredStreak();
@@ -455,7 +481,13 @@ export default function ReflectPage() {
             Want to change it?{" "}
             <button type="button" style={{ minHeight: 32, textDecoration: "underline", color: "var(--bm-text)" }} onClick={async () => {
               const r = await fetch("/api/reflections/undo", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: savedId }) }).then((x) => x.json()).catch(() => null);
-              if (r?.success) { setSavedId(null); setDone(false); setShowCelebration(false); setUndoMsg(""); } else setUndoMsg(r?.error ?? "Could not undo that.");
+              if (r?.success) {
+                const location = new URL(window.location.href);
+                location.searchParams.delete("reflectionId");
+                location.searchParams.delete("dayKey");
+                window.history.replaceState(null, "", location);
+                setSavedId(null); setDone(false); setShowCelebration(false); setUndoMsg("");
+              } else setUndoMsg(r?.error ?? "Could not undo that.");
             }}>Undo it</button>
             <span style={{ display: "block", marginTop: 2 }}>Undo removes the reflection so you can write it again. It reopens its task and puts your streak back. Momentum and the learning log are not rolled back.</span>
             {undoMsg && <span role="alert" style={{ display: "block", color: "var(--bm-red)" }}>{undoMsg}</span>}
@@ -509,6 +541,12 @@ export default function ReflectPage() {
         />
       </motion.div>
 
+      {receiptMissing && (
+        <p role="status" className="mb-3 text-sm text-[var(--bm-text2)]">This saved reflection is no longer available for this project.</p>
+      )}
+      {saveCheckFailed && (
+        <p role="status" style={{ marginBottom: 12, fontSize: 13, color: "var(--bm-text3)" }}>We couldn't check whether you already saved a reflection for this project today. If you did, saving now would add another one.</p>
+      )}
       {historySynthesis && (
         <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.04 }}
           style={{ background: "var(--bm-bg2)", border: "1px solid var(--bm-border)", borderRadius: 16, padding: "16px 18px", marginBottom: 16 }}>
@@ -526,6 +564,7 @@ export default function ReflectPage() {
         </div>
         <div style={{ padding: "16px clamp(14px, 4vw, 22px) 18px" }}>
         <div style={{ fontSize: 14, fontWeight: 650, color: "var(--bm-text)", marginBottom: 4 }}>What happened?</div>
+        {todayAction && <p style={{ margin: "0 0 8px", fontSize: 13, overflowWrap: "anywhere", color: "var(--bm-text2)" }}>{todayAction}</p>}
         {outcomeLocked && (
           <div style={{ fontSize: 11, color: "var(--bm-text3)", marginBottom: 10 }}>
             Set from today's check-in — your momentum and streak were already updated for this outcome.

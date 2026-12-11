@@ -240,23 +240,6 @@ export async function POST(request: Request) {
     return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
   }
 
-  // ── Usage enforcement ──────────────────────────────────────────────────────
-  try {
-    await enforceAndTrackAIUsage(routeUser.userId, routeUser.plan, "core");
-  } catch (usageErr) {
-    const msg = usageErr instanceof Error ? usageErr.message : String(usageErr);
-    if (msg.toLowerCase().includes("limit reached")) {
-      return NextResponse.json(
-        { success: false, error: msg, upgradeUrl: "/upgrade" },
-        { status: 429 },
-      );
-    }
-    // Counters unreachable: never serve uncounted AI to a free user (thrown only for free).
-    if (usageErr instanceof AIUsageUnavailableError) {
-      return NextResponse.json({ ok: false, success: false, error: usageErr.message }, { status: 503 });
-    }
-  }
-
   try {
     const rawBody = await request.json().catch(() => ({}));
     const parseResult = ReflectActionSchema.safeParse(rawBody);
@@ -267,6 +250,45 @@ export async function POST(request: Request) {
       );
     }
     const body: ReflectActionInput = parseResult.data;
+    const reflectionDay = resolveDayKey(body.dayKey);
+    const scopedKey = body.projectId && body.idempotencyKey
+      ? `${body.projectId}:${body.taskId ?? "-"}:${reflectionDay}:${body.idempotencyKey}`
+      : undefined;
+
+    // A committed retry only acknowledges the original reflection. It does not consume another allowance
+    // slot, rerun coaching, or replay any task/progress effects, even after local midnight.
+    if (scopedKey && body.projectId && hasAdminEnv()) {
+      const { data: receipt, error: receiptError } = await createAdminClient().from("reflections")
+        .select("id")
+        .eq("user_id", routeUser.userId)
+        .eq("project_id", body.projectId)
+        .eq("idempotency_key", scopedKey)
+        .maybeSingle();
+      if (!receiptError && typeof receipt?.id === "string" && receipt.id) {
+        return NextResponse.json({
+          success: true,
+          data: { ...FALLBACKS.learned, witnessed: "Your reflection was already saved.", reflectionId: receipt.id },
+        });
+      }
+    }
+
+    // ── Usage enforcement ──────────────────────────────────────────────────────
+    try {
+      await enforceAndTrackAIUsage(routeUser.userId, routeUser.plan, "core");
+    } catch (usageErr) {
+      const msg = usageErr instanceof Error ? usageErr.message : String(usageErr);
+      if (msg.toLowerCase().includes("limit reached")) {
+        return NextResponse.json(
+          { success: false, error: msg, upgradeUrl: "/upgrade" },
+          { status: 429 },
+        );
+      }
+      // Counters unreachable: never serve uncounted AI to a free user (thrown only for free).
+      if (usageErr instanceof AIUsageUnavailableError) {
+        return NextResponse.json({ ok: false, success: false, error: usageErr.message }, { status: 503 });
+      }
+    }
+
     const { note, what_tried, what_happened, what_learned, blocker, confidence, stage, streak, userId, projectId, taskId, recommendationId } = body;
     // Outcome honesty: "Nailed it" next to "I don't have any beta users" is not a
     // completed task. Downgrade only on strong textual evidence and tell the
@@ -315,7 +337,20 @@ export async function POST(request: Request) {
           .eq("user_id", verifiedUserId)
           .maybeSingle();
 
-        if (project) {
+        // The reflection is filed on this project, so the project must be this founder's. A forged or stale
+        // projectId saves nothing instead of landing on someone else's project.
+        if (!project) throw new Error("project-not-owned");
+        // The task, when one is named, must belong to this founder AND to this project: two projects can
+        // carry tasks with identical wording, and a task id from the other project must not be accepted.
+        if (taskId) {
+          // Tasks have no project column; a task belongs to a project through its milestone.
+          const { data: ownedTask } = await supabase.from("tasks").select("id, milestone_id").eq("id", taskId).eq("user_id", verifiedUserId).maybeSingle();
+          const { data: milestone } = ownedTask?.milestone_id
+            ? await supabase.from("milestones").select("project_id").eq("id", ownedTask.milestone_id).eq("user_id", verifiedUserId).maybeSingle()
+            : { data: null };
+          if (!ownedTask || milestone?.project_id !== projectId) throw new Error("task-not-in-project");
+        }
+        {
           projectContext = `
 Project: ${project.name ?? project.title}
 Stage: ${project.startup_stage ?? stage}
@@ -324,7 +359,7 @@ Target users: ${project.target_users ?? "Not specified"}`;
         }
 
         // Empty task from the client (no same-day check-in snapshot): attach the
-        // reflection to the latest task Today really showed in the last 36h -
+        // reflection to the latest task Today really showed for THIS project in the last 36h -
         // the AI "today_action:" row, not an archetype template or a briefing.
         if (!todayAction.trim()) {
           try {
@@ -332,12 +367,14 @@ Target users: ${project.target_users ?? "Not specified"}`;
               .from("reflexion_learning_log")
               .select("action_shown, session_id, prediction_source, created_at")
               .eq("user_id", verifiedUserId)
+              .eq("project_id", projectId) // another project's newest task must never become this project's task
               .gte("created_at", new Date(Date.now() - 36 * 60 * 60 * 1000).toISOString())
               .order("created_at", { ascending: false })
               .limit(20);
             const shown = (shownRows ?? []).find((r: { session_id?: string | null; prediction_source?: string | null }) =>
               typeof r.session_id === "string" && r.session_id.startsWith("today_action:") && r.prediction_source !== "founder_intelligence");
             if (shown?.action_shown) todayAction = String(shown.action_shown).slice(0, 2000);
+            // No entry for this project: the task stays blank.
           } catch { /* best-effort - an empty task is no worse than before */ }
         }
 
@@ -351,18 +388,27 @@ Target users: ${project.target_users ?? "Not specified"}`;
         // A test run's reflections are marked on the record itself, so nothing downstream mistakes them for real evidence.
         const storedNote = (await loadTestMode(supabase, verifiedUserId).catch(() => false)) ? markTestRun(note ?? "") : (note ?? "");
         try {
-          const { data: dup, error: duplicateError } = await supabase
+          // A keyed save is matched by its exact scoped key only; the content match below is for clients that send no key.
+          if (scopedKey) {
+            const { data: byKey, error: keyError } = await supabase.from("reflections").select("id").eq("user_id", verifiedUserId).eq("project_id", projectId).eq("idempotency_key", scopedKey).maybeSingle();
+            if (!keyError && typeof byKey?.id === "string" && byKey.id) duplicateReflectionId = byKey.id;
+          } else {
+          const dupBase = supabase
             .from("reflections")
             .select("id")
             .eq("user_id", verifiedUserId)
+            .eq("project_id", projectId) // same wording in another project is a different reflection
+            .eq("day_key", reflectionDay) // and the same wording on another local day is a different reflection
             .eq("outcome", outcome)
             .eq("today_action", todayAction)
             .eq("note", storedNote)
             .gte("created_at", new Date(Date.now() - 60_000).toISOString())
             .order("created_at", { ascending: false })
-            .limit(1)
-            .maybeSingle();
+            .limit(1);
+          const dupQuery = taskId ? dupBase.eq("task_id", taskId) : dupBase.is("task_id", null);
+          const { data: dup, error: duplicateError } = await dupQuery.maybeSingle();
           if (!duplicateError && typeof dup?.id === "string" && dup.id) duplicateReflectionId = dup.id;
+          }
         } catch { /* best effort: fall through to a normal insert */ }
         const reflectionRowValues = {
           user_id:      verifiedUserId,
@@ -378,18 +424,26 @@ Target users: ${project.target_users ?? "Not specified"}`;
           blocker_category: blockerCategory,
           confidence,
           today_action:  todayAction,
+          // The founder's own calendar day (not the UTC day): a reflection saved just after local midnight belongs to the new day.
+          day_key:       reflectionDay,
           created_at:    new Date().toISOString(),
         };
         let reflectionRow: { id?: unknown } | null = duplicateReflectionId ? { id: duplicateReflectionId } : null;
         let isDuplicateSubmit = Boolean(duplicateReflectionId);
         if (!reflectionRow) {
           // The idempotency key is the exact guard (unique index); the 60s match above covers old clients.
-          const withKey = body.idempotencyKey ? { ...reflectionRowValues, idempotency_key: body.idempotencyKey } : reflectionRowValues;
+          const withKey = scopedKey ? { ...reflectionRowValues, idempotency_key: scopedKey } : reflectionRowValues;
           let ins = await supabase.from("reflections").insert(withKey).select("id").maybeSingle();
-          if (ins.error && body.idempotencyKey) {
+          // day_key arrives with its migration; until it is applied, a confirmed missing-column error retries without it.
+          if (ins.error && ["42703", "PGRST204"].includes(String(ins.error.code ?? "")) && String(ins.error.message ?? "").includes("day_key")) {
+            const { day_key: _omit, ...withoutDay } = withKey as Record<string, unknown>;
+            void _omit;
+            ins = await supabase.from("reflections").insert(withoutDay).select("id").maybeSingle();
+          }
+          if (ins.error && scopedKey) {
             if ((ins.error as { code?: string }).code === "23505") {
               // Same key already saved: this is the same reflection, reuse it.
-              const { data: existing, error: lookupError } = await supabase.from("reflections").select("id").eq("user_id", verifiedUserId).eq("idempotency_key", body.idempotencyKey).maybeSingle();
+              const { data: existing, error: lookupError } = await supabase.from("reflections").select("id").eq("user_id", verifiedUserId).eq("project_id", projectId).eq("idempotency_key", scopedKey).maybeSingle();
               if (!lookupError && typeof existing?.id === "string" && existing.id) { ins = { data: existing, error: null } as unknown as typeof ins; isDuplicateSubmit = true; }
             } else if (
               ["42703", "PGRST204"].includes(String(ins.error.code ?? "")) &&
@@ -397,7 +451,9 @@ Target users: ${project.target_users ?? "Not specified"}`;
             ) {
               // Only a confirmed missing-column error is safe to retry without
               // the key. A timeout/network error may have committed already.
-              ins = await supabase.from("reflections").insert(reflectionRowValues).select("id").maybeSingle();
+              const { day_key: _d2, ...plain } = reflectionRowValues;
+              void _d2;
+              ins = await supabase.from("reflections").insert(plain).select("id").maybeSingle();
             }
           }
           reflectionRow = ins.error ? null : ins.data ?? null;

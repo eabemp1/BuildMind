@@ -77,6 +77,7 @@ import Fold from "@/components/today/Fold";
 import { buildWhyThis, whyThisMarkdown } from "@/lib/whyThis";
 import { UIModeToggle } from "@/components/ui/UIModeToggle";
 import { RadialGauge } from "@/components/charts/RadialGauge";
+import { PendingCheckInReceipt, lookupCheckInReceipt, type PendingTodayCheckIn } from "./components/PendingCheckInReceipt";
 
 type Outcome = "completed" | "blocked" | "partial" | "learned";
 
@@ -457,6 +458,9 @@ function TodayContent() {
   const [streak, setStreak] = useState(0);
   // Ref guard — prevents iOS double-tap from firing handleCheckIn twice
   const checkInFired = useRef(false);
+  const [pendingTodayCheckIn, setPendingTodayCheckIn] = useState<PendingTodayCheckIn | null>(null);
+  const [confirmingPending, setConfirmingPending] = useState(false);
+  const [pendingReceiptMessage, setPendingReceiptMessage] = useState("");
   // Opened from the notification's "Done" button: ask once, never mark anything silently.
   const quickDoneRequested = searchParams.get("quickdone") === "1";
   const [quickDoneOpen, setQuickDoneOpen] = useState(false);
@@ -485,6 +489,11 @@ function TodayContent() {
   }, [checkinEl]);
   const actionCardRef = useRef<HTMLDivElement | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
+  const pendingStorageKey = userId && project?.id ? `bm_pending_today_checkin_${userId}_${project.id}` : null;
+  useEffect(() => {
+    setPendingTodayCheckIn(pendingStorageKey ? storage.getJSON<PendingTodayCheckIn | null>(pendingStorageKey, null) : null);
+    setPendingReceiptMessage("");
+  }, [pendingStorageKey]);
   const [displayName, setDisplayName] = useState<string | null>(null);
   // Founder archetype — light presence on the daily page (see /memory for
   // the full explanation). This is one query for one string array, kept
@@ -1339,6 +1348,13 @@ function TodayContent() {
     : actionLoading && !aiAction
       ? null  // never show static fallback while AI is fetching
       : aiAction ?? { ...staticAction, isAI: false };
+  const checkInScope = JSON.stringify([
+    userId, project?.id, actionData?.action ?? "", aiAction?.log_row_id ?? null,
+    actionData?.intelligence?.recommendation_id ?? null,
+  ]);
+  const earlierCheckIn = pendingTodayCheckIn
+    && (pendingTodayCheckIn.scope !== checkInScope || pendingTodayCheckIn.dayKey !== localDayKey())
+    ? pendingTodayCheckIn : null;
   const destinations = DESTINATIONS[aiAction?.destKey ?? stageKey] ?? DESTINATIONS.idea;
 
   // Memoize MobileCheckin visibility — avoids calling storage.get() on every
@@ -1632,6 +1648,24 @@ function TodayContent() {
     }).catch(() => {});
   }
 
+  async function confirmEarlierCheckIn(pending: PendingTodayCheckIn) {
+    if (!pendingStorageKey || confirmingPending || pending.projectId !== project?.id) return;
+    setConfirmingPending(true);
+    setPendingReceiptMessage("");
+    const result = await lookupCheckInReceipt(pending);
+    if (result === "saved") {
+      storage.remove(pendingStorageKey);
+      setPendingTodayCheckIn(previous => previous?.operationId === pending.operationId ? null : previous);
+      setSaveError("");
+      setPendingReceiptMessage(`Your ${pending.dayKey} check-in was saved. Checking did not count it again. Your current task is unchanged.`);
+    } else {
+      setPendingReceiptMessage(result === "missing"
+        ? "There’s no saved receipt for that check-in yet. Checking did not record anything."
+        : "We couldn’t check the receipt. Try again.");
+    }
+    setConfirmingPending(false);
+  }
+
   async function handleCheckIn(selectedOutcome: Outcome, onSaved?: () => void) {
     // Ref guard: prevents iOS double-tap from firing this twice before state updates
     if (checkInFired.current) return;
@@ -1643,31 +1677,57 @@ function TodayContent() {
       let serverStreak: number | null = null;
       let firstFinished = false;
       let tcRes: Response | null = null;
+      const request = {
+        stage: project?.startup_stage ?? "Idea",
+        projectId: project?.id,
+        taskTitle: actionData?.action ?? "",
+        outcome: selectedOutcome,
+        log_row_id: aiAction?.log_row_id ?? null,
+        recommendation_id: actionData?.intelligence?.recommendation_id ?? null,
+      };
+      const attemptScope = checkInScope;
+      const currentDay = localDayKey();
+      const stored = pendingStorageKey
+        ? storage.getJSON<PendingTodayCheckIn | null>(pendingStorageKey, null)
+        : null;
+      let pending = stored ?? (pendingTodayCheckIn?.projectId === request.projectId ? pendingTodayCheckIn : null);
+      if (pending && (pending.scope !== attemptScope || pending.dayKey !== currentDay)) {
+        // Never replace an unresolved earlier operation with the new task.
+        setPendingTodayCheckIn(pending);
+        setSaveError("Confirm or dismiss the earlier check-in below before recording this task.");
+        return;
+      }
+      if (!pending && pendingStorageKey && request.projectId && request.taskTitle) {
+        pending = { ...request, projectId: request.projectId, scope: attemptScope, operationId: crypto.randomUUID(), dayKey: currentDay, createdAt: Date.now() };
+        storage.setJSON(pendingStorageKey, pending);
+        setPendingTodayCheckIn(pending);
+      }
+      if (pending && pending.outcome !== selectedOutcome) {
+        setSaveError(`The earlier “${pending.outcome === "partial" ? "partly done" : pending.outcome}” check-in may already be saved. Retry that choice to confirm it first.`);
+        return;
+      }
+      const checkinDay = pending?.dayKey ?? currentDay;
       try {
         tcRes = await fetch("/api/founder-context/task-complete", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            stage: project?.startup_stage ?? "Idea",
-            projectId: project?.id,
-            taskTitle: actionData?.action ?? "",
-            outcome: selectedOutcome,
-            // FIX: tells task-complete whether a "shown" row already exists
-            // for this task (created when it was generated). If it does,
-            // /api/ai/reflexion-outcome below updates that row directly —
-            // task-complete's own reflexion_learning_log insert now skips
-            // itself in that case instead of writing a duplicate row.
-            log_row_id: aiAction?.log_row_id ?? null,
-            recommendation_id: actionData?.intelligence?.recommendation_id ?? null,
-            dayKey: localDayKey(),
-          }),
+          body: JSON.stringify({ ...request, stage: pending?.stage ?? request.stage, dayKey: checkinDay, operationId: pending?.operationId }),
         });
       } catch { tcRes = null; }
-      if (!tcRes || !tcRes.ok) {
-        setSaveError("That did not save, so nothing was counted. Your answer is still here. Check your connection and try again.");
+      const tcData = tcRes?.ok ? await tcRes.json().catch(() => null) : null;
+      if (!tcData?.ok) {
+        setSaveError("We couldn’t confirm your check-in. Retry the same answer to confirm it without counting it twice.");
         return;
       }
-      const tcData = await tcRes.json().catch(() => ({}));
+      if (pending && pendingStorageKey) {
+        setPendingTodayCheckIn(null);
+        storage.remove(pendingStorageKey);
+      }
+      // Don't replace the new day's task/Reflection snapshot with an old receipt.
+      if (checkinDay !== localDayKey()) {
+        setSaveError(`Your ${checkinDay} check-in is saved. It was not counted for today.`);
+        return;
+      }
 
       // Confirmed. Only a finished task counts as a completion; blocked and skipped are recorded but not counted.
       if (selectedOutcome === "completed") {
@@ -1677,10 +1737,9 @@ function TodayContent() {
           storage.set("bm_first_task_completed_tracked", "1");
         }
       }
-      const todayKey = `bm_task_done_${localDayKey()}`;
+      const todayKey = `bm_task_done_${checkinDay}`;
       storage.set(todayKey, "1");
-      storage.set(`bm_task_outcome_${localDayKey()}`, selectedOutcome);
-      onSaved?.();
+      storage.set(`bm_task_outcome_${checkinDay}`, selectedOutcome);
 
       // A finished Radar task moves the item forward, so it stops taking over tomorrow.
       const rid = aiAction?.radarItemId;
@@ -1728,7 +1787,7 @@ function TodayContent() {
       }
       notifyReflectPending();
 
-      const todayDate = localDayKey();
+      const todayDate = checkinDay;
       const todayActionState = {
         action: actionData?.action ?? "",
         outcome: selectedOutcome,
@@ -1740,6 +1799,7 @@ function TodayContent() {
         date: todayDate,
       };
       storage.setJSON("bm_today_action", todayActionState);
+      onSaved?.();
       if (userId) {
         storage.remove(`bm_today_action_cache_${userId}`);
         storage.remove(`bm_today_action_cache_ts_${userId}`);
@@ -1770,13 +1830,17 @@ function TodayContent() {
           // score (`score`) put a different metric into this column for founders with no
           // execution score yet, and the whole chart then jumped scales.
           const currentScore = project.execution_score ?? 0;
-          const newScore = applyScoreDelta(currentScore, delta);
-          const supabase = createClient();
-          await supabase
-            .from("projects")
-            .update({ execution_score: newScore })
-            .eq("id", project.id)
-            .eq("user_id", userId);
+          const newScore = pending && typeof tcData.executionScore === "number"
+            ? tcData.executionScore
+            : applyScoreDelta(currentScore, delta);
+          if (!pending) {
+            const supabase = createClient();
+            await supabase
+              .from("projects")
+              .update({ execution_score: newScore })
+              .eq("id", project.id)
+              .eq("user_id", userId);
+          }
           const newComputedScore = Math.min(100, Math.max(0, newScore));
           recordScore(newComputedScore);
           void queryClient.invalidateQueries({ queryKey: queryKeys.projectSummaries });
@@ -1816,19 +1880,19 @@ function TodayContent() {
           // from" (it wasn't getting them from anywhere; the number was
           // static). Today's check-in is the one place a task is actually
           // completed, so this is the one place that should set the flag.
-          fetch("/api/weekly-goal", {
+          if (!pending) fetch("/api/weekly-goal", {
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               project_id:           project.id,
               current_score:        newComputedScore,
-              increment_tasks_done: true,
+              increment_tasks_done: selectedOutcome !== "blocked",
             }),
           }).catch(() => {});
         } catch {}
       }
 
-      if (userId) {
+      if (userId && !pending) {
         try {
           await fetch("/api/founder-context", {
             method: "PATCH",
@@ -1879,7 +1943,7 @@ function TodayContent() {
       setStreak(newStreak);
 
       // Notify other open tabs so they show the done state immediately
-      const todayBroadcast = localDayKey();
+      const todayBroadcast = checkinDay;
       broadcastTabEvent({ type: "checkin_done", date: todayBroadcast });
       broadcastTabEvent({ type: "streak_updated", streak: newStreak });
 
@@ -2426,7 +2490,6 @@ function TodayContent() {
                   // Same rule as the outcome buttons: open the reflection only after the server confirms the save,
                   // and carry the project the task was for.
                   void handleCheckIn("completed", () => {
-                    storage.setJSON("bm_today_action", { action: actionData?.action ?? "", outcome: "completed", note: "", confidence: 3, recommendation_id: actionData?.intelligence?.recommendation_id ?? null, date: localDayKey() });
                     router.push(`/reflect?outcome=completed${project?.id ? `&project=${project.id}` : ""}`);
                   }).catch(() => { setSubmitting(false); });
                 }}
@@ -2821,6 +2884,21 @@ function TodayContent() {
         <div style={{ fontSize: 14, color: "var(--bm-text2)", marginBottom: 16, lineHeight: 1.5 }}>
           Tapping one records that outcome now and opens the reflection page, where you add one line and can pick a different outcome. It takes about 20 seconds, and tomorrow's task is built from it.
         </div>
+        <PendingCheckInReceipt
+          pending={earlierCheckIn}
+          activeProjectId={project?.id}
+          busy={submitting || confirmingPending}
+          mayDismiss={pendingReceiptMessage.startsWith("There’s no saved receipt")}
+          onCheck={pending => void confirmEarlierCheckIn(pending)}
+          onDismiss={() => {
+            if (!pendingStorageKey) return;
+            storage.remove(pendingStorageKey);
+            setPendingTodayCheckIn(null);
+            setSaveError("");
+            setPendingReceiptMessage("Earlier check-in reminder dismissed. No new check-in was recorded.");
+          }}
+        />
+        {pendingReceiptMessage && <p role="status" style={{ fontSize: 13 }}>{pendingReceiptMessage}</p>}
         {saveError && <p role="alert" style={{ fontSize: 13, color: "var(--bm-red, #E5484D)", lineHeight: 1.45, margin: "0 0 12px" }}>{saveError}</p>}
         <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 4 }}>
           {OUTCOME_CHIPS.map((chip, i) => (
@@ -2833,14 +2911,6 @@ function TodayContent() {
                 // The server confirms the save first, then this opens the reflection (the slower bookkeeping carries on
                 // in the background). If the save fails, the page stays here with the message and the answer intact.
                 void handleCheckIn(chip.id, () => {
-                  storage.setJSON("bm_today_action", {
-                    action: actionData?.action ?? "",
-                    outcome: chip.id,
-                    note: "",
-                    confidence: 3,
-                    recommendation_id: actionData?.intelligence?.recommendation_id ?? null,
-                    date: localDayKey(),
-                  });
                   router.push(`/reflect?outcome=${chip.id}${project?.id ? `&project=${project.id}` : ""}`);
                 }).catch(() => {
                   setSubmitting(false);

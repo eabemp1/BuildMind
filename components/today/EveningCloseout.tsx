@@ -44,26 +44,32 @@ export default function EveningCloseout({ task, projectId, onSaved }: { task?: s
 
   const ready = canSubmit({ outcome, blocker, note });
 
+  const liveProject = React.useRef(projectId);
+  liveProject.current = projectId;
+
   async function save() {
     if (!outcome || !ready || busy) return;
+    const forProject = projectId ?? null; // the project this close-out was written for, fixed at the click
     setBusy(true); setErr("");
     try {
       const r = await fetch("/api/evening-checkin", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ note: note.trim(), outcome, blocker: needsBlocker(outcome) ? blocker : null, tomorrow: tomorrow.trim() || null, task: task ?? null, dayKey: (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; })(), projectId: projectId ?? null }),
       });
-      if (!r.ok) throw new Error("save failed");
+      const saved = (await r.json().catch(() => null)) as { ok?: boolean; saved?: boolean } | null;
+      if (!r.ok || saved?.saved !== true) throw new Error("save failed"); // "done" is shown only when the server says it saved
       if (follow && task) {
         const taskText = task.slice(0, 500);
         await fetch("/api/today/loops", {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ task_text: taskText.length >= 3 ? taskText : "Follow up", measure: defaultMeasure(taskText, note).slice(0, 300), choice: follow, projectId: projectId ?? null }),
+          body: JSON.stringify({ task_text: taskText.length >= 3 ? taskText : "Follow up", measure: defaultMeasure(taskText, note).slice(0, 300), choice: follow, projectId: forProject }),
         }).catch(() => {});
       }
+      if ((liveProject.current ?? null) !== forProject) return; // the founder moved to another project meanwhile: that screen is not marked done
       setDone(closingLine(outcome, tomorrow));
       onSaved?.();
     } catch {
-      setErr("Couldn't save that. Try again.");
+      setErr("We couldn't confirm that saved. Try again.");
     } finally { setBusy(false); }
   }
 
