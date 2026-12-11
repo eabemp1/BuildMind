@@ -14,12 +14,12 @@ const T1 = "cccccccc-0000-4000-8000-000000000001"; // P1's task
 const T2 = "cccccccc-0000-4000-8000-000000000002"; // P2's task, same wording as T1
 const TASK = "Message five hawkers about change";
 
-const h = vi.hoisted(() => ({ db: null as unknown, uid: "0b328401-d620-482e-87b6-a2ad032cd683" as string | null, charge: vi.fn() }));
+const h = vi.hoisted(() => ({ db: null as unknown, uid: "0b328401-d620-482e-87b6-a2ad032cd683" as string | null, charge: vi.fn(), coach: vi.fn(async () => ({ witnessed: "You messaged them.", nextAction: "Follow up tomorrow." })) }));
 vi.mock("@/app/api/ai/_planCheck", () => ({ getRouteUser: async () => (h.uid ? { ok: true, userId: h.uid, plan: "free" } : null) }));
 vi.mock("@/app/api/ai/_utils", () => ({
   enforceAndTrackAIUsage: h.charge,
   hasAdminEnv: () => true,
-  groqJSON: async () => ({ witnessed: "You messaged them.", nextAction: "Follow up tomorrow." }),
+  groqJSON: h.coach,
 }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => h.db }));
 vi.mock("@/lib/testMode", () => ({ loadTestMode: async () => false, markTestRun: (n: string) => n }));
@@ -51,6 +51,7 @@ const reopen = async (projectId: string, dayKey: string, reflectionId?: string) 
 beforeEach(() => {
   h.uid = A;
   h.charge.mockReset();
+  h.coach.mockClear();
   h.charge.mockResolvedValue(undefined);
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}")));
   h.db = new FakeDb({
@@ -262,5 +263,42 @@ describe("reopening after a refresh", () => {
     expect((await reopen("not-a-uuid", "2026-12-07")).status).toBe(400);
     h.uid = null;
     expect((await reopen(P1, "2026-12-07")).status).toBe(401);
+  });
+});
+describe("keyed receipt check", () => {
+  const sendRaw = (input: Record<string, unknown>) => save(new Request("http://x/api/ai/reflect-action", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
+  }));
+
+  it("blocks a new save on a receipt lookup error and allows it when the lookup finds zero rows", async () => {
+    const input = body(P1, T1);
+    db().failTables.add("reflections");
+    const blocked = await sendRaw(input);
+    expect(blocked.status).toBe(503);
+    expect(await blocked.json()).toMatchObject({
+      success: false, code: "reflection_receipt_unavailable", retryable: true,
+    });
+    expect(h.charge).not.toHaveBeenCalled();
+    expect(h.coach).not.toHaveBeenCalled();
+    expect(rows()).toHaveLength(0);
+    db().failTables.delete("reflections");
+    expect((await send(input)).reflectionId).toEqual(expect.any(String));
+    expect(rows()).toHaveLength(1);
+    expect(h.charge).toHaveBeenCalledTimes(1);
+    expect(h.coach).toHaveBeenCalledTimes(1);
+  });
+
+  it("replays a committed save after a failed receipt lookup without spending or coaching again", async () => {
+    const input = body(P1, T1);
+    const first = await send(input);
+    db().failTables.add("reflections");
+    expect((await sendRaw(input)).status).toBe(503);
+    db().failTables.delete("reflections");
+    const replay = await send({ ...input, outcome: "partial", note: "Changed retry text" });
+    expect(replay.reflectionId).toBe(first.reflectionId);
+    expect(rows()[0].outcome).toBe("completed");
+    expect(rows()).toHaveLength(1);
+    expect(h.charge).toHaveBeenCalledTimes(1);
+    expect(h.coach).toHaveBeenCalledTimes(1);
   });
 });
