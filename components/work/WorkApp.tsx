@@ -2,7 +2,7 @@
 import VoiceSample from "./VoiceSample";
 import React from "react";
 import { useSearchParams } from "next/navigation";
-import { setActiveProjectId, getActiveProjectId } from "@/lib/api";
+import { ACTIVE_PROJECT_CHANGED_EVENT, setActiveProjectId, getActiveProjectId } from "@/lib/api";
 import { useActiveProjectId } from "@/lib/queries";
 import { catalog, SPEC_BY_ID, EXISTING, VISUALS, TOOLS, type CatalogEntry } from "@/lib/work/registry";
 import { LiveVisual } from "@/components/visuals/LiveVisual";
@@ -26,7 +26,7 @@ type View =
   | { name: "existing"; kind: string; task: string; missionKind?: string | null; firstStep?: string; fromToday?: boolean; prepId?: string; projectId?: string; channel?: string; todayLink?: boolean; instance?: string }
   | { name: "visual"; kind: "stress" | "pmf" | "market" | "investor" }
   | { name: "tool"; kind: "screenshot" }
-  | { name: "result"; item: WorkItem };
+  | { name: "result"; item: WorkItem; projectName?: string | null };
 
 const localDay = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
@@ -61,10 +61,31 @@ export default function WorkApp() {
     return entry ? [{ entry, reason: r.reason }] : [];
   }), [todayTask, project?.stage, rows, entries]);
 
+  // Saved Work is not the active project. Invalidate an in-flight receipt when newer
+  // navigation supersedes it, including A → B → A before the response arrives.
+  const openVersion = React.useRef(0);
+  React.useEffect(() => {
+    let selected = getActiveProjectId();
+    const invalidateOnProjectChange = () => {
+      const next = getActiveProjectId();
+      if (next === selected) return;
+      selected = next;
+      openVersion.current++;
+    };
+    window.addEventListener(ACTIVE_PROJECT_CHANGED_EVENT, invalidateOnProjectChange);
+    window.addEventListener("storage", invalidateOnProjectChange);
+    return () => {
+      openVersion.current++;
+      window.removeEventListener(ACTIVE_PROJECT_CHANGED_EVENT, invalidateOnProjectChange);
+      window.removeEventListener("storage", invalidateOnProjectChange);
+    };
+  }, []);
+
   // Arriving from Today with the day's task: open its prepared work straight away.
   // router.push from the palette changes the query without remounting, so the effect runs on every change of it.
   const query = useSearchParams().toString();
   React.useEffect(() => {
+    openVersion.current++;
     try {
       const p = new URLSearchParams(query);
       const task = (p.get("task") ?? "").slice(0, 400);
@@ -97,6 +118,7 @@ export default function WorkApp() {
   const pickRef = React.useRef<(e: CatalogEntry) => void>(() => {});
   const openRef = React.useRef<(id: string) => Promise<void>>(async () => {});
   function pick(e: CatalogEntry) {
+    openVersion.current++;
     setError("");
     if (e.source === "tool") {
       const t = TOOLS.find((y) => y.id === e.id);
@@ -113,11 +135,21 @@ export default function WorkApp() {
   pickRef.current = pick;
   openRef.current = (id) => openItem(id);
   async function openItem(id: string, row?: LibraryRow) {
-    if (row?.project_id && row.project_id !== getActiveProjectId()) setActiveProjectId(row.project_id);
-    if (row?.source === "prep" && row.task) { setTab("new"); setView({ name: "existing", kind: row.kind, task: row.task, prepId: id.replace(/^prep:/, "") }); return; }
-    const r = await api<{ item: WorkItem }>(`/api/work/items?id=${id}`);
-    if (!r.ok || !r.data?.item) { setError(r.error ?? "Could not open that."); return; }
-    setTab("new"); setView({ name: "result", item: { ...r.data.item, id } });
+    const version = ++openVersion.current;
+    const selected = getActiveProjectId();
+    setError("");
+    if (row?.source === "prep" && row.task) {
+      if (row.project_id && row.project_id !== selected) setActiveProjectId(row.project_id);
+      setTab("new"); setView({ name: "existing", kind: row.kind, task: row.task, prepId: id.replace(/^prep:/, "") }); return;
+    }
+    const r = await api<{ item: WorkItem; projectName?: string | null }>(`/api/work/items?id=${encodeURIComponent(id)}`, { cache: "no-store" });
+    if (openVersion.current !== version || getActiveProjectId() !== selected) return;
+    if (!r.ok || r.data?.item?.id?.toLowerCase() !== id.toLowerCase()) { setError(r.error ?? "Could not open that."); return; }
+    const { item, projectName } = r.data;
+    // The same private artifact opens from a receipt or the all-project Library.
+    // Opening an evidence draft does not switch the founder's current project.
+    if (item.kind !== "evidence_test" && row && item.project_id && item.project_id !== selected) setActiveProjectId(item.project_id);
+    setTab("new"); setView({ name: "result", item, projectName });
   }
   async function generate(specId: string, values: Record<string, string>, regenerateId?: string | null) {
     setBusy(true); setError(""); setUpgrade(false);
@@ -131,6 +163,7 @@ export default function WorkApp() {
   }
 
   const back = () => {
+    openVersion.current++;
     if (view.name === "existing" && view.fromToday) { try { window.history.replaceState(null, "", "/work"); } catch { /* ignore */ } }
     setView({ name: "catalog" }); setError(""); void load();
   };
@@ -146,8 +179,8 @@ export default function WorkApp() {
             <p style={{ ...muted, fontSize: 14, marginTop: 4 }}>Pick a job. Check the draft, then send it yourself.</p>
           </div>
           <div role="tablist" className="wk-tabs">
-            <button role="tab" aria-selected={tab === "new"} type="button" className="wk-tab" onClick={() => setTab("new")}>New</button>
-            <button role="tab" aria-selected={tab === "library"} type="button" className="wk-tab" onClick={() => setTab("library")}>Library{rows.length ? ` ${rows.length}` : ""}</button>
+            <button role="tab" aria-selected={tab === "new"} type="button" className="wk-tab" onClick={() => { openVersion.current++; setTab("new"); }}>New</button>
+            <button role="tab" aria-selected={tab === "library"} type="button" className="wk-tab" onClick={() => { openVersion.current++; setTab("library"); }}>Library{rows.length ? ` ${rows.length}` : ""}</button>
           </div>
         </header>
       )}
@@ -189,6 +222,7 @@ export default function WorkApp() {
       )}
       {view.name === "result" && view.item.kind === "evidence_test" && (
         <EvidenceDraftView key={view.item.id} title={view.item.payload.title} text={view.item.payload.variants[0]?.text ?? ""}
+          projectName={view.projectName ?? null} projectLinked={Boolean(view.item.project_id)}
           evidence={(view.item.payload as typeof view.item.payload & { evidence?: { status: string; sourceDate: string | null } }).evidence}
           onBack={() => { window.history.replaceState(null, "", "/work"); back(); }} />
       )}
