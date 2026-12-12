@@ -99,6 +99,7 @@ export interface TodayActionContext {
     activeGoals: string[];
     ledger?: import("@/lib/today/facts").Ledger;
     factsBlock?: string;
+    workOutcomeBlock?: string;
     recovery?: import("@/lib/recommendationRecovery").RecoveryAssessment;
     recoveryBlock?: string;
   };

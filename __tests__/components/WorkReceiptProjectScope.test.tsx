@@ -37,6 +37,8 @@ describe("owned saved Work receipt context",()=>{
     s.query="item="+wA;await mount();
     expect(el.textContent).toContain("Alpha's receipt body");
     expect(el.textContent).toContain("Project: Alpha");
+    expect(el.textContent).not.toMatch(/no result has been recorded/i);
+    expect(buttons("Record what happened")).toHaveLength(0);
     expect(s.select).not.toHaveBeenCalled();
     expect(s.project).toBe(B);
   });

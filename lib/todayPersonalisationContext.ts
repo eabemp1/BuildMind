@@ -1,3 +1,4 @@
+import { loadWorkOutcomePrompt } from "@/lib/work/outcomeServer";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { factsBlock as sharedFactsBlock, loadFacts } from "@/lib/projectFacts";
 import { loadTestMode, testModeRule } from "@/lib/testMode";
@@ -38,6 +39,7 @@ export interface TodayPersonalisationContext {
   ledger?: Ledger;
   /** Prompt-ready text for the ledger ("" when nothing to say). */
   factsBlock?: string;
+  workOutcomeBlock?: string;
   /** The founder marked this account as a test run (Settings). */
   testMode?: boolean;
   /** Follow-ups the founder asked to be reminded about that are now due. */
@@ -204,7 +206,8 @@ export async function buildTodayPersonalisationContext(
     const radarBlock = await radarPromptBlock(supabase, userId, projectId).catch(() => "");
     const testMode = await loadTestMode(supabase, userId);
     const limitsBlock = [constraintsRule(await loadConstraints(supabase, userId)), testModeRule(testMode), sharedFactsBlock(await loadFacts(supabase, userId, projectId))].filter(Boolean).join("\n\n");
-    const factsBlock = [factsPromptBlock(ledger), loopsPromptBlock(dueLoops), radarBlock, limitsBlock].filter(Boolean).join("\n\n");
+    const workOutcomeBlock = testMode ? "" : await loadWorkOutcomePrompt(supabase, userId, projectId);
+    const factsBlock = [factsPromptBlock(ledger), loopsPromptBlock(dueLoops), radarBlock, limitsBlock, workOutcomeBlock].filter(Boolean).join("\n\n");
 
     return {
       recentActionsBlock,
@@ -215,6 +218,7 @@ export async function buildTodayPersonalisationContext(
       activeGoals,
       ledger,
       factsBlock,
+      workOutcomeBlock,
       testMode,
       dueLoops,
     };
