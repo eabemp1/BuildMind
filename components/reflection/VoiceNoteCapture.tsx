@@ -2,10 +2,16 @@
 
 import React, { type CSSProperties, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Keyboard, Mic } from "lucide-react";
-import { REFLECTION_VOICE_FIELD_LIMIT, type VoiceReflectionDraft } from "@/lib/voiceReflectionDraft";
+import { applyVoiceDraft, REFLECTION_VOICE_DESTINATIONS, REFLECTION_VOICE_FIELD_LIMIT, type TypedReflectionDraft, type VoiceReflectionDraft } from "@/lib/voiceReflectionDraft";
 
 const MAX_RECORDING_MS = 30_000;
-export type ReviewAdapter = { disclosure: string; transcribe(audio: Blob, signal: AbortSignal): Promise<VoiceReflectionDraft>; onUseText(draft: VoiceReflectionDraft): boolean | void };
+type Transfer = { focus: keyof TypedReflectionDraft; keepDraft: boolean };
+export type ReviewAdapter = {
+  disclosure: string;
+  transcribe(audio: Blob, signal: AbortSignal): Promise<VoiceReflectionDraft>;
+  typedDraft?: TypedReflectionDraft;
+  onUseText(draft: VoiceReflectionDraft): boolean | void | Transfer;
+};
 // Includes upload time on slower mobile links; the server keeps a separate short deadline.
 const REVIEW_TIMEOUT_MS = 50_000;
 type Stage = "idle" | "requesting" | "recording" | "finishing" | "review";
@@ -18,7 +24,18 @@ export function ReflectionInputMode({ voice, children }: { voice?: VoiceInput; c
 
 function ScopedInputMode({ voice, children }: { voice: VoiceInput; children: ReactNode }) {
   const [mode, setMode] = useState<"type" | "mic">("type");
+  const [keepDraft, setKeepDraft] = useState(false);
   const typeButton = useRef<HTMLButtonElement>(null);
+  const typePanel = useRef<HTMLDivElement>(null);
+  const focusNext = useRef<Transfer["focus"]>();
+  useEffect(() => {
+    if (mode !== "type" || !focusNext.current) return;
+    const field = typePanel.current?.querySelector<HTMLElement>(
+      `[data-reflection-field="${focusNext.current}"]`,
+    );
+    focusNext.current = undefined;
+    (field ?? typeButton.current)?.focus();
+  }, [mode]);
   const panel = useId();
   const modes = [{ id: "type", label: "Type", Icon: Keyboard }, { id: "mic", label: "Mic", Icon: Mic }] as const;
   return (
@@ -41,13 +58,19 @@ function ScopedInputMode({ voice, children }: { voice: VoiceInput; children: Rea
         ))}
       </div>
       <div id={panel}>
-        {mode === "type" ? children : (
-          <div style={{ marginBottom: 12 }}>
-            <VoiceNoteCapture scope={voice.scope} compact review={{ ...voice.review,
+        {mode === "type" && <div ref={typePanel}>{children}</div>}
+        {(mode === "mic" || keepDraft) && (
+          <div hidden={mode !== "mic"} style={{ marginBottom: 12 }}>
+            <VoiceNoteCapture scope={voice.scope} compact onReset={() => setKeepDraft(false)} review={{ ...voice.review,
               onUseText: (draft) => {
-                if (voice.review.onUseText(draft) === false) return false;
+                const result = voice.review.onUseText(draft);
+                if (result === false) return false;
+                const pending = typeof result === "object" && result.keepDraft;
+                setKeepDraft(pending);
+                if (typeof result === "object") focusNext.current = result.focus;
+                else typeButton.current?.focus();
                 setMode("type");
-                typeButton.current?.focus();
+                return pending ? false : undefined;
               },
             }} />
           </div>
@@ -91,11 +114,13 @@ function release(stream: MediaStream | null) {
 }
 
 /** Capture stays local until the founder explicitly requests transcription. Scope to one check-in. */
-export function VoiceNoteCapture({ scope, review, compact = false }: { scope: string; review?: ReviewAdapter; compact?: boolean }) {
-  return <Capture key={scope} review={review} compact={compact} />;
+export function VoiceNoteCapture({ scope, review, compact = false, onReset }: {
+  scope: string; review?: ReviewAdapter; compact?: boolean; onReset?: () => void;
+}) {
+  return <Capture key={scope} review={review} compact={compact} onReset={onReset} />;
 }
 
-function Capture({ review, compact }: { review?: ReviewAdapter; compact: boolean }) {
+function Capture({ review, compact, onReset }: { review?: ReviewAdapter; compact: boolean; onReset?: () => void }) {
   const [stage, setStage] = useState<Stage>("idle");
   const fieldId = useId();
   const [error, setError] = useState("");
@@ -151,6 +176,7 @@ function Capture({ review, compact }: { review?: ReviewAdapter; compact: boolean
   }, []);
 
   function discard() {
+    onReset?.();
     dispose();
     setPlayback(undefined);
     setDraft(undefined);
@@ -314,10 +340,14 @@ function Capture({ review, compact }: { review?: ReviewAdapter; compact: boolean
           ...(compact ? { margin: 0, padding: "8px 0 0", border: 0 } : {}),
         }}>
           <legend>Review and edit your draft</legend>
-          <p style={{ margin: 0, fontSize: 13 }}>Put what you want to keep into the fields below. Nothing saves until you submit your reflection.</p>
+          <p style={{ margin: 0, fontSize: 13 }}>{compact
+            ? "Review what will go into Type. Nothing saves until you choose Save reflection."
+            : "Put what you want to keep into the fields below. Nothing saves until you submit your reflection."}</p>
           {(["transcript", "action", "outcome", "takeaway"] as const).map(field => (
             <div key={field} style={{ display: "grid", gap: 4 }}>
-              <label htmlFor={`${fieldId}-${field}`}>{field[0].toUpperCase() + field.slice(1)}</label>
+              <label htmlFor={`${fieldId}-${field}`}>{compact && field !== "transcript"
+                ? REFLECTION_VOICE_DESTINATIONS[field].label
+                : field[0].toUpperCase() + field.slice(1)}</label>
               <textarea id={`${fieldId}-${field}`} value={draft[field]} maxLength={field === "transcript" ? 4000 : 1000}
                 rows={compact ? (field === "transcript" ? 3 : 2) : undefined}
                 style={compact ? { boxSizing: "border-box", width: "100%", resize: "vertical", padding: 8,
@@ -325,14 +355,24 @@ function Capture({ review, compact }: { review?: ReviewAdapter; compact: boolean
                   borderRadius: 8, font: "inherit",
                 } : undefined}
                 onChange={event => setDraft({ ...draft, [field]: event.target.value })} />
+              {compact && field !== "transcript" && review.typedDraft && draft[field].trim() && (
+                <p style={{ margin: 0, fontSize: 12, color: "var(--bm-text2)" }}>
+                  {review.typedDraft[REFLECTION_VOICE_DESTINATIONS[field].field].trim() === draft[field].trim()
+                    ? "Already in Type."
+                    : review.typedDraft[REFLECTION_VOICE_DESTINATIONS[field].field].trim()
+                    ? "Already filled. Your typed text stays."
+                    : draft[field].trim().length > REFLECTION_VOICE_FIELD_LIMIT
+                    ? "Shorten to 500 characters to add this."
+                    : "Will fill in Type."}
+                </p>
+              )}
               {compact && field === "transcript" && <>
                 <div role="group" aria-label="Copy transcript to a draft field"
                   style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                  {([{ key: "action", text: "Action" }, { key: "outcome", text: "Outcome" },
-                    { key: "takeaway", text: "Takeaway" }] as const).map(({ key, text }) => (
+                  {(["action", "outcome", "takeaway"] as const).map(key => (
                     <button key={key} type="button" style={button}
                       disabled={!draft.transcript.trim() || draft.transcript.trim().length > REFLECTION_VOICE_FIELD_LIMIT || Boolean(draft[key].trim())}
-                      onClick={() => setDraft({ ...draft, [key]: draft.transcript.trim() })}>Copy to {text}</button>
+                      onClick={() => setDraft({ ...draft, [key]: draft.transcript.trim() })}>Copy to {REFLECTION_VOICE_DESTINATIONS[key].label}</button>
                   ))}
                 </div>
                 {draft.transcript.trim().length > REFLECTION_VOICE_FIELD_LIMIT &&
@@ -340,10 +380,17 @@ function Capture({ review, compact }: { review?: ReviewAdapter; compact: boolean
               </>}
             </div>
           ))}
-          <button type="button" style={button} disabled={!draft.transcript.trim()} onClick={() => {
+          {compact && review.typedDraft && !applyVoiceDraft(review.typedDraft, draft).added &&
+            <p style={{ margin: 0, fontSize: 13, color: "var(--bm-text2)" }}>
+              Nothing new can be added. Your suggestions stay here so you can edit or copy them.
+            </p>}
+          <button type="button" style={button}
+            disabled={compact && review.typedDraft
+              ? !applyVoiceDraft(review.typedDraft, draft).added
+              : !draft.transcript.trim()} onClick={() => {
             // Hand off edited text to a typed editor, never directly to a save endpoint.
             if (review.onUseText(draft) !== false) discard();
-          }}>Use edited text</button>
+          }}>{compact ? "Add to reflection" : "Use edited text"}</button>
         </fieldset>
       )}
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
