@@ -588,6 +588,7 @@ ${projectContext ? `FOUNDER DATA:\n${projectContext}` : ""}
 ${activeGoalsLine}
 ${personalisationCtx.recentReflectionsBlock}
 ${personalisationCtx.factsBlock ?? ""}
+${tctx.personalisationCtx.workOutcomeBlock ?? ""}
 ${personalisationCtx.recentActionsBlock}
 ${blockersLine}
 ${cognitiveLoadLine}
