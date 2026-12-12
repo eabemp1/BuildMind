@@ -62,7 +62,7 @@ beforeEach(() => {
     reflections: [], founder_context: [], user_behavior_state: [], reflexion_learning_log: [],
   });
 });
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 describe("right project and task", () => {
   it("two projects with identical task wording, note and (stale) page key each keep their own reflection", async () => {
@@ -301,4 +301,26 @@ describe("keyed receipt check", () => {
     expect(h.charge).toHaveBeenCalledTimes(1);
     expect(h.coach).toHaveBeenCalledTimes(1);
   });
+});
+
+
+it("exposes a voice check-in only for an enabled pilot founder and exact project/day", async () => {
+  const date = "2026-12-11";
+  db().rows("today_checkin_receipts").push({
+    user_id: A, project_id: P1, day_key: date, operation_id: T1, task_title: TASK, outcome: "completed", created_at: `${date}T11:00:00Z`,
+  });
+  vi.stubEnv("VOICE_REFLECTION_PILOT", "0");
+  vi.stubEnv("VOICE_REFLECTION_PILOT_USERS", A);
+  expect((await reopen(P1, date)).body.voiceCheckinId).toBeUndefined();
+  vi.stubEnv("VOICE_REFLECTION_PILOT", "1");
+  vi.stubEnv("VOICE_REFLECTION_OPENAI_KEY", "");
+  const fallback = await reopen(P1, date);
+  expect(fallback.body.voiceCheckinId).toBeUndefined();
+  expect(fallback.body.checkin).toEqual({action: TASK, outcome: "completed"});
+  vi.stubEnv("VOICE_REFLECTION_OPENAI_KEY", "synthetic-key");
+  expect((await reopen(P1, date)).body.voiceCheckinId).toBe(T1);
+  expect((await reopen(P2, date)).body.voiceCheckinId).toBeUndefined();
+  expect((await reopen(P1, "2026-12-12")).body.voiceCheckinId).toBeUndefined();
+  h.uid = B;
+  expect((await reopen(P1, date)).body.voiceCheckinId).toBeUndefined();
 });

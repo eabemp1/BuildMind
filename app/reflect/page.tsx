@@ -29,7 +29,10 @@ import { SignalPicker, type SignalValue } from "./components/SignalPicker";
 import { ReflectionCompletion } from "./components/ReflectionCompletion";
 import { effectiveStreak } from "@/lib/streak";
 import { withinUndoWindow } from "@/lib/reflectionUndo";
-import { getActiveProjectId } from "@/lib/api";
+import { VoiceNoteCapture } from "@/components/reflection/VoiceNoteCapture";
+import { applyVoiceDraft } from "@/lib/voiceReflectionDraft";
+import { transcribeReflectionVoice, type VoiceCheckinScope } from "@/lib/voiceReflectionClient";
+import { ACTIVE_PROJECT_CHANGED_EVENT, getActiveProjectId } from "@/lib/api";
 
 type Outcome = ReflectionOutcome;
 type ReflectionHistoryEntry = {
@@ -290,10 +293,25 @@ export default function ReflectPage() {
     setExtracting(false);
   }
 
+  const [voiceCheckin, setVoiceCheckin] = useState<VoiceCheckinScope | null>(null);
+  const [voiceHint, setVoiceHint] = useState("");
+  const voiceScopeVersion = useRef(0);
+  useEffect(() => {
+    const resetVoice = () => {
+      voiceScopeVersion.current++;
+      setVoiceCheckin(null);
+      setVoiceHint("");
+    };
+    window.addEventListener(ACTIVE_PROJECT_CHANGED_EVENT, resetVoice);
+    return () => window.removeEventListener(ACTIVE_PROJECT_CHANGED_EVENT, resetVoice);
+  }, []);
   const [saveCheckFailed, setSaveCheckFailed] = useState(false);
   const [receiptMissing, setReceiptMissing] = useState(false);
   // Reopen today's saved reflection for this project (its local day), after a refresh or from another device.
   async function loadSavedReflection(projectId: string) {
+    const voiceVersion = ++voiceScopeVersion.current;
+    setVoiceCheckin(null);
+    setVoiceHint("");
     try {
       const location = new URL(window.location.href);
       const reflectionId = location.searchParams.get("reflectionId");
@@ -302,7 +320,7 @@ export default function ReflectPage() {
       if (reflectionId) params.set("reflectionId", reflectionId);
       const res = await fetch(`/api/reflections/saved?${params}`);
       if (!res.ok) { setSaveCheckFailed(true); return; }
-      const { reflection: r, checkin } = await res.json() as { checkin?: { action: string; outcome: Outcome } | null; reflection: null | { id: string; outcome: Outcome; what_tried?: string | null; what_happened?: string | null; what_learned?: string | null; blocker?: string | null; confidence?: number | null; today_action?: string | null; created_at: string } };
+      const { reflection: r, checkin, voiceCheckinId } = await res.json() as { voiceCheckinId?: string; checkin?: { action: string; outcome: Outcome } | null; reflection: null | { id: string; outcome: Outcome; what_tried?: string | null; what_happened?: string | null; what_learned?: string | null; blocker?: string | null; confidence?: number | null; today_action?: string | null; created_at: string } };
       setSaveCheckFailed(false);
       if (!r) {
         setReceiptMissing(Boolean(reflectionId));
@@ -310,6 +328,7 @@ export default function ReflectPage() {
           setTodayAction(checkin.action.slice(0, 2000));
           setOutcome(checkin.outcome);
           setOutcomeLocked(true);
+          if (voiceCheckinId && voiceVersion === voiceScopeVersion.current) setVoiceCheckin({ projectId, dayKey, checkinId: voiceCheckinId });
         }
         return;
       }
@@ -591,6 +610,34 @@ export default function ReflectPage() {
 
       <input id="reflect-file-input" type="file" accept=".md,.csv,.txt" style={{ display: "none" }}
         onChange={async (e) => { const file = e.target.files?.[0]; if (!file) return; setUploadedFile(file); await handleFileExtract(file); }} />
+
+      {voiceCheckin && voiceCheckin.projectId === activeProjectId && voiceCheckin.dayKey === reflectDayKey() && (
+        <div style={{ marginBottom: 12 }}>
+          <VoiceNoteCapture scope={JSON.stringify([userId, voiceCheckin.projectId, voiceCheckin.checkinId, voiceCheckin.dayKey])}
+            review={{
+              disclosure: "Audio stays in this tab until you choose Prepare editable transcript. That sends it to OpenAI for transcription. BuildMind does not save the recording.",
+              transcribe: (audio, abort) => {
+                if (voiceCheckin.dayKey !== reflectDayKey()) return Promise.reject(new Error("The check-in day changed."));
+                return transcribeReflectionVoice(voiceCheckin, audio, abort);
+              },
+              onUseText: (draft) => {
+                if (voiceCheckin.dayKey !== reflectDayKey()) {
+                  setVoiceHint("The check-in day changed. Reload before using a voice note.");
+                  return false;
+                }
+                const result = applyVoiceDraft({ whatTried, whatHappened, whatLearned }, draft);
+                setVoiceHint(result.skipped.length
+                  ? "Typed text was kept. Shorten any voice field over 500 characters or copy it manually."
+                  : result.added ? "Text added to the form. Your reflection has not been saved."
+                  : "Copy the parts you want from the transcript into the draft fields first.");
+                if (!result.added) return false;
+                setWhatTried(result.next.whatTried); setWhatHappened(result.next.whatHappened); setWhatLearned(result.next.whatLearned);
+                return result.skipped.length === 0;
+              },
+            }} />
+          {voiceHint && <p role="status" style={{ fontSize: 13, color: "var(--bm-text2)" }}>{voiceHint}</p>}
+        </div>
+      )}
 
       {(["what_tried", "what_happened", "what_learned", ...(outcome === "blocked" || outcome === "partial" ? ["blocker"] : [])] as const).map((field) => {
         const cfg = {
