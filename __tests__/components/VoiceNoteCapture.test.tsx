@@ -2,7 +2,7 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { VoiceNoteCapture } from "@/components/reflection/VoiceNoteCapture";
+import { ReflectionInputMode, VoiceNoteCapture } from "@/components/reflection/VoiceNoteCapture";
 
 const stopTrack = vi.fn();
 const createUrl = vi.fn(() => "blob:voice-test");
@@ -178,5 +178,75 @@ describe("local-only founder voice capture", () => {
     await act(async () => resolve(synthetic));
     expect(host.querySelector("textarea")).toBeNull();
     expect(onUseText).not.toHaveBeenCalled();
+  });
+});
+
+describe("compact Reflection input", () => {
+  const voiceDraft = { transcript: "Synthetic debrief", action: "New check-in", outcome: "A reply", takeaway: "" };
+  const review = { disclosure: "Synthetic fixture.", transcribe: vi.fn(async () => voiceDraft), onUseText: vi.fn() };
+
+  it("keeps draft text and releases the mic when returning to Type", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
+    await act(async () => root.render(
+      <ReflectionInputMode voice={{ scope: "project/task", review }}>
+        <textarea aria-label="Typed action" readOnly value="Keep this draft" />
+      </ReflectionInputMode>,
+    ));
+    expect(button("Type")?.getAttribute("aria-pressed")).toBe("true");
+    expect(button("Record a short note")).toBeUndefined();
+    await click("Mic");
+    expect(getMedia).not.toHaveBeenCalled();
+    expect(host.querySelector('textarea[aria-label="Typed action"]')).toBeNull();
+    await click("Record a short note");
+    expect(host.querySelector("[data-voice-wave]")).toBeTruthy();
+    act(() => vi.advanceTimersByTime(2_000));
+    expect(host.textContent).toContain("0:02");
+    await click("Type");
+    expect(stopTrack).toHaveBeenCalledOnce();
+    expect(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Typed action"]')?.value).toBe("Keep this draft");
+  });
+
+  it("returns to Type only after the founder explicitly applies the editable transcript", async () => {
+    const apply = vi.fn();
+    await act(async () => root.render(
+      <ReflectionInputMode voice={{ scope: "project/task", review: { ...review, onUseText: apply } }}>
+        <textarea aria-label="Typed action" readOnly />
+      </ReflectionInputMode>,
+    ));
+    await click("Mic");
+    await click("Record a short note");
+    await click("Stop recording");
+    expect(review.transcribe).not.toHaveBeenCalled();
+    await click("Prepare editable transcript");
+    expect(apply).not.toHaveBeenCalled();
+    expect(host.querySelector("fieldset")).toBeTruthy();
+    await click("Use edited text");
+    expect(apply).toHaveBeenCalledWith(voiceDraft);
+    expect(button("Type")?.getAttribute("aria-pressed")).toBe("true");
+    expect(document.activeElement).toBe(button("Type"));
+  });
+
+  it("lets the founder put the transcript into a chosen draft field without retyping", async () => {
+    const apply = vi.fn();
+    await act(async () => root.render(
+      <ReflectionInputMode voice={{ scope: "project/task", review: {
+        ...review, transcribe: async () => ({ transcript: "A real reply", action: "", outcome: "", takeaway: "" }), onUseText: apply,
+      } }}><textarea aria-label="Typed action" /></ReflectionInputMode>,
+    ));
+    await click("Mic");
+    await click("Record a short note");
+    await click("Stop recording");
+    await click("Prepare editable transcript");
+    await click("Copy to Outcome");
+    expect(apply).not.toHaveBeenCalled();
+    await click("Use edited text");
+    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ outcome: "A real reply" }));
+  });
+
+  it("leaves the written editor available without a Voice scope", async () => {
+    await act(async () => root.render(<ReflectionInputMode><textarea aria-label="Typed action" /></ReflectionInputMode>));
+    expect(button("Mic")).toBeUndefined();
+    expect(host.querySelector("textarea")).toBeTruthy();
+    expect(getMedia).not.toHaveBeenCalled();
   });
 });
