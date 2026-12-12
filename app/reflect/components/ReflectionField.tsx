@@ -5,6 +5,7 @@ import { Card } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/input";
 
 type ReflectionFieldProps = {
+  field?: string;
   label: string;
   required?: boolean;
   placeholder: string;
@@ -13,7 +14,7 @@ type ReflectionFieldProps = {
 };
 
 /** Presentation-only field; the reflect route owns submission and learning state. */
-export function ReflectionField({ label, required = false, placeholder, value, onChange }: ReflectionFieldProps) {
+export function ReflectionField({ field, label, required = false, placeholder, value, onChange }: ReflectionFieldProps) {
   return (
     <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }}>
       <Card variant="data" className="mb-3 rounded-[var(--r-xl)] p-4 sm:px-5">
@@ -22,6 +23,7 @@ export function ReflectionField({ label, required = false, placeholder, value, o
         </label>
         <Textarea
           aria-label={label}
+          data-reflection-field={field}
           value={value}
           onChange={(event) => onChange(event.target.value)}
           placeholder={placeholder}

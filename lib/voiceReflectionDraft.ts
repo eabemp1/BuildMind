@@ -3,6 +3,11 @@ export type TypedReflectionDraft = { whatTried: string; whatHappened: string; wh
 export type ReflectionVoiceScope = { ownerId: string; projectId: string; taskId: string; dayKey: string };
 
 export const REFLECTION_VOICE_FIELD_LIMIT = 500;
+export const REFLECTION_VOICE_DESTINATIONS = {
+  action: { field: "whatTried", label: "What did you actually try?" },
+  outcome: { field: "whatHappened", label: "What concretely happened?" },
+  takeaway: { field: "whatLearned", label: "What did you learn?" },
+} as const;
 export function voiceScopeKey(scope: ReflectionVoiceScope) {
   if (![scope.ownerId, scope.projectId, scope.taskId].every(value => value.trim()) ||
       !/^\d{4}-\d{2}-\d{2}$/.test(scope.dayKey)) return null;

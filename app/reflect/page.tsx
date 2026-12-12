@@ -30,7 +30,7 @@ import { ReflectionCompletion } from "./components/ReflectionCompletion";
 import { effectiveStreak } from "@/lib/streak";
 import { withinUndoWindow } from "@/lib/reflectionUndo";
 import { ReflectionInputMode } from "@/components/reflection/VoiceNoteCapture";
-import { applyVoiceDraft } from "@/lib/voiceReflectionDraft";
+import { applyVoiceDraft, REFLECTION_VOICE_DESTINATIONS } from "@/lib/voiceReflectionDraft";
 import { transcribeReflectionVoice, type VoiceCheckinScope } from "@/lib/voiceReflectionClient";
 import { ACTIVE_PROJECT_CHANGED_EVENT, getActiveProjectId } from "@/lib/api";
 
@@ -614,6 +614,7 @@ export default function ReflectPage() {
       <ReflectionInputMode voice={voiceCheckin && voiceCheckin.projectId === activeProjectId && voiceCheckin.dayKey === reflectDayKey() ? {
         scope: JSON.stringify([userId, voiceCheckin.projectId, voiceCheckin.checkinId, voiceCheckin.dayKey]),
         review: {
+          typedDraft: { whatTried, whatHappened, whatLearned },
           disclosure: "Audio stays in this tab until you choose Prepare editable transcript. That sends it to OpenAI for transcription. BuildMind does not save the recording.",
           transcribe: (audio, abort) => {
             if (voiceCheckin.dayKey !== reflectDayKey()) return Promise.reject(new Error("The check-in day changed."));
@@ -624,26 +625,29 @@ export default function ReflectPage() {
               setVoiceHint("The check-in day changed. Reload before using a voice note.");
               return false;
             }
-            const result = applyVoiceDraft({ whatTried, whatHappened, whatLearned }, draft);
-            setVoiceHint(result.skipped.length
-              ? "Typed text was kept. Shorten any voice field over 500 characters or copy it manually."
-              : result.added ? "Text added to the form. Your reflection has not been saved."
-              : "Copy the parts you want from the transcript into the draft fields first.");
-            if (!result.added) return false;
+            const current = { whatTried, whatHappened, whatLearned };
+            const result = applyVoiceDraft(current, draft);
+            const first = Object.values(REFLECTION_VOICE_DESTINATIONS)
+              .find(({ field }) => result.next[field] !== current[field])?.field;
+            if (!first) return false;
+            const pending = result.skipped.length;
+            setVoiceHint(`Added to ${result.added} ${result.added === 1 ? "field" : "fields"}.${
+              pending ? ` ${pending} ${pending === 1 ? "suggestion stays" : "suggestions stay"} in Mic.` : ""
+            } Not saved yet.`);
             setWhatTried(result.next.whatTried); setWhatHappened(result.next.whatHappened); setWhatLearned(result.next.whatLearned);
-            return result.skipped.length === 0;
+            return { focus: first, keepDraft: pending > 0 };
           },
         },
       } : undefined}>
       {(["what_tried", "what_happened", "what_learned", ...(outcome === "blocked" || outcome === "partial" ? ["blocker"] : [])] as const).map((field) => {
         const cfg = {
-          what_tried:    { label: "What did you actually try?",     required: true,  placeholder: "Specific action: posted on Reddit r/indiehackers, cold-emailed 5 founders…", value: whatTried,     set: setWhatTried },
-          what_happened: { label: "What concretely happened?",      required: outcome === "completed", placeholder: "Numbers if possible: 3 replies, 0 signups, 1 interested DM, post got 47 upvotes…", value: whatHappened,  set: setWhatHappened },
-          what_learned:  { label: "What did you learn?",            required: false, placeholder: "Insight you can act on tomorrow: founders want X not Y, the problem is actually Z…", value: whatLearned,   set: setWhatLearned },
-          blocker:       { label: outcome === "blocked" ? "What exactly is blocking you?" : "What got in the way of finishing?",  required: outcome === "blocked", placeholder: "Specific blocker — not 'motivation', but: can't find users, auth keeps failing…", value: blocker,       set: setBlocker },
+          what_tried:    { field: REFLECTION_VOICE_DESTINATIONS.action.field, label: REFLECTION_VOICE_DESTINATIONS.action.label,     required: true,  placeholder: "Specific action: posted on Reddit r/indiehackers, cold-emailed 5 founders…", value: whatTried,     set: setWhatTried },
+          what_happened: { field: REFLECTION_VOICE_DESTINATIONS.outcome.field, label: REFLECTION_VOICE_DESTINATIONS.outcome.label,      required: outcome === "completed", placeholder: "Numbers if possible: 3 replies, 0 signups, 1 interested DM, post got 47 upvotes…", value: whatHappened,  set: setWhatHappened },
+          what_learned:  { field: REFLECTION_VOICE_DESTINATIONS.takeaway.field, label: REFLECTION_VOICE_DESTINATIONS.takeaway.label,            required: false, placeholder: "Insight you can act on tomorrow: founders want X not Y, the problem is actually Z…", value: whatLearned,   set: setWhatLearned },
+          blocker:       { field: undefined, label: outcome === "blocked" ? "What exactly is blocking you?" : "What got in the way of finishing?",  required: outcome === "blocked", placeholder: "Specific blocker — not 'motivation', but: can't find users, auth keeps failing…", value: blocker,       set: setBlocker },
         }[field];
         if (!cfg) return null;
-        return <ReflectionField key={field} label={cfg.label} required={cfg.required} placeholder={cfg.placeholder} value={cfg.value} onChange={cfg.set} />;
+        return <ReflectionField key={field} field={cfg.field} label={cfg.label} required={cfg.required} placeholder={cfg.placeholder} value={cfg.value} onChange={cfg.set} />;
       })}
 
       </ReflectionInputMode>
