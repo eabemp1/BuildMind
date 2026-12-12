@@ -207,10 +207,11 @@ describe("compact Reflection input", () => {
   });
 
   it("returns to Type only after the founder explicitly applies the editable transcript", async () => {
-    const apply = vi.fn();
+    const apply = vi.fn(() => ({ focus: "whatTried" as const, keepDraft: true }));
     await act(async () => root.render(
-      <ReflectionInputMode voice={{ scope: "project/task", review: { ...review, onUseText: apply } }}>
-        <textarea aria-label="Typed action" readOnly />
+      <ReflectionInputMode voice={{ scope: "project/task", review: { ...review,
+        typedDraft: { whatTried: "", whatHappened: "Already typed", whatLearned: "" }, onUseText: apply } }}>
+        <textarea aria-label="Typed action" data-reflection-field="whatTried" readOnly />
       </ReflectionInputMode>,
     ));
     await click("Mic");
@@ -220,10 +221,19 @@ describe("compact Reflection input", () => {
     await click("Prepare editable transcript");
     expect(apply).not.toHaveBeenCalled();
     expect(host.querySelector("fieldset")).toBeTruthy();
-    await click("Use edited text");
+    expect(host.textContent).toContain("Will fill in Type");
+    expect(host.textContent).toContain("Already filled. Your typed text stays.");
+    await click("Add to reflection");
     expect(apply).toHaveBeenCalledWith(voiceDraft);
     expect(button("Type")?.getAttribute("aria-pressed")).toBe("true");
-    expect(document.activeElement).toBe(button("Type"));
+    expect(document.activeElement).toBe(host.querySelector('[data-reflection-field="whatTried"]'));
+    await click("Mic");
+    expect([...host.querySelectorAll("textarea")].map(el => el.value)).toContain("A reply");
+    await click("Record again");
+    expect(host.textContent).toContain("Microphone on");
+    await click("Type");
+    expect(stopTrack).toHaveBeenCalledTimes(2);
+    expect(host.querySelector("[data-voice-wave]")).toBeNull();
   });
 
   it("lets the founder put the transcript into a chosen draft field without retyping", async () => {
@@ -237,10 +247,27 @@ describe("compact Reflection input", () => {
     await click("Record a short note");
     await click("Stop recording");
     await click("Prepare editable transcript");
-    await click("Copy to Outcome");
+    await click("Copy to What concretely happened?");
     expect(apply).not.toHaveBeenCalled();
-    await click("Use edited text");
+    await click("Add to reflection");
     expect(apply).toHaveBeenCalledWith(expect.objectContaining({ outcome: "A real reply" }));
+  });
+
+  it("does not apply a suggestion when every destination is occupied", async () => {
+    const apply = vi.fn();
+    await act(async () => root.render(
+      <ReflectionInputMode voice={{ scope: "project/task", review: { ...review, onUseText: apply,
+        typedDraft: { whatTried: "Typed action", whatHappened: "Typed outcome", whatLearned: "" } } }}>
+        <textarea aria-label="Typed action" />
+      </ReflectionInputMode>,
+    ));
+    await click("Mic");
+    await click("Record a short note");
+    await click("Stop recording");
+    await click("Prepare editable transcript");
+    expect(button("Add to reflection")?.disabled).toBe(true);
+    expect(host.textContent).toContain("Your suggestions stay here");
+    expect(apply).not.toHaveBeenCalled();
   });
 
   it("leaves the written editor available without a Voice scope", async () => {
