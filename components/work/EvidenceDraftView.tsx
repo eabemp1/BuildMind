@@ -22,7 +22,7 @@ export default function EvidenceDraftView({ title, text, evidence, projectName, 
       {projectLinked !== undefined && (
         <p style={{ ...muted, overflowWrap: "anywhere" }}>{projectLinked ? <>Project: <strong>{projectName || "Name unavailable"}</strong></> : "Not linked to a project"}</p>
       )}
-      <p style={muted}>Private draft. BuildMind hasn’t sent anything.</p>
+      <p style={muted}>Private draft. Nothing was sent.</p>
       {evidence && <p style={muted}>{evidence.status === "observed" ? "Founder-recorded observation" : "Founder report"} · {evidence.sourceDate ?? "Source date unknown"}</p>}
       <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", margin: 0, font: "inherit" }}>{text}</pre>
       <button type="button" className="wk-btn" style={{ ...btn(true), width: "fit-content" }} onClick={() => void copy()}>Copy draft</button>
