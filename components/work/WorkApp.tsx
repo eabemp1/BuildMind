@@ -224,6 +224,8 @@ export default function WorkApp() {
         <EvidenceDraftView key={view.item.id} title={view.item.payload.title} text={view.item.payload.variants[0]?.text ?? ""}
           projectName={view.projectName ?? null} projectLinked={Boolean(view.item.project_id)}
           evidence={(view.item.payload as typeof view.item.payload & { evidence?: { status: string; sourceDate: string | null } }).evidence}
+          outcomeScope={process.env.NEXT_PUBLIC_WORK_OUTCOME_LINEAGE === "1" && projectId && view.item.project_id === projectId && view.item.id
+            ? { workId: view.item.id, projectId } : undefined}
           onBack={() => { window.history.replaceState(null, "", "/work"); back(); }} />
       )}
       {view.name === "result" && SPEC_BY_ID[view.item.kind] && (
