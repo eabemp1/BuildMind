@@ -1,0 +1,28 @@
+"use client";
+import React from "react";
+import { btn, muted } from "./ui";
+
+export default function EvidenceDraftView({ title, text, evidence, onBack }: {
+  title: string; text: string; evidence?: { status: string; sourceDate: string | null }; onBack: () => void;
+}) {
+  const [message, setMessage] = React.useState("");
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setMessage("Copied.");
+    } catch {
+      setMessage("Could not copy. Select the draft and copy it by hand.");
+    }
+  }
+  return (
+    <section className="wk-fade" style={{ display: "grid", gap: 14 }}>
+      <button type="button" className="wk-btn" style={{ ...btn(), width: "fit-content" }} onClick={onBack}>Back to Work</button>
+      <h2 style={{ margin: 0 }}>{title}</h2>
+      <p style={muted}>Private draft. Nothing was sent, and no result has been recorded.</p>
+      {evidence && <p style={muted}>{evidence.status === "observed" ? "Founder-recorded observation" : "Founder report"} · {evidence.sourceDate ?? "Source date unknown"}</p>}
+      <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", margin: 0, font: "inherit" }}>{text}</pre>
+      <button type="button" className="wk-btn" style={{ ...btn(true), width: "fit-content" }} onClick={() => void copy()}>Copy draft</button>
+      {message && <p role="status" style={muted}>{message}</p>}
+    </section>
+  );
+}

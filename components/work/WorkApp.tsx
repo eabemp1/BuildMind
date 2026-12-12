@@ -14,6 +14,7 @@ import { isChannel } from "@/lib/prep/channels";
 import { currentTodayTask, workItemLabel } from "@/lib/work/todayMatch";
 import BriefForm from "./BriefForm";
 import ResultView, { type WorkItem } from "./ResultView";
+import EvidenceDraftView from "./EvidenceDraftView";
 import Library, { type LibraryRow } from "./Library";
 import Link from "next/link";
 import { api, btn, muted, WORK_CSS } from "./ui";
@@ -185,6 +186,11 @@ export default function WorkApp() {
           <LiveVisual kind={view.kind} projectId={projectId} />
           {!projectId && <p style={muted}>Open a project to see this.</p>}
         </div>
+      )}
+      {view.name === "result" && view.item.kind === "evidence_test" && (
+        <EvidenceDraftView key={view.item.id} title={view.item.payload.title} text={view.item.payload.variants[0]?.text ?? ""}
+          evidence={(view.item.payload as typeof view.item.payload & { evidence?: { status: string; sourceDate: string | null } }).evidence}
+          onBack={() => { window.history.replaceState(null, "", "/work"); back(); }} />
       )}
       {view.name === "result" && SPEC_BY_ID[view.item.kind] && (
         <ResultView item={view.item} spec={SPEC_BY_ID[view.item.kind]} regenerating={busy}
