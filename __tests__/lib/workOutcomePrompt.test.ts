@@ -1,0 +1,63 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { loadWorkOutcomePrompt } from "@/lib/work/outcomeServer";
+import { workOutcomePrompt } from "@/lib/work/outcomeContract";
+
+const user = "11111111-1111-4111-8111-111111111111";
+const project1 = "22222222-2222-4222-8222-222222222222";
+const project2 = "33333333-3333-4333-8333-333333333333";
+const mode = { value: { on: false } };
+const snapshot = ["Product", "Simple order intake", null];
+function fixture(modeRow: unknown = mode) {
+  const builder = {
+    select: vi.fn(() => builder), eq: vi.fn(() => builder),
+    maybeSingle: vi.fn().mockResolvedValueOnce({ data: { name: snapshot[0], description: snapshot[1], problem: snapshot[2] }, error: null })
+      .mockResolvedValueOnce({ data: modeRow, error: null }),
+  };
+  const db = { from: vi.fn(() => builder), rpc: vi.fn(async (_rpc, args) => ({
+    data: args.p_project === project1 ? [{ day: "2026-12-11", kind: "no_reply", who: "PRIVATE ALIAS", note: "PRIVATE NOTE" }] : [],
+    error: null,
+  })) };
+  return { db: db as unknown as Parameters<typeof loadWorkOutcomePrompt>[0], spy: db };
+}
+afterEach(() => vi.unstubAllEnvs());
+
+describe("bounded Work result input for Today", () => {
+  it("passes no free text or notes and never interprets silence as decline", () => {
+    const result = workOutcomePrompt([{ day: "2026-12-11", kind: "no_reply", who: "PRIVATE", note: "PRIVATE" }]);
+    expect(result).toContain("No reply yet");
+    expect(result).toContain("Silence is not rejection");
+    expect(result).not.toContain("PRIVATE");
+    expect(workOutcomePrompt([{ day: "other input", kind: "paid" }])).toBe("");
+    expect(workOutcomePrompt([{ day: "2026-12-11", kind: "note" }])).toBe("");
+  });
+  it("uses no RPC unless both flags are exact and selected project is confirmed live", async () => {
+    vi.stubEnv("WORK_OUTCOME_LINEAGE", "1");
+    vi.stubEnv("WORK_OUTCOME_TODAY_CONTEXT", "0");
+    const { db, spy } = fixture(null);
+    expect(await loadWorkOutcomePrompt(db, user, project1)).toBe("");
+    expect(spy.from).not.toHaveBeenCalled();
+    vi.stubEnv("WORK_OUTCOME_TODAY_CONTEXT", "1");
+    expect(await loadWorkOutcomePrompt(db, user, project1)).toBe("");
+    expect(spy.rpc).not.toHaveBeenCalled();
+  });
+  it("passes only exact user and project to the audited projection; changing project excludes prior outcome", async () => {
+    vi.stubEnv("WORK_OUTCOME_LINEAGE", "1");
+    vi.stubEnv("WORK_OUTCOME_TODAY_CONTEXT", "1");
+    const a = fixture(), b = fixture();
+    const evidence = await loadWorkOutcomePrompt(a.db, user, project1);
+    expect(evidence).toContain("No reply yet");
+    expect(evidence).not.toContain("PRIVATE");
+    expect(a.spy.rpc).toHaveBeenCalledWith("list_work_outcomes_for_today", { p_user: user, p_project: project1, p_snapshot: snapshot });
+    expect(await loadWorkOutcomePrompt(b.db, user, project2)).toBe("");
+  });
+});
+
+it("feeds the already-loaded Work result block into the primary SSE prompt, without reloading unrelated context", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const route = await readFile("app/api/ai/today-action/stream/route.ts", "utf8");
+  const shared = await readFile("lib/todayPersonalisationContext.ts", "utf8");
+  expect(shared).toMatch(/const workOutcomeBlock = testMode \? "" : await loadWorkOutcomePrompt\(supabase, userId, projectId\)/);
+  expect(shared).toMatch(/factsBlock,[\s\n]+workOutcomeBlock,/);
+  expect(route).toMatch(/const systemA = `[\s\S]*?\$\{tctx\.personalisationCtx\.workOutcomeBlock \?\? ""\}/);
+  expect(route).not.toMatch(/loadWorkOutcomePrompt\(/);
+});
