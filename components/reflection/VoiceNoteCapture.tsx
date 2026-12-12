@@ -1,13 +1,86 @@
 "use client";
 
-import React, { type CSSProperties, useEffect, useId, useRef, useState } from "react";
-import type { VoiceReflectionDraft } from "@/lib/voiceReflectionDraft";
+import React, { type CSSProperties, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { Keyboard, Mic } from "lucide-react";
+import { REFLECTION_VOICE_FIELD_LIMIT, type VoiceReflectionDraft } from "@/lib/voiceReflectionDraft";
 
 const MAX_RECORDING_MS = 30_000;
 export type ReviewAdapter = { disclosure: string; transcribe(audio: Blob, signal: AbortSignal): Promise<VoiceReflectionDraft>; onUseText(draft: VoiceReflectionDraft): boolean | void };
 // Includes upload time on slower mobile links; the server keeps a separate short deadline.
 const REVIEW_TIMEOUT_MS = 50_000;
 type Stage = "idle" | "requesting" | "recording" | "finishing" | "review";
+type VoiceInput = { scope: string; review: ReviewAdapter };
+
+export function ReflectionInputMode({ voice, children }: { voice?: VoiceInput; children: ReactNode }) {
+  if (!voice) return <>{children}</>;
+  return <ScopedInputMode key={voice.scope} voice={voice}>{children}</ScopedInputMode>;
+}
+
+function ScopedInputMode({ voice, children }: { voice: VoiceInput; children: ReactNode }) {
+  const [mode, setMode] = useState<"type" | "mic">("type");
+  const typeButton = useRef<HTMLButtonElement>(null);
+  const panel = useId();
+  const modes = [{ id: "type", label: "Type", Icon: Keyboard }, { id: "mic", label: "Mic", Icon: Mic }] as const;
+  return (
+    <div>
+      <div role="group" aria-label="Reflection input mode" style={{
+        display: "inline-flex", gap: 4, padding: 3, marginBottom: 12, borderRadius: 999,
+        border: "1px solid var(--bm-border)", background: "var(--bm-bg2)",
+      }}>
+        {modes.map(({ id, label, Icon }) => (
+          <button key={id} ref={id === "type" ? typeButton : undefined} type="button"
+            aria-pressed={mode === id} aria-controls={panel} onClick={() => setMode(id)}
+            style={{
+              minHeight: 44, padding: "0 13px", display: "inline-flex", alignItems: "center", gap: 6,
+              borderRadius: 999, border: 0, font: "inherit", fontSize: 13, fontWeight: mode === id ? 700 : 500,
+              color: mode === id ? "var(--bm-text)" : "var(--bm-text2)", cursor: "pointer",
+              background: mode === id ? "var(--bm-accent-dim)" : "transparent",
+            }}>
+            <Icon size={15} aria-hidden="true" />{label}
+          </button>
+        ))}
+      </div>
+      <div id={panel}>
+        {mode === "type" ? children : (
+          <div style={{ marginBottom: 12 }}>
+            <VoiceNoteCapture scope={voice.scope} compact review={{ ...voice.review,
+              onUseText: (draft) => {
+                if (voice.review.onUseText(draft) === false) return false;
+                setMode("type");
+                typeButton.current?.focus();
+              },
+            }} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function RecordingIndicator() {
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    const start = performance.now();
+    const tick = setInterval(() => setElapsed(Math.min(30, Math.floor((performance.now() - start) / 1000))), 200);
+    return () => clearInterval(tick);
+  }, []);
+  return (
+    <div aria-hidden="true" style={{
+      display: "flex", alignItems: "center", gap: 12, minHeight: 34,
+      color: "var(--bm-accent)", fontWeight: 700, fontVariantNumeric: "tabular-nums",
+    }}>
+      <span data-voice-wave style={{ display: "inline-flex", alignItems: "center", gap: 4, height: 30 }}>
+        {[9, 17, 12, 24, 15, 20, 10].map((height, index) => (
+          <i key={index} className="bm-reflect-wave-bar" style={{
+            display: "block", width: 3, height, borderRadius: 9, background: "currentColor",
+            animationDelay: `${index * -90}ms`,
+          }} />
+        ))}
+      </span>
+      <span>0:{String(elapsed).padStart(2, "0")}</span>
+    </div>
+  );
+}
 
 function tabHidden() {
   return document.visibilityState === "hidden";
@@ -18,11 +91,11 @@ function release(stream: MediaStream | null) {
 }
 
 /** Capture stays local until the founder explicitly requests transcription. Scope to one check-in. */
-export function VoiceNoteCapture({ scope, review }: { scope: string; review?: ReviewAdapter }) {
-  return <Capture key={scope} review={review} />;
+export function VoiceNoteCapture({ scope, review, compact = false }: { scope: string; review?: ReviewAdapter; compact?: boolean }) {
+  return <Capture key={scope} review={review} compact={compact} />;
 }
 
-function Capture({ review }: { review?: ReviewAdapter }) {
+function Capture({ review, compact }: { review?: ReviewAdapter; compact: boolean }) {
   const [stage, setStage] = useState<Stage>("idle");
   const fieldId = useId();
   const [error, setError] = useState("");
@@ -212,7 +285,17 @@ function Capture({ review }: { review?: ReviewAdapter }) {
     cursor: "pointer",
   };
   return (
-    <section aria-label="Voice note" style={{ display: "grid", gap: 12, padding: 16, border: "1px solid var(--bm-border)", borderRadius: 12, color: "var(--bm-text)" }}>
+    <section aria-label="Voice note" className={compact ? "bm-reflect-capture" : undefined} style={{ display: "grid",
+      gap: compact ? 8 : 12, padding: compact ? 12 : 16, border: "1px solid var(--bm-border)", borderRadius: 12, color: "var(--bm-text)",
+    }}>
+      {compact && <style>{`
+        @media (prefers-reduced-motion: no-preference) {
+          .bm-reflect-capture, .bm-reflect-capture fieldset { animation: bm-reflect-enter 160ms ease-out both; }
+          .bm-reflect-wave-bar { animation: bm-reflect-pulse 660ms ease-in-out infinite alternate; }
+        }
+        @keyframes bm-reflect-enter { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
+        @keyframes bm-reflect-pulse { from { transform: scaleY(.45); } to { transform: scaleY(1); } }
+      `}</style>}
       <p style={{ margin: 0, fontSize: 13, lineHeight: 1.5, color: "var(--bm-text2)" }}>
         Record up to 30 seconds of your own debrief, not a conversation.{" "}
         {review?.disclosure ?? "Audio stays in this tab and isn’t saved or sent."}
@@ -220,20 +303,41 @@ function Capture({ review }: { review?: ReviewAdapter }) {
       {error && <p role="alert" style={{ margin: 0, fontSize: 13 }}>{error}</p>}
       {stage === "requesting" && <p role="status">Waiting for microphone permission.</p>}
       {stage === "recording" && <p role="status">Microphone on. Recording up to 30 seconds.</p>}
+      {compact && stage === "recording" && <RecordingIndicator />}
       {stage === "finishing" && <p role="status">Finishing recording.</p>}
       {stage === "review" && playback && (
         <audio aria-label="Play your voice note" controls preload="metadata" src={playback} style={{ width: "100%" }} />
       )}
       {transcribing && <p role="status">Preparing editable text.</p>}
       {draft && review && (
-        <fieldset style={{ minWidth: 0, display: "grid", gap: 8 }}>
+        <fieldset style={{ minWidth: 0, display: "grid", gap: 8,
+          ...(compact ? { margin: 0, padding: "8px 0 0", border: 0 } : {}),
+        }}>
           <legend>Review and edit your draft</legend>
           <p style={{ margin: 0, fontSize: 13 }}>Put what you want to keep into the fields below. Nothing saves until you submit your reflection.</p>
           {(["transcript", "action", "outcome", "takeaway"] as const).map(field => (
             <div key={field} style={{ display: "grid", gap: 4 }}>
               <label htmlFor={`${fieldId}-${field}`}>{field[0].toUpperCase() + field.slice(1)}</label>
               <textarea id={`${fieldId}-${field}`} value={draft[field]} maxLength={field === "transcript" ? 4000 : 1000}
+                rows={compact ? (field === "transcript" ? 3 : 2) : undefined}
+                style={compact ? { boxSizing: "border-box", width: "100%", resize: "vertical", padding: 8,
+                  background: "var(--bm-bg2)", color: "var(--bm-text)", border: "1px solid var(--bm-border)",
+                  borderRadius: 8, font: "inherit",
+                } : undefined}
                 onChange={event => setDraft({ ...draft, [field]: event.target.value })} />
+              {compact && field === "transcript" && <>
+                <div role="group" aria-label="Copy transcript to a draft field"
+                  style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  {([{ key: "action", text: "Action" }, { key: "outcome", text: "Outcome" },
+                    { key: "takeaway", text: "Takeaway" }] as const).map(({ key, text }) => (
+                    <button key={key} type="button" style={button}
+                      disabled={!draft.transcript.trim() || draft.transcript.trim().length > REFLECTION_VOICE_FIELD_LIMIT || Boolean(draft[key].trim())}
+                      onClick={() => setDraft({ ...draft, [key]: draft.transcript.trim() })}>Copy to {text}</button>
+                  ))}
+                </div>
+                {draft.transcript.trim().length > REFLECTION_VOICE_FIELD_LIMIT &&
+                  <p style={{ margin: 0, fontSize: 12 }}>Shorten the transcript or paste an excerpt into a draft field below.</p>}
+              </>}
             </div>
           ))}
           <button type="button" style={button} disabled={!draft.transcript.trim()} onClick={() => {

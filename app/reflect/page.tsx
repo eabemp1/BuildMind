@@ -29,7 +29,7 @@ import { SignalPicker, type SignalValue } from "./components/SignalPicker";
 import { ReflectionCompletion } from "./components/ReflectionCompletion";
 import { effectiveStreak } from "@/lib/streak";
 import { withinUndoWindow } from "@/lib/reflectionUndo";
-import { VoiceNoteCapture } from "@/components/reflection/VoiceNoteCapture";
+import { ReflectionInputMode } from "@/components/reflection/VoiceNoteCapture";
 import { applyVoiceDraft } from "@/lib/voiceReflectionDraft";
 import { transcribeReflectionVoice, type VoiceCheckinScope } from "@/lib/voiceReflectionClient";
 import { ACTIVE_PROJECT_CHANGED_EVENT, getActiveProjectId } from "@/lib/api";
@@ -611,34 +611,30 @@ export default function ReflectPage() {
       <input id="reflect-file-input" type="file" accept=".md,.csv,.txt" style={{ display: "none" }}
         onChange={async (e) => { const file = e.target.files?.[0]; if (!file) return; setUploadedFile(file); await handleFileExtract(file); }} />
 
-      {voiceCheckin && voiceCheckin.projectId === activeProjectId && voiceCheckin.dayKey === reflectDayKey() && (
-        <div style={{ marginBottom: 12 }}>
-          <VoiceNoteCapture scope={JSON.stringify([userId, voiceCheckin.projectId, voiceCheckin.checkinId, voiceCheckin.dayKey])}
-            review={{
-              disclosure: "Audio stays in this tab until you choose Prepare editable transcript. That sends it to OpenAI for transcription. BuildMind does not save the recording.",
-              transcribe: (audio, abort) => {
-                if (voiceCheckin.dayKey !== reflectDayKey()) return Promise.reject(new Error("The check-in day changed."));
-                return transcribeReflectionVoice(voiceCheckin, audio, abort);
-              },
-              onUseText: (draft) => {
-                if (voiceCheckin.dayKey !== reflectDayKey()) {
-                  setVoiceHint("The check-in day changed. Reload before using a voice note.");
-                  return false;
-                }
-                const result = applyVoiceDraft({ whatTried, whatHappened, whatLearned }, draft);
-                setVoiceHint(result.skipped.length
-                  ? "Typed text was kept. Shorten any voice field over 500 characters or copy it manually."
-                  : result.added ? "Text added to the form. Your reflection has not been saved."
-                  : "Copy the parts you want from the transcript into the draft fields first.");
-                if (!result.added) return false;
-                setWhatTried(result.next.whatTried); setWhatHappened(result.next.whatHappened); setWhatLearned(result.next.whatLearned);
-                return result.skipped.length === 0;
-              },
-            }} />
-          {voiceHint && <p role="status" style={{ fontSize: 13, color: "var(--bm-text2)" }}>{voiceHint}</p>}
-        </div>
-      )}
-
+      <ReflectionInputMode voice={voiceCheckin && voiceCheckin.projectId === activeProjectId && voiceCheckin.dayKey === reflectDayKey() ? {
+        scope: JSON.stringify([userId, voiceCheckin.projectId, voiceCheckin.checkinId, voiceCheckin.dayKey]),
+        review: {
+          disclosure: "Audio stays in this tab until you choose Prepare editable transcript. That sends it to OpenAI for transcription. BuildMind does not save the recording.",
+          transcribe: (audio, abort) => {
+            if (voiceCheckin.dayKey !== reflectDayKey()) return Promise.reject(new Error("The check-in day changed."));
+            return transcribeReflectionVoice(voiceCheckin, audio, abort);
+          },
+          onUseText: (draft) => {
+            if (voiceCheckin.dayKey !== reflectDayKey()) {
+              setVoiceHint("The check-in day changed. Reload before using a voice note.");
+              return false;
+            }
+            const result = applyVoiceDraft({ whatTried, whatHappened, whatLearned }, draft);
+            setVoiceHint(result.skipped.length
+              ? "Typed text was kept. Shorten any voice field over 500 characters or copy it manually."
+              : result.added ? "Text added to the form. Your reflection has not been saved."
+              : "Copy the parts you want from the transcript into the draft fields first.");
+            if (!result.added) return false;
+            setWhatTried(result.next.whatTried); setWhatHappened(result.next.whatHappened); setWhatLearned(result.next.whatLearned);
+            return result.skipped.length === 0;
+          },
+        },
+      } : undefined}>
       {(["what_tried", "what_happened", "what_learned", ...(outcome === "blocked" || outcome === "partial" ? ["blocker"] : [])] as const).map((field) => {
         const cfg = {
           what_tried:    { label: "What did you actually try?",     required: true,  placeholder: "Specific action: posted on Reddit r/indiehackers, cold-emailed 5 founders…", value: whatTried,     set: setWhatTried },
@@ -649,6 +645,9 @@ export default function ReflectPage() {
         if (!cfg) return null;
         return <ReflectionField key={field} label={cfg.label} required={cfg.required} placeholder={cfg.placeholder} value={cfg.value} onChange={cfg.set} />;
       })}
+
+      </ReflectionInputMode>
+      {voiceHint && <p role="status" style={{ margin: "0 0 12px", fontSize: 13, color: "var(--bm-text2)" }}>{voiceHint}</p>}
 
       {outcome && outcome !== "blocked" && <ResolveTest projectId={activeProjectId} />}
 
