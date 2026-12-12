@@ -54,6 +54,14 @@ const nextConfig = {
           // as it would override the nonce-based header (W5 fix).
         ],
       },
+      // Only the Reflection document can request its own microphone.
+      // Browser consent is still required, and other devices stay blocked.
+      {
+        source: "/reflect",
+        headers: [
+          { key: "Permissions-Policy", value: "camera=(), microphone=(self), geolocation=()" },
+        ],
+      },
       // Cache static AI fallbacks aggressively — they don't change at runtime
       {
         source: "/api/ai/break-public",

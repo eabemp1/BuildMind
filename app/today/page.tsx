@@ -2197,7 +2197,7 @@ function TodayContent() {
 
 
           <div style={{ display: "flex", flexDirection: isMobile ? "column" : "row", gap: 10, justifyContent: "center" }}>
-            <button onClick={() => router.push("/reflect")} style={{ padding: "12px 20px", borderRadius: 10, border: "none", background: "var(--grad-primary)", color: "white", fontSize: 13, fontWeight: 600, cursor: "pointer", fontFamily: "inherit" }}>{storage.get(`bm_reflect_done_${new Date().toISOString().slice(0, 10)}`) === "1" ? "Open today's reflection" : "Reflect on today →"}</button>
+            <button onClick={() => window.location.assign("/reflect")} style={{ padding: "12px 20px", borderRadius: 10, border: "none", background: "var(--grad-primary)", color: "white", fontSize: 13, fontWeight: 600, cursor: "pointer", fontFamily: "inherit" }}>{storage.get(`bm_reflect_done_${new Date().toISOString().slice(0, 10)}`) === "1" ? "Open today's reflection" : "Reflect on today →"}</button>
             <button onClick={() => router.push("/overview")} style={{ padding: "12px 20px", borderRadius: 10, border: "1px solid var(--bm-border)", background: "transparent", color: "var(--bm-text2)", fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}>View full dashboard</button>
           </div>
         </motion.div>
@@ -2490,7 +2490,7 @@ function TodayContent() {
                   // Same rule as the outcome buttons: open the reflection only after the server confirms the save,
                   // and carry the project the task was for.
                   void handleCheckIn("completed", () => {
-                    router.push(`/reflect?outcome=completed${project?.id ? `&project=${project.id}` : ""}`);
+                    window.location.assign(`/reflect?outcome=completed${project?.id ? `&project=${project.id}` : ""}`);
                   }).catch(() => { setSubmitting(false); });
                 }}
                 style={{ minHeight: 40, padding: "0 14px", borderRadius: 8, border: "none", background: "var(--bm-accent)", color: "#151109", fontSize: 13, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }}
@@ -2911,7 +2911,7 @@ function TodayContent() {
                 // The server confirms the save first, then this opens the reflection (the slower bookkeeping carries on
                 // in the background). If the save fails, the page stays here with the message and the answer intact.
                 void handleCheckIn(chip.id, () => {
-                  router.push(`/reflect?outcome=${chip.id}${project?.id ? `&project=${project.id}` : ""}`);
+                  window.location.assign(`/reflect?outcome=${chip.id}${project?.id ? `&project=${project.id}` : ""}`);
                 }).catch(() => {
                   setSubmitting(false);
                 });
