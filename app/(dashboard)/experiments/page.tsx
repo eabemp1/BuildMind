@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getActiveProjectId } from "@/lib/api";
+import { useActiveProjectId } from "@/lib/queries";
+import EvidenceTestForm from "@/components/work/EvidenceTestForm";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -33,26 +34,40 @@ const FIELD_LABEL: Record<keyof OfferFields, string> = {
 };
 
 export default function ExperimentsPage() {
+  const projectId = useActiveProjectId() ?? undefined;
+  // Remount the whole view on a scope change, including any unsaved form state.
+  return <ProjectExperiments key={projectId ?? "no-project"} projectId={projectId} />;
+}
+
+function ProjectExperiments({ projectId }: { projectId?: string }) {
   const [list, setList] = useState<LoopExperiment[] | null>(null);
   const [setup, setSetup] = useState(false);
   const [err, setErr] = useState("");
-  const [projectId, setProjectId] = useState<string | undefined>();
+  const loadSeq = useRef(0);
+  const current = useRef(false);
   const [goal, setGoal] = useState(""); const [hyp, setHyp] = useState(""); const [aud, setAud] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(async (pid?: string) => {
-    const r = await fetch(`/api/experiments${pid ? `?projectId=${pid}` : ""}`, { cache: "no-store" }).then((x) => x.json()).catch(() => null);
+  const load = useCallback(async () => {
+    if (!current.current) return;
+    const seq = ++loadSeq.current;
+    const r = await fetch(`/api/experiments${projectId ? `?projectId=${projectId}` : ""}`, { cache: "no-store" }).then((x) => x.json()).catch(() => null);
+    if (!current.current || seq !== loadSeq.current) return;
     if (!r?.ok) { setErr(r?.error ?? "Could not load experiments."); setList([]); return; }
     setSetup(Boolean(r.setup)); setList(r.experiments as LoopExperiment[]);
-  }, []);
-  useEffect(() => { const pid = getActiveProjectId() ?? undefined; setProjectId(pid); void load(pid); }, [load]);
+  }, [projectId]);
+  useEffect(() => {
+    current.current = true;
+    void load();
+    return () => { current.current = false; ++loadSeq.current; };
+  }, [load]);
 
   async function create() {
     if (busy) return; setBusy(true); setErr("");
     try {
       const r = await fetch("/api/experiments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ goal, hypothesis: hyp, audience: aud, projectId }) }).then((x) => x.json());
       if (!r.ok) { setErr(r.error ?? "Could not start that."); if (r.setup) setSetup(true); return; }
-      setGoal(""); setHyp(""); setAud(""); await load(projectId);
+      setGoal(""); setHyp(""); setAud(""); await load();
     } catch { setErr("Could not reach the server."); } finally { setBusy(false); }
   }
 
@@ -78,12 +93,12 @@ export default function ExperimentsPage() {
 
       {list === null && <p className="text-[13px] text-[var(--bm-text3)]">Loading…</p>}
       {list?.length === 0 && !setup && <p className="text-[13px] text-[var(--bm-text3)]">No experiments yet. Start one above.</p>}
-      {list?.map((e) => <ExperimentCard key={e.id} exp={e} onChange={() => load(projectId)} />)}
+      {list?.map((e) => <ExperimentCard key={e.id} exp={e} activeProjectId={projectId} onChange={load} />)}
     </div>
   );
 }
 
-function ExperimentCard({ exp, onChange }: { exp: LoopExperiment; onChange: () => void }) {
+function ExperimentCard({ exp, activeProjectId, onChange }: { exp: LoopExperiment; activeProjectId?: string; onChange: () => void }) {
   const evs = exp.events ?? [];
   const stage: LoopStage = exp.loop_stage ?? "idea";
   const evidence = exp.evidence ?? []; const offers = exp.offers ?? []; const offer = offers.length ? offers[offers.length - 1] : null;
@@ -215,6 +230,7 @@ function ExperimentCard({ exp, onChange }: { exp: LoopExperiment; onChange: () =
                 <span className="block text-[var(--bm-text2)]" style={{ overflowWrap: "anywhere" }}>{ev.note}{ev.source ? ` Source: ${ev.source}.` : ""}</span>
                 {ev.kind !== "assumption" && <button type="button" onClick={() => void recheck(ev.id)} className="text-[12px] underline" style={{ minHeight: 32 }}>I checked this again today</button>}{" "}
                 <button type="button" onClick={() => void dropEvidence(ev.id)} className="text-[12px] text-[var(--bm-text3)] underline" style={{ minHeight: 32 }}>Remove</button>
+                {activeProjectId && exp.project_id === activeProjectId && <EvidenceTestForm projectId={activeProjectId} experimentId={exp.id} evidence={ev} />}
               </li>
             ))}
           </ul>
