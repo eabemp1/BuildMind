@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
     { id: "3", type: "reflect_pending", dedupeKey: "morning_briefing:2026-12-10", title: "Morning briefing ready", emoji: "🌅" },
     { id: "4", type: "weekly_report_ready", title: "Weekly report ready", emoji: "📋" },
     { id: "5", type: "unknown_legacy_type", title: "Previously saved alert", emoji: "🛎️" },
-  ].map(row => ({ body: "Notification detail", priority: "medium", createdAt: Date.now(), actionLabel: "Open", actionHref: "/today", ...row })),
+  ].map((row, index) => ({ body: "Notification detail", priority: "medium", createdAt: Date.UTC(2026, 11, 10) - index * 1000, actionLabel: "Open", actionHref: "/today", ...row })),
   push: vi.fn(),
   markRead: vi.fn(),
   markAllRead: vi.fn(),
