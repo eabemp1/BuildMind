@@ -28,7 +28,20 @@ export async function GET(request: Request) {
   if (id) {
     if (!UUID.test(id)) return NextResponse.json({ ok: false }, { status: 400 });
     const { data } = await admin.from("work_items").select("*").eq("id", id).eq("user_id", user.userId).maybeSingle();
-    return data ? NextResponse.json({ ok: true, item: data }) : NextResponse.json({ ok: false }, { status: 404 });
+    const headers = { "Cache-Control": "private, no-store" };
+    if (!data) return NextResponse.json({ ok: false }, { status: 404, headers });
+    // Resolve the immutable saved item's project, not the current selector or URL.
+    let projectName: string | null = null;
+    if (data.kind === "evidence_test" && data.project_id) {
+      try {
+        const ownedProject = await admin.from("projects").select("name")
+          .eq("id", data.project_id).eq("user_id", user.userId).maybeSingle();
+        if (!ownedProject.error && typeof ownedProject.data?.name === "string") {
+          projectName = ownedProject.data.name.trim() || null;
+        }
+      } catch { /* keep the label explicitly unavailable, never fall back to the selector */ }
+    }
+    return NextResponse.json({ ok: true, item: data, projectName }, { headers });
   }
   const [{ data, error }, project, prepRes] = await Promise.all([
     admin.from("work_items").select("id, kind, title, status, updated_at, project_id").eq("user_id", user.userId).order("updated_at", { ascending: false }).limit(300),
