@@ -64,6 +64,7 @@ export default function CustomersPage() {
     if (project && !oneoff && !customer) setCustomer(project.target_users ?? "");
   }, [project]); // eslint-disable-line react-hooks/exhaustive-deps
   const loadSeq = React.useRef(0);
+  const pendingRead = React.useRef<{ scope: string; seq: number } | null>(null);
   const scopeNow = React.useRef("");
   // The product behind the search: the chosen project, or the one-off brief.
   const productName = oneoff ? oneoff.name.trim() : String(project?.name ?? project?.title ?? "");
@@ -83,12 +84,15 @@ export default function CustomersPage() {
 
   // Only the newest request for the screen's CURRENT scope may change the screen: an older request, or one started for another
   // project, finishes later and is ignored instead of overwriting what the founder is looking at.
-  async function loadSaved() {
+  async function loadSaved(isPoll = false) {
     if (!scopeUrl || !hasProduct || scopeNow.current !== scopeUrl) return;
+    if (isPoll && pendingRead.current?.scope === scopeUrl) return;
     const seq = ++loadSeq.current;
     const forScope = scopeUrl;
-    const r = await fetch(`/api/leads?${scopeUrl}&country=${encodeURIComponent(country)}`, { cache: "no-store" })
+    pendingRead.current = { scope: forScope, seq };
+    const r = await fetch(`/api/leads?${scopeUrl}&country=${encodeURIComponent(country)}`, { cache: "no-store", signal: AbortSignal.timeout(20_000) })
       .then((x) => x.ok ? x.json() : null).catch(() => null);
+    if (pendingRead.current?.seq === seq) pendingRead.current = null;
     if (seq !== loadSeq.current || forScope !== scopeNow.current) return;
     if (!r?.ok || !Array.isArray(r.leads)) {
       setReadState({ scope: forScope, status: "failed" });
@@ -128,8 +132,15 @@ export default function CustomersPage() {
   const running = run?.status === "running";
   useEffect(() => {
     if (!running) return;
-    const t = setInterval(() => { void loadSaved(); }, 4000);
-    return () => clearInterval(t);
+    // Wait for each read to settle. A slow but successful response must not be overtaken by the next timer.
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      await loadSaved(true);
+      if (!stopped) timer = setTimeout(poll, 4000);
+    };
+    timer = setTimeout(poll, 4000);
+    return () => { stopped = true; clearTimeout(timer); };
   }, [running, formKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function start(more = false) {
