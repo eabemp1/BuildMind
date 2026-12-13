@@ -36,6 +36,32 @@ beforeEach(async () => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
 describe("Find customers page", () => {
+  it("shows completed results when the status read takes longer than a polling interval", async () => {
+    vi.useFakeTimers();
+    try {
+      let reads = 0;
+      let posts = 0;
+      const run = { id: "run-a", status: "running", lead_count: 0, reason: null, error: null };
+      handlers.push((u, init) => {
+        if (init?.method === "POST") posts++;
+        if (!u.includes("projectId=pa")) return;
+        reads++;
+        if (reads === 1) return json({ ok: true, leads: [], run });
+        return new Promise<Response>((resolve) => setTimeout(() => resolve(json({
+          ok: true, leads: [row("delayed", "Completed Lead")], run: { ...run, status: "done", lead_count: 1 },
+        })), 6000));
+      });
+      await act(async () => { root.render(<CustomersPage />); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+      expect(text()).toContain("Completed Lead");
+      expect(posts).toBe(0);
+      expect(reads).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("an older request for project A finishing late does not replace project B's results", async () => {
     let releaseA!: () => void;
     handlers.push((u) => (u.includes("projectId=pa") ? new Promise<Response>((res) => { releaseA = () => res(json({ ok: true, leads: [row("a1", "A Lead")], working: [], run: null, oneoffs: [] })); }) : undefined));
