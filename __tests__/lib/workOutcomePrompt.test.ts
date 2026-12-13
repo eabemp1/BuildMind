@@ -52,12 +52,22 @@ describe("bounded Work result input for Today", () => {
   });
 });
 
-it("feeds the already-loaded Work result block into the primary SSE prompt, without reloading unrelated context", async () => {
+it("inserts the shared Work result once in each Today prompt path", async () => {
   const { readFile } = await import("node:fs/promises");
-  const route = await readFile("app/api/ai/today-action/stream/route.ts", "utf8");
+  const streams = await readFile("app/api/ai/today-action/stream/route.ts", "utf8");
+  const json = await readFile("app/api/ai/today-action/route.ts", "utf8");
   const shared = await readFile("lib/todayPersonalisationContext.ts", "utf8");
+  const block = workOutcomePrompt([{ day: "2026-12-11", kind: "no_reply" }]);
+  const heading = block.split("\n")[0];
+  const pattern = /\$\{(?:tctx\.)?personalisationCtx\.(?:factsBlock|workOutcomeBlock)(?: \?\? "")?\}/g;
   expect(shared).toMatch(/const workOutcomeBlock = testMode \? "" : await loadWorkOutcomePrompt\(supabase, userId, projectId\)/);
-  expect(shared).toMatch(/factsBlock,[\s\n]+workOutcomeBlock,/);
-  expect(route).toMatch(/const systemA = `[\s\S]*?\$\{tctx\.personalisationCtx\.workOutcomeBlock \?\? ""\}/);
-  expect(route).not.toMatch(/loadWorkOutcomePrompt\(/);
+  expect(shared).toMatch(/const factsBlock = \[.*workOutcomeBlock\]/);
+  for (const route of [streams, json]) {
+    // Render only the real context insertions with controlled values; scope/load behavior is tested above.
+    const fill = (input: string) => [...route.matchAll(pattern)].map(() => input).join("\n\n");
+    expect(fill(block).split(heading).length - 1).toBe(1);
+    expect(fill(block)).toContain("No reply yet");
+    expect(fill("")).not.toContain(heading);
+    expect(route).not.toMatch(/loadWorkOutcomePrompt\(/);
+  }
 });
