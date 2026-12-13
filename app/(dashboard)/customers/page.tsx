@@ -47,8 +47,8 @@ export default function CustomersPage() {
   const [country, setCountry] = useState("");
   const [city, setCity] = useState("");
   const [customer, setCustomer] = useState("");
-  const [leads, setLeads] = useState<LeadRow[]>([]);
-  const [working, setWorking] = useState<string[]>([]);
+  const [storedLeads, setLeads] = useState<LeadRow[]>([]);
+  const [storedWorking, setWorking] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
     const [copied, setCopied] = useState<string | null>(null);
@@ -73,27 +73,38 @@ export default function CustomersPage() {
   scopeNow.current = hasProduct ? scopeUrl : "";
 
   type RunInfo = { id: string; status: "running" | "done" | "failed"; lead_count: number; reason: string | null; error: string | null; retryable?: boolean; stats?: { searches?: number; resultsFound?: number; pagesRead?: number; places?: number; proposed?: number } };
-  const [run, setRun] = useState<RunInfo | null>(null);
+  const [storedRun, setRun] = useState<RunInfo | null>(null);
+  const [savedScope, setSavedScope] = useState("");
+  const [readState, setReadState] = useState<{ scope: string; status: "loading" | "ready" | "failed" }>({ scope: "", status: "loading" });
+  const status = readState.scope === scopeUrl ? readState.status : "loading";
+  const leads = savedScope === scopeUrl ? storedLeads : [];
+  const working = savedScope === scopeUrl ? storedWorking : [];
+  const run = savedScope === scopeUrl ? storedRun : null;
 
   // Only the newest request for the screen's CURRENT scope may change the screen: an older request, or one started for another
   // project, finishes later and is ignored instead of overwriting what the founder is looking at.
-  async function loadSaved(replace = false) {
-    if (!scopeUrl || !hasProduct) return;
+  async function loadSaved() {
+    if (!scopeUrl || !hasProduct || scopeNow.current !== scopeUrl) return;
     const seq = ++loadSeq.current;
     const forScope = scopeUrl;
-    const r = await fetch(`/api/leads?${scopeUrl}&country=${encodeURIComponent(country)}`, { cache: "no-store" }).then((x) => x.json()).catch(() => null);
-    if (!r?.ok || seq !== loadSeq.current || forScope !== scopeNow.current) return;
+    const r = await fetch(`/api/leads?${scopeUrl}&country=${encodeURIComponent(country)}`, { cache: "no-store" })
+      .then((x) => x.ok ? x.json() : null).catch(() => null);
+    if (seq !== loadSeq.current || forScope !== scopeNow.current) return;
+    if (!r?.ok || !Array.isArray(r.leads)) {
+      setReadState({ scope: forScope, status: "failed" });
+      return;
+    }
+    setSavedScope(forScope);
+    setReadState({ scope: forScope, status: "ready" });
     if (Array.isArray(r.oneoffs)) setSavedOneoffs(r.oneoffs);
     setWorking(r.working ?? []);
     setRun(r.run ?? null);
-    if (replace || !leads.length) {
-      setLeads((r.leads ?? []).map((l: { id: string; lead_name: string; lead_kind: string; lead_url: string; payload: Partial<LeadRow>; status: Status; channel: Channel | null; country?: string; city?: string; created_at?: string }) => ({
+    setLeads((r.leads ?? []).map((l: { id: string; lead_name: string; lead_kind: string; lead_url: string; payload: Partial<LeadRow>; status: Status; channel: Channel | null; country?: string; city?: string; created_at?: string }) => ({
         id: l.id, country: l.country, city: l.city, created_at: l.created_at, name: l.lead_name, kind: l.lead_kind, url: plainUrl(l.lead_url), status: l.status, channel: l.channel,
         where: l.payload?.where ?? "", location: l.payload?.location, why_fit: l.payload?.why_fit ?? "", evidence: l.payload?.evidence ?? "",
         how_to_reach: l.payload?.how_to_reach ?? "", first_message: l.payload?.first_message ?? "",
         tier: l.payload?.tier, source: l.payload?.source, fit_proof: l.payload?.fit_proof ?? "", already_has: l.payload?.already_has ?? "", distinct_reason: l.payload?.distinct_reason ?? "", score: l.payload?.score,
       })));
-    }
   }
   const formKey = oneoff ? (oneoff.name.trim() ? `oneoff_${oneoff.name.trim().toLowerCase()}` : "") : (project?.id ?? "");
   // Keep the form across navigation: restore what was typed for this product.
@@ -111,18 +122,18 @@ export default function CustomersPage() {
     if (!formKey || formOwner !== formKey || (!country && !city && !customer)) return;
     try { localStorage.setItem(`bm_find_customers_${formKey}`, JSON.stringify({ country, city, customer })); } catch { /* ignore */ }
   }, [formKey, formOwner, country, city, customer]);
-  useEffect(() => { if (formOwner === formKey) void loadSaved(true); }, [formKey, formOwner]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (formOwner === formKey) void loadSaved(); }, [formKey, formOwner]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // While a search runs in the background, check on it every few seconds. It keeps running if you leave this page.
   const running = run?.status === "running";
   useEffect(() => {
     if (!running) return;
-    const t = setInterval(() => { void loadSaved(true); }, 4000);
+    const t = setInterval(() => { void loadSaved(); }, 4000);
     return () => clearInterval(t);
   }, [running, formKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function start(more = false) {
-    if (!hasProduct) return;
+    if (!hasProduct || status !== "ready" || busy || running) return;
     setBusy(true); setError("");
     try {
       const res = await fetch("/api/leads/find", {
@@ -130,10 +141,15 @@ export default function CustomersPage() {
         body: JSON.stringify({ ...(oneoff ? { brief: { name: oneoff.name.trim(), what: oneoff.what.trim() } } : { projectId: project!.id }), country: country.trim(), city: city.trim(), customer: customer.trim(), more }),
       });
       const json = await res.json().catch(() => null);
-      if (!res.ok || !json?.ok) { setError(json?.error ?? "Something went wrong. Try again."); return; }
-      await loadSaved(true);
+      if (scopeNow.current !== scopeUrl) return;
+      if (json?.code === "search_status_unavailable" || !json) {
+        setReadState({ scope: scopeUrl, status: "failed" });
+        return;
+      }
+      if (!res.ok || !json.ok) { setError(json.error ?? "Something went wrong. Try again."); return; }
+      await loadSaved();
     } catch {
-      setError("Could not reach the server. Try again.");
+      if (scopeNow.current === scopeUrl) setReadState({ scope: scopeUrl, status: "failed" });
     } finally {
       setBusy(false);
     }
@@ -141,13 +157,13 @@ export default function CustomersPage() {
 
   // The search already read its pages; this only asks the AI to write the leads again.
   async function retryWriting() {
-    if (!run?.id) return;
+    if (!run?.id || status !== "ready" || busy) return;
     setBusy(true); setError("");
     try {
       const res = await fetch("/api/leads/retry", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ runId: run.id }) });
       const json = await res.json().catch(() => null);
       if (!res.ok || !json?.ok) { setError(json?.error ?? "Could not retry. Try again."); return; }
-      await loadSaved(true);
+      await loadSaved();
     } catch {
       setError("Could not reach the server. Try again.");
     } finally {
@@ -172,7 +188,7 @@ export default function CustomersPage() {
     try { await navigator.clipboard.writeText(l.first_message); setCopyFailed(null); setCopied(l.url); setTimeout(() => setCopied(null), 1500); } catch { setCopyFailed(l.url); }
   }
 
-  const ready = country.trim().length >= 2 && customer.trim().length >= 3 && !busy && !running && hasProduct;
+  const ready = country.trim().length >= 2 && customer.trim().length >= 3 && !busy && !running && hasProduct && status === "ready";
 
   // Group by search (date + place), newest first. Inside a search, leads not yet contacted come first.
   const groups: Array<{ key: string; leads: LeadRow[]; todo: number; referrals: LeadRow[]; unverified: LeadRow[] }> = [];
@@ -282,7 +298,7 @@ export default function CustomersPage() {
                 value={oneoff ? (savedOneoffs.some((o) => o.name.toLowerCase() === oneoff.name.trim().toLowerCase()) ? `o:${oneoff.name.trim().toLowerCase()}` : "new") : `p:${project?.id ?? ""}`}
                 onChange={(e) => {
                   const v = e.target.value;
-                  setLeads([]); setRun(null);
+                  setLeads([]); setRun(null); setWorking([]); setSavedScope(""); setReadState({ scope: "", status: "loading" }); setError("");
                   if (v === "new") { setOneoff({ name: "", what: "" }); setCustomer(""); return; }
                   if (v.startsWith("o:")) { const o = savedOneoffs.find((x) => x.name.toLowerCase() === v.slice(2)); if (o) { setOneoff({ name: o.name, what: o.what }); setCustomer(""); } return; }
                   setOneoff(null); setProjectId(v.slice(2)); setCustomer("");
@@ -320,6 +336,12 @@ export default function CustomersPage() {
             {busy || running ? <><Loader2 size={14} className="animate-spin" /> Searching…</> : "Find my first customers"}
           </Button>
           {running && <p className="mt-2 text-[13px] leading-relaxed text-[var(--bm-text2)]">Searching and reading real pages. This takes a few minutes. You can use other pages and come back; the results will be here.</p>}
+          {hasProduct && status === "failed" && (
+            <div className="mt-3" role="alert">
+              <p className="text-[13px] leading-relaxed text-[var(--bm-text2)]">Could not check saved results or search status. Retry loading before starting another search.</p>
+              <Button variant="secondary" className="mt-2 min-h-[44px]" onClick={() => void loadSaved()}>Retry loading saved results</Button>
+            </div>
+          )}
           {error && <p role="alert" className="mt-3 text-[13px] text-[var(--bm-red)]">{error}</p>}
         </Card>
       )}
@@ -338,7 +360,7 @@ export default function CustomersPage() {
         </div>
       )}
 
-      {run?.status === "failed" && run.retryable && (
+      {status === "ready" && run?.status === "failed" && run.retryable && (
         <div role="alert" className="mt-5 rounded-[12px] border border-[var(--bm-red)] p-4">
           <p className="text-[14px] font-semibold text-[var(--bm-text)]">Writing the leads failed</p>
           <p className="mt-1 text-[13px] leading-relaxed text-[var(--bm-text2)]">{run.error}</p>
@@ -346,8 +368,8 @@ export default function CustomersPage() {
           <Button className="mt-3" disabled={busy} onClick={() => void retryWriting()} style={{ minHeight: 44 }}>{busy ? "Retrying…" : "Retry writing the leads"}</Button>
         </div>
       )}
-      {run?.status === "failed" && !run.retryable && <p role="alert" className="mt-5 text-[13px] text-[var(--bm-red)]">{run.error ?? "The search failed."} Try again.</p>}
-      {run?.status === "done" && run.reason && (
+      {status === "ready" && run?.status === "failed" && !run.retryable && <p role="alert" className="mt-5 text-[13px] text-[var(--bm-red)]">{run.error ?? "The search failed."} Try again.</p>}
+      {status === "ready" && run?.status === "done" && run.reason && (
         <div className="mt-5">
           <p className="text-[13px] leading-relaxed text-[var(--bm-text2)]">{run.reason}</p>
           {run.stats && <p className="mt-1 text-[12px] text-[var(--bm-text3)]">Searches {run.stats.searches ?? 0}, results {run.stats.resultsFound ?? 0}, pages read {run.stats.pagesRead ?? 0}, map listings {run.stats.places ?? 0}, leads suggested {run.stats.proposed ?? 0}.</p>}
