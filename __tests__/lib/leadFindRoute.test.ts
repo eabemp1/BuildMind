@@ -5,6 +5,7 @@ type Row = Record<string, unknown>;
 const db: Record<string, Row[]> = {};
 const writes: Array<{ table: string; op: string }> = [];
 let seq = 0;
+let readFailure: string | null = null;
 function from(table: string) {
   db[table] ??= [];
   const filters: Array<(r: Row) => boolean> = [];
@@ -25,8 +26,8 @@ function from(table: string) {
     insert: (p: Row) => { op = "insert"; payload = p; return b; }, update: (p: Row) => { op = "update"; payload = p; return b; }, delete: () => { op = "delete"; return b; },
     eq: (c: string, v: unknown) => { filters.push((r) => r[c] === v); return b; }, neq: (c: string, v: unknown) => { filters.push((r) => r[c] !== v); return b; },
     is: (c: string, v: unknown) => { filters.push((r) => (r[c] ?? null) === v); return b; }, gte: () => b,
-    maybeSingle: async () => ({ data: run()[0] ?? null, error: null }), single: async () => ({ data: run()[0] ?? null, error: null }),
-    then: (res: (v: { data: Row[]; error: null }) => unknown) => Promise.resolve({ data: run(), error: null }).then(res),
+    maybeSingle: async () => readFailure === table && op === "select" ? { data: null, error: { message: "private database failure" } } : { data: run()[0] ?? null, error: null }, single: async () => ({ data: run()[0] ?? null, error: null }),
+    then: (res: (v: { data: Row[] | null; error: { message: string } | null }) => unknown) => Promise.resolve(readFailure === table && op === "select" ? { data: null, error: { message: "private database failure" } } : { data: run(), error: null }).then(res),
   };
   return b;
 }
@@ -78,7 +79,7 @@ async function drain() { while (pending.length) await pending.shift()!(); }
 
 beforeEach(() => {
   for (const k of Object.keys(db)) delete db[k];
-  writes.length = 0; pending.length = 0; seen.length = 0; failWriting = false; snippetOnly = false; seq = 0;
+  writes.length = 0; pending.length = 0; seen.length = 0; failWriting = false; snippetOnly = false; seq = 0; readFailure = null;
   db.projects = [{ id: BM, user_id: "u1", name: "BuildMind", description: "An execution coach for solo founders", problem: "Founders stall" }];
 });
 
@@ -232,5 +233,32 @@ describe("retry with snippet-only or legacy material", () => {
     expect(db.lead_runs[0].status).toBe("failed"); // not claimed, not re-run
     expect(db.lead_results ?? []).toHaveLength(0); // no lead, so no draft
     expect((await search()).mock.calls.length).toBe(before);
+  });
+});
+
+describe("saved search recovery", () => {
+  it.each(["lead_results", "lead_runs"])("never reports an empty success when %s fails to load", async (table) => {
+    readFailure = table;
+    const response = await list(new NextRequest(`http://x/api/leads?projectId=${BM}`));
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ ok: false, code: "saved_results_unavailable" });
+  });
+
+  it("does not schedule a provider call when the active run check fails", async () => {
+    readFailure = "lead_runs";
+    const response = await find(post("/api/leads/find", { ...form, projectId: BM }));
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ ok: false, code: "search_status_unavailable" });
+    expect(pending).toHaveLength(0);
+    expect(writes).toHaveLength(0);
+    expect(seen).toHaveLength(0);
+  });
+
+  it("does not pass a different product's active run off as this product", async () => {
+    db.lead_runs = [{ id: "existing", user_id: "u1", project_id: BM, status: "running" }];
+    const response = await find(post("/api/leads/find", { ...form, brief: { name: "PLAYFORGE" } }));
+    expect(response.status).toBe(409);
+    expect(await response.json()).not.toHaveProperty("runId");
+    expect(pending).toHaveLength(0);
   });
 });
