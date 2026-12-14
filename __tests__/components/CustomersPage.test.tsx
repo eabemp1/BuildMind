@@ -36,6 +36,32 @@ beforeEach(async () => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
 describe("Find customers page", () => {
+  it("shows completed results when the status read takes longer than a polling interval", async () => {
+    vi.useFakeTimers();
+    try {
+      let reads = 0;
+      let posts = 0;
+      const run = { id: "run-a", status: "running", lead_count: 0, reason: null, error: null };
+      handlers.push((u, init) => {
+        if (init?.method === "POST") posts++;
+        if (!u.includes("projectId=pa")) return;
+        reads++;
+        if (reads === 1) return json({ ok: true, leads: [], run });
+        return new Promise<Response>((resolve) => setTimeout(() => resolve(json({
+          ok: true, leads: [row("delayed", "Completed Lead")], run: { ...run, status: "done", lead_count: 1 },
+        })), 6000));
+      });
+      await act(async () => { root.render(<CustomersPage />); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+      expect(text()).toContain("Completed Lead");
+      expect(posts).toBe(0);
+      expect(reads).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("an older request for project A finishing late does not replace project B's results", async () => {
     let releaseA!: () => void;
     handlers.push((u) => (u.includes("projectId=pa") ? new Promise<Response>((res) => { releaseA = () => res(json({ ok: true, leads: [row("a1", "A Lead")], working: [], run: null, oneoffs: [] })); }) : undefined));
@@ -46,6 +72,45 @@ describe("Find customers page", () => {
     await act(async () => { releaseA(); }); await flush();
     expect(text()).toContain("B Lead");
     expect(text()).not.toContain("A Lead");
+  });
+
+
+  it("keeps saved results when checking status fails and retries with GET only", async () => {
+    let posts = 0;
+    let reads = 0;
+    localStorage.setItem("bm_find_customers_pa", JSON.stringify({ country: "Ghana", city: "Accra", customer: "stallholders" }));
+    handlers.push((u, init) => {
+      if (u === "/api/leads/find" && init?.method === "POST") {
+        posts++;
+        return json({ ok: false, code: "search_status_unavailable" }, 503);
+      }
+      if (u.includes("/api/leads?") && u.includes("projectId=pa")) {
+        reads++;
+        return json({ ok: true, working: [], run: null, oneoffs: [], leads: [row("a1", "Saved Lead")] });
+      }
+    });
+    const button = (label: string) => Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === label)!;
+    await act(async () => { root.render(<CustomersPage />); }); await flush();
+    await act(async () => { button("Find my first customers").click(); }); await flush();
+    expect(posts).toBe(1);
+    expect(text()).toContain("Saved Lead");
+    expect(button("Find my first customers").disabled).toBe(true);
+    const readsBefore = reads;
+    await act(async () => { button("Retry loading saved results").click(); }); await flush();
+    expect(reads).toBe(readsBefore + 1);
+    expect(posts).toBe(1);
+    expect(button("Find my first customers").disabled).toBe(false);
+  });
+
+  it("does not show project A results or a false empty message when B cannot load", async () => {
+    handlers.push((u) => u.includes("projectId=pa") ? json({ ok: true, working: [], run: null, leads: [row("a1", "A Lead")] })
+      : u.includes("projectId=pb") ? json({ ok: false, code: "saved_results_unavailable" }, 503) : undefined);
+    await act(async () => { root.render(<CustomersPage />); }); await flush();
+    expect(text()).toContain("A Lead");
+    await act(async () => { setVal(field(/^Product/), "p:pb"); }); await flush();
+    expect(text()).toContain("Retry loading saved results");
+    expect(text()).not.toContain("A Lead");
+    expect(text()).not.toContain("No local prospect to verify");
   });
 
   it("project B starts empty: A's place and audience are neither shown nor saved under B", async () => {

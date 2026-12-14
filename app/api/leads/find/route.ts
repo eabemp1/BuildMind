@@ -90,8 +90,18 @@ async function postInner(req: NextRequest) {
 
   // One search at a time per founder: if one started in the last 6 minutes, hand back that one.
   const since = new Date(Date.now() - 6 * 60_000).toISOString();
-  const { data: live } = await admin.from("lead_runs").select("id").eq("user_id", auth.userId).eq("status", "running").gte("created_at", since).order("created_at", { ascending: false }).limit(1).maybeSingle();
-  if (live?.id) return NextResponse.json({ ok: true, runId: live.id, status: "running" });
+  const { data: live, error: liveReadError } = await admin.from("lead_runs").select("id,project_id,input").eq("user_id", auth.userId).eq("status", "running").gte("created_at", since).order("created_at", { ascending: false }).limit(1).maybeSingle();
+  if (liveReadError) {
+    return NextResponse.json({ ok: false, code: "search_status_unavailable" }, { status: 503 });
+  }
+  if (live?.id) {
+    const sameScope = projectId ? live.project_id === projectId
+      : live.project_id == null && sameProduct((live.input as { product?: ProductBrief } | null)?.product?.name, product?.name);
+    if (!sameScope) {
+      return NextResponse.json({ ok: false, error: "Another product’s search is still running. Wait for it to finish before starting a new one." }, { status: 409 });
+    }
+    return NextResponse.json({ ok: true, runId: live.id, status: "running" });
+  }
 
   const admit = await admitHeavyRun(auth.userId);
   if (!admit.allowed) return NextResponse.json({ ok: false, error: admit.reason, retryAfterMinutes: admit.retryAfterMinutes }, { status: 429 });

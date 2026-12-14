@@ -27,7 +27,10 @@ export async function GET(req: NextRequest) {
   let q = admin.from("lead_results").select("id,lead_name,lead_kind,lead_url,payload,channel,status,note,country,city,created_at").eq("user_id", auth.userId).order("created_at", { ascending: false }).limit(oneoff ? 200 : 60);
   if (oneoff) q = q.is("project_id", null);
   else if (projectId) q = q.eq("project_id", projectId);
-  const { data: rawMine } = await q;
+  const { data: rawMine, error: leadsError } = await q;
+  if (leadsError) {
+    return NextResponse.json({ ok: false, code: "saved_results_unavailable" }, { status: 503 });
+  }
   const mine = oneoff
     ? (rawMine ?? []).filter((r) => sameProduct((r.payload as { brief?: { name?: string } } | null)?.brief?.name, brief)).slice(0, 60)
     : rawMine;
@@ -40,7 +43,10 @@ export async function GET(req: NextRequest) {
   let rq = admin.from("lead_runs").select("id,status,lead_count,reason,error,stats,input,created_at,finished_at").eq("user_id", auth.userId).order("created_at", { ascending: false }).limit(oneoff ? 30 : 1);
   if (oneoff) rq = rq.is("project_id", null);
   else if (projectId) rq = rq.eq("project_id", projectId);
-  const { data: runRows } = await rq;
+  const { data: runRows, error: statusError } = await rq;
+  if (statusError) {
+    return NextResponse.json({ ok: false, code: "saved_results_unavailable" }, { status: 503 });
+  }
   const productOf = (r: { input?: unknown }) => (r.input as { product?: ProductBrief } | null)?.product;
   const lastRun = oneoff ? (runRows ?? []).find((r) => sameProduct(productOf(r)?.name, brief)) : (runRows ?? [])[0];
   // A run that has been "running" for over 6 minutes was cut off; show it as failed instead of spinning forever.
