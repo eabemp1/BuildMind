@@ -3,6 +3,7 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ReflectionInputMode, VoiceNoteCapture } from "@/components/reflection/VoiceNoteCapture";
+import { applyVoiceDraft, type TypedReflectionDraft } from "@/lib/voiceReflectionDraft";
 
 const stopTrack = vi.fn();
 const createUrl = vi.fn(() => "blob:voice-test");
@@ -251,6 +252,75 @@ describe("compact Reflection input", () => {
     expect(apply).not.toHaveBeenCalled();
     await click("Add to reflection");
     expect(apply).toHaveBeenCalledWith(expect.objectContaining({ outcome: "A real reply" }));
+  });
+
+  it("suggests several editable fields, applies only on confirmation, and keeps a hidden blocker", async () => {
+    const transcript = "I messaged five founders, two replied, and I’m blocked because the demo link keeps failing. I learned that the shorter opener works. Weird day.";
+    const transcribe = vi.fn(async () => ({ transcript, action: "", outcome: "", takeaway: "" }));
+    const apply = vi.fn();
+    function Editor() {
+      const [typed, setTyped] = React.useState<TypedReflectionDraft>({
+        whatTried: "My typed attempt", whatHappened: "", whatLearned: "",
+      });
+      return <ReflectionInputMode voice={{ scope: "project/task", review: { ...review, transcribe, typedDraft: typed,
+        onUseText: draft => {
+          apply(draft);
+          const { next, skipped } = applyVoiceDraft(typed, draft);
+          setTyped(next);
+          return { focus: "whatHappened", keepDraft: skipped.length > 0 };
+        },
+      } }}>
+        <textarea aria-label="Typed action" value={typed.whatTried} readOnly />
+        <textarea aria-label="Typed result" value={typed.whatHappened} data-reflection-field="whatHappened" readOnly />
+        <textarea aria-label="Typed learning" value={typed.whatLearned} readOnly />
+      </ReflectionInputMode>;
+    }
+    await act(async () => root.render(<Editor />));
+    await click("Mic");
+    await click("Record a short note");
+    await click("Stop recording");
+    await click("Prepare editable transcript");
+    const value = (label: string) => {
+      const id = [...host.querySelectorAll("label")].find(el => el.textContent === label)?.htmlFor;
+      return [...host.querySelectorAll("textarea")].find(el => el.id === id)?.value;
+    };
+    const typedValue = (label: string) => host.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${label}"]`)?.value;
+    expect(value("Transcript")).toBe(transcript);
+    expect(value("What did you actually try?")).toBe("I messaged five founders");
+    expect(value("What concretely happened?")).toBe("two replied");
+    expect(value("What did you learn?")).toBe("I learned that the shorter opener works.");
+    expect(value("What exactly is blocking you?")).toBe("I’m blocked because the demo link keeps failing.");
+    expect(host.textContent).toContain("Choose Got blocked or Partly done");
+    expect(apply).not.toHaveBeenCalled();
+    await click("Add to reflection");
+    expect(typedValue("Typed action")).toBe("My typed attempt");
+    expect(typedValue("Typed result")).toBe("two replied");
+    expect(typedValue("Typed learning")).toBe("I learned that the shorter opener works.");
+    expect(document.activeElement).toBe(host.querySelector('[aria-label="Typed result"]'));
+    await click("Mic");
+    expect(value("What exactly is blocking you?")).toBe("I’m blocked because the demo link keeps failing.");
+    expect(value("Transcript")).toBe(transcript);
+    expect(transcribe).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the original in Mic when only part of the transcript could be placed", async () => {
+    const transcript = "I messaged five founders. Something to think about.";
+    const apply = vi.fn(() => ({ focus: "whatTried" as const, keepDraft: false }));
+    await act(async () => root.render(
+      <ReflectionInputMode voice={{ scope: "project/task", review: { ...review, onUseText: apply,
+        transcribe: async () => ({ transcript, action: "", outcome: "", takeaway: "" }),
+        typedDraft: { whatTried: "", whatHappened: "", whatLearned: "" },
+      } }}><textarea aria-label="Typed action" data-reflection-field="whatTried" /></ReflectionInputMode>,
+    ));
+    await click("Mic");
+    await click("Record a short note");
+    await click("Stop recording");
+    await click("Prepare editable transcript");
+    expect(button("Add to reflection")?.disabled).toBe(false);
+    await click("Add to reflection");
+    expect(button("Type")?.getAttribute("aria-pressed")).toBe("true");
+    await click("Mic");
+    expect([...host.querySelectorAll("textarea")].some(el => el.value === transcript)).toBe(true);
   });
 
   it("does not apply a suggestion when every destination is occupied", async () => {

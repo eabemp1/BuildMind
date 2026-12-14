@@ -2,9 +2,10 @@
 
 import React, { type CSSProperties, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Keyboard, Mic } from "lucide-react";
-import { applyVoiceDraft, REFLECTION_VOICE_DESTINATIONS, REFLECTION_VOICE_FIELD_LIMIT, type TypedReflectionDraft, type VoiceReflectionDraft } from "@/lib/voiceReflectionDraft";
+import { applyVoiceDraft, REFLECTION_VOICE_DESTINATIONS, REFLECTION_VOICE_FIELD_LIMIT, suggestVoiceReflectionFields, type TypedReflectionDraft, type VoiceReflectionDraft } from "@/lib/voiceReflectionDraft";
 
 const MAX_RECORDING_MS = 30_000;
+const PRIMARY_DESTINATIONS = ["action", "outcome", "takeaway"] as const;
 type Transfer = { focus: keyof TypedReflectionDraft; keepDraft: boolean };
 export type ReviewAdapter = {
   disclosure: string;
@@ -65,7 +66,10 @@ function ScopedInputMode({ voice, children }: { voice: VoiceInput; children: Rea
               onUseText: (draft) => {
                 const result = voice.review.onUseText(draft);
                 if (result === false) return false;
-                const pending = typeof result === "object" && result.keepDraft;
+                const textInFields = [draft.action, draft.outcome, draft.takeaway, draft.blocker ?? ""];
+                const unplaced = suggestVoiceReflectionFields(draft.transcript).unassigned
+                  .some(fragment => !textInFields.some(value => value.includes(fragment)));
+                const pending = (typeof result === "object" && result.keepDraft) || unplaced;
                 setKeepDraft(pending);
                 if (typeof result === "object") focusNext.current = result.focus;
                 else typeButton.current?.focus();
@@ -293,7 +297,19 @@ function Capture({ review, compact, onReset }: { review?: ReviewAdapter; compact
         setError("No clear words came through. Record again or type your note.");
         return;
       }
-      setDraft(result);
+      if (!compact) {
+        setDraft(result);
+      } else {
+        const suggested = suggestVoiceReflectionFields(result.transcript);
+        const blocker = result.blocker?.trim() ? result.blocker : suggested.blocker;
+        setDraft({
+          ...result,
+          action: result.action.trim() ? result.action : suggested.action,
+          outcome: result.outcome.trim() ? result.outcome : suggested.outcome,
+          takeaway: result.takeaway.trim() ? result.takeaway : suggested.takeaway,
+          ...(blocker ? { blocker } : {}),
+        });
+      }
     } catch {
       if (isCurrent()) setError("Transcription didn’t finish. Try again or type your note.");
     } finally {
@@ -303,6 +319,18 @@ function Capture({ review, compact, onReset }: { review?: ReviewAdapter; compact
         setTranscribing(false);
       }
     }
+  }
+
+  const destinations = compact && (draft?.blocker !== undefined || review?.typedDraft?.blocker !== undefined)
+    ? [...PRIMARY_DESTINATIONS, "blocker"] as const
+    : PRIMARY_DESTINATIONS;
+
+  function destinationStatus(field: keyof typeof REFLECTION_VOICE_DESTINATIONS, value: string) {
+    const existing = review?.typedDraft?.[REFLECTION_VOICE_DESTINATIONS[field].field]?.trim();
+    if (existing === undefined) return "Stays in Mic. Choose Got blocked or Partly done to add a blocker.";
+    if (existing === value) return "Already in Type.";
+    if (existing) return "Already filled. Your typed text stays.";
+    return value.length > REFLECTION_VOICE_FIELD_LIMIT ? "Shorten to 500 characters to add this." : "Will fill in Type.";
   }
 
   const button: CSSProperties = {
@@ -341,37 +369,31 @@ function Capture({ review, compact, onReset }: { review?: ReviewAdapter; compact
         }}>
           <legend>Review and edit your draft</legend>
           <p style={{ margin: 0, fontSize: 13 }}>{compact
-            ? "Review what will go into Type. Nothing saves until you choose Save reflection."
+            ? "Review the suggested fields below. Anything not sorted stays in your transcript. Nothing saves until you choose Save reflection."
             : "Put what you want to keep into the fields below. Nothing saves until you submit your reflection."}</p>
-          {(["transcript", "action", "outcome", "takeaway"] as const).map(field => (
+          {(["transcript", ...destinations] as const).map(field => (
             <div key={field} style={{ display: "grid", gap: 4 }}>
               <label htmlFor={`${fieldId}-${field}`}>{compact && field !== "transcript"
                 ? REFLECTION_VOICE_DESTINATIONS[field].label
                 : field[0].toUpperCase() + field.slice(1)}</label>
-              <textarea id={`${fieldId}-${field}`} value={draft[field]} maxLength={field === "transcript" ? 4000 : 1000}
+              <textarea id={`${fieldId}-${field}`} value={draft[field] ?? ""} maxLength={field === "transcript" ? 4000 : 1000}
                 rows={compact ? (field === "transcript" ? 3 : 2) : undefined}
                 style={compact ? { boxSizing: "border-box", width: "100%", resize: "vertical", padding: 8,
                   background: "var(--bm-bg2)", color: "var(--bm-text)", border: "1px solid var(--bm-border)",
                   borderRadius: 8, font: "inherit",
                 } : undefined}
                 onChange={event => setDraft({ ...draft, [field]: event.target.value })} />
-              {compact && field !== "transcript" && review.typedDraft && draft[field].trim() && (
+              {compact && field !== "transcript" && review.typedDraft && draft[field]?.trim() && (
                 <p style={{ margin: 0, fontSize: 12, color: "var(--bm-text2)" }}>
-                  {review.typedDraft[REFLECTION_VOICE_DESTINATIONS[field].field].trim() === draft[field].trim()
-                    ? "Already in Type."
-                    : review.typedDraft[REFLECTION_VOICE_DESTINATIONS[field].field].trim()
-                    ? "Already filled. Your typed text stays."
-                    : draft[field].trim().length > REFLECTION_VOICE_FIELD_LIMIT
-                    ? "Shorten to 500 characters to add this."
-                    : "Will fill in Type."}
+                  {destinationStatus(field, draft[field].trim())}
                 </p>
               )}
               {compact && field === "transcript" && <>
                 <div role="group" aria-label="Copy transcript to a draft field"
                   style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                  {(["action", "outcome", "takeaway"] as const).map(key => (
+                  {destinations.map(key => (
                     <button key={key} type="button" style={button}
-                      disabled={!draft.transcript.trim() || draft.transcript.trim().length > REFLECTION_VOICE_FIELD_LIMIT || Boolean(draft[key].trim())}
+                      disabled={!draft.transcript.trim() || draft.transcript.trim().length > REFLECTION_VOICE_FIELD_LIMIT || Boolean(draft[key]?.trim())}
                       onClick={() => setDraft({ ...draft, [key]: draft.transcript.trim() })}>Copy to {REFLECTION_VOICE_DESTINATIONS[key].label}</button>
                   ))}
                 </div>
