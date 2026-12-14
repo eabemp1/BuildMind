@@ -25,6 +25,7 @@ describe("signed-out authentication security wording", () => {
     expect(html).toContain('href="/legal/privacy"');
     expect(html).toContain("Privacy Policy");
     expect(html).toContain("Connection encrypted in transit (HTTPS)");
+    expect(html).toContain("flex flex-wrap items-center justify-center");
     expect(html).not.toMatch(/256-bit SSL|End-to-end encrypted/i);
   });
 });
