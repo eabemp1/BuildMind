@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET, POST } from "@/app/api/work/outcome/route";
 
 const mocks = vi.hoisted(() => ({ auth: vi.fn(), env: vi.fn(), admin: vi.fn() }));
@@ -35,12 +35,24 @@ function db(m = mode as unknown, p = scope as unknown, rpcResult: unknown = post
 
 beforeEach(() => {
   vi.clearAllMocks();
-  process.env.WORK_OUTCOME_LINEAGE = "1";
+  vi.stubEnv("WORK_OUTCOME_LINEAGE", "1");
+  vi.stubEnv("WORK_OUTCOME_PILOT_USERS", user);
   mocks.env.mockReturnValue(true);
   mocks.auth.mockResolvedValue({ userId: user });
 });
 
+afterEach(() => vi.unstubAllEnvs());
+
 describe("Work outcome admission", () => {
+  it.each(["", "not-a-uuid", active, user + ",bad-entry"])("denies an account outside a valid pilot without reading Work data (%s)", async (allowlist) => {
+    vi.stubEnv("WORK_OUTCOME_PILOT_USERS", allowlist);
+    const { client } = db();
+    expect((await get()).status).toBe(404);
+    expect((await post()).status).toBe(404);
+    expect(mocks.admin).not.toHaveBeenCalled();
+    expect(client.rpc).not.toHaveBeenCalled();
+  });
+
   it("uses exact server account scope and classification; never accepts a client test bypass", async () => {
     const { client, filters } = db();
     expect((await post({ ...values, liveVerified: true })).status).toBe(400);

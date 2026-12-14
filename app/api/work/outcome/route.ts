@@ -4,6 +4,7 @@ import { hasAdminEnv } from "@/app/api/ai/_utils";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { OutcomeScope, WorkOutcomeReceipt, WorkOutcomeRequest } from "@/lib/work/outcomeContract";
 import { checkLiveWorkProject } from "@/lib/work/outcomeServer";
+import { workOutcomePilotEnabledFor } from "@/lib/work/outcomePilot";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,6 +23,7 @@ async function withScope<T extends { projectId: string }>(select: () => T | null
   try {
     const account = await getRouteUser();
     if (!account) return fail(401, "sign_in_required");
+    if (!workOutcomePilotEnabledFor(account.userId)) return fail(404, "disabled");
     if (!hasAdminEnv()) return fail(503, "unavailable");
     const input = await select();
     if (input === null) return fail(400, "invalid");

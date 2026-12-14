@@ -30,6 +30,15 @@ describe("bounded Work result input for Today", () => {
     expect(workOutcomePrompt([{ day: "other input", kind: "paid" }])).toBe("");
     expect(workOutcomePrompt([{ day: "2026-12-11", kind: "note" }])).toBe("");
   });
+  it("does not even load the project for a signed-in account outside the Work pilot", async () => {
+    vi.stubEnv("WORK_OUTCOME_LINEAGE", "1");
+    vi.stubEnv("WORK_OUTCOME_TODAY_CONTEXT", "1");
+    vi.stubEnv("WORK_OUTCOME_PILOT_USERS", project1);
+    const { db, spy } = fixture();
+    expect(await loadWorkOutcomePrompt(db, user, project1)).toBe("");
+    expect(spy.from).not.toHaveBeenCalled();
+    expect(spy.rpc).not.toHaveBeenCalled();
+  });
   it("uses no RPC unless both flags are exact and selected project is confirmed live", async () => {
     vi.stubEnv("WORK_OUTCOME_LINEAGE", "1");
     vi.stubEnv("WORK_OUTCOME_TODAY_CONTEXT", "0");
@@ -43,6 +52,7 @@ describe("bounded Work result input for Today", () => {
   it("passes only exact user and project to the audited projection; changing project excludes prior outcome", async () => {
     vi.stubEnv("WORK_OUTCOME_LINEAGE", "1");
     vi.stubEnv("WORK_OUTCOME_TODAY_CONTEXT", "1");
+    vi.stubEnv("WORK_OUTCOME_PILOT_USERS", user);
     const a = fixture(), b = fixture();
     const evidence = await loadWorkOutcomePrompt(a.db, user, project1);
     expect(evidence).toContain("No reply yet");

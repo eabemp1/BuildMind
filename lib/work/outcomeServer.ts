@@ -1,6 +1,7 @@
 import type { createAdminClient } from "@/lib/supabase/admin";
 import { projectSaysSimulated } from "@/lib/testMode";
 import { workOutcomePrompt } from "./outcomeContract";
+import { workOutcomePilotEnabledFor } from "./outcomePilot";
 
 type DB = ReturnType<typeof createAdminClient>;
 type ProjectSnapshot = [string | null, string | null, string | null];
@@ -26,7 +27,7 @@ export async function checkLiveWorkProject(db: DB, user: string, project: string
 }
 
 export async function loadWorkOutcomePrompt(db: DB, user: string, project: string): Promise<string> {
-  if (process.env.WORK_OUTCOME_LINEAGE !== "1" || process.env.WORK_OUTCOME_TODAY_CONTEXT !== "1") return "";
+  if (process.env.WORK_OUTCOME_TODAY_CONTEXT !== "1" || !workOutcomePilotEnabledFor(user)) return "";
   try {
     const scope = await checkLiveWorkProject(db, user, project);
     if (scope.state !== "live") return "";
