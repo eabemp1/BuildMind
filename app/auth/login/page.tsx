@@ -289,14 +289,6 @@ function DiscordSVG() {
   );
 }
 
-function ShieldSVG() {
-  return (
-    <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-    </svg>
-  );
-}
-
 function LockSVG() {
   return (
     <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -926,8 +918,7 @@ function LoginContent() {
           <div className="flex items-center justify-center gap-3.5 pt-3.5 mt-4"
             style={{ borderTop: "1px solid var(--bm-border)" }}>
             {[
-              { icon: <ShieldSVG />,      label: "256-bit SSL" },
-              { icon: <LockSVG />,        label: "End-to-end encrypted" },
+              { icon: <LockSVG />,        label: "Connection encrypted in transit (HTTPS)" },
               { icon: <EyeOffBadgeSVG />, label: "No data sold" },
             ].map(({ icon, label }) => (
               <span key={label} className="flex items-center gap-1"
