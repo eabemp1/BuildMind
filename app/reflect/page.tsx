@@ -542,6 +542,11 @@ export default function ReflectPage() {
     );
   }
 
+  const typedVoiceDraft = {
+    whatTried, whatHappened, whatLearned,
+    ...(outcome === "blocked" || outcome === "partial" ? { blocker } : {}),
+  };
+
   return (
     <div className="mx-auto max-w-[720px] px-3 py-5 sm:px-6 sm:py-7">
       <motion.div initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }} className="mb-6">
@@ -614,7 +619,7 @@ export default function ReflectPage() {
       <ReflectionInputMode voice={voiceCheckin && voiceCheckin.projectId === activeProjectId && voiceCheckin.dayKey === reflectDayKey() ? {
         scope: JSON.stringify([userId, voiceCheckin.projectId, voiceCheckin.checkinId, voiceCheckin.dayKey]),
         review: {
-          typedDraft: { whatTried, whatHappened, whatLearned },
+          typedDraft: typedVoiceDraft,
           disclosure: "Audio stays in this tab until you choose Prepare editable transcript. That sends it to OpenAI for transcription. BuildMind does not save the recording.",
           transcribe: (audio, abort) => {
             if (voiceCheckin.dayKey !== reflectDayKey()) return Promise.reject(new Error("The check-in day changed."));
@@ -625,7 +630,7 @@ export default function ReflectPage() {
               setVoiceHint("The check-in day changed. Reload before using a voice note.");
               return false;
             }
-            const current = { whatTried, whatHappened, whatLearned };
+            const current = typedVoiceDraft;
             const result = applyVoiceDraft(current, draft);
             const first = Object.values(REFLECTION_VOICE_DESTINATIONS)
               .find(({ field }) => result.next[field] !== current[field])?.field;
@@ -635,6 +640,7 @@ export default function ReflectPage() {
               pending ? ` ${pending} ${pending === 1 ? "suggestion stays" : "suggestions stay"} in Mic.` : ""
             } Not saved yet.`);
             setWhatTried(result.next.whatTried); setWhatHappened(result.next.whatHappened); setWhatLearned(result.next.whatLearned);
+            if (result.next.blocker !== undefined) setBlocker(result.next.blocker);
             return { focus: first, keepDraft: pending > 0 };
           },
         },
@@ -644,7 +650,7 @@ export default function ReflectPage() {
           what_tried:    { field: REFLECTION_VOICE_DESTINATIONS.action.field, label: REFLECTION_VOICE_DESTINATIONS.action.label,     required: true,  placeholder: "Specific action: posted on Reddit r/indiehackers, cold-emailed 5 founders…", value: whatTried,     set: setWhatTried },
           what_happened: { field: REFLECTION_VOICE_DESTINATIONS.outcome.field, label: REFLECTION_VOICE_DESTINATIONS.outcome.label,      required: outcome === "completed", placeholder: "Numbers if possible: 3 replies, 0 signups, 1 interested DM, post got 47 upvotes…", value: whatHappened,  set: setWhatHappened },
           what_learned:  { field: REFLECTION_VOICE_DESTINATIONS.takeaway.field, label: REFLECTION_VOICE_DESTINATIONS.takeaway.label,            required: false, placeholder: "Insight you can act on tomorrow: founders want X not Y, the problem is actually Z…", value: whatLearned,   set: setWhatLearned },
-          blocker:       { field: undefined, label: outcome === "blocked" ? "What exactly is blocking you?" : "What got in the way of finishing?",  required: outcome === "blocked", placeholder: "Specific blocker — not 'motivation', but: can't find users, auth keeps failing…", value: blocker,       set: setBlocker },
+          blocker:       { field: REFLECTION_VOICE_DESTINATIONS.blocker.field, label: outcome === "blocked" ? REFLECTION_VOICE_DESTINATIONS.blocker.label : "What got in the way of finishing?",  required: outcome === "blocked", placeholder: "Specific blocker — not 'motivation', but: can't find users, auth keeps failing…", value: blocker,       set: setBlocker },
         }[field];
         if (!cfg) return null;
         return <ReflectionField key={field} field={cfg.field} label={cfg.label} required={cfg.required} placeholder={cfg.placeholder} value={cfg.value} onChange={cfg.set} />;
