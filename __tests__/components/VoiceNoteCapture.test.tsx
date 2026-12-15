@@ -284,6 +284,9 @@ describe("compact Reflection input", () => {
       const id = [...host.querySelectorAll("label")].find(el => el.textContent === label)?.htmlFor;
       return [...host.querySelectorAll("textarea")].find(el => el.id === id)?.value;
     };
+    expect(host.querySelector("details")?.open).toBe(false);
+    expect(host.querySelector("summary")?.textContent).toBe("Transcript and manual copy");
+    expect(host.querySelector("fieldset label")?.textContent).toBe("What did you actually try?");
     const typedValue = (label: string) => host.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${label}"]`)?.value;
     expect(value("Transcript")).toBe(transcript);
     expect(value("What did you actually try?")).toBe("I messaged five founders");
