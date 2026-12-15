@@ -3,7 +3,7 @@
  *
  * GET — returns which integrations the current user has connected.
  *
- * Response: { notion: boolean, linear: boolean }
+ * Returns the signed-in user’s connection status and safe setup options (never credentials).
  *
  * Used by the Integrations settings tab to show connected badges
  * without requiring the user to go through OAuth again.
@@ -27,11 +27,13 @@ export async function GET() {
 
   try {
     const admin = createAdminClient();
-    const { data: integrations } = await admin
+    const { data: integrations, error: statusError } = await admin
       .from("integrations")
       .select("provider, metadata, database_id")
       .eq("user_id", user.id)
       .in("provider", ["notion", "linear", "stripe", "polar", "paystack", "revenue_manual", "github", "search_console"]);
+
+    if (statusError) return NextResponse.json({ error: "Connection status unavailable" }, { status: 503 });
 
     const providers = new Set((integrations ?? []).map(i => i.provider));
 
@@ -42,6 +44,13 @@ export async function GET() {
     );
 
     return NextResponse.json({
+      suggestionReady: {
+        search_console: Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && (process.env.OAUTH_STATE_SECRET || process.env.NEXTAUTH_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY)),
+        github: isGithubAppConfigured(),
+        linear: Boolean(process.env.LINEAR_CLIENT_ID && process.env.LINEAR_CLIENT_SECRET && (process.env.OAUTH_STATE_SECRET || process.env.NEXTAUTH_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY)),
+        notion: Boolean(process.env.NOTION_CLIENT_ID && process.env.NOTION_CLIENT_SECRET && (process.env.OAUTH_STATE_SECRET || process.env.NEXTAUTH_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY)),
+        payments: true,
+      },
       notion: providers.has("notion"),
       linear: providers.has("linear"),
       // A connected row whose token stopped working. Settings should ask to reconnect.
@@ -59,6 +68,6 @@ export async function GET() {
       githubRepo: ((integrations ?? []) as Array<{ provider: string; database_id?: string | null }>).find((i) => i.provider === "github")?.database_id ?? null,
     });
   } catch {
-    return NextResponse.json({ notion: false, linear: false });
+    return NextResponse.json({ error: "Connection status unavailable" }, { status: 503 });
   }
 }
