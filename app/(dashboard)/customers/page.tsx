@@ -3,7 +3,7 @@ import React from "react";
 
 import { plainUrl } from "@/lib/leads/save";
 import { referralAsk } from "@/lib/leads/referral";
-import { draftBlockedReason } from "@/lib/leads/rank";
+import { canDraftOutreach, draftBlockedReason } from "@/lib/leads/rank";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useProjectSummariesQuery } from "@/lib/queries";
@@ -202,18 +202,18 @@ export default function CustomersPage() {
   const ready = country.trim().length >= 2 && customer.trim().length >= 3 && !busy && !running && hasProduct && status === "ready";
 
   // Group by search (date + place), newest first. Inside a search, leads not yet contacted come first.
-  const groups: Array<{ key: string; leads: LeadRow[]; todo: number; referrals: LeadRow[]; unverified: LeadRow[] }> = [];
+  const groups: Array<{ key: string; leads: LeadRow[]; readyToContact: number; referrals: LeadRow[]; unverified: LeadRow[] }> = [];
   for (const l of leads) {
     const key = searchKey(l);
     let g = groups.find((x) => x.key === key);
-    if (!g) groups.push((g = { key, leads: [], todo: 0, referrals: [], unverified: [] }));
+    if (!g) groups.push((g = { key, leads: [], readyToContact: 0, referrals: [], unverified: [] }));
     // Directories and general groups are introductions, not leads: kept apart and out of the count.
     if (l.tier === "referral") { g.referrals.push(l); continue; }
     // Plausible but unverified: nothing on its own page ties it to the place searched. Shown apart, never counted as a local prospect.
     // Results saved before this check carry no place verdict and are treated the same way.
     if (l.location !== "confirmed") { g.unverified.push(l); continue; }
     g.leads.push(l);
-    if (l.status === "saved") g.todo++;
+    if (l.status === "saved" && canDraftOutreach(l)) g.readyToContact++;
   }
   groups.sort((x, y) => y.key.localeCompare(x.key));
   for (const g of groups) g.leads.sort((x, y) => Number(y.status === "saved") - Number(x.status === "saved") || (y.score ?? 0) - (x.score ?? 0));
@@ -400,7 +400,7 @@ export default function CustomersPage() {
           <details key={g.key} open={gi === 0} className="rounded-[12px] border border-[var(--bm-border)] p-3 sm:p-4">
             <summary className="flex min-h-[44px] cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 text-[13px] font-semibold text-[var(--bm-text)]">
               <span>{searchLabel(g.leads[0] ?? g.unverified[0] ?? g.referrals[0])}</span>
-              <span className="text-[12px] font-normal text-[var(--bm-text3)]">{g.leads.length} local {g.leads.length === 1 ? "prospect" : "prospects"} to verify{g.leads.length === 0 ? "" : g.todo > 0 ? `, ${g.todo} not contacted yet` : ", all followed up"}{g.unverified.length > 0 ? ` · ${g.unverified.length} unverified` : ""}{g.referrals.length > 0 ? ` · ${g.referrals.length} referral ${g.referrals.length === 1 ? "source" : "sources"}` : ""}</span>
+              <span className="text-[12px] font-normal text-[var(--bm-text3)]">{g.leads.length} local {g.leads.length === 1 ? "prospect" : "prospects"} to verify{g.leads.length === 0 ? "" : ` · ${g.readyToContact} ready to contact`}{g.unverified.length > 0 ? ` · ${g.unverified.length} unverified` : ""}{g.referrals.length > 0 ? ` · ${g.referrals.length} referral ${g.referrals.length === 1 ? "source" : "sources"}` : ""}</span>
             </summary>
             <ul className="mt-3 flex flex-col gap-3">
         {g.leads.map(renderLead)}
