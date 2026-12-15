@@ -30,7 +30,7 @@ type View =
 
 const localDay = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
-export default function WorkApp() {
+export default function WorkApp({ outcomePilotEnabled = false }: { outcomePilotEnabled?: boolean } = {}) {
   const projectId = useActiveProjectId();
   const [tab, setTab] = React.useState<"new" | "library">("new");
   const [view, setView] = React.useState<View>({ name: "catalog" });
@@ -224,7 +224,7 @@ export default function WorkApp() {
         <EvidenceDraftView key={view.item.id} title={view.item.payload.title} text={view.item.payload.variants[0]?.text ?? ""}
           projectName={view.projectName ?? null} projectLinked={Boolean(view.item.project_id)}
           evidence={(view.item.payload as typeof view.item.payload & { evidence?: { status: string; sourceDate: string | null } }).evidence}
-          outcomeScope={process.env.NEXT_PUBLIC_WORK_OUTCOME_LINEAGE === "1" && projectId && view.item.project_id === projectId && view.item.id
+          outcomeScope={outcomePilotEnabled && projectId && view.item.project_id === projectId && view.item.id
             ? { workId: view.item.id, projectId } : undefined}
           onBack={() => { window.history.replaceState(null, "", "/work"); back(); }} />
       )}

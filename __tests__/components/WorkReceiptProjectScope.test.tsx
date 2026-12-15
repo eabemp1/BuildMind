@@ -29,10 +29,21 @@ beforeEach(()=>{
   vi.stubGlobal("fetch", vi.fn(async()=>Response.json({values:{}})));
   el=document.createElement("div");document.body.append(el);root=createRoot(el);
 });
-afterEach(async()=>{await act(async()=>root.unmount());el.remove();vi.unstubAllGlobals();});
-const mount=async()=>{await act(async()=>root.render(<WorkApp/>));};
+afterEach(async()=>{await act(async()=>root.unmount());el.remove();vi.unstubAllGlobals();vi.unstubAllEnvs();});
+const mount=async(pilotEnabled=false)=>{await act(async()=>root.render(<WorkApp outcomePilotEnabled={pilotEnabled}/>));};
 const buttons=(q:string)=>Array.from(el.querySelectorAll("button")).filter(b=>b.textContent?.includes(q));
 describe("owned saved Work receipt context",()=>{
+  it("shows outcome controls only for server-authorized same-project Work",async()=>{
+    vi.stubEnv("NEXT_PUBLIC_WORK_OUTCOME_LINEAGE","1");
+    s.query="item="+wB;await mount();
+    expect(buttons("Record what happened")).toHaveLength(0);
+    await mount(true);
+    expect(buttons("Record what happened")).toHaveLength(1);
+    await act(async()=>{switchTo(A);});
+    await mount(true);
+    expect(buttons("Record what happened")).toHaveLength(0);
+  });
+
   it("labels A from its verified receipt when B is selected without switching B",async()=>{
     s.query="item="+wA;await mount();
     expect(el.textContent).toContain("Alpha's receipt body");
