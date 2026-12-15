@@ -104,6 +104,7 @@
  */
 
 import { noteModelCall } from "@/lib/jobCost";
+import { quickBreakSignal, quickBudgetFetch, type QuickBreakScope } from "@/lib/server/breakQuickBudget";
 import Cerebras from "@cerebras/cerebras_cloud_sdk";
 import type { ChatCompletionCreateParams } from "@cerebras/cerebras_cloud_sdk/resources/chat/completions";
 
@@ -412,6 +413,7 @@ async function groqCall(
   maxTokens: number,
   jsonMode: boolean,
   reasoningRole = false, // currently unused in this function's body — kept for call-site signature stability; reasoning_effort is now hardcoded to "low" for gpt-oss regardless of role (see FIX #2 below)
+  scope?: QuickBreakScope,
 ): Promise<string> {
   if (!GROQ_API_KEY) throw new Error("GROQ_API_KEY not set");
   const isQwen3 = isQwen3ReasoningModel(model);
@@ -420,7 +422,7 @@ async function groqCall(
   // For those models, prompt for JSON and validate locally instead of using provider JSON mode.
   const needsReasoningHidden = jsonMode && isQwen3;
   const useProviderJSONMode = jsonMode && !isQwen3 && !isGptOss;
-  const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+  const res = await quickBudgetFetch("https://api.groq.com/openai/v1/chat/completions", {
     method: "POST",
     signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
     headers: {
@@ -464,7 +466,7 @@ async function groqCall(
       ...(isGptOss ? { reasoning_effort: "low", include_reasoning: false } : {}),
       messages,
     }),
-  });
+  }, scope);
   if (!res.ok) {
     const text = await res.text();
     throw new Error(`GROQ_${res.status}: ${text.slice(0, 150)}`);
@@ -485,12 +487,14 @@ async function cerebrasCall(
   temperature: number,
   maxTokens: number,
   jsonMode: boolean,
+  scope?: QuickBreakScope,
 ): Promise<string> {
   if (!cerebrasClient) throw new Error("CEREBRAS_API_KEY not set");
   const cerebrasMessages = messages.map((message) => ({
     role: message.role,
     content: message.content,
   })) as ChatCompletionCreateParams["messages"];
+  const scopedSignal = quickBreakSignal(scope);
   const body = await cerebrasClient.chat.completions.create({
     messages: cerebrasMessages,
     model,
@@ -499,7 +503,7 @@ async function cerebrasCall(
     top_p: 1,
     stream: false,
     ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
-  });
+  }, scopedSignal ? { signal: scopedSignal, maxRetries: 0 } : undefined);
   const response = body as { choices?: Array<{ message?: { content?: string | null } }> };
   const text = response.choices?.[0]?.message?.content;
   if (!text) throw new Error("Cerebras empty response");
@@ -521,6 +525,7 @@ async function geminiCall(
   maxTokens: number,
   jsonMode: boolean,
   opts: GeminiOptions = {},
+  scope?: QuickBreakScope,
 ): Promise<string> {
   if (!GEMINI_API_KEY) throw new Error("GEMINI_API_KEY not set");
   const systemMsg = messages.find(m => m.role === "system")?.content ?? "";
@@ -560,7 +565,7 @@ async function geminiCall(
     if (remaining < 1500) break;
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${GEMINI_API_KEY}`;
     const send = (withThinking: boolean) =>
-      fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: buildBody(withThinking), signal: AbortSignal.timeout(Math.max(1000, timeoutMs - (now() - started))) });
+      quickBudgetFetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: buildBody(withThinking), signal: AbortSignal.timeout(Math.max(1000, timeoutMs - (now() - started))) }, scope);
     try {
       let withThinking = true;
       let attempt = await send(withThinking);
@@ -583,6 +588,7 @@ async function geminiCall(
       res = attempt;
       break;
     } catch (err) {
+      quickBreakSignal(scope); // a cancelled request must not put the provider in cooldown
       const msg = err instanceof Error ? err.message : String(err);
       if (/abort|timeout/i.test(msg)) geminiCooldown.set(model, now() + 60_000);
       throw err;
@@ -622,9 +628,10 @@ async function openRouterCall(
   temperature: number,
   maxTokens: number,
   jsonMode: boolean,
+  scope?: QuickBreakScope,
 ): Promise<string> {
   if (!OPENROUTER_API_KEY) throw new Error("OPENROUTER_API_KEY not set");
-  const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+  const res = await quickBudgetFetch("https://openrouter.ai/api/v1/chat/completions", {
     method: "POST",
     signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
     headers: {
@@ -641,7 +648,7 @@ async function openRouterCall(
       ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
       messages,
     }),
-  });
+  }, scope);
   if (!res.ok) {
     const text = await res.text();
     throw new Error(`OPENROUTER_${res.status}: ${text.slice(0, 150)}`);
@@ -653,11 +660,13 @@ async function openRouterCall(
 }
 
 /** OpenAI Chat Completions. Newer model families (gpt-5, o-series) reject `temperature`, so it is left out for them. */
-async function openAICall(messages: ChatMessage[], model: string, temperature: number, maxTokens: number, jsonMode: boolean, extra: { timeoutMs?: number; schema?: { name: string; schema: Record<string, unknown> } } = {}): Promise<string> {
+async function openAICall(messages: ChatMessage[], model: string, temperature: number, maxTokens: number, jsonMode: boolean, extra: { timeoutMs?: number; schema?: { name: string; schema: Record<string, unknown> } } = {},
+  scope?: QuickBreakScope,
+): Promise<string> {
   if (!OPENAI_API_KEY) throw new Error("OPENAI_API_KEY not set");
   // Only the older families are known to accept `temperature`; newer ones (gpt-5, gpt-6, o-series) may reject it.
   const fixedTemp = !/^(gpt-4|gpt-3)/i.test(model);
-  const res = await fetch("https://api.openai.com/v1/chat/completions", {
+  const res = await quickBudgetFetch("https://api.openai.com/v1/chat/completions", {
     method: "POST",
     signal: AbortSignal.timeout(extra.timeoutMs ?? OPENAI_TIMEOUT_MS),
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${OPENAI_API_KEY}` },
@@ -670,7 +679,7 @@ async function openAICall(messages: ChatMessage[], model: string, temperature: n
         : jsonMode ? { response_format: { type: "json_object" } } : {}),
       messages,
     }),
-  });
+  }, scope);
   if (!res.ok) {
     const text = await res.text();
     throw new Error(`OPENAI_${res.status}: ${text.slice(0, 150)}`);
@@ -693,9 +702,10 @@ async function mistralCall(
   temperature: number,
   maxTokens: number,
   jsonMode: boolean,
+  scope?: QuickBreakScope,
 ): Promise<string> {
   if (!MISTRAL_API_KEY) throw new Error("MISTRAL_API_KEY not set");
-  const res = await fetch("https://api.mistral.ai/v1/chat/completions", {
+  const res = await quickBudgetFetch("https://api.mistral.ai/v1/chat/completions", {
     method: "POST",
     signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
     headers: {
@@ -709,7 +719,7 @@ async function mistralCall(
       ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
       messages,
     }),
-  });
+  }, scope);
   if (!res.ok) {
     const text = await res.text();
     throw new Error(`MISTRAL_${res.status}: ${text.slice(0, 150)}`);
@@ -786,6 +796,7 @@ type ProviderFn = {
   temperature: number,
   maxTokens: number,
   jsonMode: boolean,
+  scope?: QuickBreakScope,
   ) => Promise<string>;
 };
 
@@ -793,7 +804,7 @@ function getFastChain(): ProviderFn[] {
   const chain: ProviderFn[] = [];
   if (GROQ_API_KEY) {
     // gpt-oss-120b first — strongest reasoning of any free model
-    chain.push({ label: `groq:${GROQ_MODEL}`, call: (m, t, mt, j) => groqCall(m, GROQ_MODEL, t, mt, j) });
+    chain.push({ label: `groq:${GROQ_MODEL}`, call: (m, t, mt, j, scope) => groqCall(m, GROQ_MODEL, t, mt, j, false, scope) });
     // FIX (Sept 2026): llama-3.3-70b-versatile was decommissioned by Groq on
     // 08/16/26 (see console.groq.com/docs/deprecations). qwen/qwen3.6-27b was
     // Groq's listed replacement — using it instead of gpt-oss-120b again
@@ -810,27 +821,27 @@ function getFastChain(): ProviderFn[] {
     // a one-time event — the next time this 404s, check
     // console.groq.com/docs/deprecations again rather than assume something
     // else broke.
-    chain.push({ label: "groq:qwen/qwen3.8-27b", call: (m, t, mt, j) => groqCall(m, "qwen/qwen3.8-27b", t, mt, j) });
+    chain.push({ label: "groq:qwen/qwen3.8-27b", call: (m, t, mt, j, scope) => groqCall(m, "qwen/qwen3.8-27b", t, mt, j, false, scope) });
   }
   if (OPENROUTER_API_KEY) {
     // Fixed free-router (see PROVIDER STATUS at top of file) — the real
     // second leg, ahead of the two providers below that now require a card
     // (Cerebras) or are unreliable (Gemini) as of Aug 2026.
-    chain.push({ label: `openrouter:${OPENROUTER_MODEL}`, call: (m, t, mt, j) => openRouterCall(m, OPENROUTER_MODEL, t, mt, j) });
+    chain.push({ label: `openrouter:${OPENROUTER_MODEL}`, call: (m, t, mt, j, scope) => openRouterCall(m, OPENROUTER_MODEL, t, mt, j, scope) });
   }
   if (MISTRAL_API_KEY) {
     // La Plateforme's free "Experiment" tier — a genuinely separate ceiling
     // from every provider above, not another router over the same models.
-    chain.push({ label: `mistral:${MISTRAL_MODEL}`, call: (m, t, mt, j) => mistralCall(m, MISTRAL_MODEL, t, mt, j) });
+    chain.push({ label: `mistral:${MISTRAL_MODEL}`, call: (m, t, mt, j, scope) => mistralCall(m, MISTRAL_MODEL, t, mt, j, scope) });
   }
   if (GEMINI_API_KEY) {
-    chain.push({ label: `gemini:${GEMINI_MODEL}`, call: (m, t, mt, j) => geminiCall(m, t, mt, j) });
+    chain.push({ label: `gemini:${GEMINI_MODEL}`, call: (m, t, mt, j, scope) => geminiCall(m, t, mt, j, undefined, scope) });
   }
   if (CEREBRAS_API_KEY) {
     // Best-effort last resort — no-card free tier ended Aug 2026, see
     // PROVIDER STATUS at top of file. Only reachable if a card + credits
     // have been added.
-    chain.push({ label: `cerebras:${CEREBRAS_MODEL}`, call: (m, t, mt, j) => cerebrasCall(m, CEREBRAS_MODEL, t, mt, j) });
+    chain.push({ label: `cerebras:${CEREBRAS_MODEL}`, call: (m, t, mt, j, scope) => cerebrasCall(m, CEREBRAS_MODEL, t, mt, j, scope) });
   }
   return chain;
 }
@@ -846,7 +857,7 @@ function getReasoningChain(): ProviderFn[] {
     // actually start succeeding again — see the reasoning_effort fix in
     // groqCall above (it was burning its whole token budget on internal
     // reasoning before ever writing an answer; lowered to "low").
-    chain.push({ label: `groq:${GROQ_REASONING_MODEL}`, call: (m, t, mt, j) => groqCall(m, GROQ_REASONING_MODEL, t, mt, j, true) });
+    chain.push({ label: `groq:${GROQ_REASONING_MODEL}`, call: (m, t, mt, j, scope) => groqCall(m, GROQ_REASONING_MODEL, t, mt, j, true, scope) });
 
     // FIX (Sept 23, 2026 — production log buildmind-log-export-2026-09-23):
     // moved qwen up from 5th to 2nd position. Mistral was placed ahead of
@@ -866,7 +877,7 @@ function getReasoningChain(): ProviderFn[] {
     // Sept 3 reorder below — re-check next time any of Mistral/OpenRouter/
     // Gemini are confirmed reliable again, don't leave qwen pinned here
     // out of habit once the picture changes.
-    chain.push({ label: "groq:qwen/qwen3.8-27b", call: (m, t, mt, j) => groqCall(m, "qwen/qwen3.8-27b", t, mt, j, true) });
+    chain.push({ label: "groq:qwen/qwen3.8-27b", call: (m, t, mt, j, scope) => groqCall(m, "qwen/qwen3.8-27b", t, mt, j, true, scope) });
   }
   // FIX (Sept 3, 2026): production logs (Vercel function export,
   // 2026-09-03T08-48-40) show OpenRouter's free-router and direct Gemini
@@ -884,7 +895,7 @@ function getReasoningChain(): ProviderFn[] {
   // STILL HERE, still worth trying, now 3rd/4th/5th rather than 2nd — see
   // the Sept 23 fix above for why qwen jumped ahead of all three of these.
   if (MISTRAL_API_KEY) {
-    chain.push({ label: `mistral:${MISTRAL_MODEL}`, call: (m, t, mt, j) => mistralCall(m, MISTRAL_MODEL, t, mt, j) });
+    chain.push({ label: `mistral:${MISTRAL_MODEL}`, call: (m, t, mt, j, scope) => mistralCall(m, MISTRAL_MODEL, t, mt, j, scope) });
   }
   // CRITIC DIVERSITY: gpt-oss critiquing gpt-oss shares blind spots — a model
   // rarely catches its own failure modes. OpenRouter's free-router is a
@@ -894,35 +905,35 @@ function getReasoningChain(): ProviderFn[] {
   // all as of Aug 2026). This is the real diversity source for Critic/Verifier
   // — demoted below Mistral (and now qwen) only while it's actively broken.
   if (OPENROUTER_API_KEY) {
-    chain.push({ label: `openrouter:${OPENROUTER_MODEL}`, call: (m, t, mt, j) => openRouterCall(m, OPENROUTER_MODEL, t, mt, j) });
+    chain.push({ label: `openrouter:${OPENROUTER_MODEL}`, call: (m, t, mt, j, scope) => openRouterCall(m, OPENROUTER_MODEL, t, mt, j, scope) });
   }
   // Direct Gemini — best-effort, see PROVIDER STATUS at top of file.
   if (GEMINI_API_KEY) {
-    chain.push({ label: `gemini:${GEMINI_MODEL}`, call: (m, t, mt, j) => geminiCall(m, t, mt, j) });
+    chain.push({ label: `gemini:${GEMINI_MODEL}`, call: (m, t, mt, j, scope) => geminiCall(m, t, mt, j, undefined, scope) });
   }
   if (CEREBRAS_API_KEY) {
     // Best-effort last resort — card-gated as of Aug 2026, see PROVIDER STATUS.
-    chain.push({ label: `cerebras:${CEREBRAS_REASONING_MODEL}`, call: (m, t, mt, j) => cerebrasCall(m, CEREBRAS_REASONING_MODEL, t, mt, j) });
+    chain.push({ label: `cerebras:${CEREBRAS_REASONING_MODEL}`, call: (m, t, mt, j, scope) => cerebrasCall(m, CEREBRAS_REASONING_MODEL, t, mt, j, scope) });
   }
   return chain;
 }
 function getFallbackChain(): ProviderFn[] {
   const chain: ProviderFn[] = [];
   if (OPENROUTER_API_KEY) {
-    chain.push({ label: `openrouter:${OPENROUTER_MODEL}`, call: (m, t, mt, j) => openRouterCall(m, OPENROUTER_MODEL, t, mt, j) });
+    chain.push({ label: `openrouter:${OPENROUTER_MODEL}`, call: (m, t, mt, j, scope) => openRouterCall(m, OPENROUTER_MODEL, t, mt, j, scope) });
   }
   if (GROQ_API_KEY) {
-    chain.push({ label: `groq:${GROQ_MODEL}`, call: (m, t, mt, j) => groqCall(m, GROQ_MODEL, t, mt, j) });
+    chain.push({ label: `groq:${GROQ_MODEL}`, call: (m, t, mt, j, scope) => groqCall(m, GROQ_MODEL, t, mt, j, false, scope) });
   }
   if (GEMINI_API_KEY) {
-    chain.push({ label: `gemini:${GEMINI_MODEL}`, call: (m, t, mt, j) => geminiCall(m, t, mt, j) });
+    chain.push({ label: `gemini:${GEMINI_MODEL}`, call: (m, t, mt, j, scope) => geminiCall(m, t, mt, j, undefined, scope) });
   }
   if (MISTRAL_API_KEY) {
-    chain.push({ label: `mistral:${MISTRAL_MODEL}`, call: (m, t, mt, j) => mistralCall(m, MISTRAL_MODEL, t, mt, j) });
+    chain.push({ label: `mistral:${MISTRAL_MODEL}`, call: (m, t, mt, j, scope) => mistralCall(m, MISTRAL_MODEL, t, mt, j, scope) });
   }
   if (CEREBRAS_API_KEY) {
     // Best-effort last resort — card-gated as of Aug 2026, see PROVIDER STATUS.
-    chain.push({ label: `cerebras:${CEREBRAS_MODEL}`, call: (m, t, mt, j) => cerebrasCall(m, CEREBRAS_MODEL, t, mt, j) });
+    chain.push({ label: `cerebras:${CEREBRAS_MODEL}`, call: (m, t, mt, j, scope) => cerebrasCall(m, CEREBRAS_MODEL, t, mt, j, scope) });
   }
   return chain;
 }
@@ -950,6 +961,7 @@ export async function callModel(
      * matter in practice, not just in theory.
      */
     deadlineMs?: number;
+    quickScope?: QuickBreakScope;
     /**
      * Try Gemini first, then the normal chain. For pages where depth matters more than speed
      * (Break My Startup, AI Coach). Never set on Today. Ignored when Gemini is not configured
@@ -969,6 +981,7 @@ export async function callModel(
     maxTokens = 600,
     jsonMode = false,
     deadlineMs,
+    quickScope,
     prefer,
     feature,
     geminiTimeoutMs: requestedGeminiTimeout = 14_000,
@@ -987,7 +1000,7 @@ export async function callModel(
     // Gemini leads with its own longer timeout; its normal slot in the chain is dropped so a slow
     // Gemini is not tried twice.
     chain = [
-      { label: `gemini:${GEMINI_MODEL}`, call: (m, t, mt, j) => geminiCall(m, t, mt, j, { timeoutMs: geminiTimeoutMs, thinking: geminiThinking }) },
+      { label: `gemini:${GEMINI_MODEL}`, call: (m, t, mt, j, scope) => geminiCall(m, t, mt, j, { timeoutMs: geminiTimeoutMs, thinking: geminiThinking }, scope) },
       ...chain.filter((p) => !p.label.startsWith("gemini:")),
     ];
   }
@@ -995,7 +1008,7 @@ export async function callModel(
   // OpenAI leads every chain when it is configured, whatever the role or the Gemini preference.
   if (OPENAI_ENABLED) {
     const model = role === "reasoning" ? OPENAI_REASONING_MODEL : OPENAI_MODEL;
-    chain = [{ label: `openai:${model}`, call: (m, t, mt, j) => openAICall(m, model, t, mt, j) }, ...chain];
+    chain = [{ label: `openai:${model}`, call: (m, t, mt, j, scope) => openAICall(m, model, t, mt, j, undefined, scope) }, ...chain];
   }
 
   if (chain.length === 0) {
@@ -1039,6 +1052,7 @@ export async function callModel(
   const effectiveDeadline = deadlineMs ?? (Date.now() + 9000 + (geminiFirst ? geminiTimeoutMs : 0) + (OPENAI_ENABLED ? OPENAI_TIMEOUT_MS : 0));
 
   for (const provider of chain) {
+    quickBreakSignal(quickScope);
     if (Date.now() >= effectiveDeadline) {
       console.warn(`[ai-providers] ${role} call deadline reached before trying ${provider.label} — stopping early rather than risk the function timeout`);
       break;
@@ -1055,13 +1069,14 @@ export async function callModel(
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
           text = await Promise.race([
-            provider.call(messages, temperature, maxTokens, jsonMode),
+            provider.call(messages, temperature, maxTokens, jsonMode, quickScope),
             new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("deadline reached mid-call")), remaining); }),
           ]);
         } finally { if (timer) clearTimeout(timer); }
       } else {
-        text = await provider.call(messages, temperature, maxTokens, jsonMode);
+        text = await provider.call(messages, temperature, maxTokens, jsonMode, quickScope);
       }
+      quickBreakSignal(quickScope);
       if (jsonMode) assertValidJSONModeOutput(text);
       console.info(`[ai-providers] ${role} succeeded via ${provider.label}`);
       console.info("[ai-attempt]", JSON.stringify({ feature: feature ?? role, requested: chain[0].label, used: provider.label, ok: true, ms: Date.now() - callStartedAt, fellBack: provider !== chain[0], reason: errors.length ? errors[errors.length - 1].slice(0, 120) : undefined }));
@@ -1078,6 +1093,7 @@ export async function callModel(
       noteModelCall({ provider: provider.label, ms: Date.now() - callStartedAt, inTokens: Math.round(messages.reduce((n, m) => n + m.content.length, 0) / 4), outTokens: Math.round(text.length / 4) });
       return text;
     } catch (err) {
+      quickBreakSignal(quickScope);
       const msg = err instanceof Error ? err.message : String(err);
       errors.push(msg);
       console.info("[ai-attempt]", JSON.stringify({ feature: feature ?? role, requested: chain[0].label, used: provider.label, ok: false, ms: Date.now() - callStartedAt, reason: msg.slice(0, 120) }));

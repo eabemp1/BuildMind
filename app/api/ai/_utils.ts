@@ -1,3 +1,4 @@
+import type { QuickBreakScope } from "@/lib/server/breakQuickBudget";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { spendAIUsage, AIUsageUnavailableError, type SpendResult } from "@/lib/server/aiUsageStore";
 import { normalizePlan } from "@/lib/plan";
@@ -211,7 +212,7 @@ export async function groqChat(systemPrompt: string, messages: { role: "user" | 
  * groqJSON — calls Groq expecting a JSON object response.
  * Use this for structured data (roadmaps, analysis, etc).
  */
-export async function groqJSON<T>(systemPrompt: string, userPrompt: string, extra: { prefer?: "gemini"; geminiTimeoutMs?: number; feature?: string; temperature?: number } = {}): Promise<T> {
+export async function groqJSON<T>(systemPrompt: string, userPrompt: string, extra: { prefer?: "gemini"; geminiTimeoutMs?: number; feature?: string; temperature?: number; quickScope?: QuickBreakScope } = {}): Promise<T> {
   return callModelJSON<T>(
     [
       { role: "system", content: systemPrompt },
