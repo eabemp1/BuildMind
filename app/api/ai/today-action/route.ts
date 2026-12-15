@@ -34,7 +34,6 @@ import { evaluateAIOutput, failsHardPreScreen } from "@/lib/aiEvaluator";
 import { getPromptForRequest, loadActivePrompts } from "@/lib/promptRegistry";
 import { upsertTodayActionCache } from "@/lib/todayActionCache";
 import { logQualityEvent } from "@/lib/today/telemetry";
-import { buildTodayPersonalisationContext } from "@/lib/todayPersonalisationContext";
 import { loadBehavioralContext } from "@/lib/behavioralLayers";
 import { summarizeFounderIntelligenceForClient, type FounderIntelligenceState } from "@/lib/founderIntelligence";
 import { loadTodayActionContext } from "@/lib/todayActionContext";
@@ -621,10 +620,6 @@ INSTRUCTION: Use what_tried and what_happened as the primary signal for today's 
       if (knowledgeContext) lastReflectionContext += `\n\n${knowledgeContext}`;
     }
 
-    if (hasAdminEnv() && projectId) {
-      personalisationCtx = await buildTodayPersonalisationContext(userId, projectId);
-    }
-
     {
       const brief = buildFirstDaysBrief({
         actionsShown: countBlockEntries(personalisationCtx.recentActionsBlock),
@@ -677,8 +672,8 @@ INSTRUCTION: Use what_tried and what_happened as the primary signal for today's 
     if (missionGrounding.length) lastReflectionContext += `\n\n${groundingPromptBlock(missionGrounding)}`;
     const fallbackInput = { userType: inferProjectAudience(targetUsers, title, projectContext, problem), problemDesc: inferProjectProblem(problem, title, projectContext), productName: title?.trim() || "your product", stage, blocker: recentTasksParsed[0]?.outcome === "blocked" ? personalisationCtx.recurringBlockers[0] : (lacksContacts(personalisationCtx.recurringBlockers) ?? undefined) };
     const fallbackSeed = `${userId}:${new Date().toISOString().slice(0, 10)}`;
-    // A new founder's first task comes from the hand-written bank (lib/todayFirstRun.ts), not free-form generation.
-    const curated = isFirstRun(recentTasksParsed) && !fallbackInput.blocker ? firstRunTask(stage, fallbackInput, fallbackSeed, personalisationCtx.ledger, excludeAction, await loadSavedStrike(userId)) : null;
+    // Use the first-run bank only when there is no confirmed project Work result to reason from.
+    const curated = isFirstRun(recentTasksParsed) && !fallbackInput.blocker && !personalisationCtx.workOutcomeBlock ? firstRunTask(stage, fallbackInput, fallbackSeed, personalisationCtx.ledger, excludeAction, await loadSavedStrike(userId)) : null;
     const kindFallback = curated ?? fallbackForKind(mission.kind, fallbackInput, fallbackSeed, personalisationCtx.ledger);
 
     // NOTE: founderIntelligence loading + prediction recording already
