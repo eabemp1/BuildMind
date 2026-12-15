@@ -199,7 +199,7 @@ export async function upsertTodayActionCache(
  * just read. If anything else wrote in between (Today saving its own action, another project, another request) nothing
  * is written and the result is "conflict", so a slow briefing can never replace a newer action. Throws only on a real
  * database error. A row already holding an action for the same day is never replaced: this project's own is a "conflict", another project's is left alone ("other_project").
- * Used by the on-demand briefing; the night batch keeps `upsertTodayActionCache`.
+ * Used by the on-demand briefing and the account-scoped Work → Today pilot in the night batch.
  */
 export async function commitBriefingActionCache(
   admin: SupabaseAdminLike,

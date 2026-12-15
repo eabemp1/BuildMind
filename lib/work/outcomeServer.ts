@@ -26,8 +26,12 @@ export async function checkLiveWorkProject(db: DB, user: string, project: string
   }
 }
 
+export function workOutcomeTodayEnabledFor(user: string): boolean {
+  return process.env.WORK_OUTCOME_TODAY_CONTEXT === "1" && workOutcomePilotEnabledFor(user);
+}
+
 export async function loadWorkOutcomePrompt(db: DB, user: string, project: string): Promise<string> {
-  if (process.env.WORK_OUTCOME_TODAY_CONTEXT !== "1" || !workOutcomePilotEnabledFor(user)) return "";
+  if (!workOutcomeTodayEnabledFor(user)) return "";
   try {
     const scope = await checkLiveWorkProject(db, user, project);
     if (scope.state !== "live") return "";

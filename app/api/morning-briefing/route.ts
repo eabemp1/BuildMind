@@ -27,6 +27,7 @@ import { loadTestMode } from "@/lib/testMode";
 import { guardBriefing } from "@/lib/briefingTestGuard";
 import { pickBriefingForProject, todayActionForProject } from "@/lib/briefingScope";
 import { resolveActionId, resolveTodayAction } from "@/lib/server/actionPin";
+import { loadWorkOutcomePrompt, workOutcomeTodayEnabledFor } from "@/lib/work/outcomeServer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -203,6 +204,11 @@ export async function GET(req: Request) {
 
         // A test run's history is made up: no avoidance or repeated-topic reading from it.
         const testRun = await loadTestMode(admin, ctx.user_id);
+        const pilotProject = !testRun && workOutcomeTodayEnabledFor(ctx.user_id) ? activeProject : null;
+        const localDay = new Date(Date.now() + tzOffset * 60 * 60 * 1000).toISOString().slice(0, 10);
+        const briefingDay = pilotProject ? localDay : today;
+        const scope = pilotProject ? { projectId: pilotProject.id, dayKey: localDay } : null;
+        const fixed = scope ? await resolveTodayAction(admin, ctx.user_id, scope) : null;
         const reflexionCtx = {
           // Prefer project-level startup_summary (kept up-to-date when project fields change).
           // founder_context.startup_summary is never written by the app and will always be NULL.
@@ -221,28 +227,40 @@ export async function GET(req: Request) {
           projectWeaknesses: activeProject?.validation_weaknesses ?? [],
           projectStage: activeProject?.startup_stage ?? ctx.current_stage ?? "Idea",
           projectId: activeProject?.id,
+          ...(scope ? {
+            fixedAction: fixed?.task,
+            workOutcomeBlock: await loadWorkOutcomePrompt(admin, ctx.user_id, scope.projectId),
+          } : {}),
         };
 
         const briefing = guardBriefing(await generateMorningBriefing(reflexionCtx), testRun);
-        // Explicit columns: `gaps` is not a column, so spreading the whole briefing could not insert.
-        await admin.from("morning_briefings").insert({
-          user_id: ctx.user_id,
-          win: briefing.win,
-          risk: briefing.risk,
-          action: briefing.action,
-          raw_context: { gaps: briefing.gaps ?? [], stage: reflexionCtx.stage, projectId: activeProject?.id ?? null, dayKey: today, actionKey: activeProject ? await resolveActionId(admin, ctx.user_id, { projectId: activeProject.id, dayKey: today, task: briefing.action }) : null },
-          delivered_at: new Date().toISOString(),
-        });
-        if (briefing.action) {
-          recordActionShown({
-            userId: ctx.user_id,
-            projectId: activeProject?.id ?? undefined,
-            sessionId: `morning_briefing:${ctx.user_id}:${today}`,
-            stage: activeProject?.startup_stage ?? ctx.current_stage ?? "Idea",
-            actionShown: briefing.action,
-            criticPersona: "morning_briefing",
-          }).catch(() => {});
+        if (scope) {
+          const current = await resolveTodayAction(admin, ctx.user_id, scope);
+          if ((current?.actionId ?? null) !== (fixed?.actionId ?? null)) { skipped++; continue; }
         }
+        // Persist after the guarded cache commit for the pilot; other callers retain their existing timing.
+        const saveBriefing = async () => {
+          // Explicit columns: `gaps` is not a column, so spreading the whole briefing could not insert.
+          await admin.from("morning_briefings").insert({
+            user_id: ctx.user_id,
+            win: briefing.win,
+            risk: briefing.risk,
+            action: briefing.action,
+            raw_context: { gaps: briefing.gaps ?? [], stage: reflexionCtx.stage, projectId: activeProject?.id ?? null, dayKey: briefingDay, actionKey: activeProject ? await resolveActionId(admin, ctx.user_id, { projectId: activeProject.id, dayKey: briefingDay, task: briefing.action }) : null },
+            delivered_at: new Date().toISOString(),
+          });
+          if (briefing.action) {
+            recordActionShown({
+              userId: ctx.user_id,
+              projectId: activeProject?.id ?? undefined,
+              sessionId: `morning_briefing:${ctx.user_id}:${briefingDay}`,
+              stage: activeProject?.startup_stage ?? ctx.current_stage ?? "Idea",
+              actionShown: briefing.action,
+              criticPersona: "morning_briefing",
+            }).catch(() => {});
+          }
+        };
+        if (!scope) await saveBriefing();
 
         // FIX: the nightly job used to cache a task regardless of execution
         // debt, so a founder who should hit the live "you're avoiding X"
@@ -272,17 +290,19 @@ export async function GET(req: Request) {
           debtSuppressedOvernight = suppressed;
         } catch { /* non-fatal — if the debt check itself fails, fall back to caching as before */ }
 
-        if (activeProject?.id && !debtSuppressedOvernight) {
-          await upsertTodayActionCache(
-            admin,
-            ctx.user_id,
-            buildTodayActionCacheFromBriefing({
-              briefing,
-              project: activeProject,
-              stage: activeProject.startup_stage ?? ctx.current_stage ?? "Idea",
-              timezoneOffset: tzOffset,
-            }),
-          );
+        if (activeProject?.id && !debtSuppressedOvernight && !fixed) {
+          const cache = buildTodayActionCacheFromBriefing({
+            briefing,
+            project: activeProject,
+            stage: activeProject.startup_stage ?? ctx.current_stage ?? "Idea",
+            timezoneOffset: tzOffset,
+          });
+          if (scope) {
+            const committed = await commitBriefingActionCache(admin, ctx.user_id, cache);
+            if (committed === "conflict") { skipped++; continue; }
+          } else {
+            await upsertTodayActionCache(admin, ctx.user_id, cache);
+          }
 
           // ── Mirror momentum + write execution_score onto projects ───────────
           // momentum_score is NEVER computed here — founder_context is the
@@ -310,6 +330,7 @@ export async function GET(req: Request) {
             .eq("id", activeProject.id)
             .eq("user_id", ctx.user_id);
         }
+        if (scope) await saveBriefing();
         generated++;
       } catch (e) {
         errors.push(`${ctx.user_id}: ${String(e).slice(0, 80)}`);
@@ -467,6 +488,9 @@ export async function GET(req: Request) {
     projectStage: activeProject?.startup_stage ?? ctx?.current_stage ?? "Idea",
     projectId: activeProject?.id,
     fixedAction: todaysTask ?? undefined,
+    workOutcomeBlock: !testRun && activeProject?.id
+      ? await loadWorkOutcomePrompt(admin, user.id, activeProject.id)
+      : "",
   };
 
   // A fresh user-triggered generation spends the plan allowance (cached reads above stay free).

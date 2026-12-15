@@ -16,6 +16,12 @@ describe("generateMorningBriefing with Today's task already chosen", () => {
     expect(r.action).toBe("Interview three people about their current workarounds");
     expect(h.prompts.at(-1)).toContain("TODAY'S TASK");
   });
+  it("includes bounded Work context once when recommending, without treating a pilot as a win", async () => {
+    const workOutcomeBlock = "CONFIRMED WORK: They agreed to an unpaid pilot; this is not revenue.";
+    const r = await generateMorningBriefing({ ...(ctx as object), workOutcomeBlock } as never);
+    expect(h.prompts.at(-1)?.split(workOutcomeBlock)).toHaveLength(2);
+    expect(r.win).toBe("");
+  });
   it("without one, the briefing writes its own action as before", async () => {
     const r = await generateMorningBriefing(ctx);
     expect(r.action).toBe("Write a landing page");

@@ -30,6 +30,21 @@ describe("bounded Work result input for Today", () => {
     expect(workOutcomePrompt([{ day: "other input", kind: "paid" }])).toBe("");
     expect(workOutcomePrompt([{ day: "2026-12-11", kind: "note" }])).toBe("");
   });
+  it("turns a recent unpaid pilot agreement into a concrete next step without claiming it ran", () => {
+    const block = workOutcomePrompt([{ day: "2026-12-15", kind: "pilot_agreed", who: "PRIVATE" }]);
+    expect(block).toContain("confirm the start date");
+    expect(block).toContain("one measurable success criterion");
+    expect(block).toContain("Do not imply the pilot started, generated insights, or was paid");
+    expect(block).not.toContain("PRIVATE");
+  });
+  it("does not prescribe pilot follow-up after a newer result says it was delivered", () => {
+    const block = workOutcomePrompt([
+      { day: "2026-12-15", kind: "delivered" },
+      { day: "2026-12-14", kind: "pilot_agreed" },
+    ]);
+    expect(block).toContain("The pilot was delivered");
+    expect(block).not.toContain("confirm the start date");
+  });
   it("does not even load the project for a signed-in account outside the Work pilot", async () => {
     vi.stubEnv("WORK_OUTCOME_LINEAGE", "1");
     vi.stubEnv("WORK_OUTCOME_TODAY_CONTEXT", "1");
