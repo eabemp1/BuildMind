@@ -45,5 +45,8 @@ export function workOutcomePrompt(rows: unknown): string {
     "RECENT FOUNDER-REPORTED RESULTS FROM TESTS THEY CONFIRMED RUNNING IN THIS PROJECT:",
     ...parsed.data.map(r => "- " + r.day + ": " + OUTCOME_LABEL[r.kind]),
     "Use these only when relevant to the next step. Silence is not rejection, intent to pay is not payment, and agreeing to a pilot is not revenue. These are not independently verified.",
+    ...(parsed.data[0]?.kind === "pilot_agreed"
+      ? ["If this latest unpaid pilot agreement is relevant and there is no already-chosen task, make the next action to confirm the start date and one measurable success criterion with the prospective participant. Do not substitute brainstorming or prioritizing ideas. Do not imply the pilot started, generated insights, or was paid."]
+      : []),
   ].join("\n");
 }
