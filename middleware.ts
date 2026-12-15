@@ -117,6 +117,8 @@ export async function middleware(request: NextRequest) {
     // 'wasm-unsafe-eval' lets the on-device screenshot reader (WebAssembly) run. It does not allow eval() of strings.
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' 'wasm-unsafe-eval'${devScriptSources}`,
     "worker-src 'self' blob:",
+    // Reflection recordings replay from an in-tab object URL, not a remote source.
+    ...(request.nextUrl.pathname === "/reflect" ? ["media-src 'self' blob:"] : []),
     // This app intentionally uses React style attributes throughout the UI.
     // Do not pair a style nonce with 'unsafe-inline': CSP3 browsers ignore
     // 'unsafe-inline' when a nonce is present, which breaks those style attrs.
