@@ -47,6 +47,17 @@ describe("local voice reflection field suggestions", () => {
       action: "I did not send the pitch yet.", unassigned: ["I message founders every day."],
     });
   });
+  it("sorts ordinary spoken transitions, without requiring exact cue phrases", () => {
+    const raw = "So today I spoke with three founders, but only one got back to me. Turns out the shorter message worked. The demo link kept failing.";
+    expect(suggestVoiceReflectionFields(raw)).toMatchObject({
+      transcript: raw, action: "So today I spoke with three founders", outcome: "only one got back to me.",
+      takeaway: "Turns out the shorter message worked.", blocker: "The demo link kept failing.", unassigned: [],
+    });
+  });
+  it("keeps hedged and future claims unsorted", () => {
+    const raw = "So tomorrow I will speak with three founders. Maybe one got back to me. The demo link might fail. So if I sent five, two replied.";
+    expect(suggestVoiceReflectionFields(raw)).toMatchObject({ action: "", outcome: "", takeaway: "", blocker: "", unassigned: ["So tomorrow I will speak with three founders.", "Maybe one got back to me.", "The demo link might fail.", "So if I sent five, two replied."] });
+  });
   it("retains an existing typed action while filling other empty fields", () => {
     const result = applyVoiceDraft({ ...empty, whatTried: "Typed attempt", blocker: "" }, suggestVoiceReflectionFields(transcript));
     expect(result.next).toEqual({ whatTried: "Typed attempt", whatHappened: "two replied",
