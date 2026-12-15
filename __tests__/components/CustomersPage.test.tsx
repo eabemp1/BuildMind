@@ -172,6 +172,8 @@ describe("Find customers page", () => {
     expect(text()).toContain("shows no email, phone number or contact page");
     expect(Array.from(host.querySelectorAll("button")).filter((b) => /Copy message/.test(b.textContent ?? ""))).toHaveLength(1); // only Page Co can be copied
     expect(text()).toContain("3 local prospects to verify");
+    expect(text()).toContain("1 ready to contact");
+    expect(text()).not.toContain("3 not contacted yet");
   });
 
   it("the empty state says no local prospect to verify, and a failed search is shown as a failure, not as zero matches", async () => {
