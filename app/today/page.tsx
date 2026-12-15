@@ -32,6 +32,7 @@ import { createClient } from "@/lib/supabase/client";
 import { selectActiveProject, useActiveProjectId, useProjectSummariesQuery, queryKeys, useFounderScorecardQuery } from "@/lib/queries";
 import { useQueryClient } from "@tanstack/react-query";
 import TodayCommandCenter from "@/components/today/TodayCommandCenter";
+import TodayConnectorSuggestion from "@/components/today/TodayConnectorSuggestion";
 import { statedMinutes, timeLabel } from "@/lib/today/minutes";
 import { acceptBriefingReply } from "@/lib/briefingReply";
 import TaskAudience from "@/components/today/TaskAudience";
@@ -2594,6 +2595,9 @@ function TodayContent() {
               firstStep={actionData?.firstStep ?? null}
               onEngage={setTimerRunning}
             />
+            {userId && activeProjectId && aiAction?.action && !done && !actionLoading && !replacingTask && !aiAction.radarItemId && (
+              <TodayConnectorSuggestion userId={userId} projectId={activeProjectId} task={sanitizeOutput(aiAction.action)} />
+            )}
             {actionData.isLowConfidence && (
               <div style={{ marginTop: isMobile ? 12 : 0 }}>
                 <ContextAlignmentCard intelligence={actionData.intelligence} />
