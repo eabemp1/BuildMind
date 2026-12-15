@@ -1,6 +1,6 @@
 "use client";
 
-import { useSidePane } from "@/components/layout/side-pane-context";
+import { useScopedCoachThread } from "@/components/layout/side-pane-context";
 import { FactsCard } from "@/components/coach/FactsCard";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -13,7 +13,7 @@ import { updateAchievementStats, checkAndUnlockAchievements, getAchievementStats
 import { trackEvent } from "@/lib/analytics";
 import { createClient } from "@/lib/supabase/client";
 import { storage } from "@/lib/storage";
-import { fetchBehaviorState, persistBehaviorState } from "@/lib/userBehaviorState";
+import { fetchBehaviorState } from "@/lib/userBehaviorState";
 import AIUsageBadge from "@/components/AIUsageBadge";
 import { ConfidenceBadge } from "@/components/ConfidenceBadge";
 import { Send, Brain, Sparkles, Zap, ChevronRight, ArrowUpRight, PanelRight, X, Globe } from "lucide-react";
@@ -257,18 +257,17 @@ function AICoachPageInner() {
   const activeProjectId = useActiveProjectId();
   const activeProject = selectActiveProject(summaries, activeProjectId);
   const { data: overview, isLoading: overviewLoading } = useDashboardOverviewQuery(activeProject?.id);
-  // One conversation, shared with the side Coach pane.
-  const { coachMessages, setCoachMessages } = useSidePane();
-  const messages = coachMessages as ChatMessage[];
-  const setMessages = setCoachMessages as React.Dispatch<React.SetStateAction<ChatMessage[]>>;
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [personality, setPersonality] = useState<"direct" | "supportive" | "challenger">("direct");
-  const [memory, setMemory] = useState<string[]>([]);
   const [userId, setUserId] = useState<string | null>(null);
+  const { scopeKey, messages, setMessages, getSignal } = useScopedCoachThread(userId, activeProject?.id);
+  const memory = messages.filter(message => message.role === "user").map(message => message.content);
+  const [notice, setNotice] = useState("");
   const [coachMessagesToday, setCoachMessagesToday] = useState(0);
   const [showContext, setShowContext] = useState(false);
-  const [activityEvents, setActivityEvents] = useState<Array<{ label: string; occurredAt: string }>>([]);
+  const [activity, setActivity] = useState<{ projectId: string; events: Array<{ label: string; occurredAt: string }> } | null>(null);
+  const activityEvents = activity && activity.projectId === activeProject?.id ? activity.events : [];
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -290,19 +289,13 @@ function AICoachPageInner() {
   }, []);
 
   useEffect(() => {
-    try { setMemory(storage.getJSON<string[]>("bm_coach_memory", [])); } catch {}
     setCoachMessagesToday(getCoachMessagesToday());
     const supabase = createClient();
     supabase.auth.getUser().then(({ data }) => setUserId(data.user?.id ?? null));
     fetchBehaviorState<{
-      coach_memory: string[];
       coach_streak_date: string;
       ai_personality: "direct" | "supportive" | "challenger";
-    }>(["coach_memory", "coach_streak_date", "ai_personality"]).then(values => {
-      if (Array.isArray(values.coach_memory)) {
-        storage.setJSON("bm_coach_memory", values.coach_memory);
-        setMemory(values.coach_memory);
-      }
+    }>(["coach_streak_date", "ai_personality"]).then(values => {
       const today = new Date().toISOString().split("T")[0];
       if (values.coach_streak_date === today) {
         storage.set("bm_coach_streak_date", today);
@@ -313,6 +306,7 @@ function AICoachPageInner() {
     }).catch(() => {});
   }, []);
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages]);
+  useEffect(() => { setInput(""); setLoading(false); setNotice(""); }, [scopeKey]);
 
   // Real recent activity for the active project — same activity_log-backed
   // route added for the Projects detail page's "Last activity" card, reused
@@ -320,18 +314,27 @@ function AICoachPageInner() {
   // (e.g. "waitlist +40%") exists anywhere, so this shows what's actually
   // logged rather than inventing business-outcome numbers.
   useEffect(() => {
-    if (!activeProject?.id) { setActivityEvents([]); return; }
-    fetch(`/api/projects/${activeProject.id}/activity`, { cache: "no-store" })
-      .then((r) => r.json())
-      .then((d: { ok?: boolean; events?: Array<{ label: string; occurredAt: string }> }) => {
-        if (d.ok && Array.isArray(d.events)) setActivityEvents(d.events);
+    const projectId = activeProject?.id;
+    setActivity(null);
+    if (!projectId) return;
+    const request = new AbortController();
+    fetch(`/api/projects/${projectId}/activity`, { cache: "no-store", signal: request.signal })
+      .then((r) => r.ok ? r.json() : null)
+      .then((d: { ok?: boolean; events?: Array<{ label: string; occurredAt: string }> } | null) => {
+        if (!request.signal.aborted && d?.ok && Array.isArray(d.events)) setActivity({ projectId, events: d.events });
       })
       .catch(() => {});
+    return () => { request.abort(); };
   }, [activeProject?.id]);
 
   async function sendMessage(text?: string, opts?: { action?: { id: string; params: Record<string, unknown> } }) {
     const msg = (text ?? input).trim();
     if (!msg || loading) return;
+    setNotice("");
+    if (!userId) { setNotice("Please sign in again before using AI Coach."); return; }
+    if (!activeProject?.id) { setNotice("Create or select a project first so I can coach against real context."); return; }
+    const signal = getSignal();
+    if (!signal) return;
     // Coach Actions cost no AI tokens, so they don't spend the free plan's
     // daily coaching allowance — the server skips the cap for them too
     // (app/api/ai/coach/route.ts). matchCoachAction is the same pure function
@@ -344,28 +347,22 @@ function AICoachPageInner() {
         { id: Date.now().toString(), role: "user", content: msg },
         { id: (Date.now() + 1).toString(), role: "assistant", content: `Opening ${navTarget.label}…`, phase: "done" },
       ]);
-      setTimeout(() => router.push(navTarget.href), 350);
+      setTimeout(() => { if (!signal.aborted) router.push(navTarget.href); }, 350);
       return;
     }
     const isAction = Boolean(opts?.action) || matchCoachAction(msg) !== null;
     if (remaining <= 0 && !planLoading && plan === "free" && !isAction) { showLimitModal("aiCoach"); return; }
-    if (!userId) {
-      setMessages(prev => [...prev, { id: Date.now().toString(), role: "assistant", content: "Please sign in again before using AI Coach.", phase: "done", error: true }]);
-      return;
-    }
-    if (!activeProject?.id) {
-      setMessages(prev => [...prev, { id: Date.now().toString(), role: "assistant", content: "Create or select a project first so I can coach against real context.", phase: "done", error: true }]);
-      return;
-    }
     setInput("");
     const userMsg: ChatMessage = { id: Date.now().toString(), role: "user", content: msg };
     const placeholderReasoning = buildPlaceholderReasoning(msg, activeProject?.title);
     const thinkingMsg: ChatMessage = { id: (Date.now() + 1).toString(), role: "assistant", content: "", phase: "thinking", reasoning: placeholderReasoning };
     setMessages(prev => [...prev, userMsg, thinkingMsg]);
+    const discardPending = () => setMessages(prev => prev.filter(m => m.id !== userMsg.id && m.id !== thinkingMsg.id));
+    signal.addEventListener("abort", discardPending, { once: true });
     setLoading(true);
     try {
       const res = await fetch("/api/ai/coach", {
-        method: "POST", headers: { "Content-Type": "application/json" },
+        method: "POST", headers: { "Content-Type": "application/json" }, signal,
         body: JSON.stringify({
           userId,
           projectId: activeProject.id,
@@ -373,13 +370,13 @@ function AICoachPageInner() {
           message: msg,
           project: activeProject,
           overview,
-          memory,
           personality,
           messages,
           action: opts?.action,
         }),
       });
       const payload = await res.json().catch(() => ({}));
+      if (signal.aborted) return;
       if (!res.ok || !payload?.success) throw new Error(payload?.error ?? "Coach unavailable");
 
       // A Coach Action reply: render the data card and stop. Deliberately
@@ -406,10 +403,6 @@ function AICoachPageInner() {
       const recommendedAction = ra && typeof ra.what_to_do === "string" && typeof ra.why_now === "string"
         ? { what_to_do: ra.what_to_do, why_now: ra.why_now, expected_evidence: typeof ra.expected_evidence === "string" ? ra.expected_evidence : undefined }
         : undefined;
-      const newMemory = [...memory, msg].slice(-10);
-      setMemory(newMemory);
-      storage.setJSON("bm_coach_memory", newMemory);
-      persistBehaviorState({ coach_memory: newMemory });
       setMessages(prev => prev.map(m => m.id === thinkingMsg.id ? { ...m, content: reply, reasoning: payload?.data?.reasoning ?? m.reasoning, phase: "done", confidence_score, recommendedAction, sources: Array.isArray(payload?.data?.sources) ? payload.data.sources : undefined } : m));
       recordCoachMessage();
       setCoachMessagesToday(getCoachMessagesToday());
@@ -418,12 +411,16 @@ function AICoachPageInner() {
       checkAndUnlockAchievements();
       trackEvent("ai_coach_message", { plan });
     } catch (error) {
+      if (signal.aborted) return;
       const message = error instanceof Error ? error.message : "Something went wrong. Try again.";
       if (message.toLowerCase().includes("limit")) showLimitModal("aiCoach");
       setMessages(prev => prev.map(m => m.id === thinkingMsg.id ? { ...m, content: message, phase: "done", error: true } : m));
     } finally {
-      setLoading(false);
-      setTimeout(() => inputRef.current?.focus(), 100);
+      signal.removeEventListener("abort", discardPending);
+      if (!signal.aborted) {
+        setLoading(false);
+        setTimeout(() => { if (!signal.aborted) inputRef.current?.focus(); }, 100);
+      }
     }
   }
 
@@ -483,9 +480,9 @@ function AICoachPageInner() {
         </div>
       )}
       <div className="rounded-[16px] border border-[var(--bm-border)] bg-[var(--bm-bg2)] p-4">
-        <div className="mb-3 flex items-center gap-2 text-[13px] font-semibold text-[var(--bm-text2)]"><Brain size={14} /> What the coach remembers</div>
+        <div className="mb-3 flex items-center gap-2 text-[13px] font-semibold text-[var(--bm-text2)]"><Brain size={14} /> In this project chat</div>
         {memory.length === 0 ? (
-          <p className="text-[13px] leading-relaxed text-[var(--bm-text3)]">Memory builds as you talk to the coach.</p>
+          <p className="text-[13px] leading-relaxed text-[var(--bm-text3)]">Questions from this project appear here as you talk to the coach.</p>
         ) : memory.slice(-5).map((m, i) => (
           <div key={i} className="mb-2 flex items-start gap-2.5">
             <div className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--bm-intel)]" />
@@ -598,6 +595,7 @@ function AICoachPageInner() {
               </button>
             ))}
           </div>
+          {notice && <p role="alert" className="text-[13px] text-[var(--bm-text)]">{notice}</p>}
           <div className="flex items-end gap-3 rounded-[22px] border border-[var(--bm-border2)] bg-[var(--bm-bg2)] py-2 pl-4 pr-2 sm:rounded-[24px] sm:py-3 sm:pl-5 sm:pr-3 shadow-[0_8px_30px_rgba(0,0,0,0.25)] transition-colors focus-within:border-[var(--bm-accent-bd)]">
             <textarea ref={inputRef} value={input}
               onChange={e => { setInput(e.target.value); const el = e.currentTarget; el.style.height = "auto"; el.style.height = Math.min(el.scrollHeight, 180) + "px"; }}

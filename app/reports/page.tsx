@@ -205,11 +205,12 @@ export default function ReportsPage() {
   const [reportTab, setReportTab] = useState<"overview" | "week" | "analysis">("overview");
   const [menuOpen, setMenuOpen] = useState(false);
   const [exported, setExported] = useState<string|null>(null);
+  const [exportError, setExportError] = useState("");
+  const csvScope = useRef<{ projectId: string | undefined; cancelled: boolean } | null>(null);
   const [aiReport, setAiReport] = useState<AIWeeklyReportView | null>(null);
   const [aiReportLoading, setAiReportLoading] = useState(false);
   const [xpSynced, setXpSynced] = useState(false);
   const [scoreSynced, setScoreSynced] = useState(false);
-  const [recentActions, setRecentActions] = useState<{ action_shown: string; outcome: string; created_at: string }[]>([]);
 
   const { data: summaries = [], isLoading } = useProjectSummariesQuery();
   const activeProjectId = useActiveProjectId();
@@ -221,23 +222,15 @@ export default function ReportsPage() {
     void syncStreakFromServer().catch(() => {});
     void syncScoreHistory().then(() => setScoreSynced(true)).catch(() => setScoreSynced(true));
     void syncXP().then(() => setXpSynced(true)).catch(() => setXpSynced(true));
-    // Fetch recent completed actions for export
-    import("@/lib/supabase/client").then(({ createClient }) => {
-      const supabase = createClient();
-      supabase.auth.getUser().then(({ data: { user } }) => {
-        if (!user) return;
-        const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
-        supabase.from("action_logs")
-          .select("action_shown, outcome, created_at")
-          .eq("user_id", user.id)
-          .gte("created_at", weekAgo)
-          .order("created_at", { ascending: false })
-          .then(({ data }) => {
-            if (data) setRecentActions(data as { action_shown: string; outcome: string; created_at: string }[]);
-          });
-      });
-    }).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    const scope = { projectId: project?.id, cancelled: false };
+    csvScope.current = scope;
+    setExporting(current => current === "csv" ? null : current);
+    setExportError("");
+    return () => { scope.cancelled = true; };
+  }, [project?.id]);
 
   useEffect(() => {
     if (!project?.id) return;
@@ -323,7 +316,10 @@ export default function ReportsPage() {
   }, []);
 
   async function handleExport(fmt: ExportFmt) {
+    const scope = fmt === "csv" ? csvScope.current : null;
     setExporting(fmt);
+    setExported(null);
+    setExportError("");
     try {
       if (fmt === "png") {
         // FIX: replaced html2canvas (DOM screenshot of the whole scrolling
@@ -357,6 +353,29 @@ export default function ReportsPage() {
         window.print();
         setExported("PDF sent to print dialog");
       } else if (fmt === "csv") {
+        if (!scope?.projectId || scope.projectId !== project?.id) {
+          setExportError("Select a project to export its CSV.");
+          return;
+        }
+        // Query only for the explicitly requested export. Account-wide and legacy
+        // unscoped actions cannot be attributed to the selected project's report.
+        const { createClient } = await import("@/lib/supabase/client");
+        const supabase = createClient();
+        const { data: { user }, error: authError } = await supabase.auth.getUser();
+        if (scope.cancelled) return;
+        if (authError || !user) {
+          setExportError("Sign in again to export this project's CSV.");
+          return;
+        }
+        const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+        const { data: actions, error } = await supabase.from("action_logs")
+          .select("action_shown, outcome")
+          .eq("user_id", user.id)
+          .eq("project_id", scope.projectId)
+          .gte("created_at", weekAgo)
+          .order("created_at", { ascending: false });
+        if (scope.cancelled) return;
+        if (error) throw error;
         const rows = [
           ["Metric","Value"],
           ["Report Date", new Date().toLocaleDateString("en-GB")],
@@ -373,8 +392,8 @@ export default function ReportsPage() {
           ["Day","Tasks Completed"],
           ...["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map((d,i) => [d, taskData[i]]),
           [""],
-          ["Actions This Week", "Outcome"],
-          ...recentActions.map(a => [
+          ["Actions in Last 7 Days", "Outcome"],
+          ...(actions ?? []).map(a => [
             a.action_shown ?? "—",
             a.outcome ?? "—",
           ]),
@@ -404,9 +423,13 @@ export default function ReportsPage() {
         a.click(); URL.revokeObjectURL(url);
         setExported("JSON downloaded ✓");
       }
+    } catch {
+      if (!scope?.cancelled) setExportError("Couldn’t export your report. Try again.");
     } finally {
-      setExporting(null);
-      setTimeout(() => setExported(null), 3500);
+      if (!scope?.cancelled) {
+        setExporting(null);
+        setTimeout(() => setExported(null), 3500);
+      }
     }
   }
 
@@ -483,6 +506,12 @@ export default function ReportsPage() {
             }
           />
         </motion.div>
+
+        {exportError && (
+          <p role="alert" className="bm-no-print" style={{ fontSize: 13, margin: "0 0 16px", color: "var(--bm-text)" }}>
+            {exportError}
+          </p>
+        )}
 
         {/* Toast */}
         <AnimatePresence>

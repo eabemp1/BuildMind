@@ -13,7 +13,7 @@
 
 import type { ProposalCard } from "@/lib/coachWrites/server";
 import type { CoachActionResult } from "@/lib/coachActions/types";
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 export interface PaneFact { label: string; value: string }
 
@@ -56,8 +56,8 @@ interface SidePaneApi {
   closePane: () => void;
   width: number;
   setWidth: (w: number) => void;
-  coachMessages: CoachChatMessage[];
-  setCoachMessages: React.Dispatch<React.SetStateAction<CoachChatMessage[]>>;
+  coachThreads: ReadonlyMap<string, CoachChatMessage[]>;
+  setCoachThreads: React.Dispatch<React.SetStateAction<ReadonlyMap<string, CoachChatMessage[]>>>;
 }
 
 export const PANE_MIN = 340;
@@ -65,15 +65,50 @@ export const PANE_MAX = 760;
 const PANE_DEFAULT = 440;
 const WIDTH_KEY = "bm_side_pane_width";
 
+const EMPTY_COACH_MESSAGES: CoachChatMessage[] = [];
 const noop: SidePaneApi = {
   pane: null, openPane: () => {}, closePane: () => {}, width: PANE_DEFAULT, setWidth: () => {},
-  coachMessages: [], setCoachMessages: () => {},
+  coachThreads: new Map(), setCoachThreads: () => {},
 };
 
 const Ctx = createContext<SidePaneApi>(noop);
 
 export function useSidePane(): SidePaneApi {
   return useContext(Ctx);
+}
+
+/** Page and pane share only one signed-in account's selected project thread. */
+export function useScopedCoachThread(userId: string | null, projectId?: string) {
+  const { coachThreads, setCoachThreads } = useSidePane();
+  const scopeKey = userId && projectId ? JSON.stringify([userId, projectId]) : null;
+  const messages = (scopeKey ? coachThreads.get(scopeKey) : undefined) ?? EMPTY_COACH_MESSAGES;
+  const setMessages: React.Dispatch<React.SetStateAction<CoachChatMessage[]>> = useCallback(update => {
+    if (!scopeKey) return;
+    setCoachThreads(previous => {
+      const current = previous.get(scopeKey) ?? EMPTY_COACH_MESSAGES;
+      const next = typeof update === "function" ? update(current) : update;
+      if (next === current) return previous;
+      const result = new Map(previous);
+      if (next.length > 0) result.set(scopeKey, next);
+      else result.delete(scopeKey);
+      return result;
+    });
+  }, [scopeKey, setCoachThreads]);
+  const request = useRef<{ key: string; controller: AbortController } | null>(null);
+  useEffect(() => {
+    if (!scopeKey) return;
+    const controller = new AbortController();
+    request.current = { key: scopeKey, controller };
+    return () => {
+      controller.abort();
+      if (request.current?.controller === controller) request.current = null;
+    };
+  }, [scopeKey]);
+  const getSignal = () => {
+    const current = request.current;
+    return current?.key === scopeKey && !current.controller.signal.aborted ? current.controller.signal : null;
+  };
+  return { scopeKey, messages, setMessages, getSignal };
 }
 
 export function clampPaneWidth(w: number): number {
@@ -83,7 +118,7 @@ export function clampPaneWidth(w: number): number {
 export function SidePaneProvider({ children }: { children: React.ReactNode }) {
   const [pane, setPane] = useState<OpenPane | null>(null);
   const [width, setWidthState] = useState(PANE_DEFAULT);
-  const [coachMessages, setCoachMessages] = useState<CoachChatMessage[]>([]);
+  const [coachThreads, setCoachThreads] = useState<ReadonlyMap<string, CoachChatMessage[]>>(() => new Map());
 
   useEffect(() => {
     try {
@@ -109,8 +144,8 @@ export function SidePaneProvider({ children }: { children: React.ReactNode }) {
   }, [pane]);
 
   const value = useMemo<SidePaneApi>(
-    () => ({ pane, openPane, closePane, width, setWidth, coachMessages, setCoachMessages }),
-    [pane, openPane, closePane, width, setWidth, coachMessages],
+    () => ({ pane, openPane, closePane, width, setWidth, coachThreads, setCoachThreads }),
+    [pane, openPane, closePane, width, setWidth, coachThreads],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

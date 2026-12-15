@@ -17,7 +17,7 @@ import { matchCoachAction } from "@/lib/coachActions/matcher";
 import { COACH_ACTION_CHIPS, type CoachActionChip } from "@/lib/coachActions/chips";
 import { CoachActionResultCard } from "@/components/coach/CoachActionResultCard";
 import type { CoachActionResult } from "@/lib/coachActions/types";
-import { useSidePane, type OpenPane } from "@/components/layout/side-pane-context";
+import { useScopedCoachThread, type OpenPane } from "@/components/layout/side-pane-context";
 
 type CoachReq = Extract<OpenPane, { kind: "coach" }>;
 const FREE_COACH_MESSAGES_PER_DAY = 3;
@@ -29,7 +29,6 @@ const FREE_COACH_MESSAGES_PER_DAY = 3;
  */
 export default function CoachPane({ req }: { req: CoachReq }) {
   const router = useRouter();
-  const { coachMessages: messages, setCoachMessages: setMessages } = useSidePane();
   const { plan, isLoading: planLoading } = usePlan();
   const { showLimitModal } = useLimitModal();
   const { data: summaries = [] } = useProjectSummariesQuery();
@@ -39,40 +38,48 @@ export default function CoachPane({ req }: { req: CoachReq }) {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [userId, setUserId] = useState<string | null>(null);
+  const { scopeKey, messages, setMessages, getSignal } = useScopedCoachThread(userId, project?.id);
+  const [notice, setNotice] = useState("");
   const bottomRef = useRef<HTMLDivElement>(null);
-  const sentPrompt = useRef<number | null>(null);
+  const sentPrompt = useRef<{ key: number; projectId: string; sent: boolean } | null>(null);
 
   useEffect(() => { createClient().auth.getUser().then(({ data }) => setUserId(data.user?.id ?? null)); }, []);
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages]);
+  useEffect(() => { setInput(""); setBusy(false); setNotice(""); }, [scopeKey]);
 
   async function send(text: string, opts?: { action?: { id: string; params: Record<string, unknown> } }) {
     const msg = text.trim();
     if (!msg || busy) return;
+    setNotice("");
+    if (!userId) { setNotice("Please sign in again before using the coach."); return; }
+    if (!project?.id) { setNotice("Create or select a project first so I can coach against real context."); return; }
+    const signal = getSignal();
+    if (!signal) return;
     const nav = opts?.action ? null : matchNavigation(msg);
     if (nav) {
       setInput("");
       setMessages((p) => [...p, { id: `u${Date.now()}`, role: "user", content: msg }, { id: `a${Date.now()}`, role: "assistant", content: `Opening ${nav.label}…` }]);
-      setTimeout(() => router.push(nav.href), 300);
+      setTimeout(() => { if (!signal.aborted) router.push(nav.href); }, 300);
       return;
     }
     const remaining = FREE_COACH_MESSAGES_PER_DAY - storage.getCoachMessagesToday();
     const isAction = Boolean(opts?.action) || matchCoachAction(msg) !== null;
     if (plan === "free" && !planLoading && remaining <= 0 && !isAction) { showLimitModal("aiCoach"); return; }
-    const fail = (content: string) => setMessages((p) => [...p, { id: `e${Date.now()}`, role: "assistant", content, error: true }]);
-    if (!userId) { fail("Please sign in again before using the coach."); return; }
-    if (!project?.id) { fail("Create or select a project first so I can coach against real context."); return; }
-
     setInput("");
     const history = messages.filter((m) => !m.pending && m.phase !== "thinking" && !m.error && m.content.trim()).slice(-10).map((m) => ({ id: m.id, role: m.role, content: m.content, phase: "done" }));
     const pendingId = `p${Date.now()}`;
-    setMessages((p) => [...p, { id: `u${Date.now()}`, role: "user", content: msg }, { id: pendingId, role: "assistant", content: "", pending: true }]);
+    const submittedId = `u${Date.now()}`;
+    setMessages((p) => [...p, { id: submittedId, role: "user", content: msg }, { id: pendingId, role: "assistant", content: "", pending: true }]);
+    const discardPending = () => setMessages(prev => prev.filter(m => m.id !== submittedId && m.id !== pendingId));
+    signal.addEventListener("abort", discardPending, { once: true });
     setBusy(true);
     try {
       const res = await fetch("/api/ai/coach", {
-        method: "POST", headers: { "Content-Type": "application/json" },
+        method: "POST", headers: { "Content-Type": "application/json" }, signal,
         body: JSON.stringify({ userId, projectId: project.id, clientHour: new Date().getHours(), message: msg, project, overview, memory: [], personality: "direct", messages: history, action: opts?.action }),
       });
       const payload = await res.json().catch(() => ({}));
+      if (signal.aborted) return;
       if (!res.ok || !payload?.success) throw new Error(payload?.error ?? "Coach unavailable");
       const data = payload.data ?? {};
       const actionResult = data.kind === "action" && data.actionResult ? (data.actionResult as CoachActionResult) : undefined;
@@ -82,18 +89,23 @@ export default function CoachPane({ req }: { req: CoachReq }) {
       if (data.kind !== "action") storage.recordCoachMessage();
       setMessages((p) => p.map((m) => (m.id === pendingId ? { ...m, content: reply, pending: false, actionResult, sources: Array.isArray(data.sources) ? data.sources : undefined } : m)));
     } catch (e) {
+      if (signal.aborted) return;
       const message = e instanceof Error ? e.message : "Something went wrong. Try again.";
       if (message.toLowerCase().includes("limit")) showLimitModal("aiCoach");
       setMessages((p) => p.map((m) => (m.id === pendingId ? { ...m, content: message, pending: false, error: true } : m)));
     } finally {
-      setBusy(false);
+      signal.removeEventListener("abort", discardPending);
+      if (!signal.aborted) setBusy(false);
     }
   }
 
   // A prompt handed over by the opener (e.g. "Ask the coach about this task") is sent once.
   useEffect(() => {
-    if (!req.prompt || sentPrompt.current === req.key || !userId || !project?.id) return;
-    sentPrompt.current = req.key;
+    if (!req.prompt || !project?.id) return;
+    if (sentPrompt.current?.key !== req.key) sentPrompt.current = { key: req.key, projectId: project.id, sent: false };
+    const prompt = sentPrompt.current;
+    if (prompt.projectId !== project.id || prompt.sent || !userId) return;
+    prompt.sent = true;
     void send(req.prompt);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [req.key, req.prompt, userId, project?.id]);
@@ -158,6 +170,7 @@ export default function CoachPane({ req }: { req: CoachReq }) {
         <div ref={bottomRef} />
       </div>
 
+      {notice && <p role="alert" style={{ color: "var(--bm-text)", padding: "0 12px", fontSize: 13 }}>{notice}</p>}
       <form onSubmit={(e) => { e.preventDefault(); void send(input); }}
         style={{ display: "flex", gap: 8, alignItems: "flex-end", padding: "10px 12px 12px", borderTop: "1px solid var(--bm-border)" }}>
         <textarea value={input} onChange={(e) => setInput(e.target.value)} rows={1} placeholder="Ask your coach…"
