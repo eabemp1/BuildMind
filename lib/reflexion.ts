@@ -1383,6 +1383,8 @@ export async function generateMorningBriefing(
     projectId?: string;
     /** Today's task for this project, already chosen. The briefing is written around it and reports it unchanged. */
     fixedAction?: string;
+    /** Bounded, project-scoped summary, formatted by the Work outcome loader. */
+    workOutcomeBlock?: string;
   }
 ): Promise<{ win: string; risk: string; action: string; gaps: FounderGap[] }> {
 
@@ -1408,6 +1410,7 @@ Each line: max 20 words. No emojis. No fluff. Must reference their actual situat
 If you cannot find specific context to reference, say so honestly rather than generating generic output.
 ${gapRiskInstruction}
 ${buildContextBlock(context)}
+${context.workOutcomeBlock ?? ""}
 ${context.yesterdayTask ? `Yesterday's task: "${context.yesterdayTask}"` : ""}
 ${context.completedYesterday !== undefined ? `Completed yesterday: ${context.completedYesterday}` : ""}${context.fixedAction ? `\nTODAY'S TASK (already chosen for this project; write the risk about doing it, and do not propose a different task): "${context.fixedAction}"` : ""}${gapBlock}`;
 

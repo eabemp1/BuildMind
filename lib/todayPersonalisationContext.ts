@@ -40,6 +40,8 @@ export interface TodayPersonalisationContext {
   ledger?: Ledger;
   /** Prompt-ready text for the ledger ("" when nothing to say). */
   factsBlock?: string;
+  /** Nonempty only when this project has eligible confirmed Work results. Already included in factsBlock. */
+  workOutcomeBlock?: string;
   /** The founder marked this account as a test run (Settings). */
   testMode?: boolean;
   /** Follow-ups the founder asked to be reminded about that are now due. */
@@ -219,6 +221,7 @@ export async function buildTodayPersonalisationContext(
       activeGoals,
       ledger,
       factsBlock,
+      workOutcomeBlock,
       testMode,
       dueLoops,
     };

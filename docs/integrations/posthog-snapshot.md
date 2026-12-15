@@ -1,6 +1,6 @@
 # PostHog snapshot pilot
 
-PostHog is an optional manual import in **Settings → Integrations**, not a background sync. BuildMind sends one fixed read-only aggregate query to the selected PostHog US or EU Cloud project, with a seven-complete-day UTC window. The query reports tracked pageview events and distinct pageview IDs. These are not unique people, conversions, revenue or attribution; instrumentation and late event arrivals affect the numbers. No event rows, properties, profiles, page URLs or credentials are saved. Empty/malformed/error responses never overwrite a prior snapshot.
+PostHog is an optional manual import in **Settings → Integrations**, not a background sync. BuildMind sends one fixed read-only aggregate query to the selected PostHog US or EU Cloud project, with a seven-complete-day UTC window. The query reports tracked pageview events and distinct tracking IDs attached to pageviews across that PostHog project. Counts may include preview and other hosts; the import does not filter by domain. These are not unique people, conversions, revenue or attribution; instrumentation and late event arrivals affect the numbers. No event rows, properties, profiles, page URLs or credentials are saved. Empty/malformed/error responses never overwrite a prior snapshot.
 
 ## Staging rollout only
 

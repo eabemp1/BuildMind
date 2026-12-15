@@ -24,6 +24,7 @@ describe("private, project-scoped PostHog advice", () => {
     const s = postHogAdvice({ ...valid, rawEvents:["PRIVATE"] }, NOW);
     expect(s).toContain("282 tracked pageviews");
     expect(s).toContain("2026-12-08");
+    expect(s).toContain("may include preview and other hosts");
     expect(s).toContain("not unique people, signups, activation, conversions");
     expect(s).not.toMatch(/1234567|PRIVATE/);
     expect(postHogAdvice({...valid,pageviews:0,distinctPageviewIds:0}, NOW)).toMatch(/check the tracking setup/i);

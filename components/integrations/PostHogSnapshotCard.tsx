@@ -91,7 +91,7 @@ export default function PostHogSnapshotCard() {
   return (
     <section aria-label="PostHog" style={{ border: "1px solid var(--bm-border)", borderRadius: 12, padding: "12px 14px", display: "grid", gap: 8 }}>
       <div style={{ fontSize: "var(--text-sm)", fontWeight: 600, color: "var(--bm-text)" }}>PostHog</div>
-      <p style={muted}>Import seven complete days of tracked pageviews for one project. Fresh Today advice may use those counts when relevant. No profiles, recordings or payment data.</p>
+      <p style={muted}>Import seven complete days of tracked pageviews from the selected PostHog project. Counts may include preview and other hosts. Fresh Today advice may use those counts when relevant. No profiles, recordings or payment data.</p>
       <button type="button" aria-expanded={open} onClick={() => setOpen(o => !o)} disabled={busy} style={{ ...control, justifySelf: "start" }}>{open ? "Hide PostHog" : "Set up PostHog snapshot"}</button>
       {open && <>
         <label style={muted}>
@@ -104,9 +104,9 @@ export default function PostHogSnapshotCard() {
         {selected && <>
           {loading && <p style={muted}>Checking for a saved snapshot…</p>}
           {snapshot && !loading && <div style={{ display: "grid", gap: 4, color: "var(--bm-text)" }}>
-            <strong>{snapshot.pageviews.toLocaleString()} tracked pageviews · {snapshot.distinctPageviewIds.toLocaleString()} distinct IDs</strong>
+            <strong>{snapshot.pageviews.toLocaleString()} tracked pageviews · {snapshot.distinctPageviewIds.toLocaleString()} distinct tracking IDs</strong>
             <p style={muted}>PostHog project {snapshot.posthogProjectId}, {snapshot.region.toUpperCase()} Cloud. Window: {snapshot.start} through {snapshot.end} (end exclusive, UTC). Imported {snapshot.importedAt.slice(0, 10)}.</p>
-            <p style={muted}>Distinct IDs are not verified people. {snapshot.pageviews === 0 ? "Check that pageview tracking is installed before drawing conclusions." : "Use this to check traffic; it does not measure activation or sales."}</p>
+            <p style={muted}>Distinct tracking IDs are not verified people. {snapshot.pageviews === 0 ? "Check that pageview tracking is installed before drawing conclusions." : "Use this to check traffic; it does not measure activation or sales."}</p>
             <button type="button" onClick={removeSnapshot} disabled={busy} style={{ ...control, justifySelf: "start" }}>Remove saved snapshot</button>
           </div>}
           {!loading && <form onSubmit={importSnapshot} style={{ display: "grid", gap: 8 }}>

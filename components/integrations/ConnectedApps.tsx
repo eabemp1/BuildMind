@@ -141,7 +141,7 @@ export default function ConnectedApps() {
         )}
       </div>
       <PostHogSnapshotCard />
-      <div style={{ fontSize: "var(--text-xs)", color: "var(--bm-text3)", marginTop: 4 }}>Optional. Connect the payment tool you use (Stripe, Polar, Paystack) or type your own numbers, and GitHub if your code is there. BuildMind works fully without them.</div>
+      <div id="payment-apps" style={{ fontSize: "var(--text-xs)", color: "var(--bm-text3)", marginTop: 4, scrollMarginTop: 88 }}>Optional. Connect the payment tool you use (Stripe, Polar, Paystack) or type your own numbers, and GitHub if your code is there. BuildMind works fully without them.</div>
       {(["stripe", "polar", "paystack", "revenue_manual", "github"] as const).map((app) => {
         const on = Boolean(app === "revenue_manual" ? s.revenueManual : s[app]); const bad = app === "revenue_manual" ? false : Boolean(s.needsReconnect?.[app]);
         return (

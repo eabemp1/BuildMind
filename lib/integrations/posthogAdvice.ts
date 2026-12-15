@@ -20,7 +20,7 @@ export function postHogAdvice(value: unknown, now: Date): string {
   return [
     "POSTHOG, optional tracked traffic context for this project:",
     `${pageviews} tracked pageviews across seven complete UTC days (${start} to ${end} exclusive, imported ${importedAt.slice(0, 10)}).`,
-    "Use only if traffic or instrumentation is relevant to the next task. These are not unique people, signups, activation, conversions or customers; capture may be incomplete.",
+    "Use only if traffic or instrumentation is relevant to the next task. This is a PostHog project total and may include preview and other hosts; do not assume production-only traffic. These are not unique people, signups, activation, conversions or customers; capture may be incomplete.",
     pageviews === 0 ? "Zero tracked pageviews is not proof of zero traffic. Check the tracking setup before drawing any conclusion." : "",
   ].filter(Boolean).join(" ");
 }

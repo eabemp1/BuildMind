@@ -42,6 +42,8 @@ describe("PostHog snapshot Settings", () => {
     expect(fetcher.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
     await click("Import PostHog snapshot");
     expect(host.textContent).toContain("0 tracked pageviews");
+    expect(host.textContent).toContain("distinct tracking IDs");
+    expect(host.textContent).toContain("may include preview and other hosts");
     expect(host.textContent).toContain("Check that pageview tracking is installed");
     expect(field("PostHog read key").value).toBe("");
     expect(fetcher.mock.calls.find(([, init]) => init?.method === "POST")?.[1]?.body).toBe(JSON.stringify({buildmindProjectId: "b1", region: "eu", project: "47", token: key}));
