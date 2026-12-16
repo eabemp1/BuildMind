@@ -108,20 +108,7 @@ export const POST = Webhooks({
     }
   },
 
-  // Fires when Polar creates the recurring subscription object — covers the
-  // case where subscription creation and order-paid don't land in the same
-  // event (defensive redundancy; persistUserPlan is idempotent-safe to call
-  // twice with the same state).
-  onSubscriptionCreated: async (payload) => {
-    try {
-      await grantAccess(payload);
-    } catch (err) {
-      logError("polar-webhook/onSubscriptionCreated", err);
-      // Rethrow so the webhook returns 500 and Polar retries. Swallowing it
-      // here meant a transient DB error left a paying customer on Free.
-      throw err;
-    }
-  },
+  // A subscription can be created before payment. Only paid orders grant access.
 
   // Customer cancelled: billing stops, access continues to period end.
   onSubscriptionCanceled: async (payload) => {
