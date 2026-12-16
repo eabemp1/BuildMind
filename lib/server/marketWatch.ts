@@ -104,7 +104,7 @@ export async function runMarketWatch(admin: SupabaseClient, input: { userId: str
   }
 }
 
-export interface StoredWatch { weekStart: string; baseline: boolean; changes: MarketChange[]; competitors: WatchedCompetitor[]; threads: WatchedThread[] }
+export interface StoredWatch { weekStart: string; scannedAt?: string; baseline: boolean; changes: MarketChange[]; competitors: WatchedCompetitor[]; threads: WatchedThread[] }
 
 /**
  * The latest saved scan, with no network calls. Changes are worked out again from the two latest saved
@@ -127,5 +127,5 @@ export function watchFromRows(rows: Array<{ payload?: MarketSnapshot; week_start
   const cur: MarketSnapshot = { ...row.payload, weekStart: row.week_start ?? row.payload.weekStart, competitors: row.payload.competitors ?? [], threads: row.payload.threads ?? [] };
   const prev = rows[1]?.payload ? { ...rows[1].payload, competitors: rows[1].payload.competitors ?? [], threads: rows[1].payload.threads ?? [] } : null;
   const { baseline, changes } = diffSnapshots(prev, cur);
-  return { weekStart: cur.weekStart, baseline, changes: sortChanges(changes), competitors: cur.competitors, threads: cur.threads };
+  return { weekStart: cur.weekStart, scannedAt: cur.scannedAt, baseline, changes: sortChanges(changes), competitors: cur.competitors, threads: cur.threads };
 }

@@ -53,9 +53,9 @@ export function diffSnapshots(prev: MarketSnapshot | null, cur: MarketSnapshot):
   for (const c of cur.competitors) {
     const p = before.get(key(c.name));
     if (!p) { changes.push({ kind: "new_competitor", text: `${c.name} is new in your competitor list.`, url: c.url }); continue; }
-    if (p.ok && !c.ok) changes.push({ kind: "page_down", text: `${c.name}'s page did not load this week. It may be a short outage.`, url: c.url });
-    else if (!p.ok && c.ok) changes.push({ kind: "page_back", text: `${c.name}'s page loads again.`, url: c.url });
-    if (p.ok && c.ok && p.price && c.price && priceKey(p.price) !== priceKey(c.price)) changes.push({ kind: "price", text: `${c.name} now shows ${c.price} on its page. Last week it showed ${p.price}.`, url: c.url });
+    if (p.ok && !c.ok) changes.push({ kind: "page_down", text: `${c.name}'s page did not load during the scan. The cause is unknown.`, url: c.url });
+    else if (!p.ok && c.ok) changes.push({ kind: "page_back", text: `${c.name}'s page loaded during the scan after failing the previous check.`, url: c.url });
+    if (p.ok && c.ok && p.price && c.price && priceKey(p.price) !== priceKey(c.price)) changes.push({ kind: "price", text: `${c.name} showed ${c.price} on its page in the latest scan, versus ${p.price} in the previous scan.`, url: c.url });
     if (p.ok && c.ok && p.title && c.title && key(p.title) !== key(c.title)) changes.push({ kind: "headline", text: `${c.name} changed its page title to "${c.title.slice(0, 90)}".`, url: c.url });
   }
   const seen = new Set(prev.threads.map((t) => t.url));
@@ -63,7 +63,7 @@ export function diffSnapshots(prev: MarketSnapshot | null, cur: MarketSnapshot):
   for (const t of cur.threads) {
     if (seen.has(t.url) || t.status !== "this_week") continue;
     const from = [t.publisher, t.publishedAt ? `published ${t.publishedAt}` : null].filter(Boolean).join(", ");
-    changes.push({ kind: "new_thread", text: `New this week about ${t.about}: ${t.title.slice(0, 100)}${from ? ` (${from})` : ""}`, url: t.url, publisher: t.publisher, publishedAt: t.publishedAt, checkedAt: t.checkedAt });
+    changes.push({ kind: "new_thread", text: `Newly found publication about ${t.about}: ${t.title.slice(0, 100)}${from ? ` (${from})` : ""}`, url: t.url, publisher: t.publisher, publishedAt: t.publishedAt, checkedAt: t.checkedAt });
   }
   // Every change says when BuildMind last looked. For a price or title that is when it was seen; only a dated page carries a publication date.
   if (cur.scannedAt) for (const c of changes) c.checkedAt ??= cur.scannedAt;
