@@ -126,3 +126,12 @@ it("does not tell the founder to submit an unconfirmed discovery or put it on To
   const t = await (await GET(new Request("http://x/api/radar?today=1"))).json();
   expect(t.items).toEqual([]);
 });
+
+it("does not use a provider or save into a project the current account does not own", async () => {
+  const other = "c20667f0-89ad-4deb-986a-dfb0a9f6f112";
+  db().rows("projects").push({ id: other, user_id: "not-current-user", name: "A different project" });
+  const r = await call(POST, { text: GRANT_TEXT, projectId: other });
+  expect(r.status).toBe(404);
+  expect(h.model).not.toHaveBeenCalled();
+  expect(db().rows("radar_items")).toHaveLength(0);
+});

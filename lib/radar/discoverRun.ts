@@ -6,7 +6,6 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { webSearch } from "@/lib/search";
-import { loadProject } from "@/lib/prep/engine";
 import { withTimeout, settleAll } from "@/lib/resilience";
 import { buildQueries, pickCandidates, type Hit } from "@/lib/radar/discover";
 import { radarBudget, yearConfirmed, isRoundup, type RadarMode } from "@/lib/radar/budget";
@@ -14,6 +13,7 @@ import { extractDraft } from "@/lib/radar/extract";
 import { typeOfKind } from "@/lib/radar/types";
 import { fitFor } from "@/lib/radar/fit";
 import type { RadarItem } from "@/lib/radar/types";
+import { canonicalRadarLink } from "@/lib/radar/sourceIdentity";
 
 export type DiscoverResult =
   | { ok: true; added: Array<{ title: string; kind: string; score: number; deadline_at?: string | null }>; stats: Record<string, number>; queries: string[] }
@@ -22,14 +22,31 @@ export type DiscoverResult =
 export async function runDiscovery(admin: SupabaseClient, input: { userId: string; projectId?: string | null; where?: string; mode?: RadarMode }): Promise<DiscoverResult> {
   const { userId } = input;
   const where = input.where ?? "";
-  const project = await loadProject(admin, userId, input.projectId);
+  // Select one owned project, then use that same identity for context,
+  // duplicate detection and writes. Unassigned legacy records stay unassigned.
+  let selected = admin.from("projects").select("id,name,title,description,problem,target_users,startup_stage").eq("user_id", userId);
+  if (input.projectId) selected = selected.eq("id", input.projectId);
+  else selected = selected.order("updated_at", { ascending: false });
+  const { data: row, error: projectError } = await selected.limit(1).maybeSingle();
+  if (projectError) return { ok: false, status: 503, error: "Could not check your project. Try again." };
+  if (!row?.id) return { ok: false, status: 400, error: "Choose a project first so BuildMind knows what to look for.", reason: "no_project" };
+  const project = {
+    name: String(row.name ?? row.title ?? "").trim(),
+    description: String(row.description ?? "").trim().slice(0, 600),
+    problem: String(row.problem ?? "").trim().slice(0, 400),
+    targetUsers: String(row.target_users ?? "").trim().slice(0, 200),
+    stage: String(row.startup_stage ?? "").trim(),
+  };
   if (!project.name && !project.description) return { ok: false, status: 400, error: "Add a project first so BuildMind knows what to look for.", reason: "no_project" };
   const budget = radarBudget(input.mode ?? "manual");
   const queries = buildQueries(project, where).slice(0, budget.queries);
 
-  const { data: existing, error: exErr } = await admin.from("radar_items").select("url").eq("user_id", userId).limit(500);
+  const { data: existing, error: exErr } = await admin.from("radar_items").select("url").eq("user_id", userId).eq("project_id", row.id).limit(500);
   if (exErr) return { ok: false, status: 503, error: "Radar is not set up yet. Run the latest database migrations.", reason: "setup" };
-  const seen = new Set<string>(((existing ?? []) as Array<{ url: string | null }>).map((r) => (r.url ?? "").replace(/[#?].*$/, "").replace(/\/$/, "").toLowerCase()).filter(Boolean));
+  const seen = new Set<string>(((existing ?? []) as Array<{ url: string | null }>).flatMap(row => {
+    const key = row.url ? canonicalRadarLink(row.url) : null;
+    return key ? [key] : [];
+  }));
 
   const searched = await settleAll(queries, async (q) => {
     const res = await withTimeout(webSearch(q.q, 6), 9000, "search");
@@ -60,7 +77,7 @@ export async function runDiscovery(admin: SupabaseClient, input: { userId: strin
     const fit = fitFor(probe, { stage: project.stage, projectText: [project.name, project.description, project.problem, project.targetUsers].join(" "), homeWhere: where, now });
     if (fit.score < 45) { stats.lowFit++; continue; }
     const { error } = await admin.from("radar_items").insert({
-      user_id: userId, project_id: input.projectId ?? null, type, kind, kind_confirmed: d.kind_confirmed, title: d.title, organizer: d.organizer, url: d.url, location: d.location,
+      user_id: userId, project_id: row.id, type, kind, kind_confirmed: d.kind_confirmed, title: d.title, organizer: d.organizer, url: d.url, location: d.location,
       is_virtual: d.is_virtual, meeting_url: d.meeting_url, starts_at: d.starts_at, ends_at: d.ends_at && d.starts_at && Date.parse(d.ends_at) >= Date.parse(d.starts_at) ? d.ends_at : null,
       deadline_at: d.deadline_at, eligibility: d.eligibility, cost: d.cost, source_text: d.source_text, status: "new", source: "discovered", discovered_query: queries.find((q) => q.kind === c.wanted)?.q ?? null,
     });

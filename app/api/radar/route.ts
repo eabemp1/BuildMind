@@ -66,13 +66,18 @@ export async function POST(request: Request) {
   const parsed = Post.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success || (!parsed.data.url && !(parsed.data.text && parsed.data.text.trim().length >= 6))) return NextResponse.json({ ok: false, error: "Paste a link, or paste the details." }, { status: 400 });
   if (!hasAdminEnv()) return unavailable();
+  const admin = createAdminClient();
+  if (parsed.data.projectId) {
+    const { data: project, error } = await admin.from("projects").select("id").eq("id", parsed.data.projectId).eq("user_id", user.userId).maybeSingle();
+    if (error) return NextResponse.json({ ok: false, error: "Could not check your project." }, { status: 503 });
+    if (!project?.id) return NextResponse.json({ ok: false, error: "Project not found." }, { status: 404 });
+  }
   const rl = await rateLimitAsync(`radar-add:${user.userId}`, 40, 60 * 60 * 1000, { failClosed: true });
   if (!rl.ok) return NextResponse.json({ ok: false, error: "Too many additions. Try again later." }, { status: 429 });
 
   const draft = await extractDraft({ url: parsed.data.url, text: parsed.data.text }).catch(() => null);
   if (!draft) return NextResponse.json({ ok: false, error: "Could not read that link. Paste the details instead." }, { status: 422 });
   const kind: RadarKind = parsed.data.kind ?? draft.kind;
-  const admin = createAdminClient();
   if (draft.url) {
     let duplicate = admin.from("radar_items").select("id").eq("user_id", user.userId).eq("url", draft.url);
     if (parsed.data.projectId) duplicate = duplicate.eq("project_id", parsed.data.projectId);

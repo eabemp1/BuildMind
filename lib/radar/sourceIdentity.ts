@@ -1,0 +1,62 @@
+/** Catalog identity, not a request URL or proof of eligibility. */
+const TRACKER = /^(?:utm_[a-z0-9_]+|fbclid|gclid|msclkid)$/i;
+
+function webUrl(value: string): URL | null {
+  try {
+    const url = new URL(value);
+    return /^(?:https?):$/.test(url.protocol) && !url.username && !url.password ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+export function canonicalRadarLink(value: string): string | null {
+  const url = webUrl(value);
+  if (!url) return null;
+  // Keep application selectors and edition IDs; normalize only documented tracking keys.
+  for (const key of new Set(url.searchParams.keys())) if (TRACKER.test(key)) url.searchParams.delete(key);
+  url.searchParams.sort();
+  if (!/^#(?:\/|!)/.test(url.hash)) url.hash = "";
+  return url.toString();
+}
+
+export interface RadarSourceRule {
+  readonly publisher: string;
+  readonly host: string;
+  readonly path: RegExp;
+  readonly category: string;
+}
+const ORGANIZER_PAGES: readonly RadarSourceRule[] = [
+  { publisher: "MIT Solve", host: "solve.mit.edu", path: /^\/challenges\/[^/]+\/?$/, category: "challenge" },
+  { publisher: "AWS", host: "aws.amazon.com", path: /^\/startups\/credits\/?$/, category: "cloud_credits" },
+  { publisher: "MEST", host: "meltwater.org", path: /^\/mest-ai-startup-program\/?$/, category: "incubator" },
+  { publisher: "Y Combinator", host: "www.ycombinator.com", path: /^\/cofounder-matching\/?$/, category: "cofounder" },
+  { publisher: "Product Hunt", host: "help.producthunt.com", path: /^\/en\/articles\/479557-how-to-post-a-product\/?$/, category: "launch" },
+  { publisher: "European Innovation Council", host: "eic.ec.europa.eu", path: /^\/eic-funding-opportunities\/eic-accelerator_en\/?$/, category: "funding" },
+];
+
+/** Input must be the final response URL, not the URL before redirects. Publisher only. */
+export function trustedRadarSource(finalUrl: string): RadarSourceRule | null {
+  const url = webUrl(finalUrl);
+  if (!url || url.protocol !== "https:" || url.port) return null;
+  return ORGANIZER_PAGES.find(rule => url.hostname === rule.host && rule.path.test(url.pathname)) ?? null;
+}
+
+export interface OpportunityIdentity {
+  url: string;
+  title: string;
+  organizer: string | null;
+  /** A source-confirmed cohort identifier or date, not the year we discovered it. */
+  edition: string | null;
+}
+
+const norm = (s: string | null) => (s ?? "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+export function isSameOpportunityEdition(a: OpportunityIdentity, b: OpportunityIdentity): boolean {
+  const edition = norm(a.edition);
+  if (!edition || edition !== norm(b.edition)) return false;
+  const aUrl = canonicalRadarLink(a.url), bUrl = canonicalRadarLink(b.url);
+  if (aUrl && aUrl === bUrl) return true;
+  const title = norm(a.title), organizer = norm(a.organizer);
+  return !!title && title === norm(b.title) && !!organizer && organizer === norm(b.organizer);
+}
