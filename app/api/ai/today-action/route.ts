@@ -364,6 +364,7 @@ export async function POST(request: Request) {
           .from("reflections")
           .select("outcome, note, confidence, today_action, created_at, what_tried, what_happened, what_learned, blocker")
           .eq("user_id", userId)
+          .eq("project_id", projectId)
           // Only reflections from the last 48 hours — prevents stale reflection
           // from repeating the same task type day after day.
           .gte("created_at", new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString())
@@ -561,6 +562,7 @@ INSTRUCTION: Use what_tried and what_happened as the primary signal for today's 
           .from("reflections")
           .select("outcome, note, today_action, created_at")
           .eq("user_id", userId)
+          .eq("project_id", projectId)
           .not("today_action", "is", null)
           .order("created_at", { ascending: false })
           .limit(8);
@@ -795,7 +797,8 @@ INSTRUCTION: Use what_tried and what_happened as the primary signal for today's 
         const { count } = await supabase
           .from("reflections")
           .select("id", { count: "exact", head: true })
-          .eq("user_id", userId);
+          .eq("user_id", userId)
+          .eq("project_id", projectId);
         reflexionContext.sessionCount = count ?? 0;
       } catch { /* non-fatal — defaults to 999 (skips new-user injection) */ }
       // Reuse the hoisted reflection — no extra DB call needed
