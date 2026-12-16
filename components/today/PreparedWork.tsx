@@ -10,6 +10,7 @@ import type { Diagnosis } from "@/lib/distribution/diagnose";
 import { analyseText, observe, type Platform } from "@/lib/distribution/textSignals";
 import ConnectCard, { type KeyApp } from "@/components/integrations/ConnectCard";
 import type { ReplyAssist } from "@/lib/prep/reply";
+import { InterviewNotesReview } from "@/components/today/InterviewNotesReview";
 import type { NotesRead } from "@/lib/prep/notes";
 import { localDayKey } from "@/lib/actionId";
 import ChannelPill from "@/components/work/ChannelPill";
@@ -539,23 +540,11 @@ export default function PreparedWork({ task, missionKind, firstStep, projectId, 
 
       {kind === "validation_kit" && (
         <div style={{ display: "grid", gap: 8, borderTop: "1px solid var(--bm-border)", paddingTop: "var(--space-3)" }}>
-          <div style={{ fontSize: "var(--text-xs)", fontWeight: 700, color: "var(--bm-text3)" }}>Log the interview (do this after you have run it)</div>
-          <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={4} placeholder="Paste your notes. BuildMind pulls out themes with their exact words and separates what they did from what they said they would do." aria-label="Interview notes"
+          <div style={{ fontSize: "var(--text-xs)", fontWeight: 700, color: "var(--bm-text3)" }}>Review your notes after the interview</div>
+          <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={4} placeholder={'Paste your notes. Put only exact interviewee words on a line like Interviewee: "We used a spreadsheet."'} aria-label="Interview notes"
             style={{ width: "100%", boxSizing: "border-box", resize: "vertical", background: "var(--bm-bg3)", border: "1px solid var(--bm-border2)", borderRadius: "var(--mood-radius, 10px)", padding: "8px 10px", color: "var(--bm-text)", fontFamily: "inherit", fontSize: "var(--text-sm)" }} />
           <div><button type="button" style={btn(true)} disabled={notesBusy || notes.trim().length < 40} onClick={readNotes}>{notesBusy ? "Reading…" : "Read my notes"}</button></div>
-          {notesRead && (
-            <div style={{ display: "grid", gap: 6 }}>
-              <p style={{ ...muted, color: "var(--bm-text2)" }}>{notesRead.behaviourCount} of {notesRead.themes.length} quotes describe something they actually did{notesRead.opinionCount ? `; ${notesRead.opinionCount} are opinions or things they would do` : ""}.</p>
-              {notesRead.themes.map((t) => (
-                <div key={t.quote} style={{ fontSize: "var(--text-sm)", color: "var(--bm-text2)", lineHeight: "var(--leading-normal)" }}>
-                  {t.theme} <span style={{ ...muted, display: "inline" }}>({t.behaviour ? "did" : "said"})</span>
-                  <div style={{ ...muted, borderLeft: "2px solid var(--bm-border2)", paddingLeft: 8, marginTop: 3 }}>&ldquo;{t.quote}&rdquo;</div>
-                </div>
-              ))}
-              {notesRead.surprise && <p style={muted}>Possibly unexpected: {notesRead.surprise}</p>}
-              {notesRead.nextQuestion && <p style={muted}>Ask next: {notesRead.nextQuestion}</p>}
-            </div>
-          )}
+          {notesRead && <InterviewNotesReview read={notesRead} />}
         </div>
       )}
 
