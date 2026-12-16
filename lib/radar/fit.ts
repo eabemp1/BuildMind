@@ -6,6 +6,7 @@
 import { tokenize, stem } from "@/lib/taxonomy/taskTaxonomy";
 import type { RadarItem, RadarKind, PersonRole } from "@/lib/radar/types";
 import { reach } from "@/lib/radar/place";
+import { applicationsExplicitlyClosed, opportunityEligibility } from "@/lib/radar/eligibility";
 
 export type StageBand = "idea" | "validation" | "building" | "launch" | "growth";
 export function stageBandOf(stage: string): StageBand {
@@ -89,6 +90,12 @@ export function fitFor(i: RadarItem, ctx: FitContext): Fit {
   // 3. Timing (-100..+25)
   const when = actionDate(i);
   const d = daysUntil(when, now);
+  const unavailable = (reason: string): Fit => ({ score: 0, band: "skip", reasons: [], cautions: [reason] });
+  const discovered = i.source === "discovered";
+  const eligibility = opportunityEligibility(i.eligibility, ctx.homeWhere);
+  if (when && Date.parse(when) < now && i.type !== "person") return unavailable("This has passed.");
+  if (discovered && applicationsExplicitlyClosed(i.source_text)) return unavailable("The source says applications or registration are closed.");
+  if (eligibility === "incompatible") return unavailable("The stated residence requirement does not match your location.");
   if (i.status === "dismissed" || i.status === "done") score = 0;
   else if (d !== null && d < 0 && i.type !== "person") { score = 0; cautions.push("This has passed."); }
   else if (d !== null) {
@@ -111,6 +118,12 @@ export function fitFor(i: RadarItem, ctx: FitContext): Fit {
   if (i.cost && /\b(?:fee|ticket|\$|€|£|paid|registration)\b/i.test(i.cost)) { score -= 5; cautions.push(`May cost money: "${i.cost.slice(0, 60)}".`); }
   if (i.eligibility && /\b(?:only|must be|citizens?|residents?|students|under \d+|based in)\b/i.test(i.eligibility)) cautions.push(`Check eligibility: "${i.eligibility.slice(0, 90)}".`);
 
+  // Manual items stay visible and retain their established workflow. Discovery
+  // does not infer eligibility from being virtual, a familiar location or a date.
+  if (discovered && eligibility === "check") {
+    score = Math.min(score, 69);
+    cautions.unshift("Eligibility is not confirmed. Check the organizer’s rules before applying.");
+  }
   score = Math.max(0, Math.min(100, Math.round(score)));
   return { score, band: score >= 70 ? "act" : score >= 45 ? "consider" : "skip", reasons: reasons.slice(0, 4), cautions: cautions.slice(0, 3) };
 }

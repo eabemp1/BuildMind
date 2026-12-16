@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { classifyOpportunity, classifyRole } from "@/lib/radar/classify";
 import { quoteInSource, quoteMatchesDate, plausibleDate, findMeetingUrl } from "@/lib/radar/extract";
 import { fitFor } from "@/lib/radar/fit";
-import { nextMove, buildIcs } from "@/lib/radar/nextMove";
+import { nextMove, buildIcs, buildFeedIcs, googleCalendarUrl } from "@/lib/radar/nextMove";
 import { cleanPrep } from "@/lib/radar/prep";
 import { unsupportedNumbers } from "@/lib/distribution/engine";
 import type { RadarItem } from "@/lib/radar/types";
@@ -86,4 +86,63 @@ describe("prep guard", () => {
     expect(cleanPrep({ ...ok, intro: "We already have 4,000 users." }, "planning tool", unsupportedNumbers)).toBeNull();
     expect(cleanPrep({ ...ok, intro: "Hi [Name], I build tools." }, "x", unsupportedNumbers)).toBeNull();
   });
+});
+
+describe("Radar eligibility benchmark", () => {
+  const future = "2026-10-23T12:00:00Z";
+  const onlineGrant = { type: "program", kind: "grant", title: "Startup grant for solar installers", is_virtual: true, deadline_at: future, source: "discovered" } as const;
+  const ghana = { stage: "Growth", projectText: "solar installers startup", homeWhere: "Accra, Ghana", now: NOW };
+  it("does not let virtual attendance override a US-residency requirement for a Ghanaian founder", () => {
+    const excluded = fitFor(item({ ...onlineGrant, eligibility: "Open only to U.S. residents." }), ghana);
+    const accessible = fitFor(item({ ...onlineGrant, eligibility: "Open to founders worldwide." }), ghana);
+    expect(excluded.band).toBe("skip");
+    expect(accessible.score).toBeGreaterThan(excluded.score);
+  });
+  it("does not treat a deadline which passed this morning as due today", () => {
+    expect(fitFor(item({ ...onlineGrant, deadline_at: "2026-10-20T08:59:59Z" }), ghana).band).toBe("skip");
+  });
+  it("does not mark a restricted opportunity as actionable when eligibility cannot be checked", () => {
+    const f = fitFor(item({ ...onlineGrant, eligibility: "Open only to registered startups that have raised at least $500,000." }), ghana);
+    expect(f.band).not.toBe("act");
+  });
+  it("omits unconfirmed founders rather than treating residence and citizenship as interchangeable", () => {
+    const f = fitFor(item({ ...onlineGrant, eligibility: "Ghanaian citizens only." }), ghana);
+    expect(f.band).not.toBe("act");
+  });
+  it("does not recommend an explicitly closed application with a future date", () => {
+    expect(fitFor(item({ ...onlineGrant, source_text: "Applications are closed." }), ghana).band).toBe("skip");
+  });
+  it("keeps explicit eligible geography ahead of a high-scoring incompatible online programme", () => {
+    const contexts = [
+      ["Idea", "Ghana", "US residents only."],
+      ["Validation", "Kenya", "Canadian residents only."],
+      ["Building", "India", "UK residents only."],
+      ["Launch", "Canada", "India residents only."],
+      ["Growth", "UK", "Ghana residents only."],
+    ];
+    for (const [stage, homeWhere, eligibility] of contexts) {
+      const ctx = { ...ghana, stage, homeWhere };
+      const disqualified = fitFor(item({ ...onlineGrant, eligibility }), ctx);
+      const qualified = fitFor(item({ ...onlineGrant, eligibility: "Open to founders worldwide." }), ctx);
+      expect(disqualified.band, stage).toBe("skip");
+      expect(qualified.score, stage).toBeGreaterThan(disqualified.score);
+    }
+  });
+});
+
+it("suppresses calendar actions for closed and elapsed discoveries but not manual history or negated closure", () => {
+  const future = "2026-10-22T12:00:00Z";
+  const base = { type: "program", kind: "grant", deadline_at: future } as const;
+  const closed = item({ ...base, source: "discovered", title: "Closed QA", source_text: "Applications are closed." });
+  const elapsed = item({ ...base, source: "discovered", title: "Elapsed QA", deadline_at: "2026-10-20T08:00:00Z" });
+  const prior = item({ ...base, source: "manual", title: "Manual QA", source_text: closed.source_text });
+  const open = item({ ...base, source: "discovered", title: "Open QA", source_text: "Applications are not closed." });
+  for (const blocked of [closed, elapsed]) {
+    expect(buildIcs(blocked, NOW)).toBeNull();
+    expect(googleCalendarUrl(blocked, NOW)).toBeNull();
+  }
+  const feed = buildFeedIcs([closed, elapsed, prior, open], NOW);
+  expect(feed).toContain("Manual QA");
+  expect(feed).toContain("Open QA");
+  expect(feed).not.toMatch(/(?:Closed|Elapsed) QA/);
 });
