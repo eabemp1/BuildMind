@@ -1,4 +1,5 @@
 import { loadWorkOutcomePrompt } from "@/lib/work/outcomeServer";
+import { loadDecidedExperimentForToday } from "@/lib/experimentsServer";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { factsBlock as sharedFactsBlock, loadFacts } from "@/lib/projectFacts";
 import { loadTestMode, testModeRule } from "@/lib/testMode";
@@ -199,8 +200,10 @@ export async function buildTodayPersonalisationContext(
     const radarBlock = await radarPromptBlock(supabase, userId, projectId).catch(() => "");
     const testMode = await loadTestMode(supabase, userId);
     const limitsBlock = [constraintsRule(await loadConstraints(supabase, userId)), testModeRule(testMode), sharedFactsBlock(await loadFacts(supabase, userId, projectId))].filter(Boolean).join("\n\n");
+    const experimentDecisionPending = testMode ? Promise.resolve("") : loadDecidedExperimentForToday(supabase, userId, projectId);
     const workOutcomeBlock = testMode ? "" : await loadWorkOutcomePrompt(supabase, userId, projectId);
-    const factsBlock = [factsPromptBlock(ledger), loopsPromptBlock(dueLoops), radarBlock, limitsBlock, workOutcomeBlock].filter(Boolean).join("\n\n");
+    const experimentDecisionBlock = await experimentDecisionPending;
+    const factsBlock = [factsPromptBlock(ledger), loopsPromptBlock(dueLoops), radarBlock, experimentDecisionBlock, limitsBlock, workOutcomeBlock].filter(Boolean).join("\n\n");
 
     return {
       recentActionsBlock,

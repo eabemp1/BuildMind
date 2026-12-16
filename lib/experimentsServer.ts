@@ -1,8 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { experimentBlock, effectiveEvents, type Experiment, type ExperimentEvent, type MilestoneRef } from "@/lib/experiments";
+import { decidedExperimentGuidance, experimentBlock, effectiveEvents, type Experiment, type ExperimentEvent, type MilestoneRef } from "@/lib/experiments";
 import { loopBlock, loopStage, type Evidence, type LoopStage, type Offer } from "@/lib/experimentLoop";
 import { loadProject } from "@/lib/prep/engine";
 import { loadTestMode } from "@/lib/testMode";
+import { checkLiveWorkProject, workOutcomeTodayEnabledFor } from "@/lib/work/outcomeServer";
 
 export const EVENT_COLS = "id, experiment_id, who, kind, detail, created_at, corrects_id, synthetic";
 
@@ -76,5 +77,26 @@ export async function experimentContext(admin: SupabaseClient, userId: string, p
     return `${base}\n${loopBlock(stage, evidence, offer, e.events ?? [])}`;
   } catch {
     return base;
+  }
+}
+
+/** A bounded read for Today; fail closed whenever ownership, milestone, or full correction history is unclear. */
+export async function loadDecidedExperimentForToday(admin: SupabaseClient, userId: string, projectId: string): Promise<string> {
+  if (!projectId || !workOutcomeTodayEnabledFor(userId)) return "";
+  try {
+    if ((await checkLiveWorkProject(admin, userId, projectId)).state !== "live") return "";
+    const m = await admin.from("milestones").select("id").eq("user_id", userId).eq("project_id", projectId).eq("status", "in_progress").limit(2);
+    if (m.error || m.data?.length !== 1 || typeof m.data[0].id !== "string") return "";
+    const milestoneId = m.data[0].id;
+    const chosen = await admin.from("customer_experiments").select("id, project_id, milestone_id, status, decision, goal, hypothesis, audience, updated_at")
+      .eq("user_id", userId).eq("project_id", projectId).eq("milestone_id", milestoneId).eq("status", "decided").order("updated_at", { ascending: false }).limit(1);
+    const found = chosen.data?.[0] as Experiment | undefined;
+    if (chosen.error || !found?.id) return "";
+    const h = await admin.from("experiment_events").select(EVENT_COLS).eq("experiment_id", found.id).eq("user_id", userId).order("created_at", { ascending: true }).limit(201);
+    // A truncated read could hide a newer correction. Never fall back to the legacy columns.
+    if (h.error || !h.data || h.data.length > 200) return "";
+    return decidedExperimentGuidance({ ...found, events: h.data as ExperimentEvent[] }, projectId, milestoneId);
+  } catch {
+    return "";
   }
 }

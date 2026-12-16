@@ -1,0 +1,49 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { FakeDb } from "../helpers/fakeAdmin";
+import { buildTodayPersonalisationContext } from "@/lib/todayPersonalisationContext";
+const f = vi.hoisted(() => ({db:null as unknown as FakeDb,enabled:true,live:true,test:false}));
+vi.mock("@/lib/supabase/admin", () => ({createAdminClient:()=>({
+  from(table: string) {
+    // These three fixture tables are irrelevant to the experiment block.
+    // Existing FakeDb does not implement the legacy log's .or() or milestone .neq().
+    const q = f.db.from(table);
+    return Object.assign(q, { or: () => q, neq: () => q });
+  },
+})}));
+vi.mock("@/lib/projectFacts", () => ({factsBlock:()=>"",loadFacts:async()=>[]}));
+vi.mock("@/lib/testMode", () => ({testModeRule:()=>"",loadTestMode:async()=>f.test}));
+vi.mock("@/lib/constraints", () => ({constraintsRule:()=>"",loadConstraints:async()=>[]}));
+vi.mock("@/lib/radar/store", () => ({radarPromptBlock:async()=>""}));
+vi.mock("@/lib/work/outcomeServer", () => ({
+  loadWorkOutcomePrompt:async()=>"",workOutcomeTodayEnabledFor:()=>f.enabled,
+  checkLiveWorkProject:async()=>f.live?{state:"live"}:{state:"inactive"},
+}));
+const t = (hours: number) => new Date(Date.now()-hours*3600000).toISOString();
+
+describe("Today experiment context admission", () => {
+  beforeEach(() => {
+    f.enabled=true;f.live=true;f.test=false;
+    f.db=new FakeDb({
+      milestones:[{id:"m",user_id:"u",project_id:"p",title:"First validated buyer",status:"in_progress"}],
+      customer_experiments:[{id:"e",user_id:"u",project_id:"p",milestone_id:"m",status:"decided",decision:"change_message",goal:"Find first buyer",updated_at:t(2)}],
+      experiment_events:[{id:"decline",experiment_id:"e",user_id:"u",who:"fixture",kind:"declined",created_at:t(4)}],
+    });
+  });
+  const facts = (project="p") => buildTodayPersonalisationContext("u",project).then(c=>c.factsBlock);
+  it("includes a real scoped decision and omits it for a different project",async()=>{
+    expect(await facts()).toContain("different message");
+    expect(await facts("other")).not.toContain("different message");
+  });
+  it("keeps the existing pilot off, respects test mode, rejects ambiguous milestones",async()=>{
+    f.enabled=false; expect(await facts()).not.toContain("different message");
+    f.enabled=true; f.test=true; expect(await facts()).not.toContain("different message");
+    f.test=false; f.live=false; expect(await facts()).not.toContain("different message");
+    f.live=true; f.db.rows("milestones").push({id:"other",user_id:"u",project_id:"p",status:"in_progress"});
+    expect(await facts()).not.toContain("different message");
+  });
+  it("stops a withdrawn receipt from shaping Today",async()=>{
+    expect(await facts()).toContain("different message");
+    f.db.rows("experiment_events").push({id:"retract",experiment_id:"e",user_id:"u",kind:"retracted",corrects_id:"decline",created_at:t(1)});
+    expect(await facts()).not.toContain("different message");
+  });
+});
