@@ -45,3 +45,9 @@ export function rank<T extends Searchable>(items: T[], query: string, limit = 40
 export function pushRecent(list: string[], id: string, max = 6): string[] {
   return [id, ...list.filter((x) => x !== id)].slice(0, max);
 }
+
+export function matchesSavedWork(query: string, value: string): boolean {
+  const normalize = (text: string) => text.toLowerCase().replace(/[\u2010\u2011]/g, "-");
+  const q = normalize(query.trim());
+  return q.length > 0 && normalize(value).includes(q);
+}

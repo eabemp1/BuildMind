@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { scoreMatch, rank, pushRecent } from "@/lib/commandSearch";
+import { scoreMatch, rank, pushRecent, matchesSavedWork } from "@/lib/commandSearch";
 
 const items = [
   { label: "Start a focus session", keywords: "timer pomodoro" },
@@ -27,5 +27,19 @@ describe("command search", () => {
   it("keeps recents unique, newest first, capped", () => {
     expect(pushRecent(["a", "b", "c"], "b")).toEqual(["b", "a", "c"]);
     expect(pushRecent(["1", "2", "3", "4", "5", "6"], "7")).toEqual(["7", "1", "2", "3", "4", "5"]);
+  });
+});
+
+describe("saved Work search", () => {
+  const title = "First‑touch outreach for Tutor Booking Demo";
+  it("matches typeable hyphens in saved draft titles", () => {
+    expect(matchesSavedWork("First-touch outreach", title)).toBe(true);
+    expect(matchesSavedWork("First‐touch outreach", "First-touch outreach")).toBe(true);
+  });
+  it("keeps exact phrase matching and literal punctuation", () => {
+    expect(matchesSavedWork("Tutor Booking Demo", title)).toBe(true);
+    for (const query of ["", "%", "outreach touch", "first touch", "unrelated"]) {
+      expect(matchesSavedWork(query, title)).toBe(false);
+    }
   });
 });
