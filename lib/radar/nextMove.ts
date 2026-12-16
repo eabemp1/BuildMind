@@ -1,11 +1,14 @@
 /** The concrete next step for an item, written from its type so an event is never given an application's task. */
 import type { RadarItem } from "@/lib/radar/types";
 import { actionDate, daysUntil } from "@/lib/radar/fit";
+import { discoveredUnavailable } from "@/lib/radar/unavailability";
 
 const fmt = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 const left = (d: number | null) => (d === null ? "" : d <= 0 ? "today" : d === 1 ? "tomorrow" : `in ${d} days`);
 
 export function nextMove(i: RadarItem, now = Date.now()): string {
+  const unavailable = discoveredUnavailable(i, now);
+  if (unavailable) return unavailable === "closed" ? "Applications or registration are closed. View the source for reference." : "This opportunity has passed. View the source for reference.";
   const when = actionDate(i);
   const d = daysUntil(when, now);
   const by = when ? ` ${fmt(when)} (${left(d)})` : "";
@@ -39,6 +42,7 @@ export function calendarStart(i: RadarItem): string | null {
 }
 
 function vevent(i: RadarItem, now: number): string[] | null {
+  if (discoveredUnavailable(i, now)) return null;
   const start = calendarStart(i);
   if (!start) return null;
   const end = i.ends_at && Date.parse(i.ends_at) > Date.parse(start) ? i.ends_at : new Date(Date.parse(start) + 60 * 60 * 1000).toISOString();
@@ -63,6 +67,7 @@ export function buildFeedIcs(items: RadarItem[], now = Date.now()): string {
 
 /** One-click "add to Google Calendar" link. Null when there is no time. */
 export function googleCalendarUrl(i: RadarItem, now = Date.now()): string | null {
+  if (discoveredUnavailable(i, now)) return null;
   const start = calendarStart(i);
   if (!start) return null;
   const end = i.ends_at && Date.parse(i.ends_at) > Date.parse(start) ? i.ends_at : new Date(Date.parse(start) + 60 * 60 * 1000).toISOString();
