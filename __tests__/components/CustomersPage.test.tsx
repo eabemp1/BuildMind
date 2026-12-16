@@ -169,11 +169,24 @@ describe("Find customers page", () => {
     expect(text()).not.toContain("Hello Snippet Co");
     expect(text()).not.toContain("Hello No Route Co");
     expect(text()).toContain("Their page was not opened here");
-    expect(text()).toContain("shows no email, phone number or contact page");
+    expect(text()).toContain("No contact route was verified on the pages checked");
     expect(Array.from(host.querySelectorAll("button")).filter((b) => /Copy message/.test(b.textContent ?? ""))).toHaveLength(1); // only Page Co can be copied
     expect(text()).toContain("3 local prospects to verify");
     expect(text()).toContain("1 ready to contact");
     expect(text()).not.toContain("3 not contacted yet");
+  });
+
+  it("distinguishes email proof from phone-only routes on saved cards", async () => {
+    handlers.push((u) => u.includes("/api/leads?") ? json({ ok: true, working: [], run: null, leads: [
+      row("editor", "Editorial Co", { contact: { kind: "email" }, contact_source_url: "https://editor.example/contact" }),
+      row("phone", "Phone Co", { contact: { kind: "phone" } }),
+      row("legacy", "Legacy Co", { contact: { kind: "email" }, contact_source_url: "javascript:void(0)" }),
+    ] }) : undefined);
+    await act(async () => { root.render(<CustomersPage />); }); await flush();
+    expect(text()).toContain("Email listed");
+    expect(text()).toContain("Phone listed");
+    const links = Array.from(host.querySelectorAll("a")).filter((a) => a.textContent?.includes("Open email source"));
+    expect(links.map((a) => a.getAttribute("href"))).toEqual(["https://editor.example/contact"]);
   });
 
   it("the empty state says no local prospect to verify, and a failed search is shown as a failure, not as zero matches", async () => {
