@@ -30,10 +30,15 @@ export function SignalPicker({ value, onChange }: { value: SignalValue; onChange
   }
   return (
     <Card variant="data" className="mb-5 rounded-[var(--r-xl)] p-4 sm:px-5">
-      <div className="flex items-baseline justify-between gap-4">
+      <div id="reflection-evidence" tabIndex={-1} className="flex scroll-mt-24 items-baseline justify-between gap-4">
         <p className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--bm-text3)]">What did it produce?</p>
         <p className="text-xs text-[var(--bm-text3)]">Optional · only proven results count</p>
       </div>
+      <ScreenshotProof
+        canUse={!!kind && kind !== "none"}
+        replacing={!!value.proof?.trim()}
+        onUse={proof => { if (kind && kind !== "none") onChange({ ...value, proof }); }}
+      />
       <div className="mt-3 flex flex-wrap gap-2" role="radiogroup" aria-label="What the task produced">
         {SIGNAL_KINDS.map((k) => {
           const on = kind === k;
@@ -85,7 +90,6 @@ export function SignalPicker({ value, onChange }: { value: SignalValue; onChange
             placeholder="https://... or the text of the reply"
             className="mt-1.5 w-full rounded-[var(--r-md)] border border-[var(--bm-border)] bg-[var(--bm-bg2)] px-2.5 py-2 text-sm text-[var(--bm-text)]"
           />
-          <ScreenshotProof onUse={(r) => onChange({ kind: r.kind && (!value.kind || value.kind === "none" || value.kind === r.kind || value.kind === "other") ? r.kind : value.kind, count: r.kind && r.count && (!value.kind || value.kind === "none" || value.kind === r.kind) ? r.count : value.count, proof: r.proof })} />
           {isReddit && (
             <div className="mt-2">
               <button type="button" onClick={checkReddit} disabled={checking} className="min-h-9 rounded-[var(--r-md)] border border-[var(--bm-border)] px-3 text-sm text-[var(--bm-text2)]">
