@@ -136,8 +136,6 @@ export async function loadTodayActionContext(params: {
   clientHour?: number | null;
 }): Promise<TodayActionContext> {
   const { userId, projectId, providedStage, acknowledgeDebt, sessionId, excludeAction, clientHour } = params;
-  // PostgREST filter: this project's rows plus legacy rows with no project; a no-op when no project id is given.
-  const projectScope = /^[0-9a-f-]{36}$/i.test(projectId ?? "") ? `project_id.eq.${projectId},project_id.is.null` : "id.not.is.null";
 
   const ctx: TodayActionContext = {
     stage: providedStage || "Idea",
@@ -365,8 +363,8 @@ export async function loadTodayActionContext(params: {
     .from("reflections")
     .select("outcome, note, confidence, today_action, created_at, what_tried, what_happened, what_learned, blocker")
     .eq("user_id", userId)
-    // Project-scoped (legacy rows without a project still count) so another project's last reflection never steers this one.
-    .or(projectScope)
+    // Do not assume a reflection with no project belongs to this project.
+    .eq("project_id", projectId)
     .gte("created_at", new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString())
     .order("created_at", { ascending: false })
     .limit(1)
@@ -392,7 +390,7 @@ export async function loadTodayActionContext(params: {
       .from("reflections")
       .select("outcome, note, today_action, created_at")
       .eq("user_id", userId)
-      .or(projectScope)
+      .eq("project_id", projectId)
       .not("today_action", "is", null)
       .order("created_at", { ascending: false })
       .limit(8);
@@ -498,7 +496,7 @@ export async function loadTodayActionContext(params: {
         supabase.from("projects").select("*").eq("id", projectId).eq("user_id", userId).maybeSingle(),
         supabase.from("milestones").select("*").eq("project_id", projectId).eq("user_id", userId).order("created_at", { ascending: true }).limit(30),
         supabase.from("tasks").select("*").eq("user_id", userId).order("updated_at", { ascending: false }).limit(80),
-        supabase.from("reflections").select("*").eq("user_id", userId).or(projectScope).order("created_at", { ascending: false }).limit(80),
+        supabase.from("reflections").select("*").eq("user_id", userId).eq("project_id", projectId).order("created_at", { ascending: false }).limit(80),
       ]);
       const data = <T,>(res: PromiseSettledResult<{ data: T }>, fallback: T): T =>
         res.status === "fulfilled" ? (res.value.data ?? fallback) : fallback;

@@ -1450,16 +1450,15 @@ export async function loadFounderIntelligence(
       // run on an unrelated custom idea) had every other project's
       // reflections/tasks/action-outcomes pulled into this project's
       // signal derivation. Same bug class as todayPersonalisationContext.ts
-      // (fixed earlier), reintroduced here independently since this module
-      // queries the same tables from scratch. `.or(project_id.eq.X,
-      // project_id.is.null)` keeps legacy rows written before project_id
-      // existed on these tables, while excluding rows known to belong to a
-      // specific *other* project. Only applied when projectId is known —
-      // falls back to unscoped (same as before) for idea-only contexts.
+      // reintroduced here independently since this module
+      // queries the same tables from scratch. An unassigned reflection
+      // is not evidence about a selected project. Keep legacy non-reflection
+      // history where it is already explicitly supported. When projectId is absent,
+      // use the owner-scoped history for idea-only contexts.
       preloaded.reflections !== undefined
         ? Promise.resolve({ data: preloaded.reflections })
         : (projectId
-            ? supabase.from("reflections").select("*").eq("user_id", userId).or(`project_id.eq.${projectId},project_id.is.null`).gte("created_at", thirtyDaysAgo).order("created_at", { ascending: false }).limit(80)
+            ? supabase.from("reflections").select("*").eq("user_id", userId).eq("project_id", projectId).gte("created_at", thirtyDaysAgo).order("created_at", { ascending: false }).limit(80)
             : supabase.from("reflections").select("*").eq("user_id", userId).gte("created_at", thirtyDaysAgo).order("created_at", { ascending: false }).limit(80)),
       preloaded.learningLogs !== undefined
         ? Promise.resolve({ data: preloaded.learningLogs })
