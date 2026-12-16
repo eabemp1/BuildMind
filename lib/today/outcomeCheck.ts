@@ -16,6 +16,7 @@ export type CheckedOutcome = ReportedOutcome | "abandoned";
 
 export interface OutcomeCheckInput {
   outcome: ReportedOutcome;
+  taskText?: string | null;
   what_tried?: string | null;
   what_happened?: string | null;
   what_learned?: string | null;
@@ -50,6 +51,12 @@ export function checkOutcome(i: OutcomeCheckInput): OutcomeCheckResult {
   if (i.outcome === "learned") return keep;
   const text = body(i);
   if (!text.trim()) return keep;
+  const sendTask = /^(?:send|e-?mail|dm|message|contact|call|publish|post|reply|reach out to|follow up with)\b/i.test(i.taskText?.trim() ?? "");
+  const drafted = /\b(?:drafted|wrote|prepared)\b/i.test(text);
+  const unsent = /\b(?:sent (?:none|zero|0)|unsent|(?:did not|didn['’]t|never|haven['’]t|have not) (?:send|post|publish|e-?mail|contact|message|call))\b/i.test(text);
+  if (i.outcome === "completed" && sendTask && drafted && unsent) {
+    return { outcome: "partial", adjusted: true, from: i.outcome, reason: "You prepared the draft but said you did not send it, so it is logged as partial." };
+  }
   if (DID_SOMETHING_RE.test(text) && !NO_ACTION_RE.test(text)) return keep;
 
   const noAction = NO_ACTION_RE.test(text);

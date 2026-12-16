@@ -1,6 +1,9 @@
 import { beforeEach, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
   enabled: true,
+  taskTitle: undefined as string | undefined,
+  receipts: [] as Array<{ operation_id: string; user_id: string; project_id: string; day_key: string; task_title: string | null; outcome: string }>,
+  usage: vi.fn(async () => undefined),
   duplicate: null as null | { id: string },
   duplicateError: null as null | { message: string },
   inserted: { data: { id: "saved-reflection" }, error: null } as { data: null | { id?: string }; error: null | { message: string; code?: string } },
@@ -17,7 +20,7 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock("../../app/api/ai/_planCheck", () => ({ getRouteUser: async () => ({ userId: "authenticated-user", plan: "free" }) }));
 vi.mock("../../app/api/ai/_utils", () => ({
-  enforceAndTrackAIUsage: async () => undefined,
+  enforceAndTrackAIUsage: state.usage,
   hasAdminEnv: () => state.enabled,
   groqJSON: async () => ({ witnessed: "You wrote the page.", nextAction: "Show the page to someone." }),
 }));
@@ -45,9 +48,10 @@ vi.mock("../../lib/supabase/admin", () => ({
           if (keyLookup) { state.keyLookupFilters = filters; if (state.raceOnly && state.inserts.length === 0) return { data: null, error: null }; }
           return { data: keyLookup ? state.byKey : state.duplicate, error: keyLookup ? state.byKeyError : state.duplicateError };
         }
+        if (table === "today_checkin_receipts") return { data: state.receipts.find((r) => filters.every(([key, value]) => r[key as keyof typeof r] === value)) ?? null, error: null };
         // The founder owns this project, and this task belongs to it.
         if (table === "projects") return { data: { name: "Project A" }, error: null };
-        if (table === "tasks") return { data: { id: "22222222-2222-4222-8222-222222222222", milestone_id: "m1" }, error: null };
+        if (table === "tasks") return { data: { id: "22222222-2222-4222-8222-222222222222", milestone_id: "m1", title: state.taskTitle }, error: null };
         if (table === "milestones") return { data: { project_id: "11111111-1111-4111-8111-111111111111" }, error: null };
         return { data: null, error: null };
       };
@@ -75,6 +79,9 @@ const send = async (body: Record<string, unknown> = base) => {
 };
 beforeEach(() => {
   state.enabled = true;
+  state.taskTitle = undefined;
+  state.receipts = [];
+  state.usage.mockClear();
   state.duplicate = null;
   state.duplicateError = null;
   state.inserted = { data: { id: "saved-reflection" }, error: null };
@@ -196,4 +203,45 @@ it("does not accept an errored precheck row as saved and uses confirmed insert i
   expect(body.data.notSaved).toBeUndefined();
   expect(body.data.reflectionId).toBe("saved-reflection");
   expect(state.inserts).toHaveLength(1);
+});
+
+it("uses an owned task title rather than client wording when checking unsent outreach", async () => {
+  state.taskTitle = "Send 2 outreach messages";
+  const result = await send({...base, todayAction: "Draft two messages", what_tried: "I drafted two messages.", what_happened: "I sent none."});
+  expect(state.inserts[0]).toMatchObject({outcome:"partial", today_action:state.taskTitle});
+  expect(result.data.outcomeAdjusted).toMatchObject({from:"completed",to:"partial"});
+});
+
+const receipt = {
+  operation_id: "33333333-3333-4333-8333-333333333333", user_id: "authenticated-user",
+  project_id: base.projectId, day_key: new Date().toISOString().slice(0, 10),
+  task_title: "Publish the customer outreach post", outcome: "completed",
+};
+
+it("keeps the exact task loaded by an older tab even if newer same-day receipts exist", async () => {
+  state.receipts = [
+    { ...receipt, operation_id: "44444444-4444-4444-8444-444444444444", task_title: null },
+    { ...receipt, operation_id: "55555555-5555-4555-8555-555555555555", task_title: "Draft a post" },
+    receipt,
+  ];
+  await send({...base, taskId: undefined, checkinId: receipt.operation_id, dayKey: receipt.day_key, todayAction: "Draft a post", what_tried: "I drafted the post.", what_happened: "It is still unsent."});
+  expect(state.inserts[0]).toMatchObject({outcome:"partial", today_action:receipt.task_title});
+});
+
+it.each(["foreign", "untitled", "other-day", "other-project"])("rejects a %s pin before usage or writes", async (kind) => {
+  state.receipts = [{ ...receipt, ...(kind === "foreign" ? { user_id: "someone-else" } :
+    kind === "untitled" ? { task_title: null } : kind === "other-day" ? { day_key: "2020-01-01" } : { project_id: "other-project" }) }];
+  const res = await POST(new Request("https://example.com/api/ai/reflect-action", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({...base, taskId: undefined, checkinId: receipt.operation_id, dayKey: receipt.day_key}),
+  }));
+  expect(res.status).toBe(404);
+  expect(state.usage).not.toHaveBeenCalled();
+  expect(state.mutations).toEqual([]);
+});
+
+it("preserves unpinned client behavior rather than guessing a check-in", async () => {
+  state.receipts = [receipt];
+  await send({...base, taskId: undefined, todayAction: "Draft a post", what_tried: "I drafted the post.", what_happened: "It is still unsent."});
+  expect(state.inserts[0]).toMatchObject({outcome:"completed", today_action:"Draft a post"});
 });
