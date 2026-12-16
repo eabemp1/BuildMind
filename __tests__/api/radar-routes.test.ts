@@ -88,3 +88,50 @@ describe("radar routes", () => {
     expect(p3.prep.questions.length).toBeGreaterThan(0);
   });
 });
+
+it("never substitutes model-generated eligibility or cost for the actual quoted restrictions", async () => {
+  h.model.mockResolvedValue({
+    title: "Solar Founder Grant", eligibility: "Open to founders worldwide.", cost: "Free",
+    quotes: { eligibility: "Only Ghana-based companies can apply.", cost: "Application fee: USD 200." },
+  });
+  const b = await (await call(POST, { text: "Solar Founder Grant. Only Ghana-based companies can apply. Application fee: USD 200." })).json();
+  expect(b.item.eligibility).toBe("Only Ghana-based companies can apply.");
+  expect(b.item.cost).toBe("Application fee: USD 200.");
+});
+
+it("keeps another project’s Radar results out of the project-specific view", async () => {
+  const ownProject = "3c952be8-0da3-4683-9ece-ce33257225ac";
+  const otherProject = "28593c8a-082d-48fd-a3a3-3ae9a70389e4";
+  const end = future().toISOString();
+  const row = { user_id: UID, type: "program", kind: "grant", kind_confirmed: true, status: "new", deadline_at: end };
+  db().rows("radar_items").push(
+    { ...row, id: "own", project_id: ownProject, title: "Own solar grant" },
+    { ...row, id: "other", project_id: otherProject, title: "Other solar grant" },
+    { ...row, id: "legacy", project_id: null, title: "Unassigned old result" },
+  );
+  const b = await (await GET(new Request("http://x/api/radar?projectId=" + ownProject))).json();
+  expect(b.items.map((i: { id: string }) => i.id)).toEqual(["own"]);
+  const inbox = await (await GET(new Request("http://x/api/radar"))).json();
+  expect(inbox.items.map((i: { id: string }) => i.id).sort()).toEqual(["legacy", "other", "own"]);
+});
+
+it("does not tell the founder to submit an unconfirmed discovery or put it on Today", async () => {
+  db().rows("radar_items").push({
+    id: "unconfirmed", user_id: UID, type: "program", kind: "grant", kind_confirmed: true, title: "Grant for solo founders tools",
+    status: "new", deadline_at: new Date(Date.now() + 3600000).toISOString(), source: "discovered", is_virtual: true,
+    eligibility: "Registered companies with at least $500,000 raised only.",
+  });
+  const b = await (await GET(new Request("http://x/api/radar"))).json();
+  expect(b.items[0].next_move).toMatch(/confirm.+eligibility/i);
+  const t = await (await GET(new Request("http://x/api/radar?today=1"))).json();
+  expect(t.items).toEqual([]);
+});
+
+it("does not use a provider or save into a project the current account does not own", async () => {
+  const other = "c20667f0-89ad-4deb-986a-dfb0a9f6f112";
+  db().rows("projects").push({ id: other, user_id: "not-current-user", name: "A different project" });
+  const r = await call(POST, { text: GRANT_TEXT, projectId: other });
+  expect(r.status).toBe(404);
+  expect(h.model).not.toHaveBeenCalled();
+  expect(db().rows("radar_items")).toHaveLength(0);
+});
