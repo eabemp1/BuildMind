@@ -261,6 +261,18 @@ describe("buildBacklogResult", () => {
 describe("runCoachAction", () => {
   const ctx = (tables = okTables) => ({ userId: "u1", projectId: "p1", admin: fakeAdmin(tables), now: NOW });
 
+  it("does not call a past Market Watch scan this week's result", async () => {
+    const old = { weekStart: "2026-09-14", scannedAt: "2026-09-16", competitors: [], threads: [] };
+    const older = { ...old, weekStart: "2026-09-07" };
+    const result = await runCoachAction({ id: "draw_market_watch", params: {} }, ctx({ ...okTables,
+      market_watch_snapshots: { data: [{ payload: old }, { payload: older }] },
+    }), "builder");
+    expect(result).toMatchObject({ ok: true, result: {
+      summary: "No scan for the current week. Latest saved scan: week of 2026-09-14.",
+      visual: { subtitle: "Saved scan: week of 2026-09-14 · checked 2026-09-16" },
+    } });
+  });
+
   it("rejects unknown actions and invalid params", async () => {
     expect(await runCoachAction({ id: "delete_everything", params: {} }, ctx(), "free")).toMatchObject({ ok: false, status: 400 });
     expect(await runCoachAction({ id: "list_backlog", params: { limit: 500 } }, ctx(), "free")).toMatchObject({ ok: false, status: 400 });
