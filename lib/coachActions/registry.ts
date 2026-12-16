@@ -574,20 +574,20 @@ const drawPmfLadder = defineAction({
 const drawMarketWatch = defineAction({
   id: "draw_market_watch",
   label: "What changed in my market",
-  description: "This week's changes in your competitors' prices, pages and community threads, from the weekly scan.",
+  description: "Changes in competitors' prices, pages and community threads, from the latest saved scan.",
   minPlan: "builder",
   paramsSchema: z.object({}),
   async run(ctx) {
     const denied = await assertOwnsProject(ctx);
     if (denied) return denied;
     const watch = await loadLatestWatch(ctx.admin, ctx.userId, ctx.projectId);
-    const { visual, changeCount } = buildMarketVisual(watch, ctx.now);
+    const { visual, summary } = buildMarketVisual(watch, ctx.now);
     return {
       ok: true,
       result: {
         actionId: "draw_market_watch",
         title: "Market Watch",
-        summary: !watch ? "No scan yet." : watch.baseline ? "First scan saved. Next week's scan will show what changed." : changeCount ? `${plural(changeCount, "change")} since last week.` : "Quiet week: nothing changed.",
+        summary,
         visual,
         note: "Public pages only. No sentiment is measured.",
       },

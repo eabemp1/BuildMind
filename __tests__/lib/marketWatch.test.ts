@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { diffSnapshots, weekStartOf, sortChanges, type MarketSnapshot } from "@/lib/marketWatch/diff";
-import { competitorsFromRun } from "@/lib/server/marketWatch";
+import { competitorsFromRun, watchFromRows } from "@/lib/server/marketWatch";
 import { buildMarketVisual } from "@/lib/marketWatch/visual";
 
 const snap = (over: Partial<MarketSnapshot> = {}): MarketSnapshot => ({ weekStart: "2026-11-02", competitors: [{ name: "Acme", url: "https://acme.com", ok: true, title: "Acme", price: "$19/mo" }], threads: [], ...over });
@@ -15,6 +15,14 @@ describe("market watch diff", () => {
     expect(changes).toHaveLength(1);
     expect(changes[0].kind).toBe("price");
     expect(changes[0].text).toContain("$29/mo");
+  });
+  it("uses the previous scan as comparison rather than assuming it ran last week", () => {
+    const cur = snap({ weekStart: "2026-11-16", scannedAt: "2026-11-18", competitors: [{ name: "Acme", url: "https://acme.com", ok: true, title: "Acme", price: "$29/mo" }] });
+    const watch = watchFromRows([{ payload: cur }, { payload: snap() }]);
+    expect(watch?.scannedAt).toBe("2026-11-18");
+    expect(watch?.changes[0].text).toContain("previous scan");
+    expect(watch?.changes[0].text).not.toContain("Last week");
+    expect(watch?.changes[0].checkedAt).toBe("2026-11-18");
   });
   it("does not report a price when one side has none", () => {
     const cur = snap({ competitors: [{ name: "Acme", url: "https://acme.com", ok: true, title: "Acme", price: null }] });
