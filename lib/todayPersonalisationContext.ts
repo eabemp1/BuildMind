@@ -64,18 +64,8 @@ export async function buildTodayPersonalisationContext(
   try {
     const supabase = createAdminClient();
 
-    // CROSS-PROJECT CONTAMINATION FIX: these two queries previously filtered
-    // only by user_id, with no project_id filter at all — despite both
-    // reflexion_learning_log and reflections having a project_id column
-    // (reflections: supabase/migrations/20260502000000_agentic_upgrades.sql).
-    // A founder with more than one project (or a Break My Startup run on a
-    // separate custom idea) had every other project's tasks and reflections
-    // pulled into "today's" generation — confirmed in production data where
-    // a BuildMind task referenced an unrelated project by name.
-    // `.or(project_id.eq.X,project_id.is.null)` keeps legacy rows written
-    // before the project_id column existed (which would otherwise vanish
-    // from context for every project, permanently) while excluding rows
-    // known to belong to a specific *other* project.
+    // Keep legacy null task history for repeat avoidance. Reflection outcomes can
+    // establish or supersede project facts, so only a matching project can supply them.
     const [actionsResult, reflectionsResult, milestonesResult, ledgerResult, feedbackResult, loopsResult] = await Promise.allSettled([
       supabase
         .from("reflexion_learning_log")
@@ -94,7 +84,7 @@ export async function buildTodayPersonalisationContext(
         .from("reflections")
         .select("outcome, confidence, note, what_tried, what_happened, what_learned, blocker, created_at, today_action")
         .eq("user_id", userId)
-        .or(`project_id.eq.${projectId},project_id.is.null`)
+        .eq("project_id", projectId)
         .order("created_at", { ascending: false })
         .limit(5),
 
@@ -112,7 +102,7 @@ export async function buildTodayPersonalisationContext(
         .from("reflections")
         .select("outcome, note, what_tried, what_happened, what_learned, blocker, created_at, today_action")
         .eq("user_id", userId)
-        .or(`project_id.eq.${projectId},project_id.is.null`)
+        .eq("project_id", projectId)
         .gte("created_at", new Date(Date.now() - 45 * 24 * 60 * 60 * 1000).toISOString())
         .order("created_at", { ascending: false })
         .limit(40),
@@ -122,6 +112,8 @@ export async function buildTodayPersonalisationContext(
         .from("today_feedback")
         .select("task_text, reason, note, created_at")
         .eq("user_id", userId)
+        // Project-specific corrections must never constrain a different or unassigned project.
+        .eq("project_id", projectId)
         .gte("created_at", new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString())
         .order("created_at", { ascending: false })
         .limit(30),
