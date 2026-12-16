@@ -60,7 +60,11 @@ describe("launch titles", () => {
 });
 
 describe("interview notes", () => {
-  const notes = "Last month I paid for three different planners and quit all of them. I would probably use something simpler if it existed. We tried a spreadsheet for two weeks.";
+  const notes = [
+    "Interviewee: Last month I paid for three different planners and quit all of them.",
+    'Customer 2: "I would probably use something simpler if it existed."',
+    "Participant A: “We tried a spreadsheet for two weeks.”",
+  ].join("\n");
   it("keeps only quotes that are in the notes, and counts behaviour in code", () => {
     const r = guardNotes({
       themes: [
@@ -72,8 +76,64 @@ describe("interview notes", () => {
       surprise: "They paid for three tools.", nextQuestion: "What did you do the last time a planner failed you?",
     }, notes);
     expect(r.themes).toHaveLength(3);
+    expect(r.themes.every(t => t.source === "interviewee")).toBe(true);
+    expect(r.intervieweeQuoteCount).toBe(3);
     expect(r.behaviourCount).toBe(2);
     expect(r.opinionCount).toBe(1);
+  });
+  it("keeps the reproduced founder rehearsal as an unattributed note, never a quote or behaviour", () => {
+    const rehearsal = "I switched tools last week because setup was too slow.";
+    const result = guardNotes({
+      themes: [{ theme: "Tool setup", quote: rehearsal, source: "interviewee" }],
+      surprise: "A customer switched tools last week.",
+    }, "A line I rehearsed as the founder, not said by a customer: " + rehearsal);
+    expect(result.themes).toEqual([{ theme: "Tool setup", source: "founder_note", excerpt: rehearsal }]);
+    expect(result.intervieweeQuoteCount).toBe(0);
+    expect(result.behaviourCount).toBe(0);
+    expect(result.opinionCount).toBe(0);
+    expect(result.surprise).toBe("");
+  });
+  it("counts only the attributed quote when the same notes also contain a founder paraphrase", () => {
+    const uncertain = "They paid for three similar tools last month.";
+    const confirmed = "We tried a spreadsheet for two weeks.";
+    const result = guardNotes({ themes: [
+      { theme: "Founder report", quote: uncertain },
+      { theme: "Spreadsheet", quote: confirmed },
+    ] }, ['Founder: ' + uncertain, 'Interviewee: “' + confirmed + '”'].join("\n"));
+    expect(result.themes.map(t => t.source)).toEqual(["founder_note", "interviewee"]);
+    expect(result.intervieweeQuoteCount).toBe(1);
+    expect(result.behaviourCount).toBe(1);
+  });
+  it("never promotes a dialogue example or duplicated, ambiguous wording", () => {
+    const rehearsal = "I switched tools last week because setup was too slow.";
+    const ambiguous = "I paid for three tools a month ago.";
+    const result = guardNotes({ themes: [
+      { theme: "Roleplay", quote: rehearsal },
+      { theme: "Repeated line", quote: ambiguous },
+    ] }, ["Founder rehearsal (not an interview):", "Customer: “" + rehearsal + "”", "", "Interviewee: “" + ambiguous + "”", "Founder: " + ambiguous].join("\n"));
+    expect(result.themes).toEqual([
+      { theme: "Roleplay", source: "founder_note", excerpt: rehearsal },
+      { theme: "Repeated line", source: "founder_note", excerpt: ambiguous },
+    ]);
+    expect(result.behaviourCount).toBe(0);
+  });
+  it("keeps Markdown rehearsal dialogue out even when the heading is separated by a blank line", () => {
+    const pretend = "I switched tools last week because setup was too slow.";
+    const real = "We tried a spreadsheet for two weeks.";
+    const result = guardNotes({ themes: [
+      { theme: "Sample answer", excerpt: pretend },
+      { theme: "Actual answer", excerpt: real },
+    ] }, ["## Founder rehearsal", "", "Customer: “" + pretend + "”", "", "## Actual interview", "", "Customer: “" + real + "”"].join("\n"));
+    expect(result.themes.map(t => t.source)).toEqual(["founder_note", "interviewee"]);
+    expect(result.behaviourCount).toBe(1);
+  });
+  it("refuses a reworded quotation even from an explicitly labelled speaker", () => {
+    const result = guardNotes({ themes: [
+      { theme: "Altered wording", quote: "We tried a spreadsheet for about two weeks." },
+      { theme: "Altered punctuation", quote: "We tried, a spreadsheet for two weeks." },
+    ] }, "Interviewee: “We tried a spreadsheet for two weeks.”");
+    expect(result.themes).toEqual([]);
+    expect(result.behaviourCount).toBe(0);
   });
   it("classifies would-statements as not behaviour", () => {
     expect(isBehaviour("I would pay for that")).toBe(false);
