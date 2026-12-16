@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { classifyOpportunity, classifyRole } from "@/lib/radar/classify";
 import { quoteInSource, quoteMatchesDate, plausibleDate, findMeetingUrl } from "@/lib/radar/extract";
 import { fitFor } from "@/lib/radar/fit";
-import { nextMove, buildIcs } from "@/lib/radar/nextMove";
+import { nextMove, buildIcs, buildFeedIcs, googleCalendarUrl } from "@/lib/radar/nextMove";
 import { cleanPrep } from "@/lib/radar/prep";
 import { unsupportedNumbers } from "@/lib/distribution/engine";
 import type { RadarItem } from "@/lib/radar/types";
@@ -128,4 +128,21 @@ describe("Radar eligibility benchmark", () => {
       expect(qualified.score, stage).toBeGreaterThan(disqualified.score);
     }
   });
+});
+
+it("suppresses calendar actions for closed and elapsed discoveries but not manual history or negated closure", () => {
+  const future = "2026-10-22T12:00:00Z";
+  const base = { type: "program", kind: "grant", deadline_at: future } as const;
+  const closed = item({ ...base, source: "discovered", title: "Closed QA", source_text: "Applications are closed." });
+  const elapsed = item({ ...base, source: "discovered", title: "Elapsed QA", deadline_at: "2026-10-20T08:00:00Z" });
+  const prior = item({ ...base, source: "manual", title: "Manual QA", source_text: closed.source_text });
+  const open = item({ ...base, source: "discovered", title: "Open QA", source_text: "Applications are not closed." });
+  for (const blocked of [closed, elapsed]) {
+    expect(buildIcs(blocked, NOW)).toBeNull();
+    expect(googleCalendarUrl(blocked, NOW)).toBeNull();
+  }
+  const feed = buildFeedIcs([closed, elapsed, prior, open], NOW);
+  expect(feed).toContain("Manual QA");
+  expect(feed).toContain("Open QA");
+  expect(feed).not.toMatch(/(?:Closed|Elapsed) QA/);
 });

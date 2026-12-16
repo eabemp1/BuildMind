@@ -135,3 +135,22 @@ it("does not use a provider or save into a project the current account does not 
   expect(h.model).not.toHaveBeenCalled();
   expect(db().rows("radar_items")).toHaveLength(0);
 });
+
+it("keeps closed and elapsed discoveries in Radar history without calendar or paid prep", async () => {
+  const cached = { why_it_fits: "Previously prepared", questions: [], intro: "An old draft", ask: "" };
+  const fixture = { user_id: UID, source: "discovered", type: "program", kind: "grant", kind_confirmed: true, status: "saved", deadline_at: future().toISOString(), url: "https://example.com/grant", prep: cached };
+  const closed = "a2222222-2222-4222-8222-222222222222", elapsed = "b2222222-2222-4222-8222-222222222222";
+  db().rows("radar_items").push(
+    { ...fixture, id: closed, title: "Closed grant", source_text: "Applications are closed." },
+    { ...fixture, id: elapsed, title: "Elapsed grant", deadline_at: new Date(Date.now() - 3600000).toISOString() },
+  );
+  const b = await (await GET(new Request("http://x/api/radar"))).json();
+  expect(b.items).toHaveLength(2);
+  expect(b.items.map((i: { ics: unknown }) => i.ics)).toEqual([null, null]);
+  expect(b.items[0].url).toBe(fixture.url);
+  for (const id of [closed, elapsed]) {
+    expect((await call(prep, { id })).status).toBe(409);
+    expect((await call(prep, { id, regenerate: true })).status).toBe(409);
+  }
+  expect(h.model).not.toHaveBeenCalled();
+});
