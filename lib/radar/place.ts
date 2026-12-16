@@ -1,7 +1,7 @@
 /** Where the founder is, and whether an in-person event is within reach of them. */
 
 const PLACES: Record<string, string[]> = {
-  Ghana: ["ghana", "accra", "kumasi", "tema", "takoradi", "tamale"],
+  Ghana: ["ghana", "ghanaian", "accra", "kumasi", "tema", "takoradi", "tamale"],
   Nigeria: ["nigeria", "lagos", "abuja", "ibadan"],
   Kenya: ["kenya", "nairobi", "mombasa"],
   "South Africa": ["south africa", "cape town", "johannesburg", "pretoria", "durban"],
@@ -9,7 +9,7 @@ const PLACES: Record<string, string[]> = {
   Rwanda: ["rwanda", "kigali"],
   UK: ["uk", "united kingdom", "england", "london", "manchester"],
   USA: ["usa", "u.s.", "united states", "new york", "san francisco", "los angeles", "california", "texas", "austin", "boston", "seattle", "chicago", "miami", "washington", "denver"],
-  Canada: ["canada", "toronto", "vancouver", "montreal"],
+  Canada: ["canada", "canadian", "toronto", "vancouver", "montreal"],
   India: ["india", "bangalore", "mumbai", "delhi"],
 };
 const TIMEZONES: Record<string, string> = {

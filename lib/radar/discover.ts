@@ -9,6 +9,7 @@ import { tokenize, stem } from "@/lib/taxonomy/taskTaxonomy";
 import { stageBandOf } from "@/lib/radar/fit";
 import { classifyOpportunity, hostOf } from "@/lib/radar/classify";
 import type { RadarKind } from "@/lib/radar/types";
+import { canonicalRadarLink } from "@/lib/radar/sourceIdentity";
 
 const SEARCHABLE: RadarKind[] = ["hackathon", "grant", "accelerator", "competition", "conference", "meetup", "workshop"];
 const WORD: Record<string, string> = { hackathon: "hackathon", grant: "startup grant applications open", accelerator: "startup accelerator applications", competition: "startup pitch competition", conference: "startup conference", meetup: "founders meetup", workshop: "startup workshop" };
@@ -45,17 +46,25 @@ export function pickCandidates(hits: Array<{ wanted: RadarKind; hits: Hit[] }>, 
   const dropped = { seen: 0, junk: 0, wrongKind: 0 };
   const picked: Candidate[] = [];
   const seenHere = new Set<string>();
+  const queues: Candidate[][] = [];
   for (const group of hits) {
+    const queue: Candidate[] = [];
+    queues.push(queue);
     for (const h of group.hits) {
-      if (!/^https?:\/\//.test(h.url)) { dropped.junk++; continue; }
-      const key = h.url.replace(/[#?].*$/, "").replace(/\/$/, "").toLowerCase();
+      const key = canonicalRadarLink(h.url);
+      if (!key) { dropped.junk++; continue; }
       if (seenUrls.has(key) || seenUrls.has(h.url) || seenHere.has(key)) { dropped.seen++; continue; }
       if (SKIP_HOSTS.test(hostOf(h.url))) { dropped.junk++; continue; }
       const c = classifyOpportunity({ title: h.title, text: h.snippet, url: h.url });
       if (c.kind !== group.wanted && !c.alternatives.includes(group.wanted)) { dropped.wrongKind++; continue; }
       seenHere.add(key);
-      picked.push({ ...h, wanted: group.wanted });
+      queue.push({ ...h, wanted: group.wanted });
     }
   }
-  return { picked: picked.slice(0, max), dropped };
+  // Read across categories instead of using the whole budget on one query.
+  const depth = Math.max(0, ...queues.map(q => q.length));
+  for (let round = 0; round < depth && picked.length < max; round++) {
+    for (const queue of queues) if (queue[round] && picked.length < max) picked.push(queue[round]);
+  }
+  return { picked, dropped };
 }

@@ -82,6 +82,10 @@ export async function extractDraft(input: { url?: string | null; text?: string |
     const v = typeof val === "string" ? val.trim() : "";
     if (!v) return null;
     if (!quoteInSource(q[key], source)) { dropped.push(`${key}: not found in the source text`); return null; }
+    // Show the publisher's words for requirements and fees; a correct quote
+    // does not corroborate a model paraphrase that drops material conditions.
+    if (key === "eligibility" || key === "cost") return String(q[key]).trim().slice(0, 300);
+    if (!quoteInSource(v, String(q[key]))) { dropped.push(`${key}: does not agree with the source quote`); return null; }
     return v.slice(0, 300);
   };
   const date = (key: "starts_at" | "ends_at" | "deadline_at"): string | null => {
