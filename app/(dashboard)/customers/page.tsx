@@ -20,11 +20,21 @@ interface LeadRow {
   id: string | null; name: string; kind: string; where: string; url: string; location?: "confirmed" | "unconfirmed";
   why_fit: string; evidence: string; how_to_reach: string; first_message: string;
   tier?: "ready" | "no_contact" | "referral"; source?: "page" | "map" | "snippet"; fit_proof?: string; already_has?: string; distinct_reason?: string; score?: number;
+  contact?: { kind: "email" | "phone" | "form" | "page_message" | "none" }; contact_source_url?: string;
   status: Status; channel: Channel | null;
   country?: string; city?: string; created_at?: string;
 }
 
 // Results from different searches stay under their own heading: when it ran, and where it looked.
+const CONTACT_LABEL = { email: "Email listed", phone: "Phone listed", form: "Contact page listed", page_message: "Public message route", none: "Contact not verified" } as const;
+
+const safeContactLink = (url?: string) => {
+  try {
+    const u = new URL(url ?? "");
+    return (u.protocol === "http:" || u.protocol === "https:") && !u.username && !u.password ? u.href : undefined;
+  } catch { return undefined; }
+};
+
 const searchKey = (l?: LeadRow) => (l ? `${(l.created_at ?? "").slice(0, 10)}|${l.country ?? ""}|${l.city ?? ""}` : "");
 const searchLabel = (l: LeadRow) => {
   const when = l.created_at ? new Date(l.created_at).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "";
@@ -107,6 +117,7 @@ export default function CustomersPage() {
         id: l.id, country: l.country, city: l.city, created_at: l.created_at, name: l.lead_name, kind: l.lead_kind, url: plainUrl(l.lead_url), status: l.status, channel: l.channel,
         where: l.payload?.where ?? "", location: l.payload?.location, why_fit: l.payload?.why_fit ?? "", evidence: l.payload?.evidence ?? "",
         how_to_reach: l.payload?.how_to_reach ?? "", first_message: l.payload?.first_message ?? "",
+        contact: l.payload?.contact, contact_source_url: safeContactLink(l.payload?.contact_source_url),
         tier: l.payload?.tier, source: l.payload?.source, fit_proof: l.payload?.fit_proof ?? "", already_has: l.payload?.already_has ?? "", distinct_reason: l.payload?.distinct_reason ?? "", score: l.payload?.score,
       })));
   }
@@ -228,6 +239,7 @@ export default function CustomersPage() {
                   <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-[var(--bm-text3)]">
                     <span className="rounded-full bg-[var(--bm-bg3)] px-2 py-0.5">{KIND_LABEL[l.kind] ?? l.kind}</span>
                     {l.where && <span>{l.where}</span>}
+                    {l.contact?.kind && CONTACT_LABEL[l.contact.kind] && <span>{CONTACT_LABEL[l.contact.kind]}</span>}
                   </div>
                 </div>
                 <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${l.status === "saved" ? "bg-[var(--bm-accent-dim)] text-[var(--bm-accent)]" : "bg-[var(--bm-bg3)] text-[var(--bm-text3)]"}`}>{STATUS_LABEL[l.status]}</span>
@@ -249,6 +261,12 @@ export default function CustomersPage() {
                 {l.tier === "referral" ? "Open the page" : "Open the source that backs this up"} <ExternalLink size={13} />
               </a>
 
+              {l.contact_source_url && l.contact_source_url.replace(/\/$/, "") !== l.url.replace(/\/$/, "") && (
+                <a href={l.contact_source_url} target="_blank" rel="noopener noreferrer" className="ml-3 inline-flex min-h-[44px] items-center gap-1.5 text-[13px] text-[var(--bm-accent)] underline">
+                  Open email source <ExternalLink size={13} />
+                </a>
+              )}
+
               {(() => {
                 // A directory or association is asked for an introduction, never pitched. A lead whose place is unconfirmed gets no
                 // draft until the founder has checked it is in their area.
@@ -258,7 +276,7 @@ export default function CustomersPage() {
                   ? `No message drafted yet. Check on their page that they work in ${placeLabel || "your area"}, then run the search again with a local town to confirm it.`
                   : blocked === "snippet"
                     ? "No message drafted. Their page was not opened here (only a search snippet, or an unknown source). Open the page and check how to reach them first."
-                    : "No message drafted. Their page shows no email, phone number or contact page to reach them with. Find a verified way to reach them first."}</p>;
+                    : "No message drafted. No contact route was verified on the pages checked. Find a verified way to reach them first."}</p>;
                 const text = isReferral ? referralAsk({ sourceName: l.name, customers: customer, place: placeLabel }) : l.first_message;
                 if (!text) return null;
                 return (

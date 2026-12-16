@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 let searchMode: "ok" | "fail" = "ok";
 const searched: string[] = [];
 const read: string[] = [];
+let includeContact = false;
 
 vi.mock("@/lib/ai-providers", () => ({
   callModelJSON: vi.fn(async (msgs: Array<{ role: string; content: string }>) => {
@@ -22,14 +23,15 @@ vi.mock("@/lib/search", () => ({
 }));
 vi.mock("@/lib/leads/pageReader", async (orig) => ({
   ...(await orig<typeof import("@/lib/leads/pageReader")>()),
-  readPageWithLinks: vi.fn(async (u: string) => { read.push(u); return { text: "A directory of game studios in Bengaluru with a long enough text to count as a page. ".repeat(3), links: [] }; }),
+  readPageWithLinks: vi.fn(async (u: string) => { read.push(u); return { text: "A directory of game studios in Bengaluru with a long enough text to count as a page. ".repeat(3), links: includeContact ? [{ url: "https://offsite.example/contact", text: "Contact" }, { url: new URL("/contact", u).href, text: "Contact us" }] : [] }; }),
+  readLinkedContactPage: vi.fn(async (u: string) => { read.push(u); return "Editorial enquiries go to editor@site.example.in."; }),
 }));
 vi.mock("@/lib/leads/osm", () => ({ findPlaces: vi.fn(async () => []), overpassQuery: vi.fn(), parsePlaces: vi.fn() }));
 
 import { findLeads, thinReason } from "@/lib/leads/engine";
 import { leadBudget } from "@/lib/leads/budget";
 
-beforeEach(() => { searched.length = 0; read.length = 0; searchMode = "ok"; delete process.env.LEADS_BUDGET; });
+beforeEach(() => { searched.length = 0; read.length = 0; includeContact = false; searchMode = "ok"; delete process.env.LEADS_BUDGET; });
 const base = { country: "India", city: "Bengaluru", customer: "indie game studios", problem: "Hard to find playtesters" };
 
 describe("budget values", () => {
@@ -77,4 +79,15 @@ describe("a failed provider is not 'no customers'", () => {
   it("thinReason keeps its old wording when searches ran but returned nothing", () => {
     expect(thinReason(0, { resultsFound: 0, pagesRead: 0, places: 0, searches: 3, searchFailed: 0 })).toMatch(/returned nothing/i);
   });
+});
+
+it("checks one opened same-site contact page inside the existing cap, and never in light mode", async () => {
+  includeContact = true;
+  await findLeads(base, Date.now() + 240_000, false);
+  expect(read.filter((url) => url.endsWith("/contact"))).toHaveLength(1);
+  expect(read).toHaveLength(5);
+  expect(read.every((url) => !url.includes("offsite.example"))).toBe(true);
+  read.length = 0;
+  await findLeads(base, Date.now() + 240_000, true);
+  expect(read.some((url) => url.endsWith("/contact"))).toBe(false);
 });
