@@ -16,7 +16,7 @@ export default function PrivacyPage() {
 
       <main className="mx-auto max-w-3xl px-6 py-12 prose prose-invert prose-sm">
         <h1 className="text-2xl font-semibold bm-text mb-2">Privacy Policy</h1>
-        <p className="text-xs bm-text3 mb-8">Last updated: April 2025</p>
+        <p className="text-xs bm-text3 mb-8">Last updated: December 16, 2026</p>
 
         <div className="space-y-8 text-sm bm-text2 leading-relaxed">
           <section>
@@ -31,7 +31,7 @@ export default function PrivacyPage() {
 
           <section>
             <h2 className="text-base font-semibold bm-text mb-2">3. Third-party services</h2>
-            <p>BuildMind uses Supabase (database and authentication), Anthropic Claude (AI generation), and Posthog (product analytics). Each of these providers has their own privacy policy. We share only the minimum data needed for each service to function.</p>
+            <p>BuildMind uses Supabase for its database and authentication, and PostHog for product analytics. Depending on the feature and configuration, information needed to generate an AI response may be sent to OpenAI, Groq, Cerebras, Google (Gemini), OpenRouter, or Mistral AI. If you use Voice Reflection, your submitted audio is sent to OpenAI for transcription. Each provider has its own privacy policy.</p>
           </section>
 
           <section>
