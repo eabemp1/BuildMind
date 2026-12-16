@@ -47,14 +47,18 @@ export function applyVoiceDraft(current: TypedReflectionDraft, review: VoiceRefl
 
 type VoiceDestination = keyof typeof REFLECTION_VOICE_DESTINATIONS;
 const ROUTING_CUES = {
-  blocker: /^(?:i(?:['’]m| am| was| got) (?:still )?(?:blocked|stuck)\b|(?:i|we) (?:can['’]t|cannot|couldn['’]t|could not) (?:access|open|connect|log in|sign in|proceed|continue)\b|(?:the|my|our) (?:main )?(?:blocker|roadblock) (?:is|was)\b|what (?:blocked me|got in the way) (?:is|was)\b|blocker\s*:)/i,
-  takeaway: /^(?:(?:i|we) (?:learned|learnt|realized|realised|noticed|figured out)\b|(?:my|our|the) (?:main )?(?:takeaway|lesson) (?:is|was)\b|(?:takeaway|learning|lesson)\s*:)/i,
-  outcome: /^(?:(?:i|we) (?:got|received|heard back|saw)\b|(?:no one|nobody|none|they|everyone|someone|\d+|one|two|three|four|five|six|seven|eight|nine|ten)(?: of them)? (?:(?:has|have) )?(?:replied|responded|signed up|answered|clicked|booked|followed up)\b|(?:they|he|she|someone) (?:did not|didn['’]t) (?:reply|respond|sign up|answer|click|book|follow up)\b|(?:no|zero) (?:replies|responses|signups)\b|(?:result|outcome|what happened)\s*:)/i,
-  action: /^(?:(?:(?:today|yesterday)\s*,?\s+)?(?:i|we) (?:(?:tried|attempted|did|worked on|tested|messaged|emailed|called|contacted|posted|published|drafted|wrote|sent|reached out|followed up|built|shipped|launched|shared|interviewed|asked|ran|reviewed|updated|fixed|tracked|checked|created|recorded)|(?:did not|didn['’]t) (?:try|test|message|email|call|contact|post|publish|draft|write|send|reach out|follow up|build|ship|launch|share|interview|ask|run|review|update|fix|track|check|create|record))\b|(?:action|what i tried|what i did)\s*:)/i,
+  blocker: /^(?:i(?:['’]m| am| was| got) (?:still )?(?:blocked|stuck)\b|(?:i|we) (?:can['’]t|cannot|couldn['’]t|could not) (?:access|open|connect|log in|sign in|proceed|continue)\b|(?:the|my|our) (?:main )?(?:blocker|roadblock) (?:is|was)\b|what (?:blocked me|got in the way) (?:is|was)\b|blocker\s*:|(?:the|my|our) [^.!?]{2,48}? (?:kept failing|would(?: not|n['’]t) (?:load|open|connect|work))\b)/i,
+  takeaway: /^(?:(?:i|we) (?:learned|learnt|realized|realised|noticed|figured out)\b|(?:my|our|the) (?:main )?(?:takeaway|lesson) (?:is|was)\b|(?:takeaway|learning|lesson)\s*:|(?:it )?turns? out\b)/i,
+  outcome: /^(?:(?:i|we) (?:got|received|heard back|saw)\b|(?:only )?(?:no one|nobody|none|they|everyone|someone|\d+|one|two|three|four|five|six|seven|eight|nine|ten)(?: of them)? (?:(?:has|have) )?(?:replied|responded|signed up|answered|clicked|booked|followed up|got back to (?:me|us))\b|(?:they|he|she|someone) (?:did not|didn['’]t) (?:reply|respond|sign up|answer|click|book|follow up)\b|(?:no|zero) (?:replies|responses|signups)\b|(?:result|outcome|what happened)\s*:)/i,
+  action: /^(?:(?:(?:today|yesterday)\s*,?\s+)?(?:i|we) (?:(?:tried|attempted|did|worked on|tested|messaged|emailed|called|contacted|posted|published|drafted|wrote|sent|reached out|followed up|built|shipped|launched|shared|interviewed|asked|ran|reviewed|updated|fixed|tracked|checked|created|recorded|spoke (?:to|with)|talked (?:to|with))|(?:did not|didn['’]t) (?:try|test|message|email|call|contact|post|publish|draft|write|send|reach out|follow up|build|ship|launch|share|interview|ask|run|review|update|fix|track|check|create|record))\b|(?:action|what i tried|what i did)\s*:)/i,
 } satisfies Record<VoiceDestination, RegExp>;
 
+function stripSpokenFillers(text: string) {
+  return text.trim().replace(/^(?:(?:so|well|um|uh)[, ]+){1,3}/i, "");
+}
+
 function voiceDestination(fragment: string): VoiceDestination | undefined {
-  const text = fragment.trim();
+  const text = stripSpokenFillers(fragment);
   if (!text || text.endsWith("?")) return undefined;
   return (Object.keys(ROUTING_CUES) as VoiceDestination[]).find(key => ROUTING_CUES[key].test(text));
 }
@@ -96,7 +100,7 @@ export function suggestVoiceReflectionFields(transcript: string): VoiceReflectio
     const sentence = transcript.slice(from, to);
     let start = 0;
     // Do not extract independent-looking events from a conditional or attributed sentence.
-    if (/^\s*(?:if|unless|suppose|what if|(?:i|we) (?:heard|said|told|read) (?:that )?)\b/i.test(sentence) &&
+    if (/^\s*(?:if|unless|suppose|what if|(?:i|we) (?:heard|said|told|read) (?:that )?)\b/i.test(stripSpokenFillers(sentence)) &&
         !voiceDestination(sentence)) {
       put(sentence);
       return;

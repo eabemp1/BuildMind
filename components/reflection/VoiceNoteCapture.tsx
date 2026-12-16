@@ -369,9 +369,10 @@ function Capture({ review, compact, onReset }: { review?: ReviewAdapter; compact
         }}>
           <legend>Review and edit your draft</legend>
           <p style={{ margin: 0, fontSize: 13 }}>{compact
-            ? "Review the suggested fields below. Anything not sorted stays in your transcript. Nothing saves until you choose Save reflection."
+            ? "Your note is split into suggested fields below. Add them together, then review or edit before saving. Unsorted text stays in your transcript."
             : "Put what you want to keep into the fields below. Nothing saves until you submit your reflection."}</p>
-          {(["transcript", ...destinations] as const).map(field => (
+          {(compact ? [...destinations, "transcript"] as const : ["transcript", ...destinations] as const).map(field => {
+            const row = (
             <div key={field} style={{ display: "grid", gap: 4 }}>
               <label htmlFor={`${fieldId}-${field}`}>{compact && field !== "transcript"
                 ? REFLECTION_VOICE_DESTINATIONS[field].label
@@ -401,7 +402,16 @@ function Capture({ review, compact, onReset }: { review?: ReviewAdapter; compact
                   <p style={{ margin: 0, fontSize: 12 }}>Shorten the transcript or paste an excerpt into a draft field below.</p>}
               </>}
             </div>
-          ))}
+            );
+            return compact && field === "transcript"
+              ? <details key={field} style={{ color: "var(--bm-text2)" }}>
+                  <summary style={{ minHeight: 44, display: "list-item", alignContent: "center", cursor: "pointer" }}>
+                    Transcript and manual copy
+                  </summary>
+                  {row}
+                </details>
+              : row;
+          })}
           {compact && review.typedDraft && !applyVoiceDraft(review.typedDraft, draft).added &&
             <p style={{ margin: 0, fontSize: 13, color: "var(--bm-text2)" }}>
               Nothing new can be added. Your suggestions stay here so you can edit or copy them.
