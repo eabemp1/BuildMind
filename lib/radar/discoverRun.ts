@@ -56,7 +56,7 @@ export async function runDiscovery(admin: SupabaseClient, input: { userId: strin
     if (Date.parse(actionAt) < now) { stats.passed++; continue; }
     // The date must come with its year in the page's own words, so a recurring 'March 14' is never read as this year's.
     if (!yearConfirmed(actionAt, d.source_text ?? "")) { stats.yearUnconfirmed++; continue; }
-    const probe = { type, kind, kind_confirmed: d.kind_confirmed, title: d.title, organizer: d.organizer, location: d.location, is_virtual: d.is_virtual, meeting_url: d.meeting_url, starts_at: d.starts_at, deadline_at: d.deadline_at, eligibility: d.eligibility, cost: d.cost, notes: null, role: null, status: "new", source_text: d.source_text } as unknown as RadarItem;
+    const probe = { type, kind, kind_confirmed: d.kind_confirmed, title: d.title, organizer: d.organizer, location: d.location, is_virtual: d.is_virtual, meeting_url: d.meeting_url, starts_at: d.starts_at, deadline_at: d.deadline_at, eligibility: d.eligibility, cost: d.cost, notes: null, role: null, status: "new", source: "discovered", source_text: d.source_text } as unknown as RadarItem;
     const fit = fitFor(probe, { stage: project.stage, projectText: [project.name, project.description, project.problem, project.targetUsers].join(" "), homeWhere: where, now });
     if (fit.score < 45) { stats.lowFit++; continue; }
     const { error } = await admin.from("radar_items").insert({

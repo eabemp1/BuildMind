@@ -74,7 +74,9 @@ export async function POST(request: Request) {
   const kind: RadarKind = parsed.data.kind ?? draft.kind;
   const admin = createAdminClient();
   if (draft.url) {
-    const { data: dup } = await admin.from("radar_items").select("id").eq("user_id", user.userId).eq("url", draft.url).maybeSingle();
+    let duplicate = admin.from("radar_items").select("id").eq("user_id", user.userId).eq("url", draft.url);
+    if (parsed.data.projectId) duplicate = duplicate.eq("project_id", parsed.data.projectId);
+    const { data: dup } = await duplicate.limit(1).maybeSingle();
     if (dup) {
       const { items: all } = await listRadar(admin, user.userId, { projectId: parsed.data.projectId });
       return NextResponse.json({ ok: true, item: all.find((i) => i.id === (dup as { id: string }).id) ?? null, ask_kind: null, dropped: [], duplicate: true });
