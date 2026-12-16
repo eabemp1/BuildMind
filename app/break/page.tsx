@@ -35,8 +35,10 @@ type BreakResult = {
 
 const scoreWord = (n: number) => (n >= 60 ? "Promising" : n >= 35 ? "Uncertain" : "Likely to struggle");
 
-function buildShareText(idea: string, result: BreakResult): string {
-  return `I ran my startup idea through "Break My Startup" — an AI adversarial analysis.\n\nIdea: "${idea}"\n\nSurvival probability: ${result.survival_probability}%\n\nBiggest kill risk:\n→ ${result.kill_reasons[0]}\n\nBrutal advice:\n"${result.brutal_advice}"\n\nTry yours free → buildmind.live/break\n\n#buildinpublic #solofounder #startups`;
+function buildShareText(idea: string, result: BreakResult, preview: boolean, partial: boolean): string {
+  const source = preview ? "a wording-only preview" : partial ? "a partial AI assessment without competitor links" : "a quick AI assessment with search links";
+  const risk = !preview && result.kill_reasons[0] ? `\n\nRisk to investigate:\n→ ${result.kill_reasons[0]}` : "";
+  return `I ran my startup idea through "Break My Startup" (${source}).\n\nIdea: "${idea}"\n\nHeuristic score: ${result.survival_probability}/100${risk}\n\nNext test:\n${result.brutal_advice}\n\nTry yours free → buildmind.live/break`;
 }
 
 export default function BreakPublicPage() {
@@ -48,6 +50,8 @@ export default function BreakPublicPage() {
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
   const [preview, setPreview] = useState(false);
+  const [partial, setPartial] = useState(false);
+  const [canRetry, setCanRetry] = useState(false);
   const [needsAccount, setNeedsAccount] = useState(false);
   const [domain, setDomain] = useState("");
   const [scanning, setScanning] = useState(false);
@@ -87,19 +91,21 @@ export default function BreakPublicPage() {
 
   const handleRun = async () => {
     if (!canRun) return;
-    setPhase("loading"); setError("");
+    setPhase("loading"); setError(""); setCanRetry(false);
     try {
       const res = await fetch("/api/ai/break-public", {
         method:"POST", headers:{"Content-Type":"application/json"},
         body:JSON.stringify({ idea:idea.trim(), targetUsers:targetUsers.trim(), problem:problem.trim() }),
       });
       const body = await res.json().catch(()=>({}));
-      if (!res.ok||!body.success) throw new Error(body?.error??"Analysis failed");
-      setResult(body.data); setPreview(Boolean(body.preview)); setNeedsAccount(Boolean(body.needsAccount)); setPhase("result");
+      if (!res.ok || !body.success) {
+        setCanRetry(body.status === "retry");
+        throw new Error(body?.error ?? "Analysis failed");
+      }
+      setResult(body.data); setPreview(Boolean(body.preview)); setPartial(body.status === "partial"); setNeedsAccount(Boolean(body.needsAccount)); setPhase("result");
       if (body.preview && body.data) trackTeardownStep("teardown_preview_completed");
-      // Signed-in runs are kept in the same history the logged-in Break page uses, so Market Watch knows who to watch.
-      // Visitors without an account get a 401 here, which is fine: nothing is saved for them.
-      try {
+      // A wording-only or partial response must not replace the latest scan with real links.
+      if (body.status === "complete") try {
         const links = Array.isArray(body.data?.competitor_links) ? (body.data.competitor_links as Array<{ title?: string; url?: string }>) : [];
         void fetch("/api/break-runs", {
           method: "POST", headers: { "Content-Type": "application/json" },
@@ -115,7 +121,7 @@ export default function BreakPublicPage() {
 
   const handleShare = (platform:"twitter"|"linkedin") => {
     if (!result) return;
-    const text = buildShareText(idea, result);
+    const text = buildShareText(idea, result, preview, partial);
     const url = platform==="twitter"
       ? `https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}`
       : `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent("https://buildmind.live/break")}&summary=${encodeURIComponent(text)}`;
@@ -124,11 +130,11 @@ export default function BreakPublicPage() {
 
   const handleCopy = () => {
     if (!result) return;
-    navigator.clipboard.writeText(buildShareText(idea, result)).catch(()=>{});
+    navigator.clipboard.writeText(buildShareText(idea, result, preview, partial)).catch(()=>{});
     setCopied(true); setTimeout(()=>setCopied(false), 1500);
   };
 
-  const handleReset = () => { setPreview(false); setPhase("input"); setResult(null); setIdea(""); setTargetUsers(""); setProblem(""); };
+  const handleReset = () => { setPreview(false); setPartial(false); setCanRetry(false); setPhase("input"); setResult(null); setIdea(""); setTargetUsers(""); setProblem(""); };
 
   const weakestKey = result?.weakest?.dimension;
   const hasSignals = !!result?.signals && DIMENSIONS.every((d) => typeof result.signals![d] === "number");
@@ -177,8 +183,8 @@ export default function BreakPublicPage() {
                 </div>
                 {error && <p role="alert" className={css.error}>{error}</p>}
                 <div className={css.actions}>
-                  <button type="submit" className={`${css.btn} ${css.btnPrimary}`} disabled={!canRun}>Run the test</button>
-                  <span className={css.small}>No account needed for an instant preview, scored from how your idea is written. The full analysis, which searches the web for competitors and reads their sites, needs a free account. If competitor links appear, they came from a live search.</span>
+                  <button type="submit" className={`${css.btn} ${css.btnPrimary}`} disabled={!canRun}>{canRetry ? "Try again" : "Run the test"}</button>
+                  <span className={css.small}>No account needed for an instant preview, scored from how your idea is written. The quick live analysis searches for possible competitors and normally needs a free account. Search links are leads, not verified findings.</span>
                 </div>
               </form>
 
@@ -197,7 +203,7 @@ export default function BreakPublicPage() {
             <div className={css.wait} role="status" aria-live="polite">
               <h1 className={css.h2}>Running the test</h1>
               <div className={css.bar} aria-hidden="true" />
-              <p className={css.muted}>Reading your idea and searching for competitors. This usually takes 15 to 30 seconds.</p>
+              <p className={css.muted}>Checking your idea and looking for possible competitors. A quick assessment stops if it cannot finish.</p>
             </div>
           )}
 
@@ -206,16 +212,22 @@ export default function BreakPublicPage() {
               {preview && (
                 <p className={css.notice}>
                   {needsAccount
-                    ? "This is a preview, scored from how your idea is written. The full analysis reads your competitors' sites and needs a free account."
+                    ? "This is a preview, scored from how your idea is written. The quick live analysis looks for possible competitors and needs a free account."
                     : "This is a preview, scored from how your idea is written, because the live analysis is unavailable right now. Try again in a few minutes."}
                 </p>
               )}
 
+              {partial && (
+                <p className={css.notice} role="status">
+                  Partial analysis: BuildMind assessed your description, but couldn’t get usable competitor links. Treat this as a set of hypotheses, not market evidence.
+                </p>
+              )}
+
               <div className={css.score}>
-                <div className={css.scoreNum} aria-label={`Survival score ${result.survival_probability} out of 100`}>{result.survival_probability}<small>%</small></div>
+                <div className={css.scoreNum} aria-label={`Heuristic score ${result.survival_probability} out of 100`}>{result.survival_probability}<small>%</small></div>
                 <div>
                   <p className={css.scoreWord}>{scoreWord(result.survival_probability)}</p>
-                  <p className={css.small} style={{ margin: 0 }}>Survival score</p>
+                  <p className={css.small} style={{ margin: 0 }}>Heuristic score</p>
                 </div>
               </div>
               {!preview && <p className={css.verdict}>{sanitizeOutput(result.verdict)}</p>}
@@ -267,7 +279,7 @@ export default function BreakPublicPage() {
 
                   {!!result.competitor_links?.length && (
                     <section className={css.section}>
-                      <h2 className={css.h2}>Already out there <span className={css.hint}>from a live web search</span></h2>
+                      <h2 className={css.h2}>Possible competitors <span className={css.hint}>search links, not verified findings</span></h2>
                       <ul className={css.list}>{result.competitor_links.map((c) => (
                         <li key={c.url}><a href={c.url} target="_blank" rel="noopener noreferrer nofollow">{c.title}</a></li>
                       ))}</ul>

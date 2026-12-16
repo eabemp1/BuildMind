@@ -11,6 +11,7 @@ import { loadInferredContext } from "@/lib/prep/context";
 import { SENDER_RULE, productClaimsRule } from "@/lib/prep/senderRule";
 import { unsupportedNumbers } from "@/lib/distribution/engine";
 import { prepFallback, cleanPrep } from "@/lib/radar/prep";
+import { discoveredUnavailable } from "@/lib/radar/unavailability";
 import type { RadarItem } from "@/lib/radar/types";
 
 export const runtime = "nodejs";
@@ -29,6 +30,7 @@ export async function POST(request: Request) {
   const { data, error } = await admin.from("radar_items").select("*").eq("id", parsed.data.id).eq("user_id", user.userId).maybeSingle();
   if (error || !data) return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
   const item = data as RadarItem & { source_text?: string | null; project_id?: string | null };
+  if (discoveredUnavailable(item)) return NextResponse.json({ ok: false, error: "This opportunity is no longer available.", code: "radar_unavailable" }, { status: 409 });
   if (item.prep && !parsed.data.regenerate) return NextResponse.json({ ok: true, prep: item.prep, cached: true });
 
   const blocked = await gateAIUsage(user.userId, "general");

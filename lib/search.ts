@@ -28,6 +28,7 @@
  */
 
 import { mergeResults, cacheGet, cacheSet } from "@/lib/searchRank";
+import { quickBreakSignal, quickBudgetFetch, type QuickBreakScope } from "@/lib/server/breakQuickBudget";
 
 export interface SearchResult {
   title:       string;
@@ -69,6 +70,7 @@ async function searchBrave(
   query: string,
   type: "web" | "discussions" | "news" = "web",
   count = 10,
+  scope?: QuickBreakScope,
 ): Promise<SearchResponse | null> {
   const key = process.env.BRAVE_SEARCH_API_KEY;
   if (!key) return null;
@@ -82,14 +84,14 @@ async function searchBrave(
   const params = new URLSearchParams({ q: query, count: String(count) });
   if (type === "discussions") params.set("result_filter", "discussions");
 
-  const res = await fetch(`${endpoint}?${params}`, {
+  const res = await quickBudgetFetch(`${endpoint}?${params}`, {
     headers: {
       "Accept":              "application/json",
       "Accept-Encoding":     "gzip",
       "X-Subscription-Token": key,
     },
     signal: signal(),
-  });
+  }, scope);
 
   if (res.status === 429 || res.status === 401 || res.status === 403) return null;
   if (!res.ok) return null;
@@ -127,11 +129,12 @@ async function searchTavily(
   query: string,
   searchDepth: "basic" | "advanced" = "basic",
   maxResults = 8,
+  scope?: QuickBreakScope,
 ): Promise<SearchResponse | null> {
   const key = process.env.TAVILY_API_KEY;
   if (!key) return null;
 
-  const res = await fetch("https://api.tavily.com/search", {
+  const res = await quickBudgetFetch("https://api.tavily.com/search", {
     method:  "POST",
     headers: { "Content-Type": "application/json", "Authorization": `Bearer ${key}` },
     body: JSON.stringify({
@@ -142,7 +145,7 @@ async function searchTavily(
       include_raw_content: false,
     }),
     signal: signal(),
-  });
+  }, scope);
 
   if (res.status === 429 || res.status === 401 || res.status === 403) return null;
   if (!res.ok) return null;
@@ -168,12 +171,14 @@ async function searchTavily(
 
 // ── 3. DDG lite scrape ────────────────────────────────────────────────────────
 
-async function searchDDG(query: string): Promise<SearchResponse | null> {
+async function searchDDG(query: string,
+  scope?: QuickBreakScope,
+): Promise<SearchResponse | null> {
   const encoded = encodeURIComponent(query);
-  const res = await fetch(`https://lite.duckduckgo.com/lite/?q=${encoded}`, {
+  const res = await quickBudgetFetch(`https://lite.duckduckgo.com/lite/?q=${encoded}`, {
     headers: { "User-Agent": "Mozilla/5.0", "Accept-Language": "en-US,en;q=0.9" },
     signal: signal(),
-  });
+  }, scope);
   if (!res.ok) return null;
 
   const html = await res.text();
@@ -206,16 +211,17 @@ async function searchSerper(
   query: string,
   type: "search" | "news" = "search",
   num = 10,
+  scope?: QuickBreakScope,
 ): Promise<SearchResponse | null> {
   const key = process.env.SERPER_API_KEY;
   if (!key) return null;
 
-  const res = await fetch(`https://google.serper.dev/${type}`, {
+  const res = await quickBudgetFetch(`https://google.serper.dev/${type}`, {
     method:  "POST",
     headers: { "Content-Type": "application/json", "X-API-KEY": key },
     body:    JSON.stringify({ q: query, num }),
     signal:  signal(),
-  });
+  }, scope);
 
   if (res.status === 429 || res.status === 401 || res.status === 403) return null;
   if (!res.ok) return null;
@@ -343,16 +349,25 @@ async function runProviders(
   attempts: Array<() => Promise<SearchResponse | null>>,
   ddg: () => Promise<SearchResponse | null>,
   paid?: () => Promise<SearchResponse | null>,
+  scope?: QuickBreakScope,
 ): Promise<SearchResponse | null> {
+  quickBreakSignal(scope);
   const ck = `${kind}:${query}:${limit}`;
   const hit = cacheGet<SearchResponse>(ck, 10 * 60 * 1000);
   if (hit) return hit;
-  const safe = (fn: () => Promise<SearchResponse | null>) => fn().catch(() => fn().catch(() => null));
+  const attempt = async (fn: () => Promise<SearchResponse | null>) => {
+    quickBreakSignal(scope);
+    return fn();
+  };
+  const safe = (fn: () => Promise<SearchResponse | null>) => attempt(fn).catch(() => attempt(fn).catch(() => null));
   const settled = await Promise.all(attempts.map(safe));
   let ok = settled.filter((r): r is SearchResponse => Boolean(r && r.results.length));
+  quickBreakSignal(scope);
   // Paid fallback: only when the keyed providers returned nothing (for example Tavily is out of quota).
   if (!ok.length && paid) { const o = await paid().catch(() => null); if (o?.results.length) ok = [o]; }
+  quickBreakSignal(scope);
   if (!ok.length) { const d = await safe(ddg); if (d?.results.length) ok = [d]; }
+  quickBreakSignal(scope);
   if (!ok.length) return null;
   const merged: SearchResponse = {
     results: mergeResults(ok.map((r) => r.results), query, limit),
@@ -366,12 +381,15 @@ async function runProviders(
  * webSearch — general web search.
  * Priority: Tavily → Brave → Serper → OpenAI web search (paid, capped, only if those return nothing) → DDG → AI synthesis
  */
-export async function webSearch(query: string, count = 10): Promise<SearchResponse> {
-  const r = await runProviders("web", query, count, [
-    () => searchTavily(query, "basic", count),
-    () => searchBrave(query, "web", count),
-    () => searchSerper(query, "search", count),
-  ], () => searchDDG(query), () => searchOpenAI(query, count));
+export async function webSearch(query: string, count = 10, options: { sourcesOnly?: boolean; scope?: QuickBreakScope } = {}): Promise<SearchResponse> {
+  const { scope } = options;
+  const r = await runProviders(options.sourcesOnly ? "web-sources" : "web", query, count, [
+    () => searchTavily(query, "basic", count, scope),
+    () => searchBrave(query, "web", count, scope),
+    () => searchSerper(query, "search", count, scope),
+  ], () => searchDDG(query, scope), options.sourcesOnly ? undefined : () => searchOpenAI(query, count), scope);
+  quickBreakSignal(scope);
+  if (options.sourcesOnly) return r ?? { results: [], provider: "none", scraped: false, query };
   return r ?? synthesiseWithAI(query);
 }
 

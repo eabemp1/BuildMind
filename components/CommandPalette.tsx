@@ -13,7 +13,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { usePathname, useRouter } from "next/navigation";
 import { Lock, Search, X, FolderKanban, Flag, ListChecks, FileText, CornerDownLeft, type LucideIcon } from "lucide-react";
 import { buildCommands, type Command, type CommandGroup } from "@/lib/commandIndex";
-import { rank, pushRecent, scoreMatch } from "@/lib/commandSearch";
+import { rank, pushRecent, scoreMatch, matchesSavedWork } from "@/lib/commandSearch";
 import { searchGlobal, clearStoredToken, setActiveProjectId, type SearchResultsData } from "@/lib/api";
 import { createClient } from "@/lib/supabase/client";
 import { usePlan } from "@/lib/usePlan";
@@ -107,12 +107,11 @@ export default function CommandPalette() {
       .map((x) => ({ ...x, top: scoreMatch(q, x.hits[0]) }))
       .sort((a, b) => b.top - a.top || a.gi - b.gi);
     for (const f of found) for (const c of f.hits) out.push(toRow(c));
-    const lq = q.toLowerCase();
     for (const p of (data?.projects ?? []).slice(0, 5)) out.push({ id: `p:${p.id}`, group: "Projects", label: p.title, hint: "Project", icon: FolderKanban, run: () => { close(); router.push(`/projects/${p.id}`); } });
     for (const m of (data?.milestones ?? []).slice(0, 5)) out.push({ id: `m:${m.id}`, group: "Milestones", label: m.title, hint: "Milestone", icon: Flag, run: () => { close(); router.push(`/projects/${m.project_id}?focus=${m.id}`); } });
     for (const t of (data?.tasks ?? []).slice(0, 5)) out.push({ id: `t:${t.id}`, group: "Tasks", label: t.title, hint: "Task", icon: ListChecks, run: () => { close(); router.push(`/projects/${t.project_id}?focus=${t.id}`); } });
     // Saved drafts and the drafts Today prepared (an interview kit, say). Searched by title, kind and the task they were made for.
-    for (const w of work.filter((x) => (x.source === "prep" || /^[0-9a-f-]{36}$/i.test(x.id)) && `${x.title} ${x.kind} ${x.task ?? ""}`.toLowerCase().includes(lq)).slice(0, 5)) {
+    for (const w of work.filter((x) => (x.source === "prep" || /^[0-9a-f-]{36}$/i.test(x.id)) && matchesSavedWork(q, `${x.title} ${x.kind} ${x.task ?? ""}`)).slice(0, 5)) {
       const prep = w.source === "prep" && w.task;
       const href = prep ? `/work?task=${encodeURIComponent(w.task ?? "")}&prep=${w.id.replace(/^prep:/, "")}&pk=${encodeURIComponent(w.kind)}` : `/work?item=${w.id}`;
       out.push({ id: `w:${w.id}`, group: "Saved work", label: w.title, hint: w.project ? `${prep ? "Prepared" : "Work"} · ${w.project}` : prep ? "Prepared draft" : "Work", icon: FileText, run: () => {

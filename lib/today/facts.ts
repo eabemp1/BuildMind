@@ -104,6 +104,10 @@ const NO_USERS_RE = new RegExp(
 
 // A later reflection that says they now HAVE users cancels the fact.
 const GOT_USERS_RE = /\b(?:got|have|gained|landed|onboarded|first)\s+(?:my\s+)?(?:first\s+)?(?:\d+|one|two|three|four|five|several|a\s+few|new)?\s*(?:new\s+)?(?:beta\s+)?(?:users?|customers?|signups?|sign-ups?)\b(?!\s*(?:yet))/i;
+// Require a first-person positive result at the start of a sentence and a
+// specific acquisition quantity. Match conservatively; don't promote plans.
+const RECORDED_ACQUISITION_RE = /(?:^|[.!?]\s+|\n\s*)(?:i|we)\s+(?:have\s+)?(?:got|gained|landed|onboarded)\s+(?:(?:my|our)\s+)?(?:(?:first|[1-9]\d*|one|two|three|four|five|several|a\s+few)\s+)+(?:new\s+)?(?:beta\s+)?(?:users?|customers?|sign[ -]?ups?)\b/i;
+
 
 const NO_ACCESS_RE = /(?:\bdon'?t|\bdo\s+not|\bdidn'?t|\bdid\s+not|\bcan'?t|\bcannot|\bcouldn'?t|\bhave\s+no|\bno)\s+(?:have\s+)?(?:any\s+)?access\s+to\s+([^.,;\n]{3,80})/i;
 const SEARCH_FAILED_RE = /(?:looking|searching|searched|looked)\s+for\s+([^.,;\n]{3,90}?)\s+(?:and|but)\s+(?:i\s+)?(?:didn'?t|did\s+not|couldn'?t|could\s+not|never|can'?t)\s+(?:find|locate|get)/i;
@@ -155,6 +159,9 @@ export function buildLedger(reflections: ReflectionText[], opts: LedgerOptions =
     .filter((r) => r && r.created_at && !Number.isNaN(Date.parse(r.created_at)))
     .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)); // oldest → newest
 
+  // Keep a separate timestamp for a clear, recorded acquisition so an old
+  // correction cannot undo it. A plan, draft, or quoted note does not qualify.
+  let confirmedAcquisitionAt = -Infinity;
   const facts: Fact[] = [];
   const loops: OpenLoop[] = [];
   const drop = (pred: (f: Fact) => boolean) => {
@@ -165,6 +172,10 @@ export function buildLedger(reflections: ReflectionText[], opts: LedgerOptions =
     const text = textOf(r);
     if (!text) continue;
     const at = r.created_at;
+
+    if (RECORDED_ACQUISITION_RE.test(r.what_happened?.trim() ?? "") && !NO_USERS_RE.test(text) && !reportsNothingReal(text)) {
+      confirmedAcquisitionAt = Date.parse(at);
+    }
 
     if (GOT_USERS_RE.test(text) && !NO_USERS_RE.test(text) && !reportsNothingReal(text)) drop((f) => f.kind === "no_users");
 
@@ -259,6 +270,7 @@ export function buildLedger(reflections: ReflectionText[], opts: LedgerOptions =
     const at = fb.created_at;
     const evidence = clip(fb.note?.trim() ? fb.note : `Marked "${fb.reason.replace(/_/g, " ")}" on: ${fb.task_text}`);
     if (fb.reason === "no_users") {
+      if (Date.parse(at) < confirmedAcquisitionAt) continue;
       drop((f) => f.kind === "no_users");
       facts.push({ kind: "no_users", rule: NO_USERS_RULE, evidence, at });
     } else if (fb.reason === "no_access") {
