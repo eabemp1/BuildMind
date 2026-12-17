@@ -1,4 +1,9 @@
 import type { NextRequest } from "next/server";
+import { Webhook } from "standardwebhooks";
+import { WebhookOrderPaidPayload$inboundSchema } from "@polar-sh/sdk/models/components/webhookorderpaidpayload";
+import { WebhookSubscriptionCanceledPayload$inboundSchema } from "@polar-sh/sdk/models/components/webhooksubscriptioncanceledpayload";
+import { WebhookSubscriptionUncanceledPayload$inboundSchema } from "@polar-sh/sdk/models/components/webhooksubscriptionuncanceledpayload";
+import { WebhookSubscriptionRevokedPayload$inboundSchema } from "@polar-sh/sdk/models/components/webhooksubscriptionrevokedpayload";
 import { Webhooks } from "@polar-sh/nextjs";
 import { persistUserPlan, resolveUserIdByEmail, scheduleCancellation, clearScheduledCancellation } from "@/lib/billing/server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -102,12 +107,11 @@ const webhookSecret = preview
   : productionSecret;
 
 // A Preview must never accept a signature using the live signing key.
-const handleWebhook = webhookSecret ? Webhooks({
-  webhookSecret,
+const eventHandlers = {
 
   // Fires once a checkout's order is actually paid — the reliable signal
   // for "grant access now," same role as Paystack's charge.success.
-  onOrderPaid: async (payload) => {
+  onOrderPaid: async (payload: Parameters<typeof grantAccess>[0]) => {
     try {
       await grantAccess(payload);
     } catch (err) {
@@ -121,7 +125,7 @@ const handleWebhook = webhookSecret ? Webhooks({
   // A subscription can be created before payment. Only paid orders grant access.
 
   // Customer cancelled: billing stops, access continues to period end.
-  onSubscriptionCanceled: async (payload) => {
+  onSubscriptionCanceled: async (payload: Parameters<typeof resolveUserId>[0]) => {
     try {
       const { userId: metaUserId, email } = resolveUserId(payload);
       const userId = metaUserId ?? (email ? await resolveUserIdByEmail(email) : null);
@@ -134,7 +138,7 @@ const handleWebhook = webhookSecret ? Webhooks({
   },
 
   // Customer changed their mind before the period ended.
-  onSubscriptionUncanceled: async (payload) => {
+  onSubscriptionUncanceled: async (payload: Parameters<typeof resolveUserId>[0]) => {
     try {
       const { userId: metaUserId, email } = resolveUserId(payload);
       const userId = metaUserId ?? (email ? await resolveUserIdByEmail(email) : null);
@@ -149,7 +153,7 @@ const handleWebhook = webhookSecret ? Webhooks({
   // Subscription canceled/revoked — downgrade back to free. Does NOT touch
   // is_founding_member (that's a permanent discount-eligibility flag, not
   // tied to whether they currently have an active subscription).
-  onSubscriptionRevoked: async (payload) => {
+  onSubscriptionRevoked: async (payload: Parameters<typeof resolveUserId>[0]) => {
     try {
       const { userId: metaUserId, email } = resolveUserId(payload);
       const userId = metaUserId ?? (email ? await resolveUserIdByEmail(email) : null);
@@ -167,9 +171,77 @@ const handleWebhook = webhookSecret ? Webhooks({
       throw err;
     }
   },
-}) : null;
+} satisfies Partial<Parameters<typeof Webhooks>[0]>;
+
+const handleProduction = productionSecret ? Webhooks({ webhookSecret: productionSecret, ...eventHandlers }) : null;
+const signedHeaders = ["webhook-id", "webhook-timestamp", "webhook-signature"] as const;
+const limit = 128_000;
+
+async function handleSandbox(request: NextRequest) {
+  const userId = process.env.POLAR_SANDBOX_QA_USER_ID?.trim();
+  const productId = process.env.POLAR_BUILDER_PRODUCT_ID?.trim();
+  if (!webhookSecret?.startsWith("whsec_") || !userId || !productId) return new Response(null, { status: 503 });
+  const headers = Object.fromEntries(signedHeaders.map(name => [name, request.headers.get(name) ?? ""]));
+  if (signedHeaders.some(name => !headers[name])) return new Response(null, { status: 403 });
+  if (!request.body || Number(request.headers.get("content-length")) > limit) return new Response(null, { status: 413 });
+  const reader = request.body.getReader();
+  let size = 0;
+  const chunks: Uint8Array[] = [];
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) { await reader.cancel(); return new Response(null, { status: 413 }); }
+      chunks.push(value);
+    }
+  } catch { return new Response(null, { status: 400 }); }
+  let decoded: unknown;
+  try {
+    const body = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks, size));
+    decoded = new Webhook(webhookSecret).verify(body, headers);
+  } catch { return new Response(null, { status: 403 }); }
+  if (!decoded || typeof decoded !== "object" || !("type" in decoded)) return new Response(null, { status: 400 });
+  const allow = (data: { productId?: string | null; customer?: { externalId?: string | null }; metadata?: Record<string, unknown> }) =>
+    data.productId === productId && data.customer?.externalId === userId &&
+    (data.metadata?.user_id === undefined || data.metadata.user_id === userId);
+  switch (decoded.type) {
+    case "order.paid": {
+      const parsed = WebhookOrderPaidPayload$inboundSchema.safeParse(decoded);
+      if (!parsed.success) return new Response(null, { status: 400 });
+      if (!parsed.data.data.paid || !allow(parsed.data.data)) return new Response(null, { status: 204 });
+      await eventHandlers.onOrderPaid(parsed.data);
+      break;
+    }
+    case "subscription.canceled": {
+      const parsed = WebhookSubscriptionCanceledPayload$inboundSchema.safeParse(decoded);
+      if (!parsed.success) return new Response(null, { status: 400 });
+      if (!allow(parsed.data.data)) return new Response(null, { status: 204 });
+      await eventHandlers.onSubscriptionCanceled(parsed.data);
+      break;
+    }
+    case "subscription.uncanceled": {
+      const parsed = WebhookSubscriptionUncanceledPayload$inboundSchema.safeParse(decoded);
+      if (!parsed.success) return new Response(null, { status: 400 });
+      if (!allow(parsed.data.data)) return new Response(null, { status: 204 });
+      await eventHandlers.onSubscriptionUncanceled(parsed.data);
+      break;
+    }
+    case "subscription.revoked": {
+      const parsed = WebhookSubscriptionRevokedPayload$inboundSchema.safeParse(decoded);
+      if (!parsed.success) return new Response(null, { status: 400 });
+      if (!allow(parsed.data.data)) return new Response(null, { status: 204 });
+      await eventHandlers.onSubscriptionRevoked(parsed.data);
+      break;
+    }
+    default:
+      return new Response(null, { status: 204 });
+  }
+  return Response.json({ received: true });
+}
 
 export async function POST(request: NextRequest) {
-  if (!handleWebhook) return Response.json({ received: false }, { status: 503 });
-  return handleWebhook(request);
+  if (preview) return handleSandbox(request);
+  if (!handleProduction) return Response.json({ received: false }, { status: 503 });
+  return handleProduction(request);
 }

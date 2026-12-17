@@ -21,6 +21,8 @@ vi.mock("@polar-sh/nextjs", () => createRequire(import.meta.url)("@polar-sh/next
 
 // Public, invented fixtures. No provider, database, or deployment is contacted.
 const secret = "fictional-polar-webhook-key-for-unit-tests";
+const testSandboxKey = Buffer.alloc(32, 145);
+const testSandboxSecret = "whsec_" + testSandboxKey.toString("base64");
 const userId = "10000000-0000-4000-8000-000000000001";
 const email = "billing-test@example.invalid";
 const created = "2030-01-01T00:00:00.000Z";
@@ -63,7 +65,7 @@ const paidOrder = {
   description: "Fictional test order", refundable_amount: 1900, refundable_tax_amount: 0,
 };
 
-function delivery(type: string, data: object, signingKey = secret) {
+function delivery(type: string, data: object, signingKey: string | Buffer = secret) {
   const id = "synthetic-" + type;
   const stamp = Math.floor(Date.now() / 1000).toString();
   const body = JSON.stringify({ type, timestamp: new Date().toISOString(), data });
@@ -89,6 +91,8 @@ describe("Polar paid-order webhook entitlement", () => {
     vi.stubEnv("VERCEL_ENV", "production");
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://staging.example.invalid");
     vi.stubEnv("POLAR_SANDBOX_SUPABASE_ORIGIN", "https://staging.example.invalid");
+    vi.stubEnv("POLAR_BUILDER_PRODUCT_ID", product.id);
+    vi.stubEnv("POLAR_SANDBOX_QA_USER_ID", userId);
   });
   afterEach(() => { vi.unstubAllEnvs(); });
 
@@ -113,12 +117,23 @@ describe("Polar paid-order webhook entitlement", () => {
   it("accepts only the dedicated sandbox signature in Preview", async () => {
     vi.stubEnv("VERCEL_ENV", "preview");
     vi.stubEnv("POLAR_SERVER", "sandbox");
-    vi.stubEnv("POLAR_SANDBOX_WEBHOOK_SECRET", "fictional-preview-secret");
+    vi.stubEnv("POLAR_SANDBOX_WEBHOOK_SECRET", testSandboxSecret);
     const { POST } = await import("@/app/api/billing/polar/webhook/route");
     expect((await POST(delivery("order.paid", paidOrder))).status).toBe(403);
     expect(billing.persistUserPlan).not.toHaveBeenCalled();
-    expect((await POST(delivery("order.paid", paidOrder, "fictional-preview-secret"))).status).toBe(200);
+    expect((await POST(delivery("order.paid", paidOrder, testSandboxKey))).status).toBe(200);
     expect(billing.persistUserPlan).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not give access to another product or user in Sandbox", async () => {
+    vi.stubEnv("VERCEL_ENV", "preview");
+    vi.stubEnv("POLAR_SERVER", "sandbox");
+    vi.stubEnv("POLAR_SANDBOX_WEBHOOK_SECRET", testSandboxSecret);
+    const { POST } = await import("@/app/api/billing/polar/webhook/route");
+    expect((await POST(delivery("order.paid", {...paidOrder, product_id:"another-product"}, testSandboxKey))).status).toBe(204);
+    expect((await POST(delivery("order.paid", {...paidOrder, metadata:{...metadata,user_id:"other-user"}}, testSandboxKey))).status).toBe(204);
+    expect((await POST(delivery("order.paid", {...paidOrder, paid:false}, testSandboxKey))).status).toBe(204);
+    expect(billing.persistUserPlan).not.toHaveBeenCalled();
   });
 
   it("acknowledges subscription.created without granting Builder", async () => {
