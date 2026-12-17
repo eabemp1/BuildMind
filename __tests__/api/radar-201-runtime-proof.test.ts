@@ -1,9 +1,13 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { createServer, request } from "node:http";
+import { once } from "node:events";
 import { expect,it,vi } from "vitest";
 import { FakeDb } from "../helpers/fakeAdmin";
 const h=vi.hoisted(()=>({search:vi.fn(),model:vi.fn(),db:null as FakeDb|null,user:null as {userId:string;plan:string}|null}));
 vi.mock("@/lib/search",()=>({webSearch:h.search}));
 vi.mock("@/lib/ai-providers",()=>({callModelJSON:h.model}));
-vi.mock("@/app/api/ai/_planCheck",()=>({getRouteUser:async()=>h.user}));
+vi.mock("@/app/api/ai/_planCheck",()=>({getRouteUser:async()=>session.getStore() ? h.user : null}));
+const session = new AsyncLocalStorage<boolean>();
 vi.mock("@/app/api/ai/_usageGate",()=>({gateAIUsage:async()=>null}));
 vi.mock("@/lib/server/featureGate",()=>({gateFeature:async()=>null}));
 vi.mock("@/app/api/ai/_utils",()=>({hasAdminEnv:()=>true}));
@@ -12,7 +16,7 @@ import { POST as discover } from "@/app/api/radar/discover/route";
 const userId="00000000-0000-4000-8000-000000000001";
 const a="00000000-0000-4000-8000-000000000010", b="00000000-0000-4000-8000-000000000020", c="00000000-0000-4000-8000-000000000030";
 const origin="https://organizer.example/solar", hit1="https://first.example/solar", hit2="https://second.example/solar", older=origin+"?cycle=2026", current=origin+"?cycle=2027";
-it("traces actual controlled redirects through extraction and the signed-in Radar POST decision",async()=>{
+it("traces controlled redirects through the Radar POST over loopback HTTP with a synthetic session",async()=>{
   const project=(id:string,uid:string)=>({id,user_id:uid,name:"Solar startup",description:"solar installers",problem:"solar installers",target_users:"solar installers",startup_stage:"growth"});
   h.db=new FakeDb({projects:[project(a,userId),project(b,userId),project(c,"another founder")],radar_items:[{id:"previous-edition",user_id:userId,project_id:b,url:older}]});
   h.user={userId,plan:"builder"};
@@ -24,11 +28,51 @@ it("traces actual controlled redirects through extraction and the signed-in Rada
     throw new Error("unexpected fixture URL");
   });
   vi.stubGlobal("fetch",http);
+  // Real loopback HTTP transport. The cookie and auth lookup are fixture-only.
+  const endpoint = "/api/radar/discover";
+  const server = createServer(async (incoming, response) => {
+    try {
+      if (incoming.url !== endpoint || incoming.method !== "POST") {
+        response.writeHead(404).end();
+        return;
+      }
+      const chunks: Buffer[] = [];
+      for await (const chunk of incoming) chunks.push(Buffer.from(chunk));
+      const input = new Request("http://localhost" + endpoint, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: Buffer.concat(chunks).toString("utf8"),
+      });
+      const output = await session.run(incoming.headers.cookie === "radar-fixture=owner", () => discover(input));
+      response.writeHead(output.status, { "content-type": "application/json" }).end(await output.text());
+    } catch {
+      response.writeHead(500).end("{}");
+    }
+  });
+  server.listen(0, "127.0.0.1");
+  const started = once(server, "listening");
   vi.useFakeTimers({toFake:["Date"]}); vi.setSystemTime(new Date("2030-01-01T15:00:00Z"));
   try {
     h.model.mockResolvedValue({title:"Solar grant",deadline_at:"2030-01-14T18:00:00Z",eligibility:"Open to founders worldwide.",quotes:{deadline_at:"Deadline: January 14, 2030",eligibility:"Open to founders worldwide."}});
     const result=(...urls:string[])=>({scraped:true,results:urls.map(url=>({url,title:"Worldwide solar startup grant",snippet:"Grant for solar startup founders"}))});
-    const post=async (projectId:string)=>await discover(new Request("http://offline/api/radar/discover",{method:"POST",body:JSON.stringify({projectId})}));
+    await started;
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Fixture listener is unavailable");
+    const post = (projectId: string, signedIn = true) => new Promise<{ status: number; json: () => unknown }>((resolve, reject) => {
+      const outbound = request({
+        host: "127.0.0.1",
+        port: address.port,
+        path: endpoint,
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(signedIn ? { Cookie: "radar-fixture=owner" } : {}) },
+      }, (inbound) => {
+        let raw = "";
+        inbound.setEncoding("utf8").on("data", (chunk) => { raw += chunk; })
+          .on("end", () => resolve({ status: inbound.statusCode ?? 0, json: () => JSON.parse(raw) }))
+          .on("error", reject);
+      });
+      outbound.once("error", reject).end(JSON.stringify({ projectId }));
+    });
     h.search.mockResolvedValue(result(hit1,hit2));
     const first=await post(a);
     expect(first.status).toBe(200);
@@ -46,7 +90,11 @@ it("traces actual controlled redirects through extraction and the signed-in Rada
     const denied=await post(c);
     expect(denied.status).toBe(400);
     expect(h.search.mock.calls.length).toBe(traffic);
-    h.user=null; expect((await post(a)).status).toBe(401);
+    expect((await post(a, false)).status).toBe(401);
     expect(h.search.mock.calls.length).toBe(traffic);
-  } finally { vi.useRealTimers();vi.unstubAllGlobals(); }
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
 });
