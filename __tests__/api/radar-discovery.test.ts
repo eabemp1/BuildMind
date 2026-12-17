@@ -55,3 +55,19 @@ describe("automatic and manual Radar searches keep project identity", () => {
     expect(h.extract).not.toHaveBeenCalled();
   });
 });
+
+describe("automatic Radar confirms program deadlines before saving", () => {
+  it("does not promote a program's start date into an actionable deadline", async () => {
+    h.extract.mockResolvedValueOnce({
+      kind: "grant", kind_confirmed: true, alternatives: [], title: "Solar installer grant", url: link,
+      starts_at: date, deadline_at: null, eligibility: "Open to founders worldwide.", source_text: "Programme starts January 14, 2027.",
+    });
+    const r = await go(alpha);
+    expect(r).toMatchObject({ ok: true, added: [], stats: { undated: 1 } });
+    expect(db.rows("radar_items")).toHaveLength(0);
+  });
+  it("opts into strict extraction for discovery without changing manual link import", async () => {
+    await go(alpha);
+    expect(h.extract).toHaveBeenCalledWith({ url: link, origin: "discovery" });
+  });
+});

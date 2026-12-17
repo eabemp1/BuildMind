@@ -95,6 +95,7 @@ describe("buildDataExport: manifest accuracy", () => {
   it("flags third-party data and AI-written categories", async () => {
     const out = await buildDataExport(fakeAdmin(), { id: "u" });
     expect(out.manifest.find((x) => x.table === "signal_events")?.contains_third_party_data).toBe(true);
+    expect(out.manifest.find((x) => x.table === "posthog_project_snapshots")?.contains_third_party_data).toBe(true);
     expect(out.manifest.find((x) => x.table === "agent_findings")?.ai_generated).toBe(true);
     expect(out.manifest.find((x) => x.table === "tasks")?.ai_generated).toBeUndefined();
     expect(out.excluded.map((e) => e.table)).toContain("integrations");

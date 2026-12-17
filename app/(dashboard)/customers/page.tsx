@@ -4,7 +4,7 @@ import React from "react";
 import { plainUrl } from "@/lib/leads/save";
 import { referralAsk } from "@/lib/leads/referral";
 import { canDraftOutreach, draftBlockedReason } from "@/lib/leads/rank";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useProjectSummariesQuery } from "@/lib/queries";
 import { getActiveProjectId } from "@/lib/api";
@@ -20,11 +20,21 @@ interface LeadRow {
   id: string | null; name: string; kind: string; where: string; url: string; location?: "confirmed" | "unconfirmed";
   why_fit: string; evidence: string; how_to_reach: string; first_message: string;
   tier?: "ready" | "no_contact" | "referral"; source?: "page" | "map" | "snippet"; fit_proof?: string; already_has?: string; distinct_reason?: string; score?: number;
+  contact?: { kind: "email" | "phone" | "form" | "page_message" | "none" }; contact_source_url?: string;
   status: Status; channel: Channel | null;
   country?: string; city?: string; created_at?: string;
 }
 
 // Results from different searches stay under their own heading: when it ran, and where it looked.
+const CONTACT_LABEL = { email: "Email listed", phone: "Phone listed", form: "Contact page listed", page_message: "Public message route", none: "Contact not verified" } as const;
+
+const safeContactLink = (url?: string) => {
+  try {
+    const u = new URL(url ?? "");
+    return (u.protocol === "http:" || u.protocol === "https:") && !u.username && !u.password ? u.href : undefined;
+  } catch { return undefined; }
+};
+
 const searchKey = (l?: LeadRow) => (l ? `${(l.created_at ?? "").slice(0, 10)}|${l.country ?? ""}|${l.city ?? ""}` : "");
 const searchLabel = (l: LeadRow) => {
   const when = l.created_at ? new Date(l.created_at).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "";
@@ -44,6 +54,57 @@ export default function CustomersPage() {
   // A one-off product for this search only. Choosing it never changes the active project.
   const [oneoff, setOneoff] = useState<{ name: string; what: string } | null>(null);
   const [savedOneoffs, setSavedOneoffs] = useState<Array<{ name: string; what: string }>>([]);
+  const [website, setWebsite] = useState("");
+  const [websiteBusy, setWebsiteBusy] = useState(false);
+  const [websiteNote, setWebsiteNote] = useState("");
+  const websiteRequest = useRef<AbortController | null>(null);
+
+  useEffect(() => () => {
+    const request = websiteRequest.current;
+    websiteRequest.current = null;
+    request?.abort();
+  }, []);
+
+  async function readWebsite() {
+    if (!website.trim() || websiteRequest.current) return;
+    const request = new AbortController();
+    websiteRequest.current = request;
+    setWebsiteBusy(true);
+    setWebsiteNote("");
+    const timeout = setTimeout(() => request.abort(new Error("timeout")), 16_000);
+    try {
+      const response = await fetch("/api/leads/website", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ website: website.trim() }),
+        signal: request.signal,
+      });
+      if (request.signal.aborted) return;
+      if (response.status === 400) { setWebsiteNote("Enter a public website, like yourapp.com."); return; }
+      if (response.status === 429) { setWebsiteNote("Too many website reads. Try later or describe the product yourself."); return; }
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      if (request.signal.aborted) return;
+      if (!data?.ok || typeof data.name !== "string" || typeof data.description !== "string") throw new Error();
+      if (!oneoff) {
+        setLeads([]); setRun(null); setWorking([]); setSavedScope("");
+        setReadState({ scope: "", status: "loading" }); setError(""); setCustomer("");
+      }
+      setOneoff((current) => ({
+        name: current?.name.trim() ? current.name : data.name.slice(0, 80),
+        what: current?.what.trim() ? current.what : data.description.slice(0, 400),
+      }));
+      setWebsiteNote("Website read. Only empty fields were filled. Review the brief before searching.");
+    } catch {
+      if (websiteRequest.current === request) setWebsiteNote("Could not read that public homepage. Try its exact address or describe the product yourself.");
+    } finally {
+      clearTimeout(timeout);
+      if (websiteRequest.current === request) {
+        websiteRequest.current = null;
+        setWebsiteBusy(false);
+      }
+    }
+  }
+
   const [country, setCountry] = useState("");
   const [city, setCity] = useState("");
   const [customer, setCustomer] = useState("");
@@ -107,6 +168,7 @@ export default function CustomersPage() {
         id: l.id, country: l.country, city: l.city, created_at: l.created_at, name: l.lead_name, kind: l.lead_kind, url: plainUrl(l.lead_url), status: l.status, channel: l.channel,
         where: l.payload?.where ?? "", location: l.payload?.location, why_fit: l.payload?.why_fit ?? "", evidence: l.payload?.evidence ?? "",
         how_to_reach: l.payload?.how_to_reach ?? "", first_message: l.payload?.first_message ?? "",
+        contact: l.payload?.contact, contact_source_url: safeContactLink(l.payload?.contact_source_url),
         tier: l.payload?.tier, source: l.payload?.source, fit_proof: l.payload?.fit_proof ?? "", already_has: l.payload?.already_has ?? "", distinct_reason: l.payload?.distinct_reason ?? "", score: l.payload?.score,
       })));
   }
@@ -228,6 +290,7 @@ export default function CustomersPage() {
                   <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-[var(--bm-text3)]">
                     <span className="rounded-full bg-[var(--bm-bg3)] px-2 py-0.5">{KIND_LABEL[l.kind] ?? l.kind}</span>
                     {l.where && <span>{l.where}</span>}
+                    {l.contact?.kind && CONTACT_LABEL[l.contact.kind] && <span>{CONTACT_LABEL[l.contact.kind]}</span>}
                   </div>
                 </div>
                 <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${l.status === "saved" ? "bg-[var(--bm-accent-dim)] text-[var(--bm-accent)]" : "bg-[var(--bm-bg3)] text-[var(--bm-text3)]"}`}>{STATUS_LABEL[l.status]}</span>
@@ -249,6 +312,12 @@ export default function CustomersPage() {
                 {l.tier === "referral" ? "Open the page" : "Open the source that backs this up"} <ExternalLink size={13} />
               </a>
 
+              {l.contact_source_url && l.contact_source_url.replace(/\/$/, "") !== l.url.replace(/\/$/, "") && (
+                <a href={l.contact_source_url} target="_blank" rel="noopener noreferrer" className="ml-3 inline-flex min-h-[44px] items-center gap-1.5 text-[13px] text-[var(--bm-accent)] underline">
+                  Open email source <ExternalLink size={13} />
+                </a>
+              )}
+
               {(() => {
                 // A directory or association is asked for an introduction, never pitched. A lead whose place is unconfirmed gets no
                 // draft until the founder has checked it is in their area.
@@ -258,7 +327,7 @@ export default function CustomersPage() {
                   ? `No message drafted yet. Check on their page that they work in ${placeLabel || "your area"}, then run the search again with a local town to confirm it.`
                   : blocked === "snippet"
                     ? "No message drafted. Their page was not opened here (only a search snippet, or an unknown source). Open the page and check how to reach them first."
-                    : "No message drafted. Their page shows no email, phone number or contact page to reach them with. Find a verified way to reach them first."}</p>;
+                    : "No message drafted. No contact route was verified on the pages checked. Find a verified way to reach them first."}</p>;
                 const text = isReferral ? referralAsk({ sourceName: l.name, customers: customer, place: placeLabel }) : l.first_message;
                 if (!text) return null;
                 return (
@@ -309,6 +378,9 @@ export default function CustomersPage() {
                 value={oneoff ? (savedOneoffs.some((o) => o.name.toLowerCase() === oneoff.name.trim().toLowerCase()) ? `o:${oneoff.name.trim().toLowerCase()}` : "new") : `p:${project?.id ?? ""}`}
                 onChange={(e) => {
                   const v = e.target.value;
+                  websiteRequest.current?.abort();
+                  websiteRequest.current = null;
+                  setWebsite(""); setWebsiteBusy(false); setWebsiteNote("");
                   setLeads([]); setRun(null); setWorking([]); setSavedScope(""); setReadState({ scope: "", status: "loading" }); setError("");
                   if (v === "new") { setOneoff({ name: "", what: "" }); setCustomer(""); return; }
                   if (v.startsWith("o:")) { const o = savedOneoffs.find((x) => x.name.toLowerCase() === v.slice(2)); if (o) { setOneoff({ name: o.name, what: o.what }); setCustomer(""); } return; }
@@ -320,6 +392,18 @@ export default function CustomersPage() {
                 <option value="new">A different product (one-off)…</option>
               </select>
             </label>
+            <div className="mt-3 grid gap-2">
+              <label htmlFor="customer-website" className="text-[12px] text-[var(--bm-text3)]">Product website (optional)
+                <input id="customer-website" className={`${inputCls} mt-1`} value={website} onChange={(e) => { setWebsite(e.target.value); setWebsiteNote(""); }}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void readWebsite(); } }}
+                  disabled={websiteBusy} placeholder="yourapp.com" inputMode="url" autoCapitalize="none" autoCorrect="off" maxLength={240} />
+              </label>
+              <Button type="button" variant="secondary" size="sm" className="min-h-[44px] justify-self-start" onClick={() => void readWebsite()} disabled={websiteBusy || !website.trim()}>
+                {websiteBusy ? "Reading…" : "Read website"}
+              </Button>
+              {!oneoff && <p className="text-[12px] text-[var(--bm-text3)]">Use the public homepage to start a one-off brief. Your project stays unchanged.</p>}
+              {websiteNote && <p role="status" className="text-[12px] text-[var(--bm-text3)]">{websiteNote}</p>}
+            </div>
             {oneoff && (
               <div className="mt-3 grid gap-3">
                 <label className="text-[12px] text-[var(--bm-text3)]">Product name

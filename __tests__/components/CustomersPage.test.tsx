@@ -36,6 +36,56 @@ beforeEach(async () => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
 describe("Find customers page", () => {
+  it("imports public site copy only when requested and does not start a search", async () => {
+    handlers.push((u, init) => u === "/api/leads/website" && init?.method === "POST"
+      ? json({ ok: true, name: "Article Globe", description: "A place-based journalism platform." }) : undefined);
+    await act(async () => root.render(<CustomersPage />)); await flush();
+    expect(host.querySelector("#customer-website")).not.toBeNull();
+    await act(async () => setVal(field(/^Product/), "new")); await flush();
+    await act(async () => setVal(field(/Product name/), "My chosen name"));
+    await act(async () => setVal(field(/Product website/), "article.example"));
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
+    const b = Array.from(host.querySelectorAll("button")).find((node) => node.textContent === "Read website")!;
+    await act(async () => b.click()); await flush();
+    expect(field(/Product name/).value).toBe("My chosen name");
+    expect(field(/What it does/).value).toBe("A place-based journalism platform.");
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST").map(([url]) => url)).toEqual(["/api/leads/website"]);
+  });
+
+  it("opens an editable one-off brief only after a successful read from the project view", async () => {
+    let resolveRead!: (r: Response) => void;
+    handlers.push((u) => u === "/api/leads/website" ? new Promise<Response>((resolve) => { resolveRead = resolve; }) : undefined);
+    await act(async () => root.render(<CustomersPage />)); await flush();
+    await act(async () => setVal(field(/Product website/), "article.example"));
+    expect(field(/^Product/).value).toBe("p:pa");
+    const b = Array.from(host.querySelectorAll("button")).find((node) => node.textContent === "Read website")!;
+    await act(async () => b.click()); await flush();
+    expect(field(/^Product/).value).toBe("p:pa");
+    await act(async () => resolveRead(json({ ok: true, name: "Article Globe", description: "A place-based journalism platform." }))); await flush();
+    expect(field(/^Product/).value).toBe("new");
+    expect(field(/Product name/).value).toBe("Article Globe");
+    expect(field(/What it does/).value).toBe("A place-based journalism platform.");
+    expect(field(/^Who are your customers/).value).toBe("");
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST").map(([url]) => url)).toEqual(["/api/leads/website"]);
+    await act(async () => setVal(field(/^Product/), "p:pa")); await flush();
+    expect(field(/^Product/).value).toBe("p:pa");
+    expect(text()).not.toContain("Article Globe");
+  });
+
+  it("ignores a late website response after switching products", async () => {
+    let resolveRead!: (r: Response) => void;
+    handlers.push((u) => u === "/api/leads/website" ? new Promise<Response>((resolve) => { resolveRead = resolve; }) : undefined);
+    await act(async () => root.render(<CustomersPage />)); await flush();
+    await act(async () => setVal(field(/Product website/), "article.example"));
+    const b = Array.from(host.querySelectorAll("button")).find((node) => node.textContent === "Read website")!;
+    await act(async () => b.click()); await flush();
+    await act(async () => setVal(field(/^Product/), "p:pb")); await flush();
+    await act(async () => resolveRead(json({ ok: true, name: "Stale Article", description: "Stale copy." }))); await flush();
+    expect(field(/^Product/).value).toBe("p:pb");
+    expect(text()).not.toContain("Stale Article");
+    expect(text()).not.toContain("Website read.");
+  });
+
   it("shows completed results when the status read takes longer than a polling interval", async () => {
     vi.useFakeTimers();
     try {
@@ -169,11 +219,24 @@ describe("Find customers page", () => {
     expect(text()).not.toContain("Hello Snippet Co");
     expect(text()).not.toContain("Hello No Route Co");
     expect(text()).toContain("Their page was not opened here");
-    expect(text()).toContain("shows no email, phone number or contact page");
+    expect(text()).toContain("No contact route was verified on the pages checked");
     expect(Array.from(host.querySelectorAll("button")).filter((b) => /Copy message/.test(b.textContent ?? ""))).toHaveLength(1); // only Page Co can be copied
     expect(text()).toContain("3 local prospects to verify");
     expect(text()).toContain("1 ready to contact");
     expect(text()).not.toContain("3 not contacted yet");
+  });
+
+  it("distinguishes email proof from phone-only routes on saved cards", async () => {
+    handlers.push((u) => u.includes("/api/leads?") ? json({ ok: true, working: [], run: null, leads: [
+      row("editor", "Editorial Co", { contact: { kind: "email" }, contact_source_url: "https://editor.example/contact" }),
+      row("phone", "Phone Co", { contact: { kind: "phone" } }),
+      row("legacy", "Legacy Co", { contact: { kind: "email" }, contact_source_url: "javascript:void(0)" }),
+    ] }) : undefined);
+    await act(async () => { root.render(<CustomersPage />); }); await flush();
+    expect(text()).toContain("Email listed");
+    expect(text()).toContain("Phone listed");
+    const links = Array.from(host.querySelectorAll("a")).filter((a) => a.textContent?.includes("Open email source"));
+    expect(links.map((a) => a.getAttribute("href"))).toEqual(["https://editor.example/contact"]);
   });
 
   it("the empty state says no local prospect to verify, and a failed search is shown as a failure, not as zero matches", async () => {

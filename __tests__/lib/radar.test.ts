@@ -146,3 +146,21 @@ it("suppresses calendar actions for closed and elapsed discoveries but not manua
   expect(feed).toContain("Open QA");
   expect(feed).not.toMatch(/(?:Closed|Elapsed) QA/);
 });
+
+describe("calendar precision for discovered program deadlines", () => {
+  it("exports an all-day date and exclusive next day instead of claiming a cutoff hour", () => {
+    const programme = item({type:"program",kind:"grant",source:"discovered",deadline_at:"2026-10-23T00:00:00+00:00",ends_at:"2026-11-07T11:30:00Z"});
+    const ics = buildIcs(programme, NOW);
+    expect(ics).toContain("DTSTART;VALUE=DATE:20261023");
+    expect(ics).toContain("DTEND;VALUE=DATE:20261024");
+    expect(ics).toContain("Confirm the cutoff time");
+    expect(new URL(googleCalendarUrl(programme,NOW)!).searchParams.get("dates")).toBe("20261023/20261024");
+    expect(buildFeedIcs([programme], NOW)).toContain("DTSTART;VALUE=DATE:20261023");
+  });
+  it("retains a user-entered midnight or a non-midnight discovered time", () => {
+    const manual = item({type:"program",kind:"grant",deadline_at:"2026-10-23T00:00:00Z"});
+    const timed = {...manual,source:"discovered" as const,deadline_at:"2026-10-23T17:00:00Z"};
+    expect(buildIcs(manual,NOW)).toContain("DTSTART:20261023T000000Z");
+    expect(buildIcs(timed,NOW)).toContain("DTSTART:20261023T170000Z");
+  });
+});

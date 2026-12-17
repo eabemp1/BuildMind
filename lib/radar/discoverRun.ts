@@ -56,7 +56,7 @@ export async function runDiscovery(admin: SupabaseClient, input: { userId: strin
   const { picked, dropped } = pickCandidates(searched.ok.map((g) => ({ ...g, hits: g.hits.filter((h) => !isRoundup(h.title, h.url)) })), seen, budget.reads);
 
   const read = await settleAll(picked, async (c) => {
-    const d = await withTimeout(extractDraft({ url: c.url }), 14000, "read");
+    const d = await withTimeout(extractDraft({ url: c.url, origin: "discovery" }), 14000, "read");
     if (!d) throw new Error("unreadable");
     return { c, d };
   }, 3);
@@ -68,7 +68,7 @@ export async function runDiscovery(admin: SupabaseClient, input: { userId: strin
     if (d.kind !== c.wanted && !d.alternatives.includes(c.wanted)) { stats.wrongKind++; continue; }
     const kind = d.kind === c.wanted || d.kind_confirmed ? d.kind : c.wanted;
     const type = typeOfKind(kind);
-    const actionAt = type === "program" ? d.deadline_at ?? d.starts_at : d.starts_at ?? d.deadline_at;
+    const actionAt = type === "program" ? d.deadline_at : d.starts_at ?? d.deadline_at;
     if (!actionAt) { stats.undated++; continue; }
     if (Date.parse(actionAt) < now) { stats.passed++; continue; }
     // The date must come with its year in the page's own words, so a recurring 'March 14' is never read as this year's.

@@ -41,20 +41,39 @@ export function calendarStart(i: RadarItem): string | null {
   return start && !Number.isNaN(Date.parse(start)) ? start : null;
 }
 
+// The discovery pipeline stores a deadline with day precision at UTC midnight.
+// Postgres can serialize the same value as +00:00, so normalize before testing.
+// Manual items and discovered times with a non-midnight hour retain their time.
+function calendarDates(i: RadarItem, start: string) {
+  const utc = new Date(start).toISOString();
+  const dayOnly = i.source === "discovered" && i.type === "program" && utc.endsWith("T00:00:00.000Z");
+  if (dayOnly) {
+    const day = (iso: string) => iso.slice(0, 10).replace(/-/g, "");
+    return { start: day(utc), end: day(new Date(Date.parse(utc) + 86_400_000).toISOString()), dayOnly };
+  }
+  const end = i.ends_at && Date.parse(i.ends_at) > Date.parse(start) ? i.ends_at : new Date(Date.parse(start) + 60 * 60 * 1000).toISOString();
+  return { start: z(start), end: z(end), dayOnly };
+}
+
+function calendarDescription(i: RadarItem, now: number, dayOnly: boolean): string {
+  return [nextMove(i, now), dayOnly ? "Confirm the cutoff time on the source page." : "", i.url ?? ""].filter(Boolean).join("\n");
+}
+
 function vevent(i: RadarItem, now: number): string[] | null {
   if (discoveredUnavailable(i, now)) return null;
   const start = calendarStart(i);
   if (!start) return null;
-  const end = i.ends_at && Date.parse(i.ends_at) > Date.parse(start) ? i.ends_at : new Date(Date.parse(start) + 60 * 60 * 1000).toISOString();
+  const dates = calendarDates(i, start);
+  const dateParameter = dates.dayOnly ? ";VALUE=DATE" : "";
   const title = i.type === "program" ? `Deadline: ${i.title}` : i.type === "person" ? `Follow up: ${i.title}` : i.title;
   const where = i.meeting_url || i.location || "";
-  const desc = [nextMove(i, now), i.url ?? ""].filter(Boolean).join("\n");
-  return ["BEGIN:VEVENT", `UID:${i.id}@buildmind.live`, `DTSTAMP:${z(new Date(now).toISOString())}`, `DTSTART:${z(start)}`, `DTEND:${z(end)}`, `SUMMARY:${esc(title)}`, ...(where ? [`LOCATION:${esc(where)}`] : []), `DESCRIPTION:${esc(desc)}`, "END:VEVENT"];
+  const desc = calendarDescription(i, now, dates.dayOnly);
+  return ["BEGIN:VEVENT", `UID:${i.id}@buildmind.live`, `DTSTAMP:${z(new Date(now).toISOString())}`, `DTSTART${dateParameter}:${dates.start}`, `DTEND${dateParameter}:${dates.end}`, `SUMMARY:${esc(title)}`, ...(where ? [`LOCATION:${esc(where)}`] : []), `DESCRIPTION:${esc(desc)}`, "END:VEVENT"];
 }
 
 const wrap = (events: string[][]) => ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//BuildMind//Radar//EN", "CALSCALE:GREGORIAN", "X-WR-CALNAME:BuildMind Radar", ...events.flat(), "END:VCALENDAR"].join("\r\n");
 
-/** One item as an .ics file (RFC 5545, UTC). Null when it has no time to put on a calendar. */
+/** One item as an .ics file (RFC 5545, UTC or all-day). Null when it has no date to put on a calendar. */
 export function buildIcs(i: RadarItem, now = Date.now()): string | null {
   const ev = vevent(i, now);
   return ev ? wrap([ev]) : null;
@@ -70,7 +89,7 @@ export function googleCalendarUrl(i: RadarItem, now = Date.now()): string | null
   if (discoveredUnavailable(i, now)) return null;
   const start = calendarStart(i);
   if (!start) return null;
-  const end = i.ends_at && Date.parse(i.ends_at) > Date.parse(start) ? i.ends_at : new Date(Date.parse(start) + 60 * 60 * 1000).toISOString();
-  const q = new URLSearchParams({ action: "TEMPLATE", text: i.type === "program" ? `Deadline: ${i.title}` : i.title, dates: `${z(start)}/${z(end)}`, details: [nextMove(i, now), i.url ?? ""].filter(Boolean).join("\n"), location: i.meeting_url || i.location || "" });
+  const dates = calendarDates(i, start);
+  const q = new URLSearchParams({ action: "TEMPLATE", text: i.type === "program" ? `Deadline: ${i.title}` : i.title, dates: `${dates.start}/${dates.end}`, details: calendarDescription(i, now, dates.dayOnly), location: i.meeting_url || i.location || "" });
   return `https://calendar.google.com/calendar/render?${q.toString()}`;
 }
