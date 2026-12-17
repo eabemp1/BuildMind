@@ -42,6 +42,8 @@ const publisher = "https://organizer.example/solar";
 const first = "https://first.example/solar";
 const second = "https://second.example/solar";
 const edition = publisher + "?cycle=2027";
+const datedA = publisher + "/2026";
+const datedB = publisher + "/2027";
 export async function POST(req: Request) {
   const cfg = getConfig(req);
   if (!cfg || req.headers.get("origin") !== new URL(req.url).origin) return refused();
@@ -54,8 +56,13 @@ export async function POST(req: Request) {
   const admin = createAdminClient();
   const { data: projects, error } = await admin.from("projects").select("id,name").eq("user_id", cfg.owner).in("id", [cfg.projectA, cfg.projectB]);
   if (error || projects?.length !== 2 || !projects.every(p => String(p.name).startsWith("Radar 201 isolated QA "))) return refused();
-  const { count, error: readErr } = await admin.from("radar_items").select("id", { count: "exact", head: true }).eq("user_id", cfg.owner).in("project_id", [cfg.projectA, cfg.projectB]);
-  if (readErr || count !== 0) return refused(409);
+  const { data: initial, error: readErr } = await admin.from("radar_items").select("project_id,url,title").eq("user_id", cfg.owner).in("project_id", [cfg.projectA, cfg.projectB]);
+  // Retain the first successful fixture's records, but never add on top of unknown data.
+  const initialKeys = new Set(initial?.map(row => row.project_id + ":" + row.url));
+  const priorCompleted = initial?.length === 3 && initial.every(row => row.title === "Solar grant") &&
+    [cfg.projectA + ":" + publisher, cfg.projectB + ":" + publisher, cfg.projectB + ":" + edition].every(key => initialKeys.has(key));
+  if (readErr || !initial || (initial.length !== 0 && !priorCompleted)) return refused(409);
+  const expectedAdded = priorCompleted ? 0 : 1;
   const date = new Date(Date.now() + 31 * 86_400_000);
   const displayed = date.toLocaleDateString("en-US", { timeZone: "UTC", month: "long", day: "numeric", year: "numeric" });
   const deadline = "Deadline: " + displayed;
@@ -63,7 +70,7 @@ export async function POST(req: Request) {
   const output = { title: "Solar grant", deadline_at: date.toISOString(), eligibility: eligible, quotes: { deadline_at: deadline, eligibility: eligible } };
   // Only these synthetic requests are handled. This never delegates to fetch.
   const fetchPage: typeof fetch = async url => {
-    if ([first, second, edition].includes(String(url))) return new Response(null, { status: 302, headers: { location: publisher + "?utm_source=fixture" } });
+    if ([first, second, edition, datedA, datedB].includes(String(url))) return new Response(null, { status: 302, headers: { location: publisher + "?utm_source=fixture" } });
     if (String(url) === publisher + "?utm_source=fixture") return new Response("<title>Worldwide solar startup grant</title><h1>Worldwide solar startup grant</h1><p>" + deadline + "</p><p>" + eligible + "</p>", { headers: { "Content-Type": "text/html" } });
     throw new Error("Unexpected fixture URL");
   };
@@ -76,14 +83,16 @@ export async function POST(req: Request) {
   const duplicate = await run(cfg.projectA, [second]);
   const b = await run(cfg.projectB, [second]);
   const differentEdition = await run(cfg.projectB, [edition]);
+  const dated = await run(cfg.projectA, [datedA, datedB]);
   const { data: rows, error: listErr } = await admin.from("radar_items").select("project_id,url").eq("user_id", cfg.owner).in("project_id", [cfg.projectA, cfg.projectB]);
   const aUrls = rows?.filter(row => row.project_id === cfg.projectA).map(row => row.url);
   const bUrls = rows?.filter(row => row.project_id === cfg.projectB).map(row => row.url);
   const checks = {
-    first: a.ok && a.added.length === 1 && aUrls?.length === 1 && aUrls[0] === publisher,
+    first: a.ok && a.added.length === expectedAdded && aUrls?.filter(url => url === publisher).length === 1,
     duplicate: duplicate.ok && duplicate.added.length === 0,
-    otherOwnedProject: b.ok && b.added.length === 1 && bUrls?.length === 2 && bUrls.includes(publisher),
-    preservedEdition: differentEdition.ok && differentEdition.added.length === 1 && bUrls?.includes(edition),
+    otherOwnedProject: b.ok && b.added.length === expectedAdded && bUrls?.length === 2 && bUrls.includes(publisher),
+    preservedEdition: differentEdition.ok && differentEdition.added.length === expectedAdded && bUrls?.includes(edition),
+    preservedDatedPaths: dated.ok && dated.added.length === 2 && aUrls?.length === 3 && aUrls.includes(datedA) && aUrls.includes(datedB),
   };
   const ok = !listErr && Object.values(checks).every(Boolean);
   return Response.json({ ok, checks }, { status: ok ? 200 : 422, headers: { "Cache-Control": "private, no-store" } });
