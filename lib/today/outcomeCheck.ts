@@ -46,15 +46,23 @@ function body(i: OutcomeCheckInput): string {
     .join(" \n ");
 }
 
+// An explicit first-person positive send can contradict “did not send” for a
+// channel-neutral task. Leave the founder's choice alone if the text is mixed.
+const AFFIRMATIVE_OUTREACH_RE = /\b(?:i|we)\s+(?:(?:have|had)\s+)?(?:(?:also|actually|instead|already)\s+)?(?:sent|e-?mailed|dmed|messaged|contacted)\s+(?!(?:no|none|zero|0|nothing)\b)\S/i;
+const SPECIFIC_SEND_CHANNEL_RE = /\b(?:e-?mails?|dms?|whatsapp|linkedin|sms|slack|discord|telegram|text messages?)\b/i;
+
 export function checkOutcome(i: OutcomeCheckInput): OutcomeCheckResult {
   const keep: OutcomeCheckResult = { outcome: i.outcome, adjusted: false };
   if (i.outcome === "learned") return keep;
   const text = body(i);
   if (!text.trim()) return keep;
-  const sendTask = /^(?:send|e-?mail|dm|message|contact|call|publish|post|reply|reach out to|follow up with)\b/i.test(i.taskText?.trim() ?? "");
+  const taskText = i.taskText?.trim() ?? "";
+  const sendTask = /^(?:send|e-?mail|dm|message|contact|call|publish|post|reply|reach out to|follow up with)\b/i.test(taskText);
   const drafted = /\b(?:drafted|wrote|prepared)\b/i.test(text);
   const unsent = /\b(?:sent (?:none|zero|0)|unsent|(?:did not|didn['’]t|never|haven['’]t|have not) (?:send|post|publish|e-?mail|contact|message|call))\b/i.test(text);
-  if (i.outcome === "completed" && sendTask && drafted && unsent) {
+  const mixedGenericSend = /^send\b/i.test(taskText) &&
+    !SPECIFIC_SEND_CHANNEL_RE.test(taskText) && AFFIRMATIVE_OUTREACH_RE.test(text);
+  if (i.outcome === "completed" && sendTask && drafted && unsent && !mixedGenericSend) {
     return { outcome: "partial", adjusted: true, from: i.outcome, reason: "You prepared the draft but said you did not send it, so it is logged as partial." };
   }
   if (DID_SOMETHING_RE.test(text) && !NO_ACTION_RE.test(text)) return keep;
