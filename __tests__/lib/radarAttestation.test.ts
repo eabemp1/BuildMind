@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { digestHtml } from "@/lib/pageReader";
 import { deadlineEvidence } from "@/lib/radar/attestation";
 
 describe("Radar deadline evidence", () => {
@@ -23,5 +24,25 @@ describe("Radar deadline evidence", () => {
     const q = "The previous round application deadline was 14 January 2027.";
     expect(deadlineEvidence("2027-01-14", q, q)).toBeNull();
     expect(deadlineEvidence("2027-01-14", "Deadline: 14 January 2027", "No announcement is available.")).toBeNull();
+  });
+});
+
+describe("publisher HTML notice validation", () => {
+  const quote = "Deadline: January 14, 2027";
+  const url = "https://example.org/program";
+  const textWith = (notice: string) => digestHtml(url, `<h1>Grant</h1><p>${quote}.</p><p>${notice}</p>`).text;
+
+  it.each([
+    "Update: extended to January 15, 2027.",
+    "Update: deadline has moved to January 15, 2027.",
+    "This call is closed.",
+    "Applications for this programme are closed.",
+    "Applications are no longer being accepted.",
+  ])("holds the old date when publisher HTML says: %s", (notice) => {
+    expect(deadlineEvidence("2027-01-14", quote, textWith(notice))).toBeNull();
+  });
+
+  it("does not confuse an unrelated programme starting date with a deadline revision", () => {
+    expect(deadlineEvidence("2027-01-14", quote, textWith("Programme starts January 15, 2027."))).toMatchObject({precision: "day"});
   });
 });
