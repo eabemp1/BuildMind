@@ -2,7 +2,7 @@
 
 import { useId, useRef, useState } from "react";
 import { ImagePlus } from "lucide-react";
-import { fingerprintBytes, metricsLine, readScreenshotText } from "@/lib/screenshotMetrics";
+import { fingerprintBytes, metricsLine, readReflectionScreenshotText } from "@/lib/screenshotMetrics";
 
 const MAX_BYTES = 8 * 1024 * 1024;
 
@@ -42,8 +42,8 @@ export default function ScreenshotProof({ canUse, replacing, onUse }: {
       });
       try {
         const { data } = await worker.recognize(new Blob([bytes], { type: file.type }));
-        const result = readScreenshotText(data.text);
-        if (!result.readable) setError("I couldn’t read enough text. Type the relevant part below or choose a clearer screenshot.");
+        const result = readReflectionScreenshotText(data.text);
+        if (!result.readable) setError("I couldn’t read the relevant message. Paste or type the reply below, or try a screenshot cropped to the message.");
         else if (!edited.current) setExcerpt([result.excerpt, metricsLine(result.metrics)].filter(Boolean).join("\n").slice(0, 460));
       } finally {
         await worker.terminate().catch(() => undefined);
@@ -86,9 +86,10 @@ export default function ScreenshotProof({ canUse, replacing, onUse }: {
               {replacing && !added ? "Replace proof with this excerpt" : "Use this as my proof"}
             </button>
           </div>
-          {added && <p role="status">Added to the proof field. Save your reflection to keep it.</p>}
+          {added && <p role="status">Copied to the proof field. Review it before saving.</p>}
         </div>
       )}
     </div>
   );
 }
+
