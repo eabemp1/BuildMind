@@ -4,7 +4,7 @@ import React from "react";
 import { plainUrl } from "@/lib/leads/save";
 import { referralAsk } from "@/lib/leads/referral";
 import { canDraftOutreach, draftBlockedReason } from "@/lib/leads/rank";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useProjectSummariesQuery } from "@/lib/queries";
 import { getActiveProjectId } from "@/lib/api";
@@ -54,6 +54,49 @@ export default function CustomersPage() {
   // A one-off product for this search only. Choosing it never changes the active project.
   const [oneoff, setOneoff] = useState<{ name: string; what: string } | null>(null);
   const [savedOneoffs, setSavedOneoffs] = useState<Array<{ name: string; what: string }>>([]);
+  const [website, setWebsite] = useState("");
+  const [websiteBusy, setWebsiteBusy] = useState(false);
+  const [websiteNote, setWebsiteNote] = useState("");
+  const websiteRequest = useRef<AbortController | null>(null);
+
+  useEffect(() => () => websiteRequest.current?.abort(), []);
+
+  async function readWebsite() {
+    if (!oneoff || !website.trim() || websiteRequest.current) return;
+    const request = new AbortController();
+    websiteRequest.current = request;
+    setWebsiteBusy(true);
+    setWebsiteNote("");
+    const timeout = setTimeout(() => request.abort(new Error("timeout")), 16_000);
+    try {
+      const response = await fetch("/api/leads/website", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ website: website.trim() }),
+        signal: request.signal,
+      });
+      if (request.signal.aborted) return;
+      if (response.status === 400) { setWebsiteNote("Enter a public website, like yourapp.com."); return; }
+      if (response.status === 429) { setWebsiteNote("Too many website reads. Try later or describe the product yourself."); return; }
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      if (request.signal.aborted) return;
+      if (!data?.ok || typeof data.name !== "string" || typeof data.description !== "string") throw new Error();
+      setOneoff((current) => current && ({
+        name: current.name.trim() ? current.name : data.name.slice(0, 80),
+        what: current.what.trim() ? current.what : data.description.slice(0, 400),
+      }));
+      setWebsiteNote("Website read. Only empty fields were filled. Review the brief before searching.");
+    } catch {
+      if (websiteRequest.current === request) setWebsiteNote("Could not read that public homepage. Try its exact address or describe the product yourself.");
+    } finally {
+      clearTimeout(timeout);
+      if (websiteRequest.current === request) {
+        websiteRequest.current = null;
+        setWebsiteBusy(false);
+      }
+    }
+  }
+
   const [country, setCountry] = useState("");
   const [city, setCity] = useState("");
   const [customer, setCustomer] = useState("");
@@ -327,6 +370,9 @@ export default function CustomersPage() {
                 value={oneoff ? (savedOneoffs.some((o) => o.name.toLowerCase() === oneoff.name.trim().toLowerCase()) ? `o:${oneoff.name.trim().toLowerCase()}` : "new") : `p:${project?.id ?? ""}`}
                 onChange={(e) => {
                   const v = e.target.value;
+                  websiteRequest.current?.abort();
+                  websiteRequest.current = null;
+                  setWebsite(""); setWebsiteBusy(false); setWebsiteNote("");
                   setLeads([]); setRun(null); setWorking([]); setSavedScope(""); setReadState({ scope: "", status: "loading" }); setError("");
                   if (v === "new") { setOneoff({ name: "", what: "" }); setCustomer(""); return; }
                   if (v.startsWith("o:")) { const o = savedOneoffs.find((x) => x.name.toLowerCase() === v.slice(2)); if (o) { setOneoff({ name: o.name, what: o.what }); setCustomer(""); } return; }
@@ -340,6 +386,16 @@ export default function CustomersPage() {
             </label>
             {oneoff && (
               <div className="mt-3 grid gap-3">
+                <div className="grid gap-2">
+                  <label htmlFor="customer-website" className="text-[12px] text-[var(--bm-text3)]">Product website (optional)
+                    <input id="customer-website" className={`${inputCls} mt-1`} value={website} onChange={(e) => { setWebsite(e.target.value); setWebsiteNote(""); }}
+                      disabled={websiteBusy} placeholder="yourapp.com" inputMode="url" autoCapitalize="none" autoCorrect="off" maxLength={240} />
+                  </label>
+                  <Button type="button" variant="secondary" size="sm" className="min-h-[44px] justify-self-start" onClick={() => void readWebsite()} disabled={websiteBusy || !website.trim()}>
+                    {websiteBusy ? "Reading…" : "Read website"}
+                  </Button>
+                  {websiteNote && <p role="status" className="text-[12px] text-[var(--bm-text3)]">{websiteNote}</p>}
+                </div>
                 <label className="text-[12px] text-[var(--bm-text3)]">Product name
                   <input className={`${inputCls} mt-1`} value={oneoff.name} onChange={(e) => setOneoff({ ...oneoff, name: e.target.value })} placeholder="PLAYFORGE" maxLength={80} />
                 </label>

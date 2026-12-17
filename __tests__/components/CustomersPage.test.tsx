@@ -36,6 +36,22 @@ beforeEach(async () => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
 describe("Find customers page", () => {
+  it("imports public site copy only when requested and does not start a search", async () => {
+    handlers.push((u, init) => u === "/api/leads/website" && init?.method === "POST"
+      ? json({ ok: true, name: "Article Globe", description: "A place-based journalism platform." }) : undefined);
+    await act(async () => root.render(<CustomersPage />)); await flush();
+    expect(host.querySelector("#customer-website")).toBeNull();
+    await act(async () => setVal(field(/^Product/), "new")); await flush();
+    await act(async () => setVal(field(/Product name/), "My chosen name"));
+    await act(async () => setVal(field(/Product website/), "article.example"));
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
+    const b = Array.from(host.querySelectorAll("button")).find((node) => node.textContent === "Read website")!;
+    await act(async () => b.click()); await flush();
+    expect(field(/Product name/).value).toBe("My chosen name");
+    expect(field(/What it does/).value).toBe("A place-based journalism platform.");
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST").map(([url]) => url)).toEqual(["/api/leads/website"]);
+  });
+
   it("shows completed results when the status read takes longer than a polling interval", async () => {
     vi.useFakeTimers();
     try {
