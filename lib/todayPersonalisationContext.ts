@@ -1,3 +1,4 @@
+import { loadPostHogAdvice } from "@/lib/integrations/posthogAdvice";
 import { loadWorkOutcomePrompt } from "@/lib/work/outcomeServer";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { factsBlock as sharedFactsBlock, loadFacts } from "@/lib/projectFacts";
@@ -198,7 +199,8 @@ export async function buildTodayPersonalisationContext(
     const { due: dueLoops } = partitionLoops(loopRows);
     const radarBlock = await radarPromptBlock(supabase, userId, projectId).catch(() => "");
     const testMode = await loadTestMode(supabase, userId);
-    const limitsBlock = [constraintsRule(await loadConstraints(supabase, userId)), testModeRule(testMode), sharedFactsBlock(await loadFacts(supabase, userId, projectId))].filter(Boolean).join("\n\n");
+    const posthogBlock = testMode ? "" : await loadPostHogAdvice(supabase, userId, projectId);
+    const limitsBlock = [constraintsRule(await loadConstraints(supabase, userId)), testModeRule(testMode), sharedFactsBlock(await loadFacts(supabase, userId, projectId)), posthogBlock].filter(Boolean).join("\n\n");
     const workOutcomeBlock = testMode ? "" : await loadWorkOutcomePrompt(supabase, userId, projectId);
     const factsBlock = [factsPromptBlock(ledger), loopsPromptBlock(dueLoops), radarBlock, limitsBlock, workOutcomeBlock].filter(Boolean).join("\n\n");
 
