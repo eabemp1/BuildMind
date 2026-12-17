@@ -43,6 +43,12 @@ export function quoteInSource(quote: string, srcs: Source[]): boolean {
 }
 
 const EMAIL_RE = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
+// Published special-purpose inboxes are not a general first-contact route.
+const NON_OUTREACH_INBOX = /^(?:no[._-]?reply|do[._-]?not[._-]?reply|unmonitored|unsubscribe|privacy|dpo|abuse|security|careers|recruiting|recruitment|jobs)$/i;
+function isOutreachEmail(email: string): boolean {
+  const mailbox = email.split("@", 1)[0].split("+", 1)[0];
+  return EMAIL_RE.test(email) && !NON_OUTREACH_INBOX.test(mailbox);
+}
 const SOCIAL = /(^|\.)(facebook|instagram|t\.me|telegram|wa\.me|whatsapp|linkedin|x|twitter|youtube|chat\.whatsapp)\./i;
 export const isSocialPage = (url: string) => SOCIAL.test(`${host(url)}.`) || /^(t\.me|wa\.me)$/.test(host(url));
 
@@ -63,7 +69,7 @@ export function verifyContact(claimed: { kind: string; value: string } | undefin
   const pageText = textOf(srcs);
   const siteText = `${pageText} ${textOf(sameSite)}`;
   const v = (claimed?.value ?? "").trim();
-  if (claimed?.kind === "email" && EMAIL_RE.test(v) && emailsIn(siteText).includes(v.toLowerCase())) return { kind: "email", value: v.toLowerCase() };
+  if (claimed?.kind === "email" && isOutreachEmail(v) && emailsIn(siteText).includes(v.toLowerCase())) return { kind: "email", value: v.toLowerCase() };
   if (claimed?.kind === "phone") {
     const digits = v.replace(/\D/g, "");
     const hay = siteText.replace(/\D+/g, " ");
@@ -74,7 +80,7 @@ export function verifyContact(claimed: { kind: string; value: string } | undefin
   // A public social page can be messaged directly; that is real, but weaker than an email.
   if (isSocialPage(lead.url)) return { kind: "page_message", value: lead.url };
   // The page itself prints an email the model forgot to mention: use it.
-  const found = emailsIn(pageText).find((e) => !/^(noreply|no-reply|donotreply)@/.test(e));
+  const found = emailsIn(pageText).find(isOutreachEmail);
   if (found) return { kind: "email", value: found };
   return { kind: "none", value: "" };
 }
