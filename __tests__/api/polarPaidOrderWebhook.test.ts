@@ -86,8 +86,40 @@ describe("Polar paid-order webhook entitlement", () => {
     vi.resetModules();
     vi.resetAllMocks();
     vi.stubEnv("POLAR_WEBHOOK_SECRET", secret);
+    vi.stubEnv("VERCEL_ENV", "production");
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://staging.example.invalid");
+    vi.stubEnv("POLAR_SANDBOX_SUPABASE_ORIGIN", "https://staging.example.invalid");
   });
   afterEach(() => { vi.unstubAllEnvs(); });
+
+  it("fails closed on Preview rather than using the shared signing key", async () => {
+    vi.stubEnv("VERCEL_ENV", "preview");
+    vi.stubEnv("POLAR_SERVER", "sandbox");
+    vi.stubEnv("POLAR_SANDBOX_WEBHOOK_SECRET", "");
+    const { POST } = await import("@/app/api/billing/polar/webhook/route");
+    expect((await POST(delivery("order.paid", paidOrder))).status).toBe(503);
+    expect(billing.persistUserPlan).not.toHaveBeenCalled();
+  });
+
+  it("rejects a Preview webhook when the configured sandbox key equals the shared key", async () => {
+    vi.stubEnv("VERCEL_ENV", "preview");
+    vi.stubEnv("POLAR_SERVER", "sandbox");
+    vi.stubEnv("POLAR_SANDBOX_WEBHOOK_SECRET", secret);
+    const { POST } = await import("@/app/api/billing/polar/webhook/route");
+    expect((await POST(delivery("order.paid", paidOrder))).status).toBe(503);
+    expect(billing.persistUserPlan).not.toHaveBeenCalled();
+  });
+
+  it("accepts only the dedicated sandbox signature in Preview", async () => {
+    vi.stubEnv("VERCEL_ENV", "preview");
+    vi.stubEnv("POLAR_SERVER", "sandbox");
+    vi.stubEnv("POLAR_SANDBOX_WEBHOOK_SECRET", "fictional-preview-secret");
+    const { POST } = await import("@/app/api/billing/polar/webhook/route");
+    expect((await POST(delivery("order.paid", paidOrder))).status).toBe(403);
+    expect(billing.persistUserPlan).not.toHaveBeenCalled();
+    expect((await POST(delivery("order.paid", paidOrder, "fictional-preview-secret"))).status).toBe(200);
+    expect(billing.persistUserPlan).toHaveBeenCalledTimes(1);
+  });
 
   it("acknowledges subscription.created without granting Builder", async () => {
     const { POST } = await import("@/app/api/billing/polar/webhook/route");

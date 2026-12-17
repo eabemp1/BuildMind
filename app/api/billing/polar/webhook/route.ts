@@ -1,6 +1,8 @@
+import type { NextRequest } from "next/server";
 import { Webhooks } from "@polar-sh/nextjs";
 import { persistUserPlan, resolveUserIdByEmail, scheduleCancellation, clearScheduledCancellation } from "@/lib/billing/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { hasPolarSandboxPreview } from "@/lib/billing/polarPreview";
 import { logError } from "@/lib/server/logger";
 
 /**
@@ -92,8 +94,16 @@ async function grantAccess(payload: {
   });
 }
 
-export const POST = Webhooks({
-  webhookSecret: process.env.POLAR_WEBHOOK_SECRET!,
+const preview = process.env.VERCEL_ENV === "preview";
+const productionSecret = process.env.POLAR_WEBHOOK_SECRET;
+const sandboxSecret = process.env.POLAR_SANDBOX_WEBHOOK_SECRET?.trim();
+const webhookSecret = preview
+  ? (hasPolarSandboxPreview() && sandboxSecret !== productionSecret?.trim() ? sandboxSecret : undefined)
+  : productionSecret;
+
+// A Preview must never accept a signature using the live signing key.
+const handleWebhook = webhookSecret ? Webhooks({
+  webhookSecret,
 
   // Fires once a checkout's order is actually paid — the reliable signal
   // for "grant access now," same role as Paystack's charge.success.
@@ -157,4 +167,9 @@ export const POST = Webhooks({
       throw err;
     }
   },
-});
+}) : null;
+
+export async function POST(request: NextRequest) {
+  if (!handleWebhook) return Response.json({ received: false }, { status: 503 });
+  return handleWebhook(request);
+}

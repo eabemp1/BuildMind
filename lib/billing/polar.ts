@@ -1,4 +1,5 @@
 import { Polar } from "@polar-sh/sdk";
+import { hasPolarSandboxPreview } from "./polarPreview";
 
 /**
  * lib/billing/polar.ts — Polar.sh client (Merchant of Record)
@@ -18,6 +19,10 @@ import { Polar } from "@polar-sh/sdk";
 let _polar: Polar | null = null;
 
 export function getPolarClient(): Polar {
+  const server = process.env.POLAR_SERVER?.trim();
+  if (process.env.VERCEL_ENV === "preview" && !hasPolarSandboxPreview()) {
+    throw new Error("[polar] Polar Sandbox must be explicit and use the configured staging database in Preview");
+  }
   if (_polar) return _polar;
   const accessToken = process.env.POLAR_ACCESS_TOKEN;
   if (!accessToken) {
@@ -25,7 +30,7 @@ export function getPolarClient(): Polar {
   }
   _polar = new Polar({
     accessToken,
-    server: (process.env.POLAR_SERVER as "sandbox" | "production") ?? "production",
+    server: server === "sandbox" ? "sandbox" : "production",
   });
   return _polar;
 }
