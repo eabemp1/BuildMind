@@ -13,7 +13,7 @@ import { extractDraft } from "@/lib/radar/extract";
 import { typeOfKind } from "@/lib/radar/types";
 import { fitFor } from "@/lib/radar/fit";
 import type { RadarItem } from "@/lib/radar/types";
-import { canonicalRadarLink } from "@/lib/radar/sourceIdentity";
+import { canonicalRadarLink, discoveryRadarLink } from "@/lib/radar/sourceIdentity";
 
 export type DiscoverResult =
   | { ok: true; added: Array<{ title: string; kind: string; score: number; deadline_at?: string | null }>; stats: Record<string, number>; queries: string[] }
@@ -76,12 +76,16 @@ export async function runDiscovery(admin: SupabaseClient, input: { userId: strin
     const probe = { type, kind, kind_confirmed: d.kind_confirmed, title: d.title, organizer: d.organizer, location: d.location, is_virtual: d.is_virtual, meeting_url: d.meeting_url, starts_at: d.starts_at, deadline_at: d.deadline_at, eligibility: d.eligibility, cost: d.cost, notes: null, role: null, status: "new", source: "discovered", source_text: d.source_text } as unknown as RadarItem;
     const fit = fitFor(probe, { stage: project.stage, projectText: [project.name, project.description, project.problem, project.targetUsers].join(" "), homeWhere: where, now });
     if (fit.score < 45) { stats.lowFit++; continue; }
+    const key = discoveryRadarLink(c.url, d.finalUrl);
+    if (!key || seen.has(key)) { stats.seen++; continue; }
+    const sourceUrl = key === canonicalRadarLink(c.url) ? (d.url ?? c.url) : key;
     const { error } = await admin.from("radar_items").insert({
-      user_id: userId, project_id: row.id, type, kind, kind_confirmed: d.kind_confirmed, title: d.title, organizer: d.organizer, url: d.url, location: d.location,
+      user_id: userId, project_id: row.id, type, kind, kind_confirmed: d.kind_confirmed, title: d.title, organizer: d.organizer, url: sourceUrl, location: d.location,
       is_virtual: d.is_virtual, meeting_url: d.meeting_url, starts_at: d.starts_at, ends_at: d.ends_at && d.starts_at && Date.parse(d.ends_at) >= Date.parse(d.starts_at) ? d.ends_at : null,
       deadline_at: d.deadline_at, eligibility: d.eligibility, cost: d.cost, source_text: d.source_text, status: "new", source: "discovered", discovered_query: queries.find((q) => q.kind === c.wanted)?.q ?? null,
     });
     if (error) continue;
+    seen.add(key);
     stats.added++; added.push({ title: d.title, kind, score: fit.score, deadline_at: d.deadline_at });
   }
   return { ok: true, added, stats, queries: queries.map((q) => q.q) };

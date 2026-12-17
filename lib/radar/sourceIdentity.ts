@@ -60,3 +60,17 @@ export function isSameOpportunityEdition(a: OpportunityIdentity, b: OpportunityI
   const title = norm(a.title), organizer = norm(a.organizer);
   return !!title && title === norm(b.title) && !!organizer && organizer === norm(b.organizer);
 }
+
+/** Only trust an observed HTTP destination, while retaining edition selectors from the input. */
+export function discoveryRadarLink(original: string, finalUrl?: string): string | null {
+  const input = canonicalRadarLink(original);
+  if (!input || !finalUrl) return input;
+  const candidate = canonicalRadarLink(finalUrl);
+  if (!candidate) return input;
+  const from = new URL(input), to = new URL(candidate);
+  if (from.protocol === "https:" && to.protocol !== "https:") return input;
+  // Some listings link to specific cycles via URL state. An intermediary that
+  // drops that state doesn't establish that the cycles are interchangeable.
+  if ((from.search && from.search !== to.search) || (from.hash && from.hash !== to.hash)) return input;
+  return candidate;
+}

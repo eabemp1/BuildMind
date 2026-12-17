@@ -71,3 +71,25 @@ describe("automatic Radar confirms program deadlines before saving", () => {
     expect(h.extract).toHaveBeenCalledWith({ url: link, origin: "discovery" });
   });
 });
+
+describe("deduplication uses the fetched destination, not just a search hit", () => {
+  it("does not insert a second copy through a different link in the same project", async () => {
+    const alias = "https://index.example/listing/solar";
+    db.rows("radar_items").push({ user_id: uid, project_id: alpha, url: link });
+    h.search.mockResolvedValue({ scraped: true, results: [{ title: "Solar installer startup grant", url: alias, snippet: "Grants for solar installers" }] });
+    h.extract.mockResolvedValue({ ...h.extract.getMockImplementation()?.(), kind: "grant", kind_confirmed: true, alternatives: [], title: "Solar installer grant", url: alias, finalUrl: link + "&utm_source=referral", deadline_at: date, eligibility: "Open to founders worldwide.", source_text: "Applications close on January 14, 2027." });
+    expect(await go(alpha)).toMatchObject({ ok: true, added: [], stats: { seen: expect.any(Number) } });
+    expect(db.rows("radar_items")).toHaveLength(1);
+    expect(await go(bravo)).toMatchObject({ ok: true, added: [{ title: "Solar installer grant" }] });
+    expect(db.rows("radar_items").at(-1)).toMatchObject({ project_id: bravo, url: link });
+  });
+
+  it("preserves edition selectors on the submitted URL when a generic redirect drops them", async () => {
+    const older = "https://organizer.example/solar?cycle=2026";
+    const current = "https://organizer.example/solar?cycle=2027";
+    db.rows("radar_items").push({ user_id: uid, project_id: alpha, url: older });
+    h.extract.mockResolvedValue({ kind: "grant", kind_confirmed: true, alternatives: [], title: "Solar installer grant", url: current, finalUrl: "https://organizer.example/solar", deadline_at: date, eligibility: "Open to founders worldwide.", source_text: "Applications close on January 14, 2027." });
+    expect(await go(alpha)).toMatchObject({ ok: true, added: [{ title: "Solar installer grant" }] });
+    expect(db.rows("radar_items").at(-1)?.url).toBe(current);
+  });
+});
