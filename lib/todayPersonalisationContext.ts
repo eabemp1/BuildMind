@@ -1,5 +1,6 @@
 import { loadPostHogAdvice } from "@/lib/integrations/posthogAdvice";
 import { loadWorkOutcomePrompt } from "@/lib/work/outcomeServer";
+import { loadDecidedExperimentForToday } from "@/lib/experimentsServer";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { factsBlock as sharedFactsBlock, loadFacts } from "@/lib/projectFacts";
 import { loadTestMode, testModeRule } from "@/lib/testMode";
@@ -42,6 +43,8 @@ export interface TodayPersonalisationContext {
   factsBlock?: string;
   /** Nonempty only when this project has eligible confirmed Work results. Already included in factsBlock. */
   workOutcomeBlock?: string;
+  /** Admitted decision guidance, already included in factsBlock. */
+  experimentDecisionBlock?: string;
   /** The founder marked this account as a test run (Settings). */
   testMode?: boolean;
   /** Follow-ups the founder asked to be reminded about that are now due. */
@@ -201,8 +204,10 @@ export async function buildTodayPersonalisationContext(
     const testMode = await loadTestMode(supabase, userId);
     const posthogBlock = testMode ? "" : await loadPostHogAdvice(supabase, userId, projectId);
     const limitsBlock = [constraintsRule(await loadConstraints(supabase, userId)), testModeRule(testMode), sharedFactsBlock(await loadFacts(supabase, userId, projectId)), posthogBlock].filter(Boolean).join("\n\n");
+    const experimentDecisionPending = testMode ? Promise.resolve("") : loadDecidedExperimentForToday(supabase, userId, projectId);
     const workOutcomeBlock = testMode ? "" : await loadWorkOutcomePrompt(supabase, userId, projectId);
-    const factsBlock = [factsPromptBlock(ledger), loopsPromptBlock(dueLoops), radarBlock, limitsBlock, workOutcomeBlock].filter(Boolean).join("\n\n");
+    const experimentDecisionBlock = await experimentDecisionPending;
+    const factsBlock = [factsPromptBlock(ledger), loopsPromptBlock(dueLoops), radarBlock, experimentDecisionBlock, limitsBlock, workOutcomeBlock].filter(Boolean).join("\n\n");
 
     return {
       recentActionsBlock,
@@ -214,6 +219,7 @@ export async function buildTodayPersonalisationContext(
       ledger,
       factsBlock,
       workOutcomeBlock,
+      experimentDecisionBlock,
       testMode,
       dueLoops,
     };
