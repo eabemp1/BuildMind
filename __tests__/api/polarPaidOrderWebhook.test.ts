@@ -140,6 +140,21 @@ describe("Polar paid-order webhook entitlement", () => {
       expect.objectContaining({ reference: renewal.id, amountMinor: 1800, currency: "USD" }));
   });
 
+  it("uses the provider period for the initial paid order and a new renewal", async () => {
+    vi.stubEnv("VERCEL_ENV", "preview");
+    vi.stubEnv("POLAR_SERVER", "sandbox");
+    vi.stubEnv("POLAR_SANDBOX_WEBHOOK_SECRET", testSandboxSecret);
+    const { POST } = await import("@/app/api/billing/polar/webhook/route");
+    expect((await POST(delivery("order.paid", { ...paidOrder, subscription }, testSandboxKey))).status).toBe(200);
+    expect(billing.persistUserPlan).toHaveBeenLastCalledWith(userId, "builder",
+      expect.objectContaining({ periodStart: subscription.current_period_start, periodEnd: subscription.current_period_end }));
+    const advanced = { ...subscription, current_period_start: subscription.current_period_end, current_period_end: "2030-03-01T00:00:00.000Z" };
+    const renewal = { ...paidOrder, id:"synthetic-next-period", billing_reason:"subscription_cycle", checkout_id:null, subscription:advanced };
+    expect((await POST(delivery("order.paid", renewal, testSandboxKey))).status).toBe(200);
+    expect(billing.persistUserPlan).toHaveBeenLastCalledWith(userId, "builder",
+      expect.objectContaining({ periodStart: advanced.current_period_start, periodEnd: advanced.current_period_end }));
+  });
+
   it("does not grant Builder from a zero-value Sandbox order", async () => {
     vi.stubEnv("VERCEL_ENV", "preview");
     vi.stubEnv("POLAR_SERVER", "sandbox");

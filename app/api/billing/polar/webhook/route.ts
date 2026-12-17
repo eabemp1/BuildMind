@@ -64,6 +64,11 @@ async function grantAccess(payload: {
     metadata?: Record<string, unknown> | null;
     customer?: { externalId?: string | null; email?: string | null } | null;
     subscriptionId?: string | null;
+    subscription?: {
+      id: string;
+      currentPeriodStart: Date;
+      currentPeriodEnd: Date;
+    } | null;
   };
 }) {
   const { userId: metaUserId, email } = resolveUserId(payload);
@@ -85,12 +90,21 @@ async function grantAccess(payload: {
   }
 
   const founding = await isFoundingCharge(payload.data.metadata, userId);
+  const subscription = payload.data.subscription;
+  const start = subscription?.currentPeriodStart;
+  const end = subscription?.currentPeriodEnd;
+  const providerPeriod = subscription && subscription.id === payload.data.subscriptionId &&
+    start instanceof Date && end instanceof Date &&
+    Number.isFinite(start.getTime()) && Number.isFinite(end.getTime()) && end > start
+      ? { periodStart: start.toISOString(), periodEnd: end.toISOString() }
+      : {};
 
   await persistUserPlan(userId, "builder", {
     provider: "polar",
     status: "active",
     reference: payload.data.id ?? null,
     subscriptionId: payload.data.subscriptionId ?? null,
+    ...providerPeriod,
     customerEmail: email,
     amountMinor: payload.data.amount ?? null,
     currency: (payload.data.currency ?? "USD").toUpperCase(),
