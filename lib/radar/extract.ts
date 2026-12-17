@@ -16,6 +16,7 @@ export interface Draft {
   title: string; organizer: string | null; url: string | null; location: string | null; is_virtual: boolean; meeting_url: string | null;
   starts_at: string | null; ends_at: string | null; deadline_at: string | null; eligibility: string | null; cost: string | null;
   role: PersonRole | null; source_text: string; dropped: string[];
+  finalUrl?: string;
 }
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -62,13 +63,14 @@ export async function extractDraft(input: { url?: string | null; text?: string |
   let source = (input.text ?? "").trim();
   let title = "";
   let fetchedText: string | null = null;
+  let finalUrl: string | undefined;
   if (url && isProfileUrl(url)) {
     const handle = url.replace(/\/+$/, "").split("/").pop() ?? "";
     return { kind: "person", kind_confirmed: true, alternatives: [], why: "The link is a personal profile.", title: source.split("\n")[0]?.slice(0, 80) || handle, organizer: null, url, location: null, is_virtual: false, meeting_url: null, starts_at: null, ends_at: null, deadline_at: null, eligibility: null, cost: null, role: classifyRole(source), source_text: source.slice(0, 4000), dropped: [] };
   }
   if (url && !source) {
     const page = await readPage(url);
-    if (page.ok) { title = page.title; fetchedText = page.text; source = [page.title, page.description, page.headings.join(". "), page.text].filter(Boolean).join("\n"); }
+    if (page.ok) { finalUrl = page.finalUrl; title = page.title; fetchedText = page.text; source = [page.title, page.description, page.headings.join(". "), page.text].filter(Boolean).join("\n"); }
   }
   if (!source && !url) return null;
   const cls = classifyOpportunity({ title: title || source.split("\n")[0], text: source, url: url ?? undefined });
@@ -111,7 +113,7 @@ export async function extractDraft(input: { url?: string | null; text?: string |
   return {
     kind, kind_confirmed: cls.confirmed, alternatives: cls.alternatives, why: cls.why,
     title: dTitle.slice(0, 140), organizer: typeof ai.organizer === "string" && ai.organizer.trim() ? ai.organizer.trim().slice(0, 100) : null,
-    url, location: virtual && !ai.location ? null : keep("location", ai.location), is_virtual: virtual, meeting_url: meetingUrl,
+    url, ...(input.origin === "discovery" && finalUrl ? { finalUrl } : {}), location: virtual && !ai.location ? null : keep("location", ai.location), is_virtual: virtual, meeting_url: meetingUrl,
     starts_at: date("starts_at"), ends_at: date("ends_at"), deadline_at: typeOfKind(kind) === "program" || ai.deadline_at ? date("deadline_at") : null,
     eligibility: keep("eligibility", ai.eligibility), cost: keep("cost", ai.cost),
     role: kind === "person" ? classifyRole(source) : null, source_text: source.slice(0, 4000), dropped,

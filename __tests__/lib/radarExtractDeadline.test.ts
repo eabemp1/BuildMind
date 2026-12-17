@@ -47,3 +47,12 @@ describe("Radar discovery considers the full source context", () => {
     expect(await extractDraft({ url, origin: "discovery" }, now)).toMatchObject({ deadline_at: null });
   });
 });
+
+it("carries the HTTP-checked final URL only for automatic discovery", async () => {
+  const finalUrl = "https://publisher.example/actual";
+  const line = "Apply by January 14, 2027.";
+  setup(line, line);
+  hooks.read.mockResolvedValue({ ok: true, finalUrl, title: "Founder accelerator", description: "", headings: [], text: line });
+  expect(await extractDraft({ url, origin: "discovery" }, now)).toMatchObject({ url, finalUrl });
+  expect(await extractDraft({ url }, now)).not.toHaveProperty("finalUrl");
+});

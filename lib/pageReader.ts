@@ -9,6 +9,8 @@
 
 export interface PageDigest {
   url: string;
+  /** Checked destination of successful HTTP resolution; original URL stays in url. */
+  finalUrl?: string;
   ok: boolean;
   title: string;
   description: string;
@@ -127,7 +129,7 @@ export async function readPage(url: string): Promise<PageDigest> {
       }
       try { await reader.cancel(); } catch { /* ignore */ }
     } else html = (await res.text()).slice(0, MAX_BYTES);
-    return { ...digestHtml(url, html), status: res.status };
+    return { ...digestHtml(url, html), finalUrl: cur, status: res.status };
   } catch { return fail(); }
 }
 
