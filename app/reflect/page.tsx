@@ -308,8 +308,10 @@ export default function ReflectPage() {
   const [saveCheckFailed, setSaveCheckFailed] = useState(false);
   const [receiptMissing, setReceiptMissing] = useState(false);
   // Reopen today's saved reflection for this project (its local day), after a refresh or from another device.
+  const writtenCheckinRef = useRef<{ projectId: string; dayKey: string; checkinId: string } | null>(null);
   async function loadSavedReflection(projectId: string) {
     const voiceVersion = ++voiceScopeVersion.current;
+    writtenCheckinRef.current = null;
     setVoiceCheckin(null);
     setVoiceHint("");
     try {
@@ -320,12 +322,14 @@ export default function ReflectPage() {
       if (reflectionId) params.set("reflectionId", reflectionId);
       const res = await fetch(`/api/reflections/saved?${params}`);
       if (!res.ok) { setSaveCheckFailed(true); return; }
-      const { reflection: r, checkin, voiceCheckinId } = await res.json() as { voiceCheckinId?: string; checkin?: { action: string; outcome: Outcome } | null; reflection: null | { id: string; outcome: Outcome; what_tried?: string | null; what_happened?: string | null; what_learned?: string | null; blocker?: string | null; confidence?: number | null; today_action?: string | null; created_at: string } };
+      const { reflection: r, checkin, checkinId, voiceCheckinId } = await res.json() as { checkinId?: string; voiceCheckinId?: string; checkin?: { action: string; outcome: Outcome } | null; reflection: null | { id: string; outcome: Outcome; what_tried?: string | null; what_happened?: string | null; what_learned?: string | null; blocker?: string | null; confidence?: number | null; today_action?: string | null; created_at: string } };
+      if (voiceVersion !== voiceScopeVersion.current) return;
       setSaveCheckFailed(false);
       if (!r) {
         setReceiptMissing(Boolean(reflectionId));
         if (checkin && !reflectionId) {
           setTodayAction(checkin.action.slice(0, 2000));
+          if (checkinId) writtenCheckinRef.current = { projectId, dayKey, checkinId };
           setOutcome(checkin.outcome);
           setOutcomeLocked(true);
           if (voiceCheckinId && voiceVersion === voiceScopeVersion.current) setVoiceCheckin({ projectId, dayKey, checkinId: voiceCheckinId });
@@ -347,7 +351,8 @@ export default function ReflectPage() {
     if (!canSubmit || submitLock.current) return;
     submitLock.current = true;
     setSubmitting(true);
-    const attemptDay = (attemptDayRef.current ??= reflectDayKey());
+    const pin = writtenCheckinRef.current?.projectId === activeProjectId ? writtenCheckinRef.current : null;
+    const attemptDay = (attemptDayRef.current ??= pin?.dayKey ?? reflectDayKey());
     try {
       const richNote = [
         whatTried    ? `Tried: ${whatTried}` : "",
@@ -378,6 +383,7 @@ export default function ReflectPage() {
             streak,
             projectId: activeProjectId,
             idempotencyKey: reflectKeyRef.current,
+            checkinId: pin?.checkinId,
             signal: signal.kind && outcome !== "blocked" ? { kind: signal.kind, count: signal.kind === "none" ? 0 : signal.count } : undefined,
             proof: signal.kind && signal.kind !== "none" && outcome !== "blocked" && signal.proof?.trim() ? signal.proof.trim() : undefined,
             dayKey: attemptDay,
