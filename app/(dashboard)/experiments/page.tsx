@@ -294,9 +294,10 @@ function ExperimentCard({ exp, activeProjectId, onChange }: { exp: LoopExperimen
         </ul>
       )}
 
-      {exp.status !== "decided" && (
+      {exp.status !== "archived" && (
         <div className="flex flex-col gap-2">
           <p className="text-[13px] font-semibold">Record what happened</p>
+          {exp.status === "decided" && <p className="text-[12px] text-[var(--bm-text3)]">Record a later customer result here. Your decision stays the same.</p>}
           <input style={field} value={who} maxLength={80} onChange={(e) => setWho(e.target.value)} placeholder="Who (name or shop)" aria-label="Who" />
           <select style={field} value={kind} onChange={(e) => setKind(e.target.value as EventKind)} aria-label="What happened">
             {KIND_CHOICES.map((c) => <option key={c.k} value={c.k}>{c.label}</option>)}
