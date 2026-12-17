@@ -5,6 +5,7 @@
  * what was read, and a date must agree with that quote. The kind comes from
  * classify.ts, not the model.
  */
+import { deadlineEvidence } from "@/lib/radar/attestation";
 import { readPage } from "@/lib/pageReader";
 import { callModelJSON } from "@/lib/ai-providers";
 import { classifyOpportunity, classifyRole, isMeetingUrl, isProfileUrl } from "@/lib/radar/classify";
@@ -56,17 +57,18 @@ const PROMPT = `You read a page about an opportunity (event, program, meeting or
 {"title":"","organizer":"","starts_at":"ISO 8601 or null","ends_at":"ISO 8601 or null","deadline_at":"ISO 8601 or null","location":"city/venue or null","is_virtual":false,"eligibility":"who can join/apply, or null","cost":"price or fee, or null","quotes":{"starts_at":"exact words from the text that give the start date","deadline_at":"exact words that give the deadline","location":"exact words that give the place","eligibility":"exact words","cost":"exact words"}}
 Rules: use ONLY the text. If a field is not stated, use null. Every non-null date, location, eligibility and cost needs a quote copied exactly from the text. Never guess a year or a place. starts_at is when it happens, deadline_at is the last day to apply or register.`;
 
-export async function extractDraft(input: { url?: string | null; text?: string | null }, now = Date.now()): Promise<Draft | null> {
+export async function extractDraft(input: { url?: string | null; text?: string | null; origin?: "discovery" }, now = Date.now()): Promise<Draft | null> {
   const url = input.url?.trim() || null;
   let source = (input.text ?? "").trim();
   let title = "";
+  let fetchedText: string | null = null;
   if (url && isProfileUrl(url)) {
     const handle = url.replace(/\/+$/, "").split("/").pop() ?? "";
     return { kind: "person", kind_confirmed: true, alternatives: [], why: "The link is a personal profile.", title: source.split("\n")[0]?.slice(0, 80) || handle, organizer: null, url, location: null, is_virtual: false, meeting_url: null, starts_at: null, ends_at: null, deadline_at: null, eligibility: null, cost: null, role: classifyRole(source), source_text: source.slice(0, 4000), dropped: [] };
   }
   if (url && !source) {
     const page = await readPage(url);
-    if (page.ok) { title = page.title; source = [page.title, page.description, page.headings.join(". "), page.text].filter(Boolean).join("\n"); }
+    if (page.ok) { title = page.title; fetchedText = page.text; source = [page.title, page.description, page.headings.join(". "), page.text].filter(Boolean).join("\n"); }
   }
   if (!source && !url) return null;
   const cls = classifyOpportunity({ title: title || source.split("\n")[0], text: source, url: url ?? undefined });
@@ -91,6 +93,13 @@ export async function extractDraft(input: { url?: string | null; text?: string |
   const date = (key: "starts_at" | "ends_at" | "deadline_at"): string | null => {
     const iso = plausibleDate(ai[key], now);
     if (!iso) return null;
+    if (key === "deadline_at" && input.origin === "discovery") {
+      const evidence = fetchedText && deadlineEvidence(iso.slice(0, 10), String(q.deadline_at ?? ""), fetchedText);
+      if (!evidence) { dropped.push("deadline_at: no unambiguous deadline on the source page"); return null; }
+      // Existing storage uses a timestamp. Midnight UTC is a conservative calendar-day
+      // marker, not a claim about the source's cutoff hour or time zone.
+      return `${evidence.date}T00:00:00.000Z`;
+    }
     const qk = key === "ends_at" ? "starts_at" : key;
     if (key !== "ends_at" && !(quoteInSource(q[qk], source) && quoteMatchesDate(String(q[qk]), iso))) { dropped.push(`${key}: the date did not match the text`); return null; }
     return iso;
