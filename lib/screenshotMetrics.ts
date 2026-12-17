@@ -68,6 +68,41 @@ export const PLATFORM_LABEL: Record<ScreenshotPlatform, string> = {
   x: "X", linkedin: "LinkedIn", reddit: "Reddit", hn: "Hacker News", instagram: "Instagram", whatsapp: "WhatsApp", unknown: "a social post",
 };
 
+const CHAT_NOTICE = /end[\s‑–—-]*to[\s‑–—-]*end\s+(?:encrypted|encryption)|\bmessages and calls are\s+encrypted\b/i;
+const CHAT_NOTICE_CONTINUATION = /\bonly people in this chat\b|\blisten to,? or share them\b/i;
+const UNREAD_DIVIDER = /\b(?:\d+\s+)?unread messages?\b/i;
+const CHAT_CHROME = /^(?:business account|learn more|today|yesterday|monday|tuesday|wednesday|thursday|friday|saturday|sunday|(?:type a )?message|(?:read|see) more)$/i;
+
+function readChatExcerpt(text: string): ScreenshotReading {
+  const lines = text.split(/\n+/).map(line => line.trim());
+  let start = 0;
+  for (let i = 0; i < lines.length; i++) {
+    if (CHAT_NOTICE.test(lines[i]) || CHAT_NOTICE_CONTINUATION.test(lines[i]) || UNREAD_DIVIDER.test(lines[i])) start = i + 1;
+  }
+  const excerpt = lines.slice(start)
+    .filter(line => !CHAT_NOTICE.test(line) && !CHAT_NOTICE_CONTINUATION.test(line) && !CHAT_CHROME.test(line))
+    .map(line => line
+      .replace(/\+\d(?:[ .()-]*\d){6,}/g, "")
+      .replace(/\s+\d{1,2}:\d{2}(?:\s*[ap]m)?(?:\s*[\p{L}✓]{1,3})?\s*$/iu, "")
+      .trim())
+    .filter(line => /[a-z]{3,}/i.test(line) && (line.match(/\b[a-z]{2,}\b/gi)?.length ?? 0) >= 3)
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 460);
+  // Chat labels and text such as "1 unread message" are never engagement statistics.
+  return { platform: detectPlatform(text) === "whatsapp" || /only people in this chat/i.test(text) ? "whatsapp" : "unknown", metrics: [], excerpt, readable: excerpt.replace(/[^a-z]/gi, "").length >= 25 };
+}
+
+/** Reflection needs the conversation, not the app's encryption notice or unread count. */
+export function readReflectionScreenshotText(raw: string): ScreenshotReading {
+  const text = String(raw ?? "");
+  if (CHAT_NOTICE.test(text) || CHAT_NOTICE_CONTINUATION.test(text) || UNREAD_DIVIDER.test(text) || detectPlatform(text) === "whatsapp") {
+    return readChatExcerpt(text);
+  }
+  return readScreenshotText(text);
+}
+
 /** Read counts like "14 Replies" out of OCR text. The same statistic seen twice is counted once (the larger). */
 export function readScreenshotText(raw: string): ScreenshotReading {
   const text = String(raw ?? "").replace(/[|•]/g, " ").replace(/[ \t]+/g, " ");
@@ -121,3 +156,4 @@ export async function fingerprintBytes(bytes: ArrayBuffer): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 16);
 }
+

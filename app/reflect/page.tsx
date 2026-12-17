@@ -8,7 +8,7 @@ import { incrementDailyStreak, getStoredStreak } from "@/lib/plan";
 import { notifyStreakMilestone } from "@/lib/notifications";
 import { trackFunnelStep } from "@/lib/onboarding-analytics";
 import ResolveTest from "@/components/reflect/ResolveTest";
-import { ChevronRight, Flame, Brain, ArrowRight, X } from "lucide-react";
+import { ChevronRight, Flame, Brain, ArrowRight, X, ImagePlus } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { storage } from "@/lib/storage";
 import { persistBehaviorState } from "@/lib/userBehaviorState";
@@ -606,6 +606,11 @@ export default function ReflectPage() {
         </div>
       </motion.div>
 
+      {outcome !== "blocked" && (
+        <a href="#reflection-evidence" className="mb-3 inline-flex min-h-11 items-center gap-2 rounded-[var(--r-md)] border border-[var(--bm-border)] bg-[var(--bm-bg2)] px-3.5 text-sm font-medium text-[var(--bm-text)]">
+          <ImagePlus size={16} aria-hidden="true" /> Add screenshot evidence
+        </a>
+      )}
       <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.10 }}
         style={{ border: "1px dashed var(--bm-border2)", borderRadius: 12, padding: "12px 16px", marginBottom: 12, display: "flex", alignItems: "center", gap: 10, cursor: "pointer", background: uploadedFile ? "var(--bm-bg2)" : "transparent" }}
         onClick={() => document.getElementById("reflect-file-input")?.click()}>
