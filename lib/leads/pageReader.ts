@@ -66,7 +66,7 @@ export function extractLinks(html: string, base: string, max = 40): PageLink[] {
   return out;
 }
 
-async function fetchHtml(url: string, timeoutMs: number): Promise<{ html: string; finalUrl: string } | null> {
+async function fetchHtml(url: string, timeoutMs: number, followRedirects = true): Promise<{ html: string; finalUrl: string } | null> {
   if (!isAllowedUrl(url)) return null;
   try {
     const host = new URL(url).hostname;
@@ -76,7 +76,7 @@ async function fetchHtml(url: string, timeoutMs: number): Promise<{ html: string
     }
     const res = await fetch(url, {
       signal: AbortSignal.timeout(timeoutMs),
-      redirect: "follow",
+      redirect: followRedirects ? "follow" : "error",
       headers: { "User-Agent": "BuildMindLeadFinder/1.0 (+https://buildmind.live)", Accept: "text/html,text/plain" },
     });
     if (!res.ok) return null;
@@ -111,4 +111,16 @@ export async function readPageWithLinks(url: string, maxChars = 3500, timeoutMs 
   const got = await fetchHtml(url, timeoutMs);
   if (!got) return { text: "", links: [] };
   return { text: htmlToText(got.html).slice(0, maxChars), links: extractLinks(got.html, got.finalUrl) };
+}
+
+/** Contact verification uses only the linked origin and does not follow redirects. */
+export async function readLinkedContactPage(url: string, timeoutMs: number): Promise<string> {
+  const got = await fetchHtml(url, timeoutMs, false);
+  if (!got) return "";
+  const visible = htmlToText(got.html);
+  // Also support role inboxes behind public mailto links labelled "Email us".
+  const publicMarkup = got.html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<template[\s\S]*?<\/template>|<!--[\s\S]*?-->/gi, "");
+  const mailto = [...publicMarkup.matchAll(/<a\b[^>]*?href\s*=\s*["']mailto:([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})(?=["'?])/gi)]
+    .slice(0, 12).map((m) => m[1]);
+  return [...mailto, visible].join("\n").slice(0, 3500);
 }

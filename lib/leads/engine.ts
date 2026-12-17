@@ -7,13 +7,13 @@
 import { leadBudget } from "@/lib/leads/budget";
 import { callModelJSON } from "@/lib/ai-providers";
 import { webSearch, discussionSearch, type SearchResult } from "@/lib/search";
-import { readPage, readPageWithLinks, isAllowedUrl, type PageLink } from "@/lib/leads/pageReader";
+import { readPage, readPageWithLinks, readLinkedContactPage, isAllowedUrl, type PageLink } from "@/lib/leads/pageReader";
 import { findPlaces, type OsmPlace } from "@/lib/leads/osm";
 import { cleanInput, cleanQueries, cleanOsmTags, fallbackQueries, productLine, targetsFounders, type LeadInput, type OsmTag } from "@/lib/leads/plan";
 import { validateLeads, type Lead } from "@/lib/leads/validate";
 import { MATERIAL_VERSION } from "@/lib/leads/save";
 export { MATERIAL_VERSION };
-import { directLeads, leadCounts, refineLeads, usableSnippet, type Source } from "@/lib/leads/rank";
+import { directLeads, leadCounts, refineLeads, usableSnippet, isSocialPage, type Source } from "@/lib/leads/rank";
 import { foreignSigns, placeVerdict, servesPlaceFromElsewhere } from "@/lib/leads/place";
 import { isGenericLead } from "@/lib/leads/generic";
 
@@ -62,7 +62,7 @@ Rules: every query must name the city or country. Aim at the customers themselve
   }
 }
 
-export type Page = SearchResult & { text: string; links: PageLink[] };
+export type Page = SearchResult & { text: string; links: PageLink[]; contactFor?: string };
 
 /** Give a request only the time the run has left; a late answer counts as a failure instead of holding the run. */
 export function within<T, F>(p: Promise<T>, ms: number, fallback: F): Promise<T | F> {
@@ -95,7 +95,7 @@ async function pass(i: LeadInput, queries: string[], osmTags: OsmTag[], seen: Se
   ]);
   // A page is only a page if it was really opened. A failed read leaves the result as a snippet; its snippet is never passed off as page text.
   const pages: Page[] = chosen.map((r, n) => ({ ...r, text: read[n].text, links: read[n].links })).filter((p) => p.text.length > 40);
-  return { pages, places, searches: searches.length, searchFailed: failed, snippets: results.filter((r) => !r.unread), resultsFound: results.length };
+  return { pages, attempted: chosen.length, places, searches: searches.length, searchFailed: failed, snippets: results.filter((r) => !r.unread), resultsFound: results.length };
 }
 
 /** From the model's picks, keep only links that were really on the pages, unseen, safe and spread over domains. Pure. */
@@ -118,8 +118,23 @@ export function pickFollowLinks(raw: unknown, candidates: PageLink[], seen: Set<
   return out;
 }
 
+/** One verified link from a first-party page, not a guessed /contact URL or a social platform. */
+export function firstPartyContactLink(pages: Page[], seen: Set<string>): { link: PageLink; parent: string } | undefined {
+  for (const p of pages) {
+    if (isSocialPage(p.url) || !isAllowedUrl(p.url)) continue;
+    const from = new URL(p.url);
+    for (const link of p.links) {
+      if (!isAllowedUrl(link.url)) continue;
+      const u = new URL(link.url);
+      if (u.origin !== from.origin || u.pathname === from.pathname || u.search || u.hash || seen.has(link.url)) continue;
+      if (!/(?:^|\/)(?:contact(?:-us)?|get-in-touch|contacto)(?:\/)?$/i.test(u.pathname)) continue;
+      return { link, parent: p.url };
+    }
+  }
+}
+
 /** Collect links from the pages we read; ask the model which are worth opening (directories, members, groups, contact, events). */
-async function followLinks(i: LeadInput, pages: Page[], seen: Set<string>): Promise<Page[]> {
+async function followLinks(i: LeadInput, pages: Page[], seen: Set<string>, max: number, stopAt: number): Promise<{ pages: Page[]; attempted: number }> {
   const cands: PageLink[] = [];
   const have = new Set<string>();
   for (const p of pages) for (const l of p.links) {
@@ -128,7 +143,7 @@ async function followLinks(i: LeadInput, pages: Page[], seen: Set<string>): Prom
     have.add(l.url); cands.push(l);
   }
   const shortlist = cands.slice(0, 60);
-  if (shortlist.length < 3) return [];
+  if (shortlist.length < 3) return { pages: [], attempted: 0 };
   let picks: string[] = [];
   try {
     const out = await callModelJSON<{ open?: unknown }>([
@@ -140,15 +155,17 @@ Place: ${[i.city, i.country].filter(Boolean).join(", ")}
 LINKS
 ${shortlist.map((l) => `- ${l.text || "(no text)"} | ${l.url}`).join("\n")}` },
     ], { role: "fast", temperature: 0.1, maxTokens: 400 });
-    picks = pickFollowLinks(out?.open, shortlist, seen, targetsFounders(i.customer));
-  } catch { return []; }
-  const read = await Promise.all(picks.map((u) => readPage(u)));
-  return picks.map((u, n) => ({ title: shortlist.find((l) => l.url === u)?.text || domainOf(u), url: u, snippet: "", source_type: "web" as const, text: read[n], links: [] as PageLink[] }))
-    .filter((p) => p.text.length > 40) as Page[];
+    picks = pickFollowLinks(out?.open, shortlist, seen, targetsFounders(i.customer), max);
+  } catch { return { pages: [], attempted: 0 }; }
+  const left = Math.min(6000, stopAt - Date.now());
+  if (left < 100) return { pages: [], attempted: 0 };
+  const read = await Promise.all(picks.map((u) => within(readPage(u, 3500, left), left, "")));
+  return { attempted: picks.length, pages: picks.map((u, n) => ({ title: shortlist.find((l) => l.url === u)?.text || domainOf(u), url: u, snippet: "", source_type: "web" as const, text: read[n], links: [] as PageLink[] }))
+    .filter((p) => p.text.length > 40) };
 }
 
 export async function extractLeads(i: LeadInput, pages: Page[], places: OsmPlace[], snippets: SearchResult[]): Promise<{ leads: Lead[]; proposed: number; failed: boolean; error?: string; dropped?: number; wrongPlace?: number }> {
-  const allowed = [...pages.map((p) => p.url), ...snippets.map((s) => s.url), ...places.map((p) => p.url)];
+  const allowed = [...pages.filter((p) => !p.contactFor).map((p) => p.url), ...snippets.map((s) => s.url), ...places.map((p) => p.url)];
   if (!pages.length && !places.length && !snippets.some(usableSnippet)) return { leads: [], proposed: 0, failed: false };
   const system = `You find real places a founder can reach their first customers. Use ONLY the material given. Return JSON: {"leads": [up to 12 of {"name","kind","where","url","why_fit","evidence","role","how_to_reach","contact","fit_proof","already_has","distinct_reason","hook","first_message"}]}.
 Rules:
@@ -162,7 +179,7 @@ Rules:
 - contact: {"kind": "email"|"phone"|"form"|"none", "value": "..."} copied exactly from the material. Only an email, phone number or contact-page link that is printed in the material. If there is none, {"kind":"none","value":""}. Never guess or build an address.
 - how_to_reach: one short line. It is replaced by the checked contact, so do not suggest searching elsewhere.
 - already_has: what this lead already offers that overlaps the product below, if the page says so, else "".
-- distinct_reason: one sentence on what the product adds that this lead does NOT already have. If the lead already has the same thing (check-ins, milestones, leaderboard...), leave it empty.
+- distinct_reason: one small, lead-specific way to test what the product offers. Do not claim the lead lacks a tool or capability just because the cited source does not mention it. If it clearly already offers the same thing, leave this empty.
 - hook: the lead's own named program, event or offer, as written on the page (for example a beginner 5K), else "".
 - Businesses, public pages, associations, events and public communities only. No private individuals. No startup or founder communities, no big global subreddits.
 - first_message: 2 to 4 short plain sentences the founder can send. Say who they are, the specific thing they want to learn or offer about THE PRODUCT BELOW, and ask one easy question. Name the lead's own hook or the lead itself, then make one small concrete ask that matches the product and the founder's problem (for example, would they try one free session with a few first-timers). If already_has covers what the product does, do not pitch that feature. Mention only what the product description says it does. If a product is given, never write about any other product. No hype, no invented facts or numbers. Write it in the language the founder wrote their customers and problem in.
@@ -177,14 +194,14 @@ Rules:
   let lastError = "";
   for (const [n, att] of attempts.entries()) {
     try {
-      const material = buildLeadMaterial(pages, snippets, places, att, (x) => isAllowedUrl(x.url) && !isGenericLead(x.title, x.url, allowFounders));
+      const material = buildLeadMaterial(pages.filter((p) => !p.contactFor), snippets, places, att, (x) => isAllowedUrl(x.url) && !isGenericLead(x.title, x.url, allowFounders));
       const out = await callModelJSON<{ leads?: unknown }>([
         { role: "system", content: system },
         { role: "user", content: `${productLine(i.product) ? `${productLine(i.product)}\n` : ""}Customers: ${i.customer}\nProblem: ${i.problem}\nPlace: ${[i.city, i.country].filter(Boolean).join(", ")}\n\nMATERIAL\n${material}` },
       ], { role: att.role, temperature: 0.2, maxTokens: 3000 });
       const proposed = Array.isArray(out?.leads) ? out.leads.length : 0;
       const sources: Source[] = [
-        ...pages.map((p) => ({ url: p.url, title: p.title, text: p.text, kind: "page" as const })),
+        ...pages.map((p) => ({ url: p.url, title: p.title, text: p.text, kind: "page" as const, contactFor: p.contactFor })),
         ...snippets.map((x) => ({ url: x.url, title: x.title, text: x.snippet ?? "", kind: "snippet" as const })),
         ...places.map((x) => ({ url: x.url, title: x.name, kind: "map" as const, text: `${x.name} ${x.type} ${x.phone ?? ""} ${x.website ?? ""}` })),
       ];
@@ -285,7 +302,7 @@ export interface LeadSink {
 /** Version 2: `pages` holds only pages that were really opened; a failed read stays in `snippets`. Older saves are unversioned and ambiguous. */
 export interface SavedMaterial {
   v?: number;
-  pages: Array<{ title: string; url: string; text: string }>;
+  pages: Array<{ title: string; url: string; text: string; contactFor?: string }>;
   snippets: Array<{ title: string; url: string; snippet: string }>;
   places: OsmPlace[];
 }
@@ -293,7 +310,7 @@ export interface SavedMaterial {
 export function toSaved(pages: Page[], snippets: SearchResult[], places: OsmPlace[]): SavedMaterial {
   return {
     v: MATERIAL_VERSION,
-    pages: pages.slice(0, 12).map((p) => ({ title: p.title, url: p.url, text: p.text.slice(0, 2000) })),
+    pages: pages.slice(0, 12).map((p) => ({ title: p.title, url: p.url, text: p.text.slice(0, 2000), ...(p.contactFor ? { contactFor: p.contactFor } : {}) })),
     snippets: snippets.slice(0, 25).map((x) => ({ title: x.title, url: x.url, snippet: x.snippet.slice(0, 200) })),
     places: places.slice(0, 25),
   };
@@ -301,7 +318,7 @@ export function toSaved(pages: Page[], snippets: SearchResult[], places: OsmPlac
 
 export function fromSaved(m: SavedMaterial): { pages: Page[]; snippets: SearchResult[]; places: OsmPlace[] } {
   return {
-    pages: (m.pages ?? []).map((p) => ({ title: p.title, url: p.url, snippet: "", source_type: "web" as const, text: p.text, links: [] })) as Page[],
+    pages: (m.pages ?? []).map((p) => ({ title: p.title, url: p.url, snippet: "", source_type: "web" as const, text: p.text, links: [], ...(p.contactFor ? { contactFor: p.contactFor } : {}) })) as Page[],
     snippets: (m.snippets ?? []).map((x) => ({ title: x.title, url: x.url, snippet: x.snippet, source_type: "web" as const })) as SearchResult[],
     places: m.places ?? [],
   };
@@ -318,21 +335,43 @@ export async function findLeads(input: Partial<LeadInput>, deadline = Date.now()
   // Pages the founder already has from earlier searches: skipped, so "find more" finds new ones.
   const seen = new Set<string>(known);
   let leads: Lead[] = [];
+  let pageAttempts = 0;
+  let contactAttempted = false;
   for (let round = 1; round <= maxRounds; round++) {
     if (round > 1 && Date.now() > stopAt - b.roundReserveMs) break; // not enough time left for a whole round
     const queriesLeft = b.queries + b.discussion - allQueries.length;
-    const pagesLeft = b.pages - stats.pagesRead;
+    const pagesLeft = b.pages - pageAttempts;
     if (queriesLeft <= 0 || pagesLeft <= 0) break;
     // Queries the founder already tried are passed on so new ones are different; only as many as the budget allows are run.
     const plan = await planSearch(i, [...tried, ...allQueries], leads.map((l) => l.name));
     const queries = plan.queries.filter((q) => !tried.includes(q) && !allQueries.includes(q)).slice(0, queriesLeft);
     if (!queries.length) break;
     allQueries.push(...queries);
-    const got = await pass(i, queries, plan.osm, seen, pagesLeft, b.discussion, stopAt, round === 1);
+    // Use one existing page slot for a likely official contact page; light mode is unchanged.
+    const reserveContact = b.follow && !light && !contactAttempted && pagesLeft >= 3;
+    const got = await pass(i, queries, plan.osm, seen, pagesLeft - Number(reserveContact), b.discussion, stopAt, round === 1);
     got.pages.forEach((p) => seen.add(p.url));
-    // Second hop: open the most promising links found on those pages, if any page budget is left.
-    const followedLeft = pagesLeft - got.pages.length;
-    const followed = b.follow && followedLeft > 0 ? (await followLinks(i, got.pages, seen)).slice(0, followedLeft) : [];
+    pageAttempts += got.attempted;
+    const followedLeft = pagesLeft - got.attempted;
+    const contactPick = reserveContact ? firstPartyContactLink(got.pages, seen) : undefined;
+    const contactMs = Math.min(3000, stopAt - Date.now());
+    let followed: Page[] = [];
+    let reservedRead = 0;
+    if (contactPick && contactMs >= 100) {
+      const { link, parent } = contactPick;
+      seen.add(link.url);
+      reservedRead = 1;
+      contactAttempted = true;
+      pageAttempts += 1;
+      const contactText = await within(readLinkedContactPage(link.url, contactMs), contactMs, "");
+      if (contactText.trim()) followed.push({ title: link.text || "Contact", url: link.url, text: contactText, contactFor: parent, source_type: "web", snippet: "", links: [] });
+    }
+    const leftForLinks = followedLeft - reservedRead;
+    if (b.follow && leftForLinks > 0 && stopAt - Date.now() >= 100) {
+      const further = await followLinks(i, got.pages, seen, leftForLinks, stopAt);
+      pageAttempts += further.attempted;
+      followed = [...followed, ...further.pages];
+    }
     followed.forEach((p) => seen.add(p.url));
     const pages = [...got.pages, ...followed];
     stats.searches += got.searches; stats.searchFailed += got.searchFailed; stats.resultsFound += got.resultsFound; stats.pagesRead += pages.length; stats.places += got.places.length; stats.followed += followed.length; stats.rounds = round;
