@@ -6,7 +6,7 @@ const h=vi.hoisted(()=>{
  const user='d43972ac-e6aa-4e3a-b0cd-4f66dd8b6549';
  const ordinary='2e856a6c-449a-4591-8fd4-1006767ad949';
  const p1='d4154706-0254-4ced-b2e6-f151c40266bf',p2='345b59f5-89ea-4bbf-8a0a-49004002002b';
- const s={activeUser:user,activeProject:p1, outcome:'' as string, contexts:[] as string[], rpcs:[] as Record<string,unknown>[], history:true};
+ const s={activeUser:user,activeProject:p1, outcome:'' as string, contexts:[] as string[], rpcs:[] as Record<string,unknown>[], history:true,experiment:false,mode:false};
  const project={name:"Harbor Order Intake",title:"Harbor Order Intake",description:"A shared form for independent bakers taking custom orders",problem:"Bakery order details get lost across messages",target_users:"independent bakers",startup_stage:"MVP",created_at:"2026-10-03T10:00:00Z",current_mrr:0};
  const history=[
   {action_shown:"Write down two places where custom order questions arrive.",outcome:"completed",created_at:"2026-12-13T17:00:00Z",session_id:"today_action:history:1",stage:"MVP"},
@@ -20,7 +20,9 @@ const h=vi.hoisted(()=>{
     const pr=filter.id===p2?{...project,name:'Harbor Inventory',title:'Harbor Inventory'}:project;
     data=mode==='all'?[pr]:pr;
    }
-   if(table==='user_behavior_state'&&filter.key==='test_mode')data={value:{on:false}};
+   if(table==='user_behavior_state'&&filter.key==='test_mode')data={value:{on:s.mode}};
+   if(s.experiment && filter.user_id===user && filter.project_id===p1 && table==='milestones') data=[{id:'m',status:'in_progress'}];
+   if(s.experiment && filter.user_id===user && filter.project_id===p1 && table==='customer_experiments') data=[{id:'e',project_id:p1,milestone_id:'m',status:'decided',decision:'stop',goal:'PRIVATE EXPERIMENT EMAIL',updated_at:new Date(Date.now()-60_000).toISOString()}];
    if(table==='reflexion_learning_log'&&mode==='all'&&s.history)data=history;
    return {data,error:null,count:0};
   };
@@ -68,10 +70,10 @@ vi.mock("@/lib/ai-providers",()=>({
  },
 }));
 afterEach(()=>{vi.unstubAllGlobals();vi.unstubAllEnvs();});
-async function run(project:string,user:string){
+async function run(project:string,user:string, toggle="1") {
  h.s.contexts=[];h.s.rpcs=[];
  h.s.activeUser=user;h.s.activeProject=project;
- vi.stubEnv("WORK_OUTCOME_LINEAGE","1");vi.stubEnv("WORK_OUTCOME_TODAY_CONTEXT","1");vi.stubEnv("WORK_OUTCOME_PILOT_USERS",h.user);
+ vi.stubEnv("WORK_OUTCOME_LINEAGE","1");vi.stubEnv("WORK_OUTCOME_TODAY_CONTEXT",toggle);vi.stubEnv("WORK_OUTCOME_PILOT_USERS",h.user);
  vi.stubGlobal("fetch",vi.fn(async()=>{throw new Error("LOCAL TEST: network blocked");}));
  const res=await stream(new Request("http://localhost/api/ai/today-action/stream",{method:"POST",body:JSON.stringify({userId:user,projectId:project,stage:"MVP",acknowledgeDebt:true,dayKey:"2026-12-15",clientHour:9})}));
  expect(res.headers.get("content-type")).toContain("text/event-stream");
@@ -134,4 +136,25 @@ describe("Work-to-Today, actual generation routes with simulated providers",()=>
   expect(withoutEvidence.occurrences).toBe(0);
   expect(h.s.contexts).toHaveLength(0);
  },10000);
+ it("both first-run routes admit a stopped experiment only for the opted-in live project",async()=>{
+  h.s.history=false;h.s.outcome='';h.s.experiment=true;
+  const stop="Do not restart it";
+  try {
+    const signedIn=await run(h.p1,h.user);
+    expect(signedIn.context).toContain(stop);
+    expect(signedIn.context).not.toContain("PRIVATE EXPERIMENT EMAIL");
+    expect((await run(h.p1,h.ordinary)).context).not.toContain(stop);
+    expect((await run(h.p2,h.user)).context).not.toContain(stop);
+    expect((await run(h.p1,h.user,"0")).context).not.toContain(stop);
+    h.s.mode=true;
+    expect((await run(h.p1,h.user)).context).not.toContain(stop);
+    h.s.mode=false;h.s.contexts=[];
+    const res=await json(new Request("http://localhost/api/ai/today-action",{
+      method:"POST",body:JSON.stringify({userId:h.user,projectId:h.p1,stage:"MVP",acknowledgeDebt:true,dayKey:"2026-12-15",clientHour:9}),
+    }));
+    expect(res.status).toBe(200);
+    expect((await res.json()).success).toBe(true);
+    expect(h.s.contexts.join("\n")).toContain(stop);
+  } finally { h.s.experiment=false;h.s.mode=false; }
+ },15000);
 });

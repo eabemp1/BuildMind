@@ -100,6 +100,8 @@ export interface TodayActionContext {
     ledger?: import("@/lib/today/facts").Ledger;
     factsBlock?: string;
     workOutcomeBlock?: string;
+    /** Admitted decision guidance, already included in factsBlock. */
+    experimentDecisionBlock?: string;
     recovery?: import("@/lib/recommendationRecovery").RecoveryAssessment;
     recoveryBlock?: string;
   };

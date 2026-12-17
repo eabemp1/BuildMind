@@ -42,6 +42,8 @@ export interface TodayPersonalisationContext {
   factsBlock?: string;
   /** Nonempty only when this project has eligible confirmed Work results. Already included in factsBlock. */
   workOutcomeBlock?: string;
+  /** Admitted decision guidance, already included in factsBlock. */
+  experimentDecisionBlock?: string;
   /** The founder marked this account as a test run (Settings). */
   testMode?: boolean;
   /** Follow-ups the founder asked to be reminded about that are now due. */
@@ -215,6 +217,7 @@ export async function buildTodayPersonalisationContext(
       ledger,
       factsBlock,
       workOutcomeBlock,
+      experimentDecisionBlock,
       testMode,
       dueLoops,
     };
