@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canonicalRadarLink, isSameOpportunityEdition, trustedRadarSource } from "@/lib/radar/sourceIdentity";
+import { canonicalRadarLink, discoveryRadarLink, isSameOpportunityEdition, trustedRadarSource } from "@/lib/radar/sourceIdentity";
 
 describe("Radar source identity", () => {
   it("removes only known trackers without erasing cycle or offer parameters", () => {
@@ -35,5 +35,24 @@ describe("Radar source identity", () => {
     const base = { url: "https://organizer.example/program", title: "Climate Pilot", organizer: "City Lab", edition: "2027" };
     expect(isSameOpportunityEdition(base, { ...base, url: "https://directory.example/x", title: "Climate Pilot!" })).toBe(true);
     expect(isSameOpportunityEdition(base, { ...base, url: "https://directory.example/x", organizer: null })).toBe(false);
+  });
+});
+
+describe("redirects preserve Radar edition paths", () => {
+  const publisher = "https://organizer.example/grants";
+  it.each(["/2026", "/2027", "/round/2", "/cohort-14", "/edition_03", "/%32%30%32%37"])(
+    "does not collapse dated or numbered path selector %s onto a generic landing page",
+    suffix => expect(discoveryRadarLink(publisher + suffix, publisher)).toBe(publisher + suffix),
+  );
+
+  it("preserves a changed round even if the year matches", () => {
+    const input = publisher + "/2027/round-2";
+    expect(discoveryRadarLink(input, publisher + "/2027/round-3")).toBe(input);
+  });
+
+  it("still deduplicates ordinary aliases and aliases whose edition is retained", () => {
+    expect(discoveryRadarLink("https://index.example/program/solar", publisher)).toBe(publisher);
+    expect(discoveryRadarLink("https://index.example/solar-2027/round-2", publisher + "/2027/round/2"))
+      .toBe(publisher + "/2027/round/2");
   });
 });
