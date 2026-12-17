@@ -19,7 +19,7 @@ export type DiscoverResult =
   | { ok: true; added: Array<{ title: string; kind: string; score: number; deadline_at?: string | null }>; stats: Record<string, number>; queries: string[] }
   | { ok: false; status: number; error: string; reason?: "setup" | "no_project" };
 
-export async function runDiscovery(admin: SupabaseClient, input: { userId: string; projectId?: string | null; where?: string; mode?: RadarMode }): Promise<DiscoverResult> {
+export async function runDiscovery(admin: SupabaseClient, input: { userId: string; projectId?: string | null; where?: string; mode?: RadarMode }, providers = { search: webSearch, extract: extractDraft }): Promise<DiscoverResult> {
   const { userId } = input;
   const where = input.where ?? "";
   // Select one owned project, then use that same identity for context,
@@ -49,14 +49,14 @@ export async function runDiscovery(admin: SupabaseClient, input: { userId: strin
   }));
 
   const searched = await settleAll(queries, async (q) => {
-    const res = await withTimeout(webSearch(q.q, 6), 9000, "search");
+    const res = await withTimeout(providers.search(q.q, 6), 9000, "search");
     const hits: Hit[] = (res.scraped ? res.results : []).map((r) => ({ title: r.title, url: r.url, snippet: r.snippet }));
     return { wanted: q.kind, hits, query: q.q };
   }, 4);
   const { picked, dropped } = pickCandidates(searched.ok.map((g) => ({ ...g, hits: g.hits.filter((h) => !isRoundup(h.title, h.url)) })), seen, budget.reads);
 
   const read = await settleAll(picked, async (c) => {
-    const d = await withTimeout(extractDraft({ url: c.url, origin: "discovery" }), 14000, "read");
+    const d = await withTimeout(providers.extract({ url: c.url, origin: "discovery" }), 14000, "read");
     if (!d) throw new Error("unreadable");
     return { c, d };
   }, 3);

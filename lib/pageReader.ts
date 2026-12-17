@@ -90,7 +90,7 @@ export function digestHtml(url: string, html: string): PageDigest {
   return { url, ok: true, title, description, headings, text, prices: [...priceSet], hasPricingPage, publishedAt: publishedAtFrom(html) };
 }
 
-export async function readPage(url: string): Promise<PageDigest> {
+export async function readPage(url: string, fetchPage: typeof fetch = fetch): Promise<PageDigest> {
   const fail = (status?: number): PageDigest => ({ url, ok: false, title: "", description: "", headings: [], text: "", prices: [], hasPricingPage: false, status });
   if (!isSafePublicUrl(url)) return fail();
   try {
@@ -98,7 +98,7 @@ export async function readPage(url: string): Promise<PageDigest> {
     let cur = url;
     let res: Response | null = null;
     for (let hop = 0; hop < 4; hop++) {
-      res = await fetch(cur, {
+      res = await fetchPage(cur, {
         headers: { "User-Agent": "Mozilla/5.0 (compatible; BuildMindResearch/1.0; +https://buildmind.live)", Accept: "text/html,application/xhtml+xml", "Accept-Language": "en" },
         signal: AbortSignal.timeout(TIMEOUT),
         redirect: "manual",
