@@ -209,8 +209,13 @@ async function handleSandbox(request: NextRequest) {
     case "order.paid": {
       const parsed = WebhookOrderPaidPayload$inboundSchema.safeParse(decoded);
       if (!parsed.success) return new Response(null, { status: 400 });
-      if (!parsed.data.data.paid || !allow(parsed.data.data)) return new Response(null, { status: 204 });
-      await eventHandlers.onOrderPaid(parsed.data);
+      const order = parsed.data.data;
+      // Polar's order schema uses totalAmount (minor units), not amount.
+      // The sandbox proof requires a nonzero order, not a free invoice.
+      if (!order.paid || !allow(order) || !Number.isSafeInteger(order.totalAmount) || order.totalAmount <= 0) {
+        return new Response(null, { status: 204 });
+      }
+      await eventHandlers.onOrderPaid({ data: { ...order, amount: order.totalAmount } });
       break;
     }
     case "subscription.canceled": {
