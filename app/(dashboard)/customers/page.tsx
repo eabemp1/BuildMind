@@ -59,10 +59,14 @@ export default function CustomersPage() {
   const [websiteNote, setWebsiteNote] = useState("");
   const websiteRequest = useRef<AbortController | null>(null);
 
-  useEffect(() => () => websiteRequest.current?.abort(), []);
+  useEffect(() => () => {
+    const request = websiteRequest.current;
+    websiteRequest.current = null;
+    request?.abort();
+  }, []);
 
   async function readWebsite() {
-    if (!oneoff || !website.trim() || websiteRequest.current) return;
+    if (!website.trim() || websiteRequest.current) return;
     const request = new AbortController();
     websiteRequest.current = request;
     setWebsiteBusy(true);
@@ -81,9 +85,13 @@ export default function CustomersPage() {
       const data = await response.json();
       if (request.signal.aborted) return;
       if (!data?.ok || typeof data.name !== "string" || typeof data.description !== "string") throw new Error();
-      setOneoff((current) => current && ({
-        name: current.name.trim() ? current.name : data.name.slice(0, 80),
-        what: current.what.trim() ? current.what : data.description.slice(0, 400),
+      if (!oneoff) {
+        setLeads([]); setRun(null); setWorking([]); setSavedScope("");
+        setReadState({ scope: "", status: "loading" }); setError(""); setCustomer("");
+      }
+      setOneoff((current) => ({
+        name: current?.name.trim() ? current.name : data.name.slice(0, 80),
+        what: current?.what.trim() ? current.what : data.description.slice(0, 400),
       }));
       setWebsiteNote("Website read. Only empty fields were filled. Review the brief before searching.");
     } catch {
@@ -384,18 +392,20 @@ export default function CustomersPage() {
                 <option value="new">A different product (one-off)…</option>
               </select>
             </label>
+            <div className="mt-3 grid gap-2">
+              <label htmlFor="customer-website" className="text-[12px] text-[var(--bm-text3)]">Product website (optional)
+                <input id="customer-website" className={`${inputCls} mt-1`} value={website} onChange={(e) => { setWebsite(e.target.value); setWebsiteNote(""); }}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void readWebsite(); } }}
+                  disabled={websiteBusy} placeholder="yourapp.com" inputMode="url" autoCapitalize="none" autoCorrect="off" maxLength={240} />
+              </label>
+              <Button type="button" variant="secondary" size="sm" className="min-h-[44px] justify-self-start" onClick={() => void readWebsite()} disabled={websiteBusy || !website.trim()}>
+                {websiteBusy ? "Reading…" : "Read website"}
+              </Button>
+              {!oneoff && <p className="text-[12px] text-[var(--bm-text3)]">Use the public homepage to start a one-off brief. Your project stays unchanged.</p>}
+              {websiteNote && <p role="status" className="text-[12px] text-[var(--bm-text3)]">{websiteNote}</p>}
+            </div>
             {oneoff && (
               <div className="mt-3 grid gap-3">
-                <div className="grid gap-2">
-                  <label htmlFor="customer-website" className="text-[12px] text-[var(--bm-text3)]">Product website (optional)
-                    <input id="customer-website" className={`${inputCls} mt-1`} value={website} onChange={(e) => { setWebsite(e.target.value); setWebsiteNote(""); }}
-                      disabled={websiteBusy} placeholder="yourapp.com" inputMode="url" autoCapitalize="none" autoCorrect="off" maxLength={240} />
-                  </label>
-                  <Button type="button" variant="secondary" size="sm" className="min-h-[44px] justify-self-start" onClick={() => void readWebsite()} disabled={websiteBusy || !website.trim()}>
-                    {websiteBusy ? "Reading…" : "Read website"}
-                  </Button>
-                  {websiteNote && <p role="status" className="text-[12px] text-[var(--bm-text3)]">{websiteNote}</p>}
-                </div>
                 <label className="text-[12px] text-[var(--bm-text3)]">Product name
                   <input className={`${inputCls} mt-1`} value={oneoff.name} onChange={(e) => setOneoff({ ...oneoff, name: e.target.value })} placeholder="PLAYFORGE" maxLength={80} />
                 </label>

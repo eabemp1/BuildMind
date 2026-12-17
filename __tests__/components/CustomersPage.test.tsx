@@ -40,7 +40,7 @@ describe("Find customers page", () => {
     handlers.push((u, init) => u === "/api/leads/website" && init?.method === "POST"
       ? json({ ok: true, name: "Article Globe", description: "A place-based journalism platform." }) : undefined);
     await act(async () => root.render(<CustomersPage />)); await flush();
-    expect(host.querySelector("#customer-website")).toBeNull();
+    expect(host.querySelector("#customer-website")).not.toBeNull();
     await act(async () => setVal(field(/^Product/), "new")); await flush();
     await act(async () => setVal(field(/Product name/), "My chosen name"));
     await act(async () => setVal(field(/Product website/), "article.example"));
@@ -50,6 +50,40 @@ describe("Find customers page", () => {
     expect(field(/Product name/).value).toBe("My chosen name");
     expect(field(/What it does/).value).toBe("A place-based journalism platform.");
     expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST").map(([url]) => url)).toEqual(["/api/leads/website"]);
+  });
+
+  it("opens an editable one-off brief only after a successful read from the project view", async () => {
+    let resolveRead!: (r: Response) => void;
+    handlers.push((u) => u === "/api/leads/website" ? new Promise<Response>((resolve) => { resolveRead = resolve; }) : undefined);
+    await act(async () => root.render(<CustomersPage />)); await flush();
+    await act(async () => setVal(field(/Product website/), "article.example"));
+    expect(field(/^Product/).value).toBe("p:pa");
+    const b = Array.from(host.querySelectorAll("button")).find((node) => node.textContent === "Read website")!;
+    await act(async () => b.click()); await flush();
+    expect(field(/^Product/).value).toBe("p:pa");
+    await act(async () => resolveRead(json({ ok: true, name: "Article Globe", description: "A place-based journalism platform." }))); await flush();
+    expect(field(/^Product/).value).toBe("new");
+    expect(field(/Product name/).value).toBe("Article Globe");
+    expect(field(/What it does/).value).toBe("A place-based journalism platform.");
+    expect(field(/^Who are your customers/).value).toBe("");
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST").map(([url]) => url)).toEqual(["/api/leads/website"]);
+    await act(async () => setVal(field(/^Product/), "p:pa")); await flush();
+    expect(field(/^Product/).value).toBe("p:pa");
+    expect(text()).not.toContain("Article Globe");
+  });
+
+  it("ignores a late website response after switching products", async () => {
+    let resolveRead!: (r: Response) => void;
+    handlers.push((u) => u === "/api/leads/website" ? new Promise<Response>((resolve) => { resolveRead = resolve; }) : undefined);
+    await act(async () => root.render(<CustomersPage />)); await flush();
+    await act(async () => setVal(field(/Product website/), "article.example"));
+    const b = Array.from(host.querySelectorAll("button")).find((node) => node.textContent === "Read website")!;
+    await act(async () => b.click()); await flush();
+    await act(async () => setVal(field(/^Product/), "p:pb")); await flush();
+    await act(async () => resolveRead(json({ ok: true, name: "Stale Article", description: "Stale copy." }))); await flush();
+    expect(field(/^Product/).value).toBe("p:pb");
+    expect(text()).not.toContain("Stale Article");
+    expect(text()).not.toContain("Website read.");
   });
 
   it("shows completed results when the status read takes longer than a polling interval", async () => {
