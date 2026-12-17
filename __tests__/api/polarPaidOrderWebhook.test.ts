@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { createHmac } from "node:crypto";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,6 +14,10 @@ vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: () => { throw new Error("Unexpected database access"); },
 }));
 vi.mock("@/lib/server/logger", () => ({ logError: vi.fn() }));
+
+// Node ESM cannot resolve the adapter's extensionless next/server import.
+// Exercise the same installed adapter through its supported CommonJS export.
+vi.mock("@polar-sh/nextjs", () => createRequire(import.meta.url)("@polar-sh/nextjs"));
 
 // Public, invented fixtures. No provider, database, or deployment is contacted.
 const secret = "fictional-polar-webhook-key-for-unit-tests";
