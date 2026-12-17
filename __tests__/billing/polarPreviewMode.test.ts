@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 
-const mocked = vi.hoisted(() => ({ server: vi.fn() }));
+const mocked = vi.hoisted(() => ({ server: vi.fn(), create: vi.fn().mockResolvedValue({ url: "https://sandbox.example.invalid/checkout" }) }));
 vi.mock("@polar-sh/sdk", () => ({
-  Polar: class { constructor(options: { server: string }) { mocked.server(options.server); } },
+  Polar: class { checkouts = { create: mocked.create }; constructor(options: { server: string }) { mocked.server(options.server); } },
 }));
 
 async function client(vercelEnv: string, polarServer?: string, db = "https://staging.example.invalid") {
@@ -36,4 +36,20 @@ it("rejects sandbox configuration tied to the wrong database", async () => {
   const makeClient = await client("preview", "sandbox", "https://production.example.invalid");
   expect(() => makeClient()).toThrow("Polar Sandbox must be explicit");
   expect(mocked.server).not.toHaveBeenCalled();
+});
+
+it("requests a paid-first sandbox checkout and preserves the trial configuration in production", async () => {
+  const input = { userId: "user-fixture", email: "fixture@example.invalid",
+    successUrl: "https://preview.example.invalid/upgrade", amountCents: 100, plan: "builder", isFoundingMember: false };
+  vi.stubEnv("POLAR_BUILDER_PRODUCT_ID", "sandbox-product");
+  await client("preview", "sandbox");
+  mocked.create.mockClear();
+  await (await import("@/lib/billing/polar")).createPolarCheckout(input);
+  expect(mocked.create).toHaveBeenLastCalledWith(expect.objectContaining({
+    allowTrial: false, products: ["sandbox-product"], externalCustomerId: "user-fixture",
+    successUrl: "https://preview.example.invalid/upgrade?checkout_id={CHECKOUT_ID}",
+  }));
+  await client("production");
+  await (await import("@/lib/billing/polar")).createPolarCheckout(input);
+  expect(mocked.create.mock.lastCall?.[0]).not.toHaveProperty("allowTrial");
 });

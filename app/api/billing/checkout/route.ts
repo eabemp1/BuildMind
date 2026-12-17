@@ -6,6 +6,7 @@ import { getClientIp, rateLimitAsync } from "@/lib/server/rateLimit";
 import { usdToPesewas } from "@/lib/fx";
 import { effectiveTier, normalizeCountryCode, pickGhsPlanCode, tierPriceUsd, tierPriceCents } from "@/lib/billing/regionalPricing";
 import { createPolarCheckout } from "@/lib/billing/polar";
+import { hasPolarSandboxPreview } from "@/lib/billing/polarPreview";
 
 /**
  * Countries billed in GHS via the local Paystack plan.
@@ -65,6 +66,19 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Too many checkout attempts. Try again shortly." }, { status: 429 });
   }
 
+  const isPreview = process.env.VERCEL_ENV === "preview";
+  const previewHost = process.env.VERCEL_URL?.trim() ?? "";
+  const previewOrigin = `https://${previewHost}`;
+  if (
+    isPreview &&
+    (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(previewHost) ||
+      new URL(req.url).origin !== previewOrigin ||
+      !hasPolarSandboxPreview() ||
+      user.id !== process.env.POLAR_SANDBOX_QA_USER_ID?.trim())
+  ) {
+    return NextResponse.json({ error: "Sandbox checkout is not available on this preview." }, { status: 503 });
+  }
+
   const body = await req.json().catch(() => ({}));
   const requestedPlan = normalizePlan(body?.plan as string | undefined);
   const plan: Plan = PURCHASABLE_PLANS.includes(requestedPlan) ? requestedPlan : "builder";
@@ -79,11 +93,11 @@ export async function POST(req: Request) {
     .select("is_founding_member")
     .eq("user_id", user.id)
     .maybeSingle();
-  const isFoundingMember = Boolean(subRow?.is_founding_member);
+  const isFoundingMember = !isPreview && Boolean(subRow?.is_founding_member);
 
   // Price tier is decided from the CDN geo header ONLY — never from the body.
   const geoCountry = normalizeCountryCode(req.headers.get("x-vercel-ip-country"));
-  const tier = effectiveTier(geoCountry);
+  const tier = isPreview ? "standard" : effectiveTier(geoCountry);
   const usdPrice = tierPriceUsd(tier, isFoundingMember, plan);
   if (!usdPrice || usdPrice <= 0) {
     return NextResponse.json({ error: `Plan "${plan}" is not purchasable` }, { status: 400 });
@@ -91,8 +105,9 @@ export async function POST(req: Request) {
 
   // ── Currency routing ────────────────────────────────────────────────────────
   const country = resolveCountry(req, body);
-  const isGhs = GHS_COUNTRIES.has(country);
-  const baseUrl = appUrl(req);
+  // The isolated preview must never initialize Paystack or return to production.
+  const isGhs = !isPreview && GHS_COUNTRIES.has(country);
+  const baseUrl = isPreview ? previewOrigin : appUrl(req);
 
   // ── International (non-Ghana) — route through Polar ─────────────────────
   // FIX: previously attempted a Paystack USD charge here, which silently

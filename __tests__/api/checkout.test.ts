@@ -181,3 +181,56 @@ describe("POST /api/billing/checkout", () => {
     });
   });
 });
+
+describe("isolated hosted sandbox checkout", () => {
+  function preview(userId = USER.id) {
+    vi.stubEnv("VERCEL_ENV", "preview");
+    vi.stubEnv("VERCEL_URL", "example.com");
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://buildmind.live");
+    vi.stubEnv("POLAR_SERVER", "sandbox");
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://staging.example.invalid");
+    vi.stubEnv("POLAR_SANDBOX_SUPABASE_ORIGIN", "https://staging.example.invalid");
+    vi.stubEnv("POLAR_SANDBOX_QA_USER_ID", userId);
+  }
+
+  it("routes only the fixture to Sandbox even from Ghana and returns only to this deployment", async () => {
+    preview();
+    try {
+      expect((await POST(req("GH"))).status).toBe(200);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(mockCreatePolar).toHaveBeenCalledWith(expect.objectContaining({
+        userId: USER.id,
+        successUrl: "https://example.com/upgrade",
+      }));
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("does not call either provider for a different preview user", async () => {
+    preview("different-fixture");
+    try {
+      expect((await POST(req("US"))).status).toBe(503);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(mockCreatePolar).not.toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("does not call a provider from an unexpected deployment origin", async () => {
+    preview();
+    vi.stubEnv("VERCEL_URL", "other.example.com");
+    try {
+      expect((await POST(req("US"))).status).toBe(503);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(mockCreatePolar).not.toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("does not call either provider for a mismatched preview database", async () => {
+    preview();
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://production.example.invalid");
+    try {
+      expect((await POST(req("GH"))).status).toBe(503);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(mockCreatePolar).not.toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); }
+  });
+});

@@ -95,6 +95,7 @@ export async function createPolarCheckout(params: CreatePolarCheckoutParams) {
           },
         }
       : {}),
+    ...(process.env.VERCEL_ENV === "preview" ? { allowTrial: false } : {}),
     customerEmail: params.email,
     externalCustomerId: params.userId,
     successUrl: `${params.successUrl}?checkout_id={CHECKOUT_ID}`,
