@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { rateLimitAsync } from "@/lib/server/rateLimit";
 import { getPostHogSnapshot, PostHogImport, PostHogSnapshotSchema } from "@/lib/integrations/posthogSnapshot";
 
 export const runtime = "nodejs";
@@ -32,14 +33,21 @@ async function ownerProject(db: ReturnType<typeof createAdminClient>, userId: st
 }
 
 export async function GET(request: Request) {
-  if (process.env.POSTHOG_SNAPSHOT_ENABLED !== "1") return json({ error: "Not available." }, 404);
+  const enabled = process.env.POSTHOG_SNAPSHOT_ENABLED === "1";
   try {
     const userId = await auth();
-    if (!userId) return json({ error: "Sign in first." }, 401);
+    if (!userId) return enabled ? json({ error: "Sign in first." }, 401) : json({ error: "Not available." }, 404);
     const db = createAdminClient();
     if (!new URL(request.url).searchParams.has("projectId")) {
+      if (!enabled) {
+        // After rollback, only surface existing snapshots that the user still owns.
+        const { data, error } = await db.from(TABLE).select("project:projects!inner(id,name)")
+          .eq("user_id", userId).eq("project.user_id", userId).order("updated_at", { ascending: false }).limit(50);
+        if (error || !data?.length) return json({ error: "Not available." }, 404);
+        return json({ projects: data.map(row => row.project), importsEnabled: false });
+      }
       const { data, error } = await db.from("projects").select("id,name").eq("user_id", userId).order("updated_at", { ascending: false }).limit(50);
-      return error ? json({ error: "Projects could not be read." }, 503) : json({ projects: data ?? [] });
+      return error ? json({ error: "Projects could not be read." }, 503) : json({ projects: data ?? [], importsEnabled: true });
     }
     const p = projectParam(request);
     if (!p.success) return json({ error: "Choose a BuildMind project." }, 400);
@@ -71,6 +79,10 @@ export async function POST(request: Request) {
     const current = await db.from(TABLE).select("updated_at").eq("project_id", buildmindProjectId).eq("user_id", userId).maybeSingle();
     if (current.error) return json({ error: "Snapshot storage is not available." }, 503);
     if (current.data && Date.now() - Date.parse(current.data.updated_at) < 300_000) return json({ error: "A snapshot was just imported. Wait five minutes before refreshing." }, 429);
+    // Reserve an attempt before touching PostHog, including when the attempt will
+    // fail at the provider. The existing RPC serializes admission across instances.
+    const budget = await rateLimitAsync(`posthog-snapshot:${userId}:${buildmindProjectId}`, 1, 300_000, { failClosed: true });
+    if (!budget.ok) return json({ error: "Import is unavailable or its attempt limit was reached. Try again in five minutes." }, 429);
     const result = await getPostHogSnapshot(source);
     if (!result.ok) {
       return result.error === "denied"

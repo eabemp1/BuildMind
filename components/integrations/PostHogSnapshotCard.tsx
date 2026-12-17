@@ -15,6 +15,7 @@ const control: CSSProperties = {
 export default function PostHogSnapshotCard() {
   const [projects, setProjects] = useState<Array<{ id: string; name: string }> | null>(null);
   const [selected, setSelected] = useState("");
+  const [importsEnabled, setImportsEnabled] = useState(true);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -26,7 +27,12 @@ export default function PostHogSnapshotCard() {
   useEffect(() => {
     const ctrl = new AbortController();
     fetch(ENDPOINT, { cache: "no-store", signal: ctrl.signal })
-      .then(async r => { if (r.ok) setProjects((await r.json()).projects ?? []); })
+      .then(async r => {
+        if (!r.ok) return;
+        const data = await r.json();
+        setImportsEnabled(data.importsEnabled !== false);
+        setProjects(data.projects ?? []);
+      })
       .catch(() => {});
     return () => ctrl.abort();
   }, []);
@@ -58,7 +64,7 @@ export default function PostHogSnapshotCard() {
 
   async function importSnapshot(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selected || busy || loading) return;
+    if (!importsEnabled || !selected || busy || loading) return;
     const field = event.currentTarget.elements.namedItem("posthog-token") as HTMLInputElement | null;
     const token = field?.value.trim();
     if (!token) return;
@@ -91,8 +97,8 @@ export default function PostHogSnapshotCard() {
   return (
     <section aria-label="PostHog" style={{ border: "1px solid var(--bm-border)", borderRadius: 12, padding: "12px 14px", display: "grid", gap: 8 }}>
       <div style={{ fontSize: "var(--text-sm)", fontWeight: 600, color: "var(--bm-text)" }}>PostHog</div>
-      <p style={muted}>Import seven complete days of tracked pageviews from the selected PostHog project. Counts may include preview and other hosts. Fresh Today advice may use those counts when relevant. No profiles, recordings or payment data.</p>
-      <button type="button" aria-expanded={open} onClick={() => setOpen(o => !o)} disabled={busy} style={{ ...control, justifySelf: "start" }}>{open ? "Hide PostHog" : "Set up PostHog snapshot"}</button>
+      <p style={muted}>{importsEnabled ? "Import seven complete days of tracked pageviews from the selected PostHog project. Counts may include preview and other hosts. Fresh Today advice may use those counts when relevant. No profiles, recordings or payment data." : "New imports are turned off. You can still remove a snapshot you saved."}</p>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(o => !o)} disabled={busy} style={{ ...control, justifySelf: "start" }}>{open ? "Hide PostHog" : importsEnabled ? "Set up PostHog snapshot" : "Manage saved PostHog snapshot"}</button>
       {open && <>
         <label style={muted}>
           BuildMind project<br />
@@ -109,7 +115,7 @@ export default function PostHogSnapshotCard() {
             <p style={muted}>Distinct tracking IDs are not verified people. {snapshot.pageviews === 0 ? "Check that pageview tracking is installed before drawing conclusions." : "Use this to check traffic; it does not measure activation or sales."}</p>
             <button type="button" onClick={removeSnapshot} disabled={busy} style={{ ...control, justifySelf: "start" }}>Remove saved snapshot</button>
           </div>}
-          {!loading && <form onSubmit={importSnapshot} style={{ display: "grid", gap: 8 }}>
+          {importsEnabled && !loading && <form onSubmit={importSnapshot} style={{ display: "grid", gap: 8 }}>
             <p style={muted}>Create a dedicated personal API key in PostHog with only Query: Read for the chosen project. The key is used once, not stored.</p>
             <label style={muted}>PostHog Cloud region<br /><select value={region} onChange={e => setRegion(e.target.value)} disabled={busy} style={control}><option value="us">US Cloud</option><option value="eu">EU Cloud</option></select></label>
             <label style={muted}>PostHog project ID<br /><input value={sourceId} onChange={e => setSourceId(e.target.value)} disabled={busy} required inputMode="numeric" pattern="[1-9][0-9]{0,11}" style={control} /></label>

@@ -8,6 +8,8 @@ const h = vi.hoisted(() => ({
   save: vi.fn(),
   remove: vi.fn(),
   eq: vi.fn(),
+  gate: vi.fn(),
+  existing: false,
 }));
 const PROJECT = "5912e0a3-511f-4945-8f36-bb21ce698a5d";
 const key = "phx_TEST_ONLY_NEVER_A_REAL_KEY";
@@ -25,9 +27,16 @@ vi.mock("@/lib/supabase/admin", () => ({
       upsert: async (value: unknown) => { h.save(value); return { error: h.writesRejected ? {} : null }; },
       delete: () => { h.remove(table); return q; },
     };
+    if (h.existing && table === "posthog_project_snapshots") {
+      Object.assign(q, {
+        order: () => q,
+        limit: async () => ({ data: [{ project: { id: PROJECT, name: "Calico Books" } }], error: null }),
+      });
+    }
     return q;
   } }),
 }));
+vi.mock("@/lib/server/rateLimit", () => ({ rateLimitAsync: h.gate }));
 import { GET, POST, DELETE } from "@/app/api/integrations/posthog/snapshot/route";
 
 const url = "https://buildmind.example/api/integrations/posthog/snapshot";
@@ -36,8 +45,9 @@ const req = (origin = "https://buildmind.example", extra = {}) => new Request(ur
   body: JSON.stringify({ buildmindProjectId: PROJECT, project: "12", region: "us", token: key, ...extra }),
 });
 beforeEach(() => {
-  h.user = "2524eade-1942-46de-9018-763e287ed397"; h.owner = true; h.dbUnavailable = false; h.writesRejected = false;
-  vi.clearAllMocks();
+  h.user = "2524eade-1942-46de-9018-763e287ed397"; h.owner = true; h.dbUnavailable = false; h.writesRejected = false; h.existing = false;
+  vi.resetAllMocks();
+  h.gate.mockResolvedValue({ ok: true });
   vi.stubEnv("POSTHOG_SNAPSHOT_ENABLED", "1");
   h.fetch.mockImplementation(async () => new Response(JSON.stringify({ results: [[12, 6]] })));
   vi.stubGlobal("fetch", h.fetch);
@@ -64,6 +74,22 @@ describe("PostHog project snapshot HTTP boundary", () => {
     expect(h.fetch).not.toHaveBeenCalled();
     expect(h.save).not.toHaveBeenCalled();
   });
+  it("blocks a parallel import attempt before provider access even if the first request fails", async () => {
+    h.gate.mockResolvedValueOnce({ ok: true }).mockResolvedValueOnce({ ok: false });
+    h.fetch.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    const results = await Promise.all([POST(req()), POST(req())]);
+    expect(results.map(r => r.status).sort()).toEqual([429, 502]);
+    expect(h.gate).toHaveBeenCalledTimes(2);
+    expect(h.gate).toHaveBeenCalledWith(`posthog-snapshot:${h.user}:${PROJECT}`, 1, 300_000, { failClosed: true });
+    expect(h.fetch).toHaveBeenCalledTimes(1);
+    expect(h.save).not.toHaveBeenCalled();
+  });
+  it("fails closed before provider access when the attempt gate rejects", async () => {
+    h.gate.mockResolvedValue({ ok: false });
+    expect((await POST(req())).status).toBe(429);
+    expect(h.fetch).not.toHaveBeenCalled();
+    expect(h.save).not.toHaveBeenCalled();
+  });
   it("denied key does not replace saved snapshot, and a failed write is not success", async () => {
     h.fetch.mockResolvedValueOnce(new Response(key, { status: 403 }));
     const denied = await POST(req());
@@ -72,6 +98,16 @@ describe("PostHog project snapshot HTTP boundary", () => {
     expect(h.save).not.toHaveBeenCalled();
     h.writesRejected = true;
     expect((await POST(req())).status).toBe(503);
+  });
+  it("exposes disabled Settings management only when an owned saved snapshot exists", async () => {
+    vi.stubEnv("POSTHOG_SNAPSHOT_ENABLED", "0");
+    h.existing = true;
+    expect(await (await GET(new Request(url))).json()).toEqual({
+      projects: [{ id: PROJECT, name: "Calico Books" }], importsEnabled: false,
+    });
+    expect(h.eq).toHaveBeenCalledWith("posthog_project_snapshots", "user_id", h.user);
+    expect(h.eq).toHaveBeenCalledWith("posthog_project_snapshots", "project.user_id", h.user);
+    expect(h.fetch).not.toHaveBeenCalled();
   });
   it("scopes reads and removals to both user and project, even if the flag is off for removal", async () => {
     const target = url + "?projectId=" + PROJECT;
