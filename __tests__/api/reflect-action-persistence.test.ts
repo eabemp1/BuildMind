@@ -1,14 +1,17 @@
 import { beforeEach, expect, it, vi } from "vitest";
+import { todayCheckInActionIdentity } from "@/lib/today/checkInIdentity";
 const state = vi.hoisted(() => ({
   enabled: true,
   taskTitle: undefined as string | undefined,
-  receipts: [] as Array<{ operation_id: string; user_id: string; project_id: string; day_key: string; task_title: string | null; outcome: string }>,
+  receipts: [] as Array<{ operation_id: string; user_id: string; project_id: string; day_key: string; task_title: string | null; outcome: string; action_identity?: string }>,
   usage: vi.fn(async () => undefined),
   duplicate: null as null | { id: string },
   duplicateError: null as null | { message: string },
   inserted: { data: { id: "saved-reflection" }, error: null } as { data: null | { id?: string }; error: null | { message: string; code?: string } },
   mutations: [] as string[],
   inserts: [] as Record<string, unknown>[],
+  learningUpdates: [] as Record<string, unknown>[],
+  unscopedPointerReads: 0,
   byKey: null as null | { id: string },
   byKeyError: null as null | { message: string },
   keyLookupFilters: [] as unknown[][],
@@ -36,10 +39,10 @@ vi.mock("../../lib/supabase/admin", () => ({
       let keyLookup = false;
       const filters: unknown[][] = [];
       const query: Record<string, unknown> = {};
-      for (const method of ["select", "eq", "gte", "order", "limit", "is"]) query[method] = () => query;
+      for (const method of ["select", "eq", "gte", "order", "limit", "is", "not"]) query[method] = () => query;
       query.eq = (column: string, value: unknown) => { filters.push([column, value]); if (column === "idempotency_key") keyLookup = true; return query; };
       query.insert = (values: Record<string, unknown>) => { insert = true; state.mutations.push(`${table}:insert`); if (table === "reflections") state.inserts.push(values); return query; };
-      query.update = () => { state.mutations.push(`${table}:update`); return query; };
+      query.update = (values: Record<string, unknown>) => { state.mutations.push(`${table}:update`); if (table === "reflexion_learning_log") state.learningUpdates.push(values); return query; };
       query.upsert = () => { state.mutations.push(`${table}:upsert`); return query; };
       query.maybeSingle = async () => {
         if (table === "reflections") {
@@ -48,8 +51,13 @@ vi.mock("../../lib/supabase/admin", () => ({
           if (keyLookup) { state.keyLookupFilters = filters; if (state.raceOnly && state.inserts.length === 0) return { data: null, error: null }; }
           return { data: keyLookup ? state.byKey : state.duplicate, error: keyLookup ? state.byKeyError : state.duplicateError };
         }
+        if (table === "user_behavior_state" && filters.some(([k,v]) => k === "key" && v === "today_recommendation_id")) state.unscopedPointerReads++;
         if (table === "today_checkin_receipts") return { data: state.receipts.find((r) => filters.every(([key, value]) => r[key as keyof typeof r] === value)) ?? null, error: null };
         // The founder owns this project, and this task belongs to it.
+        if (table === "reflexion_learning_log" && (filters.some(([key, value]) => key === "outcome" && value === "pending") ||
+          filters.some(([key]) => key === "action_shown"))) {
+          return { data: { id: filters.find(([key]) => key === "id")?.[1], lifecycle_events: [] }, error: null };
+        }
         if (table === "projects") return { data: { name: "Project A" }, error: null };
         if (table === "tasks") return { data: { id: "22222222-2222-4222-8222-222222222222", milestone_id: "m1", title: state.taskTitle }, error: null };
         if (table === "milestones") return { data: { project_id: "11111111-1111-4111-8111-111111111111" }, error: null };
@@ -87,6 +95,8 @@ beforeEach(() => {
   state.inserted = { data: { id: "saved-reflection" }, error: null };
   state.mutations = [];
   state.inserts = [];
+  state.learningUpdates = [];
+  state.unscopedPointerReads = 0;
   state.byKey = null;
   state.byKeyError = null;
   state.keyLookupFilters = [];
@@ -244,4 +254,38 @@ it("preserves unpinned client behavior rather than guessing a check-in", async (
   state.receipts = [receipt];
   await send({...base, taskId: undefined, todayAction: "Draft a post", what_tried: "I drafted the post.", what_happened: "It is still unsent."});
   expect(state.inserts[0]).toMatchObject({outcome:"completed", today_action:"Draft a post"});
+});
+
+
+const pinnedDay = new Date().toISOString().slice(0, 10);
+const linkedRecommendation = "33333333-3333-4333-8333-333333333333";
+const linkedCheckin = "44444444-4444-4444-8444-444444444444";
+
+it("keeps a receipt-bound blocked recommendation partial and records the submitted blocker", async () => {
+  state.receipts.push({
+    operation_id: linkedCheckin, user_id: "authenticated-user", project_id: base.projectId,
+    day_key: pinnedDay, task_title: base.todayAction, outcome: "blocked",
+    action_identity: todayCheckInActionIdentity(base.todayAction, "MVP", linkedRecommendation, linkedRecommendation),
+  });
+  await send({ ...base, taskId: undefined, dayKey: pinnedDay, stage: "MVP", checkinId: linkedCheckin,
+    outcome: "blocked", note: "I tried the directory.", blocker: "The contact page was inaccessible.",
+    recommendationId: linkedRecommendation,
+  });
+  expect(state.learningUpdates).toContainEqual(expect.objectContaining({
+    outcome: "partial", blocked_at: expect.any(String), blocked_reason: "The contact page was inaccessible.",
+    lifecycle_events: [expect.objectContaining({ type: "blocked" })],
+  }));
+  expect(state.learningUpdates.some((patch) => patch.outcome === "overridden")).toBe(false);
+});
+
+it("does not trust a supplied recommendation ID without a matching check-in", async () => {
+  const saved = await send({ ...base, outcome: "blocked", recommendationId: linkedRecommendation });
+  expect(saved.data.reflectionId).toBe("saved-reflection");
+  expect(state.learningUpdates).toEqual([]);
+});
+
+it("saves an unpinned reflection without consulting a user-wide prior recommendation", async () => {
+  const result = await send({ ...base, taskId: undefined, outcome: "blocked", blocker: "The contact page was inaccessible.", what_tried: "I wrote one draft yesterday." });
+  expect(result.data.reflectionId).toBe("saved-reflection");
+  expect(state.unscopedPointerReads).toBe(0);
 });

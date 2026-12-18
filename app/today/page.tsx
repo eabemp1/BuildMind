@@ -13,6 +13,7 @@ import TrackedLinks from "@/components/today/TrackedLinks";
 import { inferSource, needsTrackedLink } from "@/lib/linkNudge";
 import { prepKindFor } from "@/lib/prep/kinds";
 import { newActionInstance } from "@/lib/actionId";
+import { commitAlternativeSwap } from "@/lib/today/swapCommit";
 import { useTodayDraft, workHrefFor } from "@/lib/today/useTodayDraft";
 import { draftLabel, type DraftShape } from "@/lib/today/draftLine";
 import { moodFor, MOOD_META, isCalm, nextTick } from "@/lib/today/mood";
@@ -25,7 +26,7 @@ import EveningCloseout from "@/components/today/EveningCloseout";
 import TomorrowCarry from "@/components/today/TomorrowCarry";
 import CompanionBrief from "@/components/companion/CompanionBrief";
 import ReplaceWithReason from "@/components/today/ReplaceWithReason";
-import { Suspense, useState, useEffect, useRef, useMemo, useCallback } from "react";
+import { Suspense, useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { createClient } from "@/lib/supabase/client";
@@ -528,6 +529,12 @@ function TodayContent() {
   const [aiUsage, setAiUsage] = useState<{ monthlyUsed: number; monthlyLimit: number; unlimited: boolean } | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
   const [replacingTask, setReplacingTask] = useState(false);
+  const [swapStatus, setSwapStatus] = useState<"pending" | "unconfirmed" | null>(null);
+  const swapInFlight = useRef(false);
+  const swapView = useRef({ aiAction, userId, projectId: project?.id, actionLoading, replacingTask });
+  useLayoutEffect(() => {
+    swapView.current = { aiAction, userId, projectId: project?.id, actionLoading, replacingTask };
+  }, [aiAction, userId, project?.id, actionLoading, replacingTask]);
   // FIX (task-repeat bug): holds the task text just rejected via "Replace
   // this task" so the next generation call can tell the server to exclude
   // it. A ref (not state) since it only needs to be read inside the
@@ -1618,35 +1625,56 @@ function TodayContent() {
     }
   }
 
-  function handleSwapAlternative(alt: NonNullable<TodayIntelligenceSummary["decision"]["alternatives"]>[number]) {
-    if (!aiAction) return;
-    const rejectedAction = aiAction.action;
-    if (aiAction.radarItemId) { markUndone(aiAction.radarItemId); setRadarOriginal(null); }
-    // Update the displayed action immediately — the founder shouldn't wait
-    // on a network round-trip to see the swap take effect.
-    setAiAction({
-      ...aiAction,
-      action: alt.action,
-      why: alt.why_it_beats_alternatives || aiAction.why,
-      message: alt.action, // draft/script wasn't generated for alternatives — action text stands in until reflected
-      ...(alt.minutes ? { time: `${alt.minutes} min` } : {}),
-    });
-    // Fire-and-forget: repoints the pending Founder Intelligence prediction
-    // at what the founder actually chose. Doesn't block the swap from
-    // showing — this only keeps reflect-action's later outcome comparison
-    // and Thompson Sampling's per-archetype stats honest in the background.
-    void fetch("/api/founder-context/swap-action", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        candidate: alt,
-        projectId: project?.id,
-        stage: project?.startup_stage,
-        recommendationId: actionData?.intelligence?.recommendation_id ?? null,
-        dayKey: localDayKey(),
-        swap: { rejected: rejectedAction, mode: alt.swap_mode ?? "alternative", reason: "no_motivation", minutes: alt.minutes ?? null },
-      }),
-    }).catch(() => {});
+  async function handleSwapAlternative(alt: NonNullable<TodayIntelligenceSummary["decision"]["alternatives"]>[number]) {
+    if (!aiAction || !userId || !project?.id || actionLoading || replacingTask || swapInFlight.current) return;
+    const original = aiAction.radarItemId ? radarOriginal : aiAction;
+    if (!original || original.pinId) return;
+    const projectId = project.id;
+    const dayKey = localDayKey();
+    const cacheKey = `bm_today_action_cache_${userId}`;
+    const getLocal = () => storage.getJSON<(CachedTodayAction & { instance?: string }) | null>(cacheKey, null);
+    const cached = getLocal();
+    const originalInstance = cached?.projectId === projectId && cached.date === dayKey &&
+      cached.data?.action === original.action ? cached.instance ?? null : null;
+    const stillCurrent = () => {
+      const current = swapView.current;
+      const local = getLocal();
+      const cacheChanged = local?.instance !== cached?.instance || local?.date !== cached?.date ||
+        local?.projectId !== cached?.projectId || local?.data?.action !== cached?.data?.action;
+      return current.aiAction === aiAction && current.userId === userId && current.projectId === projectId &&
+        !current.actionLoading && !current.replacingTask && dayKey === localDayKey() && !cacheChanged;
+    };
+
+    swapInFlight.current = true;
+    setSwapStatus("pending");
+    try {
+      const result = await commitAlternativeSwap(
+        { projectId, dayKey, action: alt.action.trim(), originalInstance },
+        () => fetch("/api/founder-context/swap-action", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            candidate: { action: alt.action },
+            projectId,
+            originalInstance,
+            dayKey,
+            swap: { rejected: original.action, mode: alt.swap_mode ?? "alternative", reason: "no_motivation", minutes: alt.minutes ?? null },
+          }),
+        }),
+        stillCurrent,
+        (committed) => {
+          const replacement: ActionData = { ...committed.data, isAI: true };
+          storage.setJSON(cacheKey, committed);
+          storage.set(`bm_today_action_cache_ts_${userId}`, String(Date.parse(committed.generatedAt)));
+          if (aiAction.radarItemId) { markUndone(aiAction.radarItemId); setRadarOriginal(null); }
+          setAiAction(current => current === aiAction ? replacement : current);
+          lastGoodActionRef.current = replacement;
+        },
+      );
+      setSwapStatus(result === "unconfirmed" ? "unconfirmed" : null);
+    } finally {
+      swapInFlight.current = false;
+    }
   }
 
   async function confirmEarlierCheckIn(pending: PendingTodayCheckIn) {
@@ -3131,7 +3159,7 @@ function TodayContent() {
              a pill for the evening. ── */}
       {uiMode === "pro" && actionData?.intelligence ? (
         <div style={{ display: "grid", gridTemplateColumns: isMobile ? "minmax(0, 1fr)" : "minmax(0, 1fr) 304px", gap: 14, marginTop: 14, marginBottom: 14 }}>
-          <div><WhatChangedCard items={actionData.intelligence.what_changed} /><div style={{ marginTop: 14 }}><IntelligencePanel data={actionData.intelligence} onSwap={handleSwapAlternative} recentOutcomes={recentOutcomes} /></div></div>
+          <div><WhatChangedCard items={actionData.intelligence.what_changed} /><div style={{ marginTop: 14 }}><IntelligencePanel data={actionData.intelligence} onSwap={swapStatus === "pending" ? undefined : handleSwapAlternative} recentOutcomes={recentOutcomes} />{swapStatus && <p role="status">{swapStatus === "pending" ? "Saving your alternative…" : "Couldn’t confirm the change. Your current action is still shown."}</p>}</div></div>
           <div style={{ display: "flex", flexDirection: "column", gap: 14 }}><RisksGapsCard signals={supportingSignals} /></div>
         </div>
       ) : null}

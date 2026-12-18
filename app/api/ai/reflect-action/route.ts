@@ -3,6 +3,7 @@ import { sanitizeAvoidanceZones, sanitizeTopics } from "@/lib/avoidanceSanitize"
 import { NextResponse } from "next/server";
 import { logQualityEvent } from "@/lib/today/telemetry";
 import { resolveDayKey } from "@/lib/dayKey";
+import { matchesDisplayedRecommendationReceipt } from "@/lib/today/checkInIdentity";
 import { checkOutcome, type CheckedOutcome } from "@/lib/today/outcomeCheck";
 import { AIUsageUnavailableError } from "@/lib/server/aiUsageStore";
 import { groqJSON, hasAdminEnv, enforceAndTrackAIUsage } from "@/app/api/ai/_utils";
@@ -20,7 +21,7 @@ import { resolveSwap } from "@/lib/today/swapStore";
 import { classifyBlocker, runBlockerIntelligencePipeline } from "@/lib/blockerIntelligence";
 import { updateMomentum } from "@/lib/scorecard";
 import { compareFounderIntelligenceOutcome, getFounderIntelligenceAccuracy } from "@/lib/learningLoop";
-import { markRecommendationObserved } from "@/lib/recommendationLifecycle";
+import { mapOutcomeToLifecycle, markRecommendationObserved } from "@/lib/recommendationLifecycle";
 import { detectObservedSignal } from "@/lib/autoSignals";
 import { checkProof } from "@/lib/signalProof";
 import { resolveSignal, strongestObserved } from "@/lib/signalResolve";
@@ -286,6 +287,7 @@ export async function POST(request: Request) {
     }
 
     let pinnedCheckinTitle: string | null = null;
+    let pinnedCheckinIdentity: string | null = null;
     if (body.checkinId) {
       const unavailable = () => NextResponse.json({ success: false, error: "Could not verify the Today check-in. Please retry." }, { status: 503 });
       if (!body.projectId || body.taskId || body.dayKey !== reflectionDay) {
@@ -294,13 +296,14 @@ export async function POST(request: Request) {
       if (!hasAdminEnv()) return unavailable();
       try {
         const { data: checkin, error } = await createAdminClient().from("today_checkin_receipts")
-          .select("task_title, outcome").eq("user_id", routeUser.userId).eq("project_id", body.projectId)
+          .select("task_title, outcome, action_identity").eq("user_id", routeUser.userId).eq("project_id", body.projectId)
           .eq("day_key", reflectionDay).eq("operation_id", body.checkinId).maybeSingle();
         if (error) return unavailable();
         if (!checkin?.task_title?.trim() || !["completed", "partial", "blocked", "learned"].includes(checkin.outcome)) {
           return NextResponse.json({ success: false, error: "Today check-in not found. Reopen Reflect and try again." }, { status: 404 });
         }
         pinnedCheckinTitle = checkin.task_title;
+        pinnedCheckinIdentity = checkin.action_identity ?? null;
       } catch { return unavailable(); }
     }
 
@@ -671,33 +674,42 @@ Target users: ${project.target_users ?? "Not specified"}`;
           .filter((v): v is string => Boolean(v?.trim()))
           .join(" — ")
           .trim();
-        // FIX: /reflect never sends recommendationId, and task-complete only
-        // *stored* it (user_behavior_state.today_recommendation_id) without
-        // anything reading it back — so no reflection ever resolved a pending
-        // Founder Intelligence prediction and accuracy went stale. Fall back to
-        // the stored id, but only if it is a pending row owned by this user.
-        let effectiveRecommendationId: string | undefined = recommendationId;
-        if (!effectiveRecommendationId) {
+        // The old user-wide pointer only names a candidate. The scoped, committed
+        // receipt has to prove it named the same displayed action when saved.
+        // Reflections without a linked check-in still save normally and never
+        // infer a recommendation from this mutable pointer.
+        let effectiveRecommendationId: string | undefined;
+        if (pinnedCheckinTitle && pinnedCheckinIdentity) {
+          const matchesReceipt = (candidate: string) =>
+            matchesDisplayedRecommendationReceipt(pinnedCheckinIdentity, pinnedCheckinTitle!, stage, candidate) ||
+            (typeof project.startup_stage === "string" &&
+              matchesDisplayedRecommendationReceipt(pinnedCheckinIdentity, pinnedCheckinTitle!, project.startup_stage, candidate));
           try {
-            const { data: stored } = await supabase
-              .from("user_behavior_state")
-              .select("value")
-              .eq("user_id", verifiedUserId)
-              .eq("key", "today_recommendation_id")
-              .maybeSingle();
-            const candidate = typeof stored?.value === "string" ? stored.value : null;
-            if (candidate && /^[0-9a-f-]{36}$/i.test(candidate)) {
+            let candidate = recommendationId;
+            if (!candidate) {
+              const { data: stored } = await supabase
+                .from("user_behavior_state")
+                .select("value")
+                .eq("user_id", verifiedUserId)
+                .eq("key", "today_recommendation_id")
+                .maybeSingle();
+              if (typeof stored?.value === "string") candidate = stored.value;
+            }
+            if (candidate && /^[0-9a-f-]{36}$/i.test(candidate) && matchesReceipt(candidate)) {
               const { data: row } = await supabase
                 .from("reflexion_learning_log")
                 .select("id")
                 .eq("id", candidate)
                 .eq("user_id", verifiedUserId)
-                .is("evidence_match_score", null) // a stored id that was already resolved must not be reused
+                .eq("project_id", projectId)
+                .eq("action_shown", pinnedCheckinTitle)
+                .not("recommendation_shown_at", "is", null)
+                .is("evidence_match_score", null)
                 .maybeSingle();
               if (row?.id) effectiveRecommendationId = candidate;
             }
           } catch {
-            // best-effort; falls back to unresolved
+            // Keep the reflection, but do not train from an unproven link.
           }
         }
         // Awaited (unlike the other fire-and-forget calls below) because the
@@ -798,19 +810,20 @@ Target users: ${project.target_users ?? "Not specified"}`;
           // existing action lifecycle. A Founder Intelligence row without
           // sufficient evidence stays pending rather than being trained from
           // a bare outcome selection.
-          const mappedOutcome = outcome === "completed" ? "completed" : outcome === "blocked" || outcome === "abandoned" ? "overridden" : "partial";
+          const lifecycle = mapOutcomeToLifecycle(outcome);
           await markRecommendationObserved(supabase, {
             userId: verifiedUserId,
             recommendationId: effectiveRecommendationId,
             taskTitle: todayAction ?? note ?? "",
             outcome,
             founderExplanation: note || blocker || undefined,
+            blockedReason: blocker?.trim() || undefined,
             evidenceProduced: reflectionEvidenceText || undefined,
           });
           await recordActionOutcome({
             logRowId: effectiveRecommendationId,
             userId: verifiedUserId,
-            outcome: mappedOutcome,
+            outcome: lifecycle.outcome,
             outcomeNote: note || blocker || undefined,
           }).catch((err) => logError("reflect-action/recordActionOutcome", err, { verifiedUserId, recommendationId: effectiveRecommendationId }));
         }

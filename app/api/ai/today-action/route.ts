@@ -1092,20 +1092,22 @@ INSTRUCTION: Use what_tried and what_happened as the primary signal for today's 
     // Extends reflexion_learning_log to the daily loop so the learning system
     // has data from every check-in, not just break-my-startup sessions.
     // Fire-and-forget — never blocks the response.
+    let shownRecommendationId: string | null = null;
     if (hasAdminEnv() && finalResult.action && userId) {
       recordActivity(userId, "task_accepted", { projectId, stage, action: finalResult.action }).catch(() => {});
       const learningSessionId = `today_action:${projectId ?? "none"}:${Date.now()}`;
-      // One row per recommendation: write the shown task onto the prediction row when there is one.
+      // Only reuse the prediction row if it describes the displayed action.
       const logRowId = (await adoptPredictionAsShown({
         recommendationId: tctx.recommendationId,
         userId,
+        projectId,
         sessionId: learningSessionId,
         stage,
         actionShown: finalResult.action,
         criticPersona: reflexionOutput ? getWeeklyCriticPersona().name : "fallback",
       })) ?? await recordActionShown({
         userId,
-        projectId: projectId ?? "",
+        projectId: projectId ?? undefined,
         sessionId: learningSessionId,
         stage,
         actionShown: finalResult.action,
@@ -1113,6 +1115,7 @@ INSTRUCTION: Use what_tried and what_happened as the primary signal for today's 
         viabilityScore: undefined,
         confidence: undefined,
       }).catch((err) => logError("today-action/recordActionShown", err));
+      shownRecommendationId = logRowId ?? null;
       if (logRowId) {
         (finalResult as TodayAction & { log_row_id?: string }).log_row_id = logRowId;
       }
@@ -1122,14 +1125,14 @@ INSTRUCTION: Use what_tried and what_happened as the primary signal for today's 
           date: resolveDayKey(body.dayKey),
           projectId,
           stage,
-          data: { ...finalResult, stage, isAI: true, reflexion_status: reflexionStatus, intelligence: tctx.intelligenceSummary },
+          data: { ...finalResult, stage, isAI: true, reflexion_status: reflexionStatus, intelligence: tctx.intelligenceSummary && { ...tctx.intelligenceSummary, recommendation_id: shownRecommendationId } },
           generatedAt: new Date().toISOString(),
           source: "today-action",
         }).catch((err) => logError("today-action/cache", err, { route: "/api/ai/today-action", userId, requestId }));
       }
     }
 
-    return NextResponse.json({ success: true, data: { ...finalResult, stage, reflexion_status: reflexionStatus, intelligence: tctx.intelligenceSummary } });
+    return NextResponse.json({ success: true, data: { ...finalResult, stage, reflexion_status: reflexionStatus, intelligence: tctx.intelligenceSummary && { ...tctx.intelligenceSummary, recommendation_id: shownRecommendationId } } });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Today action failed";
     return NextResponse.json({ success: false, error: message }, { status: 500 });
