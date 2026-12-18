@@ -58,7 +58,7 @@ const PROMPT = `You read a page about an opportunity (event, program, meeting or
 {"title":"","organizer":"","starts_at":"ISO 8601 or null","ends_at":"ISO 8601 or null","deadline_at":"ISO 8601 or null","location":"city/venue or null","is_virtual":false,"eligibility":"who can join/apply, or null","cost":"price or fee, or null","quotes":{"starts_at":"exact words from the text that give the start date","deadline_at":"exact words that give the deadline","location":"exact words that give the place","eligibility":"exact words","cost":"exact words"}}
 Rules: use ONLY the text. If a field is not stated, use null. Every non-null date, location, eligibility and cost needs a quote copied exactly from the text. Never guess a year or a place. starts_at is when it happens, deadline_at is the last day to apply or register.`;
 
-export async function extractDraft(input: { url?: string | null; text?: string | null; origin?: "discovery" }, now = Date.now()): Promise<Draft | null> {
+export async function extractDraft(input: { url?: string | null; text?: string | null; origin?: "discovery" }, now = Date.now(), providers = { read: readPage, model: callModelJSON }): Promise<Draft | null> {
   const url = input.url?.trim() || null;
   let source = (input.text ?? "").trim();
   let title = "";
@@ -69,7 +69,7 @@ export async function extractDraft(input: { url?: string | null; text?: string |
     return { kind: "person", kind_confirmed: true, alternatives: [], why: "The link is a personal profile.", title: source.split("\n")[0]?.slice(0, 80) || handle, organizer: null, url, location: null, is_virtual: false, meeting_url: null, starts_at: null, ends_at: null, deadline_at: null, eligibility: null, cost: null, role: classifyRole(source), source_text: source.slice(0, 4000), dropped: [] };
   }
   if (url && !source) {
-    const page = await readPage(url);
+    const page = await providers.read(url);
     if (page.ok) { finalUrl = page.finalUrl; title = page.title; fetchedText = page.text; source = [page.title, page.description, page.headings.join(". "), page.text].filter(Boolean).join("\n"); }
   }
   if (!source && !url) return null;
@@ -78,7 +78,7 @@ export async function extractDraft(input: { url?: string | null; text?: string |
   let ai: Record<string, unknown> = {};
   if (source.length >= 20) {
     try {
-      ai = await callModelJSON<Record<string, unknown>>([{ role: "system", content: PROMPT }, { role: "user", content: source.slice(0, 6000) }], { role: "fast", temperature: 0.1, maxTokens: 700 });
+      ai = await providers.model<Record<string, unknown>>([{ role: "system", content: PROMPT }, { role: "user", content: source.slice(0, 6000) }], { role: "fast", temperature: 0.1, maxTokens: 700 });
     } catch { /* classify-only draft */ }
   }
   const q = (ai.quotes ?? {}) as Record<string, unknown>;
