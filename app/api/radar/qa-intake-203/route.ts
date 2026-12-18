@@ -15,7 +15,7 @@ const exactProject="60214261-9628-4fd6-93fd-ba01f79ffc12";
 const fixtureEmail="radar-203-6fab1dce1abc4e52063b1e3a@example.com";
 const tokenHash=Buffer.from("491251a82b5fa3a2c31b5c4a31714970d770a6f0a00fca8f01d029063251e1e3","hex");
 const ends=Date.parse("2026-12-18T12:35:00Z");
-const noCache={"Cache-Control":"private,no-store", "Content-Security-Policy":"default-src 'none'; form-action 'self'; frame-ancestors 'none'", "Referrer-Policy":"no-referrer"};
+const noCache={"Cache-Control":"private,no-store", "Content-Security-Policy":"default-src 'none'; form-action 'self'; frame-ancestors 'none'", "Referrer-Policy":"same-origin"};
 const path="/api/radar/qa-intake-203";
 function enabled(req:Request) {
  const host=process.env.VERCEL_URL??"";
