@@ -18,6 +18,7 @@ import { setActiveProjectId } from "@/lib/api";
 import { createClient } from "@/lib/supabase/client";
 import { identifyUser } from "@/lib/analytics";
 import { trackFunnelStep } from "@/lib/onboarding-analytics";
+import { clearOnboardingOAuthDraft, loadOnboardingOAuthDraft, saveOnboardingOAuthDraft } from "@/lib/onboarding/oauthDraft";
 import { firstTouch } from "@/lib/funnel/source";
 import { clearTeardownDraft, readTeardownDraft } from "@/lib/break/frontDoor";
 import BuildMindLoader from "@/components/BuildMindLoader";
@@ -195,7 +196,11 @@ function PromiseScreen({ onComplete, startupName, stage }: {
   );
 }
 
-function IntegrationsScreen({ onComplete }: { onComplete: () => void }) {
+function IntegrationsScreen({ onComplete, onBeforeConnect, error }: {
+  onComplete: () => void;
+  onBeforeConnect: () => boolean;
+  error: string | null;
+}) {
   const [notionStatus, setNotionStatus] = useState<"idle" | "connecting" | "connected">("idle");
   const [linearStatus, setLinearStatus] = useState<"idle" | "connecting" | "connected">("idle");
 
@@ -219,13 +224,11 @@ function IntegrationsScreen({ onComplete }: { onComplete: () => void }) {
   }, []);
 
   function connectNotion() {
-    sessionStorage.setItem("bm_onboarding_return_screen", "integrations");
-    window.location.href = "/api/integrations/notion/connect?return=/onboarding";
+    if (onBeforeConnect()) window.location.href = "/api/integrations/notion/connect?return=/onboarding";
   }
 
   function connectLinear() {
-    sessionStorage.setItem("bm_onboarding_return_screen", "integrations");
-    window.location.href = "/api/integrations/linear/connect?return=/onboarding";
+    if (onBeforeConnect()) window.location.href = "/api/integrations/linear/connect?return=/onboarding";
   }
 
   const anyConnected = notionStatus === "connected" || linearStatus === "connected";
@@ -266,6 +269,7 @@ function IntegrationsScreen({ onComplete }: { onComplete: () => void }) {
             status={linearStatus} onConnect={connectLinear} />
         </motion.div>
 
+        {error && <p role="alert" style={{ color: "var(--bm-text)", fontSize: 13, margin: "8px 0" }}>{error}</p>}
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.35 }}
           style={{ display: "flex", flexDirection: "column", gap: 8, alignItems: "center" }}>
           <button onClick={onComplete} style={{
@@ -400,9 +404,10 @@ function OnboardingShell({
 
 // ── Step 1 — Identity (first name + startup name) ───────────────────────────
 function IdentityInputScreen({
-  onSubmit,
+  onSubmit, error,
 }: {
   onSubmit: (firstName: string, startupName: string) => void;
+  error?: string | null;
 }) {
   const [firstName, setFirstName] = useState("");
   const [startupName, setStartupName] = useState("");
@@ -411,6 +416,7 @@ function IdentityInputScreen({
 
   return (
     <OnboardingShell step={0}>
+      {error && <p role="alert" style={{ color: "var(--bm-text)", fontSize: 13 }}>{error}</p>}
       <motion.div
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
@@ -1603,27 +1609,72 @@ function OnboardingInner() {
     fetch("/api/founder/detect-country", { method: "POST" }).catch(() => {});
   }, []);
 
-  // Redirect if already onboarded; restore integrations screen if returning from OAuth
-  useEffect(() => {
-    // Check if we're returning from an OAuth integration flow mid-onboarding
-    const returnScreen = sessionStorage.getItem("bm_onboarding_return_screen");
-    const params = new URLSearchParams(window.location.search);
-    if (returnScreen === "integrations" && params.get("integration")) {
-      setScreen("integrations");
-      sessionStorage.removeItem("bm_onboarding_return_screen");
-      return;
-    }
+  const onboardingUser = useRef<string | null>(null);
+  const saving = useRef(false);
 
-    getCurrentUser().then(user => {
+  // OAuth fully reloads this page. Reopen Integrations only after validating a same-owner draft.
+  useEffect(() => {
+    let active = true;
+    const recover = async () => {
+      const params = new URLSearchParams(window.location.search);
+      const integration = params.get("integration");
+      const fromIntegration = integration === "notion" || integration === "linear";
+      const user = await getCurrentUser();
+      if (!active) return;
       if (!user) { router.replace("/auth"); return; }
-      getOnboardingStatus(user.id).then(status => {
-        if (status) { router.replace("/today"); return; }
-        // Attribute before the first dashboard visit; not everyone finishes setup.
-        const touch = firstTouch(false);
-        if (touch) trackFunnelStep("signup", { source: touch.source, vid: touch.vid });
-      });
+      onboardingUser.current = user.id;
+      const onboarded = await getOnboardingStatus(user.id);
+      if (!active) return;
+      if (onboarded) {
+        try { clearOnboardingOAuthDraft(window.sessionStorage); } catch { /* browser storage denied */ }
+        router.replace("/today");
+        return;
+      }
+
+      let draft = null;
+      try { draft = loadOnboardingOAuthDraft(window.sessionStorage, user.id); } catch { /* browser storage denied */ }
+      if (draft) {
+        setFounderName(draft.founderName);
+        setStartupName(draft.startupName);
+        setIdea(draft.idea);
+        setStartupStage(draft.startupStage);
+        setDepthAnswers(draft.depthAnswers);
+        setFounderWorries(draft.worries);
+        if (fromIntegration && params.get("status") !== "connected") {
+          setError("The tool connection didn’t finish. Your project details are still here; you can continue without it.");
+        }
+        setScreen("integrations");
+        return;
+      }
+
+      if (fromIntegration) {
+        setError("We couldn’t recover your project details. Enter them again to continue; nothing was saved.");
+        params.delete("integration");
+        params.delete("status");
+        params.delete("reason");
+        window.history.replaceState({}, "", window.location.pathname + (params.size ? `?${params}` : ""));
+      }
+      const touch = firstTouch(false);
+      if (touch) trackFunnelStep("signup", { source: touch.source, vid: touch.vid });
+    };
+    void recover().catch(() => {
+      if (active) setError("We couldn’t check your onboarding status. Try refreshing before connecting a tool.");
     });
+    return () => { active = false; };
   }, [router]);
+
+  function keepDraftForIntegration(): boolean {
+    try {
+      if (onboardingUser.current && saveOnboardingOAuthDraft(window.sessionStorage, onboardingUser.current, {
+        founderName, startupName, idea, startupStage, depthAnswers, worries: founderWorries,
+      })) {
+        setError(null);
+        return true;
+      }
+    } catch { /* browser storage denied */ }
+    setError("We couldn’t keep your project details through that connection. Continue without it and connect later in Settings.");
+    return false;
+  }
 
   const handleIdentityInput = (firstName: string, sName: string) => {
     setFounderName(firstName);
@@ -1684,10 +1735,24 @@ function OnboardingInner() {
   };
 
   async function saveOnboarding(options?: { worries?: string[]; avoidanceNote?: string }) {
+    if (saving.current) return;
+    const projectName = (startupName || idea).slice(0, 60).replace(/[.!?]+$/, "").trim();
+    if (!projectName || !idea.trim()) {
+      setError("Enter your project name and idea before continuing.");
+      setScreen("identity_input");
+      return;
+    }
+    saving.current = true;
+    setError(null);
     setScreen("saving");
     try {
       const user = await getCurrentUser();
       if (!user) { router.replace("/auth"); return; }
+      if (!onboardingUser.current || onboardingUser.current !== user.id) {
+        setError("Your account changed during onboarding. Refresh to start again with the signed-in account.");
+        setScreen("identity_input");
+        return;
+      }
 
       const resolvedWorries = options?.worries ?? founderWorries;
       const resolvedDepthAnswers = {
@@ -1696,7 +1761,6 @@ function OnboardingInner() {
       };
 
       // Map onboarding v2 fields to createProjectWithRoadmap's expected params.
-      const projectName = (startupName || idea).slice(0, 60).replace(/[.!?]+$/, "").trim();
       const newProject = await createProjectWithRoadmap({
         project_name: projectName,
         idea_description: idea,
@@ -1751,10 +1815,13 @@ function OnboardingInner() {
       await supabase.auth.updateUser({ data: { onboarding_completed: true, ...(firstTask ? { first_task: firstTask } : {}) } });
       fetch("/api/user/welcome-email", { method: "POST" }).catch(() => {});
 
+      try { clearOnboardingOAuthDraft(window.sessionStorage); } catch { /* browser storage denied */ }
       router.push("/today?first_session=true");
     } catch {
       setError("Something went wrong saving your project. Please try again.");
       setScreen("integrations");
+    } finally {
+      saving.current = false;
     }
   }
 
@@ -1846,7 +1913,7 @@ function OnboardingInner() {
   return (
     <AnimatePresence mode="wait">
       {screen === "identity_input" && (
-        <IdentityInputScreen key="identity_input" onSubmit={handleIdentityInput} />
+        <IdentityInputScreen key="identity_input" onSubmit={handleIdentityInput} error={error} />
       )}
       {screen === "input" && (
         <InputScreen key="input" initialIdea={idea} onSubmit={handleIdeaSubmit} onBack={() => setScreen("identity_input")} />
@@ -1892,7 +1959,7 @@ function OnboardingInner() {
         // PromiseScreen, a separate orphaned screen that wasn't part of
         // what was asked for. Goes straight to save now, matching "just
         // the integrations, without major additions."
-        <IntegrationsScreen key="integrations" onComplete={handleIntegrationsComplete} />
+        <IntegrationsScreen key="integrations" onComplete={handleIntegrationsComplete} onBeforeConnect={keepDraftForIntegration} error={error} />
       )}
       {screen === "promise" && (
         <PromiseScreen

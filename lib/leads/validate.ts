@@ -25,6 +25,8 @@ export interface Lead {
   /** Filled by lib/leads/rank.ts after every claim is checked against the source. */
   tier?: "ready" | "no_contact" | "referral";
   contact?: { kind: "email" | "phone" | "form" | "page_message" | "none"; value: string };
+  /** The exact opened first-party page backing the selected email. */
+  contact_source_url?: string;
   /** What the model says the page shows about the group serving the customer; checked against the page. */
   fit_proof?: string;
   already_has?: string;

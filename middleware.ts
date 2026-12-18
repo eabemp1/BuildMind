@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { FEATURES } from "@/lib/features";
 import { isAdminUser } from "@/lib/server/adminAuth";
+import { LEGACY_PASSWORD_RESET_PATH, PASSWORD_RESET_PATH } from "@/lib/auth/passwordResetRoute";
 
 // Vercel Edge Middleware has a hard ~25s execution budget that Next.js
 // cannot extend (unlike serverless functions' maxDuration). This
@@ -176,6 +177,18 @@ export async function middleware(request: NextRequest) {
     redirectResponse.headers.set("Content-Security-Policy", csp);
     return redirectResponse;
   }
+
+  // Recovery must reach the form both before and after Supabase restores a session.
+  // The page uses the auth client to complete recovery; it is not an onboarding or Today redirect.
+  if (pathname === LEGACY_PASSWORD_RESET_PATH) {
+    const redirectUrl = request.nextUrl.clone();
+    redirectUrl.pathname = PASSWORD_RESET_PATH;
+    const redirectResponse = NextResponse.redirect(redirectUrl);
+    redirectResponse.headers.set("Content-Security-Policy", csp);
+    return redirectResponse;
+  }
+
+  if (pathname === PASSWORD_RESET_PATH) return response;
 
   if (
     pathname === "/auth/callback" ||

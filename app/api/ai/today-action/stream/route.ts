@@ -523,8 +523,8 @@ export async function POST(request: Request) {
         ].filter(Boolean).join("\n\n");
         const fallbackInput = { userType: inferProjectAudience(targetUsers, title, description, problem), problemDesc: inferProjectProblem(problem, title, description), productName: title?.trim() || "your product", stage, blocker: recentTasks[0]?.outcome === "blocked" ? personalisationCtx.recurringBlockers[0] : (lacksContacts(personalisationCtx.recurringBlockers) ?? undefined) };
         const fallbackSeed = `${userId}:${new Date().toISOString().slice(0, 10)}`;
-        // Use the first-run bank only when there is no confirmed project Work result to reason from.
-        const curated = isFirstRun(recentTasks) && !fallbackInput.blocker && !personalisationCtx.workOutcomeBlock ? firstRunTask(stage, fallbackInput, fallbackSeed, personalisationCtx.ledger, excludeAction, await loadSavedStrike(userId)) : null;
+        // Use the first-run bank only when there is no confirmed Work or experiment outcome.
+        const curated = isFirstRun(recentTasks) && !fallbackInput.blocker && !personalisationCtx.workOutcomeBlock && !personalisationCtx.experimentDecisionBlock ? firstRunTask(stage, fallbackInput, fallbackSeed, personalisationCtx.ledger, excludeAction, await loadSavedStrike(userId)) : null;
         const kindFallback = curated ?? fallbackForKind(mission.kind, fallbackInput, fallbackSeed, personalisationCtx.ledger);
         const qualityCtx = {
           ledger: personalisationCtx.ledger,

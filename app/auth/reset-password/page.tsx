@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { BrandMark } from "@/components/layout/logo";
 import { createClient } from "@/lib/supabase/client";
+import { PASSWORD_RESET_PATH } from "@/lib/auth/passwordResetRoute";
 
 export default function ResetPasswordPage() {
   const router = useRouter();
@@ -82,7 +83,7 @@ export default function ResetPasswordPage() {
       return;
     }
     const { error: resetError } = await supabase.auth.resetPasswordForEmail(email.trim(), {
-      redirectTo: `${window.location.origin}/auth/reset-password`,
+      redirectTo: `${window.location.origin}${PASSWORD_RESET_PATH}`,
     });
     if (resetError) {
       setError(resetError.message);

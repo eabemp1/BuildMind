@@ -44,7 +44,7 @@ vi.mock("../../lib/billing/polar", () => ({
 vi.mock("next/server", () => ({
   NextResponse: {
     json: (body: unknown, init?: ResponseInit) =>
-      new Response(JSON.stringify(body), { ...init, headers: { "Content-Type": "application/json" } }),
+      new Response(JSON.stringify(body), { ...init, headers: { "Content-Type": "application/json", ...init?.headers } }),
   },
 }));
 
@@ -97,6 +97,26 @@ describe("POST /api/billing/checkout", () => {
     expect(mockCreatePolar).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
     expect((await POST(req("GH"))).status).toBe(200);
+  });
+
+  describe("production hold after aligning with the live release", () => {
+    it.each(["US", "NG", null])("does not initialize a provider while held for country %s", async (country) => {
+      vi.stubEnv("POLAR_LIVE_BILLING", "");
+      const res = await POST(req(country));
+      expect(res.status).toBe(503);
+      expect(res.headers.get("Cache-Control")).toBe("no-store");
+      expect(await json(res)).toEqual({ error: "International checkout is temporarily unavailable." });
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(mockCreatePolar).not.toHaveBeenCalled();
+    });
+
+    it("does not let a client override a non-Ghana server country during the hold", async () => {
+      vi.stubEnv("POLAR_LIVE_BILLING", "");
+      const res = await POST(req("US", { plan: "builder", country: "GH" }));
+      expect(res.status).toBe(503);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(mockCreatePolar).not.toHaveBeenCalled();
+    });
   });
 
   describe("Ghana (Paystack, GHS)", () => {

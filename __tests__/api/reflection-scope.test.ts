@@ -317,10 +317,12 @@ it("exposes a voice check-in only for an enabled pilot founder and exact project
   const fallback = await reopen(P1, date);
   expect(fallback.body.voiceCheckinId).toBeUndefined();
   expect(fallback.body.checkin).toEqual({action: TASK, outcome: "completed"});
+  expect(fallback.body.checkinId).toBe(T1);
   vi.stubEnv("VOICE_REFLECTION_OPENAI_KEY", "synthetic-key");
   expect((await reopen(P1, date)).body.voiceCheckinId).toBe(T1);
   expect((await reopen(P2, date)).body.voiceCheckinId).toBeUndefined();
   expect((await reopen(P1, "2026-12-12")).body.voiceCheckinId).toBeUndefined();
   h.uid = B;
   expect((await reopen(P1, date)).body.voiceCheckinId).toBeUndefined();
+  expect((await reopen(P1, date)).body.checkinId).toBeUndefined();
 });

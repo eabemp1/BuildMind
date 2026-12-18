@@ -5,7 +5,7 @@ import { excludeConfigFromEnv, isQaAccount } from "@/lib/funnel/exclude";
 
 const now = new Date("2026-11-25T12:00:00Z");
 const d = (n: number) => new Date(now.getTime() - n * 86_400_000).toISOString();
-const base: FunnelInput = { now, days: 30, visits: [], accounts: [], signupTouches: [], activity: [], isExcluded: () => false };
+const base: FunnelInput = { now, days: 30, visits: [], accounts: [], signupTouches: [], activity: [], completedCheckins: [], isExcluded: () => false };
 
 describe("touchFrom", () => {
   it("reads tagged, search, referral and direct", () => {
@@ -29,6 +29,7 @@ describe("buildFunnel", () => {
       visits: [{ vid: "a", source: "tiktok", at: d(12) }, { vid: "b", source: "tiktok", at: d(12) }, { vid: "c", source: "linkedin", at: d(12) }],
       accounts: [acc("u1", 10), acc("u2", 10), acc("u3", 2)],
       signupTouches: [{ userId: "u1", source: "tiktok", at: d(10) }, { userId: "u2", source: "tiktok", at: d(10) }, { userId: "u3", source: "linkedin", at: d(2) }],
+      completedCheckins: [{ userId: "u1", at: d(10) }, { userId: "u3", at: d(1) }],
       activity: [
         { userId: "u1", type: "task_completed", at: d(10) }, { userId: "u1", type: "app_open", at: d(7) },   // back on day 3
         { userId: "u2", type: "app_open", at: d(10) },                                                      // same day only
@@ -41,7 +42,7 @@ describe("buildFunnel", () => {
     expect(li).toMatchObject({ visitors: 1, signups: 1, firstAction: 1, returnEligible: 0, returned: 0 }); // too new to judge a return
   });
   it("leaves QA accounts out of every number", () => {
-    const r = buildFunnel({ ...base, accounts: [acc("u1", 5), acc("qa", 5, "me+qa@x.com")], activity: [{ userId: "qa", type: "task_completed", at: d(4) }], isExcluded: (a) => a.id === "qa" });
+    const r = buildFunnel({ ...base, accounts: [acc("u1", 5), acc("qa", 5, "me+qa@x.com")], activity: [{ userId: "qa", type: "task_completed", at: d(4) }], completedCheckins: [{ userId: "qa", at: d(4) }], isExcluded: (a) => a.id === "qa" });
     expect(r.total.signups).toBe(1);
     expect(r.total.firstAction).toBe(0);
     expect(r.excludedAccounts).toBe(1);
@@ -53,7 +54,7 @@ describe("buildFunnel", () => {
   it("names the weakest stage and admits small numbers", () => {
     const visits = Array.from({ length: 200 }, (_, i) => ({ vid: `v${i}`, source: "direct", at: d(3) }));
     const accounts = Array.from({ length: 30 }, (_, i) => acc(`u${i}`, 3));
-    const r = buildFunnel({ ...base, visits, accounts, activity: accounts.slice(0, 20).map((a) => ({ userId: a.id, type: "task_completed", at: d(3) })) });
+    const r = buildFunnel({ ...base, visits, accounts, completedCheckins: accounts.slice(0, 20).map((a) => ({ userId: a.id, at: d(3) })) });
     expect(r.diagnosis).toMatch(/signup problem/);
     expect(buildFunnel({ ...base, visits: [{ vid: "a", source: "x", at: d(1) }] }).diagnosis).toMatch(/Only 1 distinct visitors/);
   });

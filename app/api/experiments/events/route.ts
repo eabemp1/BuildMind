@@ -55,7 +55,10 @@ export async function POST(request: Request) {
   }
   if (migrationNeeded(error)) return NextResponse.json({ ok: false, setup: true, error: "Run 20261117000000_experiment_loop.sql in Supabase, then try again." }, { status: 503 });
   if (error || !data) return NextResponse.json({ ok: false, error: "Could not save that." }, { status: 503 });
-  await admin.from("customer_experiments").update({ updated_at: new Date().toISOString() }).eq("id", experimentId).eq("user_id", u.userId);
+  // Today uses a decided experiment's timestamp as the decision boundary.
+  // A later customer event must not move it forward and hide that new evidence.
+  await admin.from("customer_experiments").update({ updated_at: new Date().toISOString() })
+    .eq("id", experimentId).eq("user_id", u.userId).eq("status", "running");
   return NextResponse.json({ ok: true, event: data });
 }
 

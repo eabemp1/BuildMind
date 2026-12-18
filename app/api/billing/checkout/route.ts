@@ -118,7 +118,10 @@ export async function POST(req: Request) {
   // approval at all.
   if (!isGhs) {
     if (!isPreview && !hasPolarLiveBilling()) {
-      return NextResponse.json({ error: "International checkout is not available yet." }, { status: 503 });
+      return NextResponse.json(
+        { error: "International checkout is temporarily unavailable." },
+        { status: 503, headers: { "Cache-Control": "no-store" } },
+      );
     }
     const amountCents = tierPriceCents(tier, isFoundingMember, plan);
     try {

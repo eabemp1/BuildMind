@@ -60,3 +60,39 @@ export function isSameOpportunityEdition(a: OpportunityIdentity, b: OpportunityI
   const title = norm(a.title), organizer = norm(a.organizer);
   return !!title && title === norm(b.title) && !!organizer && organizer === norm(b.organizer);
 }
+
+/** A lost URL edition selector is not evidence that two listings are interchangeable. */
+function pathEditionSelectors(path: string): Set<string> {
+  const tokens = path.toLowerCase()
+    .replace(/%([0-9a-f]{2})/g, (encoded, hex: string) => {
+      const char = String.fromCharCode(Number.parseInt(hex, 16));
+      return /^[a-z0-9_-]$/i.test(char) ? char.toLowerCase() : encoded;
+    })
+    .split(/[/_.-]+/);
+  const selectors = new Set<string>();
+  for (const [i, token] of tokens.entries()) {
+    if (/^(?:19|20)\d{2}$/.test(token)) selectors.add("year:" + token);
+    const inline = /^(edition|round|cohort|cycle|batch|season)(\d+[a-z]?)$/.exec(token);
+    if (inline) selectors.add(inline[1] + ":" + inline[2]);
+    else if (/^(edition|round|cohort|cycle|batch|season)$/.test(token) && /^\d+[a-z]?$/.test(tokens[i + 1] ?? "")) {
+      selectors.add(token + ":" + tokens[i + 1]);
+    }
+  }
+  return selectors;
+}
+
+/** Only trust an observed HTTP destination, while retaining edition selectors from the input. */
+export function discoveryRadarLink(original: string, finalUrl?: string): string | null {
+  const input = canonicalRadarLink(original);
+  if (!input || !finalUrl) return input;
+  const candidate = canonicalRadarLink(finalUrl);
+  if (!candidate) return input;
+  const from = new URL(input), to = new URL(candidate);
+  if (from.protocol === "https:" && to.protocol !== "https:") return input;
+  // Some listings link to specific cycles via URL state. An intermediary that
+  // drops that state doesn't establish that the cycles are interchangeable.
+  if ((from.search && from.search !== to.search) || (from.hash && from.hash !== to.hash)) return input;
+  const finalSelectors = pathEditionSelectors(to.pathname);
+  if ([...pathEditionSelectors(from.pathname)].some(selector => !finalSelectors.has(selector))) return input;
+  return candidate;
+}

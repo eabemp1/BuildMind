@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { Eye, EyeOff, ArrowRight } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { PASSWORD_RESET_PATH } from "@/lib/auth/passwordResetRoute";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -706,7 +707,7 @@ function LoginContent() {
     setLoading(true); setError(null);
     try {
       const { error: err } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: `${window.location.origin}/auth/reset`,
+        redirectTo: `${window.location.origin}${PASSWORD_RESET_PATH}`,
       });
       if (err) throw err;
       setSuccessMsg("Password reset email sent. Check your inbox.");

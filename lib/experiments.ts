@@ -122,3 +122,42 @@ export function experimentBlock(e: Experiment | null): string {
   ];
   return lines.filter(Boolean).join("\n");
 }
+
+/** Founder-confirmed experiment decisions may guide a next step, never set milestone or payment state. */
+export function decidedExperimentGuidance(e: Experiment, projectId: string, milestoneId: string, now = Date.now()): string {
+  const decidedAt = Date.parse(e.updated_at);
+  const stale = now - 30 * 86_400_000;
+  if (!projectId || !milestoneId || e.project_id !== projectId || e.milestone_id !== milestoneId ||
+      e.status !== "decided" || !e.decision || !Number.isFinite(decidedAt) || decidedAt < stale || decidedAt > now) return "";
+  const actions: Partial<Record<Decision, string>> = {
+    change_message: "Test one materially different message; keep the audience fixed.",
+    change_audience: "Test one materially different audience; keep the message fixed.",
+    test_other: "Test a different problem; do not rerun the previous hypothesis.",
+  };
+  const history = receipts((e.events ?? []).filter(event => {
+    const at = Date.parse(event.created_at);
+    return !event.synthetic && Number.isFinite(at) && at <= now;
+  })).filter(r => Date.parse(r.at) >= stale);
+  const advances = history.filter(r => (Date.parse(r.at) > decidedAt || e.decision === "continue") &&
+    (r.state === "delivered" || r.state === "pilot_agreed" || r.state === "conversation" || r.state === "replied"));
+  const useful = advances[0];
+  const declines = history.filter(r => r.state === "declined").length;
+  const unanswered = history.filter(r => r.state === "no_reply").length;
+  const lines = ["FOUNDER-CONFIRMED EXPERIMENT EVIDENCE FOR THIS MILESTONE."];
+  if (e.decision === "stop") {
+    lines.push(useful
+      ? "A customer response was recorded, but the founder stopped this experiment. Do not restart it; review the new evidence with the founder."
+      : "The founder stopped this experiment. Do not restart it.");
+  } else if (useful) {
+    const next = useful.state === "pilot_agreed" ? "For the agreed pilot, confirm a start date and one measurable success criterion. Do not infer payment or delivery."
+      : useful.state === "delivered" ? "Review delivery against the milestone's success criterion and gather the customer’s result. Do not infer payment."
+      : "Use the recorded customer response to confirm the constraint and choose one next step. A response is not a sale.";
+    lines.push(next);
+  } else {
+    const next = Object.hasOwn(actions,e.decision) ? actions[e.decision] : undefined;
+    if (!next || (!declines && unanswered < 5)) return "";
+    lines.push("Recorded declines: " + declines + "; recorded no replies: " + unanswered + ". Silence is not rejection.", next);
+  }
+  lines.push("Do not mark the milestone complete or infer willingness to pay from this evidence.");
+  return lines.join("\n");
+}

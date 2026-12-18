@@ -11,7 +11,7 @@
 import type { Lead } from "@/lib/leads/validate";
 
 /** `kind` says where the text came from; a snippet is not an opened source. Missing means unspecified (treated as opened here, never enough for a draft). */
-export interface Source { url: string; title?: string; text: string; kind?: "page" | "map" | "snippet" }
+export interface Source { url: string; title?: string; text: string; kind?: "page" | "map" | "snippet"; contactFor?: string }
 
 export const norm = (v: string) => v.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 const host = (u: string) => { try { return new URL(u).hostname.replace(/^www\./, "").toLowerCase(); } catch { return u.toLowerCase(); } };
@@ -43,6 +43,12 @@ export function quoteInSource(quote: string, srcs: Source[]): boolean {
 }
 
 const EMAIL_RE = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
+// Published special-purpose inboxes are not a general first-contact route.
+const NON_OUTREACH_INBOX = /^(?:no[._-]?reply|do[._-]?not[._-]?reply|unmonitored|unsubscribe|privacy|dpo|abuse|security|careers|recruiting|recruitment|jobs)$/i;
+function isOutreachEmail(email: string): boolean {
+  const mailbox = email.split("@", 1)[0].split("+", 1)[0];
+  return EMAIL_RE.test(email) && !NON_OUTREACH_INBOX.test(mailbox);
+}
 const SOCIAL = /(^|\.)(facebook|instagram|t\.me|telegram|wa\.me|whatsapp|linkedin|x|twitter|youtube|chat\.whatsapp)\./i;
 export const isSocialPage = (url: string) => SOCIAL.test(`${host(url)}.`) || /^(t\.me|wa\.me)$/.test(host(url));
 
@@ -50,6 +56,10 @@ export const isSocialPage = (url: string) => SOCIAL.test(`${host(url)}.`) || /^(
 export function emailsIn(text: string): string[] {
   return [...new Set((text.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi) ?? []).map((e) => e.toLowerCase()))];
 }
+
+/** Prefer published organization inboxes, not staff, recruitment, privacy or support-only addresses. */
+const BUSINESS_INBOX = /^(?:hello|contact|info|editor|editorial|newsroom|team|partnerships?|business|enquiries|inquiries|office|press)@/i;
+const publishedBusinessEmail = (source: Source) => emailsIn(source.text).find((email) => BUSINESS_INBOX.test(email));
 
 /**
  * The contact the model claimed, kept only if the source prints it. `sameSite` are other pages of the same website,
@@ -59,7 +69,7 @@ export function verifyContact(claimed: { kind: string; value: string } | undefin
   const pageText = textOf(srcs);
   const siteText = `${pageText} ${textOf(sameSite)}`;
   const v = (claimed?.value ?? "").trim();
-  if (claimed?.kind === "email" && EMAIL_RE.test(v) && emailsIn(siteText).includes(v.toLowerCase())) return { kind: "email", value: v.toLowerCase() };
+  if (claimed?.kind === "email" && isOutreachEmail(v) && emailsIn(siteText).includes(v.toLowerCase())) return { kind: "email", value: v.toLowerCase() };
   if (claimed?.kind === "phone") {
     const digits = v.replace(/\D/g, "");
     const hay = siteText.replace(/\D+/g, " ");
@@ -70,7 +80,7 @@ export function verifyContact(claimed: { kind: string; value: string } | undefin
   // A public social page can be messaged directly; that is real, but weaker than an email.
   if (isSocialPage(lead.url)) return { kind: "page_message", value: lead.url };
   // The page itself prints an email the model forgot to mention: use it.
-  const found = emailsIn(pageText).find((e) => !/^(noreply|no-reply|donotreply)@/.test(e));
+  const found = emailsIn(pageText).find(isOutreachEmail);
   if (found) return { kind: "email", value: found };
   return { kind: "none", value: "" };
 }
@@ -82,7 +92,7 @@ export function reachLine(c: NonNullable<Lead["contact"]>): string {
     case "phone": return `Call or message ${c.value}. It is printed on the source page.`;
     case "form": return `Use their contact page: ${c.value}`;
     case "page_message": return "Message this public page directly. No email or phone is printed on it.";
-    default: return "No verified contact found. The source page does not print an email, phone number or contact page.";
+    default: return "No verified contact found on the pages checked.";
   }
 }
 
@@ -124,7 +134,17 @@ export function refineLeads(leads: Lead[], all: Source[]): { leads: Lead[]; stat
     const sameSite = all.filter((s) => host(s.url) === host(raw.url) && key(s.url) !== key(raw.url));
     // A contact route must be printed on an opened source (page or map listing); a search snippet alone does not support one.
     const opened = srcs.filter((s) => s.kind !== "snippet");
-    const contact: NonNullable<Lead["contact"]> = opened.length ? verifyContact(raw.claimed_contact, raw, opened, sameSite.filter((s) => s.kind !== "snippet")) : { kind: "none", value: "" };
+    const checkedSite = sameSite.filter((s) => s.kind !== "snippet" && (!s.contactFor || key(s.contactFor) === key(raw.url)));
+    const published = opened.some((s) => s.kind === "page")
+      ? [...opened.filter((s) => s.kind === "page"), ...checkedSite.filter((s) => s.kind === "page" && s.contactFor)]
+          .map((s) => ({ url: s.url, email: publishedBusinessEmail(s) })).find((s) => s.email)
+      : undefined;
+    const contact: NonNullable<Lead["contact"]> = published?.email
+      ? { kind: "email", value: published.email }
+      : opened.length ? verifyContact(raw.claimed_contact, raw, opened, checkedSite) : { kind: "none", value: "" };
+    const contactSource = published?.url ?? (contact.kind === "email"
+      ? [...opened, ...checkedSite].find((s) => emailsIn(s.text).includes(contact.value))?.url
+      : undefined);
     const fitOk = Boolean(raw.fit_proof) && quoteInSource(raw.fit_proof!, srcs);
     const referral = looksLikeReferral(raw) || !fitOk;
     const tier: NonNullable<Lead["tier"]> = referral ? "referral" : contact.kind === "none" ? "no_contact" : "ready";
@@ -134,7 +154,9 @@ export function refineLeads(leads: Lead[], all: Source[]): { leads: Lead[]; stat
       fit_proof: fitOk ? raw.fit_proof : "",
       hook: raw.hook && norm(textOf(srcs)).includes(norm(raw.hook)) ? raw.hook : "",
       tier, contact,
-      how_to_reach: reachLine(contact),
+      ...(contactSource ? { contact_source_url: contactSource } : {}),
+      how_to_reach: contactSource && key(contactSource) !== key(raw.url) && contact.kind === "email"
+        ? `Email ${contact.value}. It is listed on their contact page.` : reachLine(contact),
     };
     lead.score = scoreLead(lead, messageIsSpecific(lead));
     out.push(lead);

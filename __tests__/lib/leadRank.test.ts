@@ -75,3 +75,30 @@ describe("refineLeads (synthetic fixtures)", () => {
     expect(r.leads[0].tier).toBe("referral");
   });
 });
+
+it("uses a first-party business email over the model's cited phone and records its exact contact source", () => {
+  const url = "https://publisher.example/latest";
+  const contactUrl = "https://publisher.example/contact";
+  const text = "Local Gazette reports on neighborhood events and regularly publishes place-based local journalism.";
+  const [l] = refineLeads([lead({ name: "Local Gazette", url, evidence: text, fit_proof: text, claimed_contact: { kind: "phone", value: "+1 212 555 0199" } })], [
+    { url, kind: "page", text: text + " Office phone +1 212 555 0199" },
+    { url: contactUrl, kind: "page", text: "Local Gazette editorial enquiries editor@publisher.example", contactFor: url },
+  ] as Source[]).leads;
+  expect(l.contact).toEqual({ kind: "email", value: "editor@publisher.example" });
+  expect(l).toHaveProperty("contact_source_url", contactUrl);
+});
+
+it.each([
+  ["snippet", "https://publisher.example/contact", "https://publisher.example/latest", "editor@publisher.example"],
+  ["page", "https://other.example/contact", "https://publisher.example/latest", "editor@other.example"],
+  ["page", "https://publisher.example/contact", "https://publisher.example/unrelated", "editor@publisher.example"],
+  ["page", "https://publisher.example/contact", "https://publisher.example/latest", "careers@publisher.example"],
+] as const)("does not infer a contact from an unqualified %s source", (kind, contactUrl, contactFor, email) => {
+  const url = "https://publisher.example/latest";
+  const text = "Local Gazette reports on neighborhood events and regularly publishes place-based local journalism.";
+  const [l] = refineLeads([lead({ name: "Local Gazette", url, evidence: text, fit_proof: text })], [
+    { url, kind: "page", text },
+    { url: contactUrl, kind, text: "Public enquiries " + email, contactFor },
+  ] as Source[]).leads;
+  expect(l.contact?.kind).toBe("none");
+});

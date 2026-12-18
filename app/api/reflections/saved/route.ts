@@ -53,6 +53,8 @@ export async function GET(request: Request) {
     success: true, reflection: null,
     checkin: checkin?.task_title && reviewable.includes(checkin.outcome)
       ? { action: checkin.task_title, outcome: checkin.outcome } : null,
+    ...(checkin?.task_title && UUID.test(checkin.operation_id) && reviewable.includes(checkin.outcome)
+      ? { checkinId: checkin.operation_id } : {}),
     ...(checkin?.task_title && UUID.test(checkin.operation_id) && reviewable.includes(checkin.outcome) && voiceReflectionEnabledFor(u.userId)
       && Boolean(process.env.VOICE_REFLECTION_OPENAI_KEY?.trim())
       ? { voiceCheckinId: checkin.operation_id } : {}),

@@ -53,6 +53,7 @@ const ReflectActionSchema = z.object({
   // that genuinely aren't tied to a specific roadmap task (e.g. an ad-hoc
   // daily action that isn't in the tasks table at all).
   taskId:        z.string().uuid().optional(),
+  checkinId:     z.string().uuid().optional(),
   recommendationId: z.string().uuid().optional(),
   dayKey:        z.string().max(10).optional(),
   idempotencyKey: z.string().min(8).max(80).optional(),
@@ -76,6 +77,7 @@ interface ReflectActionInput {
   userId?:       string;
   projectId?:    string;
   taskId?:       string;
+  checkinId?:    string;
   recommendationId?: string;
   dayKey?: string;
   idempotencyKey?: string;
@@ -252,7 +254,7 @@ export async function POST(request: Request) {
     const body: ReflectActionInput = parseResult.data;
     const reflectionDay = resolveDayKey(body.dayKey);
     const scopedKey = body.projectId && body.idempotencyKey
-      ? `${body.projectId}:${body.taskId ?? "-"}:${reflectionDay}:${body.idempotencyKey}`
+      ? `${body.projectId}:${body.taskId ?? (body.checkinId ? `checkin-${body.checkinId}` : "-")}:${reflectionDay}:${body.idempotencyKey}`
       : undefined;
 
     // A committed retry only acknowledges the original reflection. It does not consume another allowance
@@ -283,6 +285,25 @@ export async function POST(request: Request) {
       }
     }
 
+    let pinnedCheckinTitle: string | null = null;
+    if (body.checkinId) {
+      const unavailable = () => NextResponse.json({ success: false, error: "Could not verify the Today check-in. Please retry." }, { status: 503 });
+      if (!body.projectId || body.taskId || body.dayKey !== reflectionDay) {
+        return NextResponse.json({ success: false, error: "Invalid Today check-in scope." }, { status: 400 });
+      }
+      if (!hasAdminEnv()) return unavailable();
+      try {
+        const { data: checkin, error } = await createAdminClient().from("today_checkin_receipts")
+          .select("task_title, outcome").eq("user_id", routeUser.userId).eq("project_id", body.projectId)
+          .eq("day_key", reflectionDay).eq("operation_id", body.checkinId).maybeSingle();
+        if (error) return unavailable();
+        if (!checkin?.task_title?.trim() || !["completed", "partial", "blocked", "learned"].includes(checkin.outcome)) {
+          return NextResponse.json({ success: false, error: "Today check-in not found. Reopen Reflect and try again." }, { status: 404 });
+        }
+        pinnedCheckinTitle = checkin.task_title;
+      } catch { return unavailable(); }
+    }
+
     // ── Usage enforcement ──────────────────────────────────────────────────────
     try {
       await enforceAndTrackAIUsage(routeUser.userId, routeUser.plan, "core");
@@ -304,11 +325,8 @@ export async function POST(request: Request) {
     // Outcome honesty: "Nailed it" next to "I don't have any beta users" is not a
     // completed task. Downgrade only on strong textual evidence and tell the
     // founder why (lib/today/outcomeCheck.ts).
-    const outcomeCheck = checkOutcome({ outcome: body.outcome, what_tried, what_happened, what_learned, blocker, note });
-    const outcome: CheckedOutcome = outcomeCheck.outcome;
-    if (outcomeCheck.adjusted && hasAdminEnv()) {
-      void logQualityEvent(createAdminClient(), { userId: routeUser.userId, projectId, kind: "outcome_adjusted", rules: [`${outcomeCheck.from}->${outcomeCheck.outcome}`], task: body.todayAction, detail: outcomeCheck.reason });
-    }
+    let outcomeCheck = checkOutcome({ outcome: body.outcome, what_tried, what_happened, what_learned, blocker, note });
+    let outcome: CheckedOutcome = outcomeCheck.outcome;
     // `let`: the client can send a stale or empty task (see the day-stamp fix in
     // app/reflect/page.tsx), so below we fall back to the task Today actually
     // showed this founder instead of saving the reflection against nothing.
@@ -353,13 +371,15 @@ export async function POST(request: Request) {
         if (!project) throw new Error("project-not-owned");
         // The task, when one is named, must belong to this founder AND to this project: two projects can
         // carry tasks with identical wording, and a task id from the other project must not be accepted.
+        let authoritativeTask: string | null = pinnedCheckinTitle;
         if (taskId) {
           // Tasks have no project column; a task belongs to a project through its milestone.
-          const { data: ownedTask } = await supabase.from("tasks").select("id, milestone_id").eq("id", taskId).eq("user_id", verifiedUserId).maybeSingle();
+          const { data: ownedTask } = await supabase.from("tasks").select("id, milestone_id, title").eq("id", taskId).eq("user_id", verifiedUserId).maybeSingle();
           const { data: milestone } = ownedTask?.milestone_id
             ? await supabase.from("milestones").select("project_id").eq("id", ownedTask.milestone_id).eq("user_id", verifiedUserId).maybeSingle()
             : { data: null };
           if (!ownedTask || milestone?.project_id !== projectId) throw new Error("task-not-in-project");
+          if (typeof ownedTask.title === "string") authoritativeTask = ownedTask.title;
         }
         {
           projectContext = `
@@ -387,6 +407,15 @@ Target users: ${project.target_users ?? "Not specified"}`;
             if (shown?.action_shown) todayAction = String(shown.action_shown).slice(0, 2000);
             // No entry for this project: the task stays blank.
           } catch { /* best-effort - an empty task is no worse than before */ }
+        }
+
+        if (authoritativeTask) {
+          todayAction = authoritativeTask;
+          outcomeCheck = checkOutcome({ outcome: body.outcome, taskText: authoritativeTask, what_tried, what_happened, what_learned, blocker, note });
+          outcome = outcomeCheck.outcome;
+        }
+        if (outcomeCheck.adjusted) {
+          void logQualityEvent(supabase, { userId: verifiedUserId, projectId, kind: "outcome_adjusted", rules: [`${outcomeCheck.from}->${outcomeCheck.outcome}`], task: todayAction, detail: outcomeCheck.reason });
         }
 
         // Classify blocker into enum category before saving

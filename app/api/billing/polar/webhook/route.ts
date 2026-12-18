@@ -52,7 +52,9 @@ export async function POST(request: NextRequest) {
   const builder = process.env.POLAR_BUILDER_PRODUCT_ID?.trim();
   const africa = !preview && process.env.POLAR_AFRICA_PRODUCT_ID?.trim();
   const qaId = preview ? process.env.POLAR_SANDBOX_QA_USER_ID?.trim() : undefined;
-  if (!secret?.startsWith("whsec_") || !builder || (preview && !qaId)) return new Response(null, { status: 503 });
+  if (!secret?.startsWith("whsec_") || !builder || (preview && !qaId)) {
+    return new Response(null, { status: 503, headers: { "Cache-Control": "no-store" } });
+  }
 
   const headers = Object.fromEntries(signedHeaders.map(name => [name, request.headers.get(name) ?? ""]));
   if (signedHeaders.some(name => !headers[name])) return new Response(null, { status: 403 });

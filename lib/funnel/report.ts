@@ -1,25 +1,28 @@
 /**
  * lib/funnel/report.ts — where founders drop off.
  *
- *   landing visitors -> signups -> first real action -> back within 7 days
+ *   landing visitors -> signups -> first completed Today check-in -> back within 7 days
  *
  * Pure. Visitors are distinct browsers (not page loads) with a landing_view or teardown_view. Signups are accounts created in
- * the window, from the auth list, so the number is exact. A first real action is a completed Today task. A
- * return is any activity on a later day, up to day 7 after signup; only accounts old enough to have had
+ * the window, from the auth list. A first completed check-in is a saved, explicitly completed Today
+ * receipt. It is self-reported usage, not evidence of a customer action. A return is any activity on a later day, up to day 7 after signup; only accounts old enough to have had
  * 7 days count towards that rate. QA accounts and QA browsers are left out of every number.
  */
 export interface Visit { vid: string | null; source: string; at: string }
 export interface Account { id: string; email: string | null; createdAt: string }
 export interface SignupTouch { userId: string; source: string; at: string }
 export interface Activity { userId: string; type: string; at: string }
+/** Only persisted Today receipts whose outcome is explicitly completed. */
+export interface CompletedCheckin { userId: string; at: string }
 
 export interface FunnelInput {
   now: Date; days: number;
   visits: Visit[]; accounts: Account[]; signupTouches: SignupTouch[]; activity: Activity[];
+  completedCheckins: CompletedCheckin[] | null;
   isExcluded: (a: Account) => boolean;
 }
 
-export interface FunnelRow { source: string; visitors: number; signups: number; firstAction: number; returnEligible: number; returned: number }
+export interface FunnelRow { source: string; visitors: number; signups: number; firstAction: number | null; returnEligible: number; returned: number }
 export interface FunnelReport { days: number; total: FunnelRow; bySource: FunnelRow[]; excludedAccounts: number; diagnosis: string; enoughData: boolean }
 
 const DAY = 86_400_000;
@@ -42,8 +45,16 @@ export function buildFunnel(i: FunnelInput): FunnelReport {
   const acts = new Map<string, Activity[]>();
   for (const a of i.activity) { const l = acts.get(a.userId) ?? []; l.push(a); acts.set(a.userId, l); }
 
+  const firstCompleted = new Set<string>();
+  const keptById = new Map(kept.map((a) => [a.id, Date.parse(a.createdAt)]));
+  for (const c of i.completedCheckins ?? []) {
+    const created = keptById.get(c.userId);
+    const checkinAt = Date.parse(c.at);
+    if (created !== undefined && checkinAt >= created && checkinAt <= i.now.getTime()) firstCompleted.add(c.userId);
+  }
+
   const rows = new Map<string, FunnelRow>();
-  const row = (s: string) => { let r = rows.get(s); if (!r) { r = { source: s, visitors: 0, signups: 0, firstAction: 0, returnEligible: 0, returned: 0 }; rows.set(s, r); } return r; };
+  const row = (s: string) => { let r = rows.get(s); if (!r) { r = { source: s, visitors: 0, signups: 0, firstAction: i.completedCheckins === null ? null : 0, returnEligible: 0, returned: 0 }; rows.set(s, r); } return r; };
 
   const seen = new Set<string>();
   for (const v of i.visits) {
@@ -57,7 +68,7 @@ export function buildFunnel(i: FunnelInput): FunnelReport {
     const r = row(byUser.get(a.id) ?? "unknown");
     r.signups++;
     const mine = acts.get(a.id) ?? [];
-    if (mine.some((e) => e.type === "task_completed" && Date.parse(e.at) >= Date.parse(a.createdAt))) r.firstAction++;
+    if (r.firstAction !== null && firstCompleted.has(a.id)) r.firstAction++;
     if (i.now.getTime() - Date.parse(a.createdAt) >= 7 * DAY) {
       r.returnEligible++;
       const d0 = dayIndex(a.createdAt);
@@ -66,8 +77,8 @@ export function buildFunnel(i: FunnelInput): FunnelReport {
   }
 
   const bySource = [...rows.values()].sort((a, b) => b.visitors + b.signups - (a.visitors + a.signups));
-  const sum = (k: keyof Omit<FunnelRow, "source">) => bySource.reduce((n, r) => n + r[k], 0);
-  const total: FunnelRow = { source: "All sources", visitors: sum("visitors"), signups: sum("signups"), firstAction: sum("firstAction"), returnEligible: sum("returnEligible"), returned: sum("returned") };
+  const sum = (k: keyof Omit<FunnelRow, "source" | "firstAction">) => bySource.reduce((n, r) => n + r[k], 0);
+  const total: FunnelRow = { source: "All sources", visitors: sum("visitors"), signups: sum("signups"), firstAction: i.completedCheckins === null ? null : firstCompleted.size, returnEligible: sum("returnEligible"), returned: sum("returned") };
   return { days: i.days, total, bySource, excludedAccounts: accounts.length - kept.length, diagnosis: diagnose(total), enoughData: total.signups >= 20 };
 }
 
@@ -78,8 +89,8 @@ export function diagnose(t: FunnelRow): string {
   if (t.visitors === 0 && t.signups === 0) return "No visits or signups in this window, so there is nothing to compare yet.";
   const stages = [
     { name: "signup problem", text: "visitors are not creating accounts", rate: pct(t.signups, t.visitors), from: t.visitors },
-    { name: "first-use problem", text: "new accounts are not finishing a first task", rate: pct(t.firstAction, t.signups), from: t.signups },
-    { name: "return problem", text: "founders who finish a task are not coming back within 7 days", rate: pct(t.returned, t.returnEligible), from: t.returnEligible },
+    { name: "first-use problem", text: "new accounts are not saving a completed first check-in", rate: t.firstAction === null ? null : pct(t.firstAction, t.signups), from: t.signups },
+    { name: "return problem", text: "eligible new accounts are not coming back within 7 days", rate: pct(t.returned, t.returnEligible), from: t.returnEligible },
   ].filter((s) => s.rate !== null);
   if (t.visitors < 50) {
     const traffic = `Only ${t.visitors} distinct visitors, so traffic is the first limit.`;
