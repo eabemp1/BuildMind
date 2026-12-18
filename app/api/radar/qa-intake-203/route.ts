@@ -39,7 +39,21 @@ export async function POST(req:Request) {
  if(typeof proof!=="string" || !/^[a-f0-9]{64}$/.test(proof) || !timingSafeEqual(createHash("sha256").update(proof).digest(),tokenHash) ||
    typeof password!=="string" || !/^[a-f0-9]{64}$/.test(password)) return refused();
  // Hard-coded staging origin; use only the isolated owner's authenticated RLS, never a service role.
- const db=createClient(backend,publicKey,{auth:{persistSession:false,autoRefreshToken:false}});
+ // Radar tables intentionally have no authenticated role; only the fixture's
+ // owned reads and one fixed insert go to the separately scoped staging bridge.
+ const fixtureFetch:typeof fetch=async (input,init)=>{
+   const destination=new URL(typeof input==="string"?input:input instanceof URL?input.href:input.url);
+   if (destination.origin!==backend) throw new Error("Non-staging traffic is disabled");
+   if (destination.pathname!=="/rest/v1/radar_items") return fetch(input,init);
+   const method=(init?.method??"GET").toUpperCase();
+   const requestHeaders=new Headers(init?.headers);
+   const authorization=requestHeaders.get("authorization")??"";
+   if(!authorization.startsWith("Bearer ")) throw new Error("No staging authentication");
+   if(method==="GET" && (destination.searchParams.get("user_id")!=="eq."+exactOwner || destination.searchParams.get("project_id")!=="eq."+exactProject)) throw new Error("Radar fixture scope mismatch");
+   if(method!=="GET" && method!=="POST") throw new Error("Radar fixture method mismatch");
+   return fetch(backend+"/functions/v1/"+undefined,{method:"POST", headers:{authorization,apikey:publicKey,"x-fixture-proof":proof,"Content-Type":"application/json"},body:JSON.stringify(method==="GET"?{op:"read"}:{op:"insert",row:JSON.parse(String(init?.body))})});
+ };
+ const db=createClient(backend,publicKey,{global:{fetch:fixtureFetch},auth:{persistSession:false,autoRefreshToken:false}});
  const logged=await db.auth.signInWithPassword({email:fixtureEmail,password});
  if(logged.error || logged.data.user?.id!==exactOwner) return refused();
  try {
