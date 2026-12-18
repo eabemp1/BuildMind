@@ -3,8 +3,8 @@
  *
  * Tests for app/api/billing/checkout/route.ts
  *
- * Routing under test: Ghana (GH) pays in GHS through Paystack; everyone
- * else pays in USD through Polar. Auth, rate limit, FX and the founding
+ * Routing under test: Ghana (GH) pays in GHS through Paystack; new
+ * international checkout stays off during the Polar hold. Auth, FX and the founding
  * discount lookup are mocked so only the route's own logic is exercised.
  */
 
@@ -150,34 +150,20 @@ describe("POST /api/billing/checkout", () => {
     });
   });
 
-  describe("International (Polar, USD)", () => {
-    it("routes non-Ghana traffic to Polar and never calls Paystack", async () => {
-      const res = await POST(req("US"));
-      expect(res.status).toBe(200);
-      const body = await json(res);
-      expect(body.url).toBe("https://polar.sh/checkout/xyz");
-      expect(body.currency).toBe("USD");
+  describe("International checkout during the Polar release hold", () => {
+    it.each(["US", "NG", null])("does not create a charge or session for country %s", async (country) => {
+      const res = await POST(req(country));
+      expect(res.status).toBe(503);
+      expect(await json(res)).toEqual({ error: "International checkout is temporarily unavailable." });
       expect(fetchMock).not.toHaveBeenCalled();
-      expect(mockCreatePolar).toHaveBeenCalledWith(expect.objectContaining({ userId: USER.id, email: USER.email, plan: "builder" }));
+      expect(mockCreatePolar).not.toHaveBeenCalled();
     });
 
-    it("also uses Polar when the country is unknown", async () => {
-      const res = await POST(req(null));
-      expect(res.status).toBe(200);
-      expect(mockCreatePolar).toHaveBeenCalled();
-    });
-
-    it("passes the founding flag to Polar", async () => {
-      mockFounding.mockReturnValue(true);
-      await POST(req("US"));
-      expect(mockCreatePolar).toHaveBeenCalledWith(expect.objectContaining({ isFoundingMember: true }));
-    });
-
-    it("returns 502 when Polar fails", async () => {
-      mockCreatePolar.mockRejectedValue(new Error("POLAR_ACCESS_TOKEN is not set"));
-      const res = await POST(req("US"));
-      expect(res.status).toBe(502);
-      expect((await json(res)).error).toMatch(/POLAR_ACCESS_TOKEN/);
+    it("does not let a client override a non-Ghana server country", async () => {
+      const res = await POST(req("US", { plan: "builder", country: "GH" }));
+      expect(res.status).toBe(503);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(mockCreatePolar).not.toHaveBeenCalled();
     });
   });
 });
