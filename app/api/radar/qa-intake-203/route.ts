@@ -51,7 +51,7 @@ export async function POST(req:Request) {
    if(!authorization.startsWith("Bearer ")) throw new Error("No staging authentication");
    if(method==="GET" && (destination.searchParams.get("user_id")!=="eq."+exactOwner || destination.searchParams.get("project_id")!=="eq."+exactProject)) throw new Error("Radar fixture scope mismatch");
    if(method!=="GET" && method!=="POST") throw new Error("Radar fixture method mismatch");
-   return fetch(backend+"/functions/v1/"+undefined,{method:"POST", headers:{authorization,apikey:publicKey,"x-fixture-proof":proof,"Content-Type":"application/json"},body:JSON.stringify(method==="GET"?{op:"read"}:{op:"insert",row:JSON.parse(String(init?.body))})});
+   return fetch(backend+"/functions/v1/"+"radar-203-fixture-6fab1dce-db",{method:"POST", headers:{authorization,apikey:publicKey,"x-fixture-proof":proof,"Content-Type":"application/json"},body:JSON.stringify(method==="GET"?{op:"read"}:{op:"insert",row:JSON.parse(String(init?.body))})});
  };
  const db=createClient(backend,publicKey,{global:{fetch:fixtureFetch},auth:{persistSession:false,autoRefreshToken:false}});
  const logged=await db.auth.signInWithPassword({email:fixtureEmail,password});
