@@ -277,7 +277,9 @@ export function getWeeklyCriticPersona(
 }
 
 export function getISOWeekNumber(date: Date): number {
-  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  // Rotate on the same UTC Monday regardless of the runtime's local timezone.
+  const d = new Date(date.getTime());
+  d.setUTCHours(0, 0, 0, 0);
   const dayNum = d.getUTCDay() || 7;
   d.setUTCDate(d.getUTCDate() + 4 - dayNum);
   const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
