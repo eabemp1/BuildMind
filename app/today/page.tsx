@@ -1663,7 +1663,10 @@ function TodayContent() {
         }),
         stillCurrent,
         (committed) => {
-          const replacement: ActionData = { ...committed.data, isAI: true };
+          // A confirmed swap is detached from the rejected recommendation.
+          // Only carry the display fields, never the cache's decision metadata.
+          const { action, message, why, time } = committed.data;
+          const replacement: ActionData = { action, message, why, time, isAI: true };
           storage.setJSON(cacheKey, committed);
           storage.set(`bm_today_action_cache_ts_${userId}`, String(Date.parse(committed.generatedAt)));
           if (aiAction.radarItemId) { markUndone(aiAction.radarItemId); setRadarOriginal(null); }
