@@ -8,7 +8,7 @@
  * discount lookup are mocked so only the route's own logic is exercised.
  */
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const { mockGetUser, mockCreatePolar, mockFounding } = vi.hoisted(() => ({
   mockGetUser: vi.fn(),
@@ -70,7 +70,11 @@ function paystackOk() {
 
 let fetchMock: ReturnType<typeof vi.fn>;
 
+afterEach(() => vi.unstubAllEnvs());
 beforeEach(() => {
+  vi.stubEnv("VERCEL_ENV","production");
+  vi.stubEnv("POLAR_SERVER","production");
+  vi.stubEnv("POLAR_LIVE_BILLING","1");
   process.env.PAYSTACK_SECRET_KEY = "sk_test_key";
   process.env.PAYSTACK_BUILDER_PLAN_CODE = "PLN_builder_monthly";
   mockGetUser.mockReset().mockResolvedValue({ data: { user: USER }, error: null });
@@ -85,6 +89,14 @@ describe("POST /api/billing/checkout", () => {
     mockGetUser.mockResolvedValue({ data: { user: null }, error: null });
     const res = await POST(req("GH"));
     expect(res.status).toBe(401);
+  });
+
+  it("keeps international checkout off until explicitly enabled, without touching Paystack", async () => {
+    vi.stubEnv("POLAR_LIVE_BILLING","");
+    expect((await POST(req("US"))).status).toBe(503);
+    expect(mockCreatePolar).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect((await POST(req("GH"))).status).toBe(200);
   });
 
   describe("Ghana (Paystack, GHS)", () => {

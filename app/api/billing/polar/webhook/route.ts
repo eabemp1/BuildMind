@@ -1,200 +1,59 @@
 import type { NextRequest } from "next/server";
+import type { Order } from "@polar-sh/sdk/models/components/order";
+import type { Subscription } from "@polar-sh/sdk/models/components/subscription";
 import { Webhook } from "standardwebhooks";
 import { WebhookOrderPaidPayload$inboundSchema } from "@polar-sh/sdk/models/components/webhookorderpaidpayload";
 import { WebhookSubscriptionCanceledPayload$inboundSchema } from "@polar-sh/sdk/models/components/webhooksubscriptioncanceledpayload";
 import { WebhookSubscriptionUncanceledPayload$inboundSchema } from "@polar-sh/sdk/models/components/webhooksubscriptionuncanceledpayload";
 import { WebhookSubscriptionRevokedPayload$inboundSchema } from "@polar-sh/sdk/models/components/webhooksubscriptionrevokedpayload";
-import { Webhooks } from "@polar-sh/nextjs";
-import { persistUserPlan, resolveUserIdByEmail, scheduleCancellation, clearScheduledCancellation } from "@/lib/billing/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { hasPolarSandboxPreview } from "@/lib/billing/polarPreview";
+import { hasPolarLiveBilling, hasPolarSandboxPreview } from "@/lib/billing/polarPreview";
 import { logError } from "@/lib/server/logger";
 
-/**
- * app/api/billing/polar/webhook/route.ts
- *
- * Handles Polar events for international (non-Ghana) checkout — the
- * counterpart to app/api/billing/paystack/webhook/route.ts. Both funnel
- * into the SAME persistUserPlan(), so downstream code (plan gates, the
- * founding-member badge, AI usage quotas) doesn't need to know which
- * processor a given user paid through.
- *
- * @polar-sh/nextjs's Webhooks() adapter verifies the signature for us
- * (using POLAR_WEBHOOK_SECRET) — no manual HMAC code needed, unlike the
- * Paystack webhook which verifies by hand.
- */
-
-function resolveUserId(payload: {
-  data: { metadata?: Record<string, unknown> | null; customer?: { externalId?: string | null; email?: string | null } | null };
-}): { userId: string | null; email: string | null } {
-  const metaUserId = payload.data.metadata?.user_id;
-  const userId =
-    (typeof metaUserId === "string" && metaUserId.trim()) ||
-    payload.data.customer?.externalId ||
-    null;
-  const email = payload.data.customer?.email?.trim().toLowerCase() ?? null;
-  return { userId, email };
-}
-
-async function isFoundingCharge(
-  metadata: Record<string, unknown> | null | undefined,
-  userId: string | null,
-): Promise<boolean> {
-  const metaFlag = metadata?.founding_member;
-  if (metaFlag === true || metaFlag === "true") return true;
-  if (!userId) return false;
-  try {
-    const admin = createAdminClient();
-    const { data } = await admin
-      .from("subscriptions")
-      .select("is_founding_member")
-      .eq("user_id", userId)
-      .maybeSingle();
-    return Boolean(data?.is_founding_member);
-  } catch {
-    return false;
-  }
-}
-
-async function grantAccess(payload: {
-  data: {
-    id?: string;
-    amount?: number | null;
-    currency?: string | null;
-    metadata?: Record<string, unknown> | null;
-    customer?: { externalId?: string | null; email?: string | null } | null;
-    subscriptionId?: string | null;
-    subscription?: {
-      id: string;
-      currentPeriodStart: Date;
-      currentPeriodEnd: Date;
-    } | null;
-  };
-}) {
-  const { userId: metaUserId, email } = resolveUserId(payload);
-  let userId = metaUserId;
-
-  // Fallback: resolve by email if metadata/externalId didn't carry a user_id
-  // (shouldn't normally happen — we always pass externalCustomerId + metadata
-  // at checkout — but mirrors the Paystack webhook's defensive fallback).
-  if (!userId && email) {
-    userId = await resolveUserIdByEmail(email);
-  }
-
-  if (!userId) {
-    logError("polar-webhook/grantAccess", new Error("Could not resolve user_id for Polar event"), {
-      polarObjectId: payload.data.id,
-      email,
-    });
-    return;
-  }
-
-  const founding = await isFoundingCharge(payload.data.metadata, userId);
-  const subscription = payload.data.subscription;
-  const start = subscription?.currentPeriodStart;
-  const end = subscription?.currentPeriodEnd;
-  const providerPeriod = subscription && subscription.id === payload.data.subscriptionId &&
-    start instanceof Date && end instanceof Date &&
-    Number.isFinite(start.getTime()) && Number.isFinite(end.getTime()) && end > start
-      ? { periodStart: start.toISOString(), periodEnd: end.toISOString() }
-      : {};
-
-  await persistUserPlan(userId, "builder", {
-    provider: "polar",
-    status: "active",
-    reference: payload.data.id ?? null,
-    subscriptionId: payload.data.subscriptionId ?? null,
-    ...providerPeriod,
-    customerEmail: email,
-    amountMinor: payload.data.amount ?? null,
-    currency: (payload.data.currency ?? "USD").toUpperCase(),
-    isFoundingMember: founding,
-    meta: { billing_interval: "monthly", source: "polar" },
-  });
-}
-
-const preview = process.env.VERCEL_ENV === "preview";
-const productionSecret = process.env.POLAR_WEBHOOK_SECRET;
-const sandboxSecret = process.env.POLAR_SANDBOX_WEBHOOK_SECRET?.trim();
-const webhookSecret = preview
-  ? (hasPolarSandboxPreview() && sandboxSecret !== productionSecret?.trim() ? sandboxSecret : undefined)
-  : productionSecret;
-
-// A Preview must never accept a signature using the live signing key.
-const eventHandlers = {
-
-  // Fires once a checkout's order is actually paid — the reliable signal
-  // for "grant access now," same role as Paystack's charge.success.
-  onOrderPaid: async (payload: Parameters<typeof grantAccess>[0]) => {
-    try {
-      await grantAccess(payload);
-    } catch (err) {
-      logError("polar-webhook/onOrderPaid", err);
-      // Rethrow so the webhook returns 500 and Polar retries. Swallowing it
-      // here meant a transient DB error left a paying customer on Free.
-      throw err;
-    }
-  },
-
-  // A subscription can be created before payment. Only paid orders grant access.
-
-  // Customer cancelled: billing stops, access continues to period end.
-  onSubscriptionCanceled: async (payload: Parameters<typeof resolveUserId>[0]) => {
-    try {
-      const { userId: metaUserId, email } = resolveUserId(payload);
-      const userId = metaUserId ?? (email ? await resolveUserIdByEmail(email) : null);
-      if (!userId) return;
-      await scheduleCancellation(userId, { email, reason: "polar_canceled" });
-    } catch (err) {
-      logError("polar-webhook/onSubscriptionCanceled", err);
-      throw err;
-    }
-  },
-
-  // Customer changed their mind before the period ended.
-  onSubscriptionUncanceled: async (payload: Parameters<typeof resolveUserId>[0]) => {
-    try {
-      const { userId: metaUserId, email } = resolveUserId(payload);
-      const userId = metaUserId ?? (email ? await resolveUserIdByEmail(email) : null);
-      if (!userId) return;
-      await clearScheduledCancellation(userId);
-    } catch (err) {
-      logError("polar-webhook/onSubscriptionUncanceled", err);
-      throw err;
-    }
-  },
-
-  // Subscription canceled/revoked — downgrade back to free. Does NOT touch
-  // is_founding_member (that's a permanent discount-eligibility flag, not
-  // tied to whether they currently have an active subscription).
-  onSubscriptionRevoked: async (payload: Parameters<typeof resolveUserId>[0]) => {
-    try {
-      const { userId: metaUserId, email } = resolveUserId(payload);
-      const userId = metaUserId ?? (email ? await resolveUserIdByEmail(email) : null);
-      if (!userId) return;
-      await persistUserPlan(userId, "free", {
-        provider: "polar",
-        status: "canceled",
-        customerEmail: email,
-        meta: { source: "polar", reason: "subscription_revoked" },
-      });
-    } catch (err) {
-      logError("polar-webhook/onSubscriptionRevoked", err);
-      // Rethrow so the webhook returns 500 and Polar retries. Swallowing it
-      // here meant a transient DB error left a paying customer on Free.
-      throw err;
-    }
-  },
-} satisfies Partial<Parameters<typeof Webhooks>[0]>;
-
-const handleProduction = productionSecret ? Webhooks({ webhookSecret: productionSecret, ...eventHandlers }) : null;
 const signedHeaders = ["webhook-id", "webhook-timestamp", "webhook-signature"] as const;
 const limit = 128_000;
+const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 
-async function handleSandbox(request: NextRequest) {
-  const userId = process.env.POLAR_SANDBOX_QA_USER_ID?.trim();
-  const productId = process.env.POLAR_BUILDER_PRODUCT_ID?.trim();
-  if (!webhookSecret?.startsWith("whsec_") || !userId || !productId) return new Response(null, { status: 503 });
+function owner(data: Order | Subscription): string | null {
+  const id = data.customer.externalId;
+  if (!id || !uuid.test(id) || data.customer.id !== data.customerId) return null;
+  if (data.metadata.user_id !== undefined && data.metadata.user_id !== id) return null;
+  return id;
+}
+
+async function project(event: Record<string, unknown>) {
+  try {
+    const { data, error } = await createAdminClient().rpc("apply_polar_entitlement", event);
+    if (error) throw error;
+    switch (data) {
+      case "applied": case "duplicate": case "stale":
+        return Response.json({ received: true });
+      case "invalid": case "ownership_mismatch":
+        return new Response(null, { status: 204 });
+      case "awaiting_first_order": case "legacy_unverified":
+        // Do not lose ordered state on an uninitialized account; operations can reconcile
+        // the trusted baseline first and then let the provider retry this exact event.
+        return new Response(null, { status: 503 });
+      default: throw new Error("Unexpected Polar projection result");
+    }
+  } catch {
+    logError("polar-webhook/commit", new Error("Polar entitlement projection unavailable"));
+    return new Response(null, { status: 500 });
+  }
+}
+
+export async function POST(request: NextRequest) {
+  const preview = process.env.VERCEL_ENV === "preview";
+  const liveSecret = process.env.POLAR_WEBHOOK_SECRET?.trim();
+  const sandboxSecret = process.env.POLAR_SANDBOX_WEBHOOK_SECRET?.trim();
+  const secret = preview
+    ? (hasPolarSandboxPreview() && sandboxSecret !== liveSecret ? sandboxSecret : undefined)
+    : (hasPolarLiveBilling() && liveSecret !== sandboxSecret ? liveSecret : undefined);
+  const builder = process.env.POLAR_BUILDER_PRODUCT_ID?.trim();
+  const africa = !preview && process.env.POLAR_AFRICA_PRODUCT_ID?.trim();
+  const qaId = preview ? process.env.POLAR_SANDBOX_QA_USER_ID?.trim() : undefined;
+  if (!secret?.startsWith("whsec_") || !builder || (preview && !qaId)) return new Response(null, { status: 503 });
+
   const headers = Object.fromEntries(signedHeaders.map(name => [name, request.headers.get(name) ?? ""]));
   if (signedHeaders.some(name => !headers[name])) return new Response(null, { status: 403 });
   if (!request.body || Number(request.headers.get("content-length")) > limit) return new Response(null, { status: 413 });
@@ -210,57 +69,63 @@ async function handleSandbox(request: NextRequest) {
       chunks.push(value);
     }
   } catch { return new Response(null, { status: 400 }); }
+
   let decoded: unknown;
   try {
     const body = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks, size));
-    decoded = new Webhook(webhookSecret).verify(body, headers);
+    decoded = new Webhook(secret).verify(body, headers);
   } catch { return new Response(null, { status: 403 }); }
   if (!decoded || typeof decoded !== "object" || !("type" in decoded)) return new Response(null, { status: 400 });
-  const allow = (data: { productId?: string | null; customer?: { externalId?: string | null }; metadata?: Record<string, unknown> }) =>
-    data.productId === productId && data.customer?.externalId === userId &&
-    (data.metadata?.user_id === undefined || data.metadata.user_id === userId);
-  switch (decoded.type) {
-    case "order.paid": {
-      const parsed = WebhookOrderPaidPayload$inboundSchema.safeParse(decoded);
-      if (!parsed.success) return new Response(null, { status: 400 });
-      const order = parsed.data.data;
-      // Polar's order schema uses totalAmount (minor units), not amount.
-      // The sandbox proof requires a nonzero order, not a free invoice.
-      if (!order.paid || !allow(order) || !Number.isSafeInteger(order.totalAmount) || order.totalAmount <= 0) {
-        return new Response(null, { status: 204 });
-      }
-      await eventHandlers.onOrderPaid({ data: { ...order, amount: order.totalAmount } });
-      break;
-    }
-    case "subscription.canceled": {
-      const parsed = WebhookSubscriptionCanceledPayload$inboundSchema.safeParse(decoded);
-      if (!parsed.success) return new Response(null, { status: 400 });
-      if (!allow(parsed.data.data)) return new Response(null, { status: 204 });
-      await eventHandlers.onSubscriptionCanceled(parsed.data);
-      break;
-    }
-    case "subscription.uncanceled": {
-      const parsed = WebhookSubscriptionUncanceledPayload$inboundSchema.safeParse(decoded);
-      if (!parsed.success) return new Response(null, { status: 400 });
-      if (!allow(parsed.data.data)) return new Response(null, { status: 204 });
-      await eventHandlers.onSubscriptionUncanceled(parsed.data);
-      break;
-    }
-    case "subscription.revoked": {
-      const parsed = WebhookSubscriptionRevokedPayload$inboundSchema.safeParse(decoded);
-      if (!parsed.success) return new Response(null, { status: 400 });
-      if (!allow(parsed.data.data)) return new Response(null, { status: 204 });
-      await eventHandlers.onSubscriptionRevoked(parsed.data);
-      break;
-    }
-    default:
-      return new Response(null, { status: 204 });
-  }
-  return Response.json({ received: true });
-}
 
-export async function POST(request: NextRequest) {
-  if (preview) return handleSandbox(request);
-  if (!handleProduction) return Response.json({ received: false }, { status: 503 });
-  return handleProduction(request);
+  function common(kind: string, time: Date, data: Order | Subscription) {
+    const userId = owner(data);
+    if (!userId || (qaId && userId !== qaId) || !data.productId ||
+      (data.productId !== builder && data.productId !== africa) || !Number.isFinite(time.getTime())) return null;
+    return {
+      p_user_id: userId, p_event_kind: kind, p_event_id: headers["webhook-id"],
+      p_occurred_at: time.toISOString(), p_customer_id: data.customerId, p_product_id: data.productId,
+    };
+  }
+
+  if (decoded.type === "order.paid") {
+    const parsed = WebhookOrderPaidPayload$inboundSchema.safeParse(decoded);
+    if (!parsed.success) return new Response(null, { status: 400 });
+    const { data: order, timestamp } = parsed.data;
+    const base = common(parsed.data.type, timestamp, order);
+    const sub = order.subscription;
+    const time = timestamp.getTime();
+    // No generic subscription lookup or local 30-day fallback: this signed order
+    // must contain its exact paid interval and match the customer and product.
+    if (!base || !order.paid || order.status !== "paid" ||
+      !Number.isSafeInteger(order.totalAmount) || order.totalAmount <= 0 || order.totalAmount > 2147483647 ||
+      order.currency.toUpperCase() !== "USD" ||
+      (order.billingReason !== "subscription_create" && order.billingReason !== "subscription_cycle") ||
+      !sub || sub.id !== order.subscriptionId || sub.customerId !== order.customerId || sub.productId !== order.productId ||
+      !(time >= sub.currentPeriodStart.getTime() && time < sub.currentPeriodEnd.getTime())) {
+      return new Response(null, { status: 204 });
+    }
+    return project({
+      ...base, p_order_id: order.id, p_reason: order.billingReason,
+      p_subscription_id: sub.id, p_period_start: sub.currentPeriodStart.toISOString(),
+      p_period_end: sub.currentPeriodEnd.toISOString(), p_amount_minor: order.totalAmount,
+      p_currency: "USD", p_founding: false, // preserve pre-existing DB eligibility; never grant from event metadata
+    });
+  }
+
+  const lifecycle = decoded.type === "subscription.canceled" ? WebhookSubscriptionCanceledPayload$inboundSchema
+    : decoded.type === "subscription.uncanceled" ? WebhookSubscriptionUncanceledPayload$inboundSchema
+    : decoded.type === "subscription.revoked" ? WebhookSubscriptionRevokedPayload$inboundSchema : null;
+  if (!lifecycle) return new Response(null, { status: 204 });
+  const parsed = lifecycle.safeParse(decoded);
+  if (!parsed.success) return new Response(null, { status: 400 });
+  const { type, timestamp, data } = parsed.data;
+  const base = common(type, timestamp, data);
+  if (!base || (type === "subscription.uncanceled" && data.cancelAtPeriodEnd) ||
+      (type === "subscription.revoked" && data.status !== "canceled")) return new Response(null, { status: 204 });
+  // End-of-period cancellation cannot shorten the paid interval. Only revocation
+  // removes entitlement immediately, and it is a distinct authenticated event.
+  return project({
+    ...base, p_order_id: null, p_reason: null, p_subscription_id: data.id,
+    p_period_start: null, p_period_end: null, p_amount_minor: null, p_currency: null, p_founding: false,
+  });
 }

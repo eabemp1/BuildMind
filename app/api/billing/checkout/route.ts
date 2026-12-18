@@ -6,7 +6,7 @@ import { getClientIp, rateLimitAsync } from "@/lib/server/rateLimit";
 import { usdToPesewas } from "@/lib/fx";
 import { effectiveTier, normalizeCountryCode, pickGhsPlanCode, tierPriceUsd, tierPriceCents } from "@/lib/billing/regionalPricing";
 import { createPolarCheckout } from "@/lib/billing/polar";
-import { hasPolarSandboxPreview } from "@/lib/billing/polarPreview";
+import { hasPolarLiveBilling, hasPolarSandboxPreview } from "@/lib/billing/polarPreview";
 
 /**
  * Countries billed in GHS via the local Paystack plan.
@@ -117,6 +117,9 @@ export async function POST(req: Request) {
   // + tax compliance directly, so this path no longer depends on that
   // approval at all.
   if (!isGhs) {
+    if (!isPreview && !hasPolarLiveBilling()) {
+      return NextResponse.json({ error: "International checkout is not available yet." }, { status: 503 });
+    }
     const amountCents = tierPriceCents(tier, isFoundingMember, plan);
     try {
       const checkout = await createPolarCheckout({

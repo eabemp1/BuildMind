@@ -13,3 +13,10 @@ export function hasPolarSandboxPreview(): boolean {
     return false;
   }
 }
+
+/** The existing staging authorization does not activate any live Polar path. */
+export function hasPolarLiveBilling(): boolean {
+  return process.env.VERCEL_ENV === "production" &&
+    process.env.POLAR_SERVER?.trim() === "production" &&
+    process.env.POLAR_LIVE_BILLING === "1";
+}
