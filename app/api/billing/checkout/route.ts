@@ -4,12 +4,11 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { normalizePlan, type Plan } from "@/lib/plan";
 import { getClientIp, rateLimitAsync } from "@/lib/server/rateLimit";
 import { usdToPesewas } from "@/lib/fx";
-import { effectiveTier, normalizeCountryCode, pickGhsPlanCode, tierPriceUsd, tierPriceCents } from "@/lib/billing/regionalPricing";
-import { createPolarCheckout } from "@/lib/billing/polar";
+import { effectiveTier, normalizeCountryCode, pickGhsPlanCode, tierPriceUsd } from "@/lib/billing/regionalPricing";
 
 /**
  * Countries billed in GHS via the local Paystack plan.
- * Everyone else is billed in USD.
+ * International checkout is held while Polar billing is unqualified.
  */
 const GHS_COUNTRIES = new Set(["GH", "GHANA"]);
 
@@ -94,31 +93,13 @@ export async function POST(req: Request) {
   const isGhs = GHS_COUNTRIES.has(country);
   const baseUrl = appUrl(req);
 
-  // ── International (non-Ghana) — route through Polar ─────────────────────
-  // FIX: previously attempted a Paystack USD charge here, which silently
-  // failed for every non-Ghana customer because Paystack has not approved
-  // international payments on this account (a pending compliance review, not
-  // a code issue). Polar acts as Merchant of Record and handles global cards
-  // + tax compliance directly, so this path no longer depends on that
-  // approval at all.
+  // Keep checkout and the webhook on the same hold; do not create a
+  // payable session when Polar entitlement delivery is unavailable.
   if (!isGhs) {
-    const amountCents = tierPriceCents(tier, isFoundingMember, plan);
-    try {
-      const checkout = await createPolarCheckout({
-        userId: user.id,
-        email: user.email,
-        successUrl: `${baseUrl}/upgrade`,
-        amountCents,
-        plan,
-        isFoundingMember,
-        priceTier: tier,
-      });
-      return NextResponse.json({ url: checkout.url, plan, recurring: true, currency: "USD", tier });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Could not create checkout session";
-      console.error("[checkout] Polar checkout failed:", msg);
-      return NextResponse.json({ error: msg }, { status: 502 });
-    }
+    return NextResponse.json(
+      { error: "International checkout is temporarily unavailable." },
+      { status: 503, headers: { "Cache-Control": "no-store" } },
+    );
   }
 
   // ── Ghana — unchanged, still Paystack ───────────────────────────────────
