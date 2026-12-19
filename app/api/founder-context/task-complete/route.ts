@@ -10,7 +10,7 @@
  *     no log_row_id is present — see PATCH 1 below for why the unconditional
  *     version was double-counting every completion.
  */
-import { createHash } from "node:crypto";
+import { todayCheckInActionIdentity } from "@/lib/today/checkInIdentity";
 import { NextResponse } from "next/server";
 import { countsAsDone } from "@/lib/taskOutcome";
 import { createClient } from "@/lib/supabase/server";
@@ -24,6 +24,7 @@ import { actionCategoryLabelOrNull, inferActionType } from "@/lib/actionClassifi
 import { deduplicateTags } from "@/lib/founderMemory";
 import { resolveDayKey } from "@/lib/dayKey";
 import { recordActionOutcome, markIgnoredAfter24h } from "@/lib/learning";
+import { mapOutcomeToLifecycle, markRecommendationObserved } from "@/lib/recommendationLifecycle";
 
 export async function POST(req: Request) {
   const supabase = await createClient();
@@ -47,7 +48,7 @@ export async function POST(req: Request) {
   )) return NextResponse.json({ ok: false, error: "Invalid check-in operation." }, { status: 400 });
   const admin = createAdminClient();
   const actionIdentity = keyed
-    ? createHash("sha256").update(JSON.stringify([taskTitle, stage, log_row_id, recommendation_id])).digest("hex")
+    ? todayCheckInActionIdentity(taskTitle, stage, log_row_id, recommendation_id)
     : null;
   if (confirmOnly) {
     const { data, error } = await admin.from("today_checkin_receipts").select("score_result")
@@ -349,19 +350,10 @@ export async function POST(req: Request) {
   // fire reflexion-outcome itself for Today's completion flow (removed from
   // app/today/page.tsx) — this is now the one, awaited, verified path.
   //
-  // Mapping note: this block's `outcome` param comes from app/today/page.tsx's
-  // `Outcome` type — "completed" | "blocked" | "partial" | "learned" — never
-  // "skipped". The mapping below was previously
-  // `outcome === "blocked" ? "partial" : outcome === "skipped" ? "overridden" : "completed"`,
-  // which — since "skipped" never actually arrives from Today — silently
-  // recorded every real "partial" and "learned" outcome as "completed" in
-  // reflexion_learning_log. Replaced with the mapping app/today/page.tsx's
-  // own (now-removed) reflexion-outcome call used, which is the one that
-  // actually matches ActionOutcome's real cases.
-  const mappedOutcome: "completed" | "overridden" | "partial" =
-    outcome === "completed" ? "completed" :
-    outcome === "blocked"   ? "overridden" :
-    "partial"; // "partial" and "learned" both count as partial signal, not a full completion
+  // Keep the durable check-in's raw outcome and the legacy operational logs in
+  // their existing formats, but never let the two logs disagree about whether
+  // the work was completed. The mapped value is not a business impact result.
+  const lifecycle = mapOutcomeToLifecycle(outcome);
 
   async function insertFallbackLog(userId: string) {
     // FIX: supabase-js does NOT throw on a failed insert — it resolves with
@@ -376,7 +368,7 @@ export async function POST(req: Request) {
       stage: stage || ctx?.current_stage || null,
       action_shown: taskTitle || null,
       action_type: inferActionType(taskTitle || ""),
-      outcome: mappedOutcome,
+      outcome: lifecycle.outcome,
       outcome_recorded_at: new Date().toISOString(),
       session_id: `task_complete:${userId}:${Date.now()}`,
     };
@@ -384,11 +376,13 @@ export async function POST(req: Request) {
       const { error } = await admin.from("reflexion_learning_log").insert({
         ...base,
         evidence_produced: outcome === "completed" ? taskTitle || null : null,
-        outcome_quality: outcome === "completed" ? "useful" : "none",
+        outcome_quality: lifecycle.quality,
+        ...(lifecycle.event === "blocked" ? { blocked_at: base.outcome_recorded_at } : {}),
         lifecycle_events: [{
-          type: outcome === "completed" ? "completed" : outcome === "blocked" ? "blocked" : "skipped",
-          at: new Date().toISOString(),
-          note: taskTitle || null,
+          type: lifecycle.event,
+          at: base.outcome_recorded_at,
+          note: lifecycle.event === "blocked" ? null : taskTitle || null,
+          metadata: { taskTitle, reportedOutcome: outcome },
         }],
       });
       if (!error) return;
@@ -400,17 +394,51 @@ export async function POST(req: Request) {
     }
   }
 
-  if (log_row_id) {
+  // Older tabs and retries can carry the ID of a different action. A check-in
+  // still records operational progress, but only updates an existing learning
+  // row if the exact shown action belongs to this owner and project.
+  let linkedRowId: string | null = null;
+  if (keyed && typeof log_row_id === "string" && uuid.test(log_row_id) && recommendation_id === log_row_id &&
+      typeof projectId === "string" && uuid.test(projectId) &&
+      typeof taskTitle === "string" && taskTitle.trim()) {
+    try {
+      const { data: cached, error: cacheError } = await admin.from("user_behavior_state")
+        .select("value").eq("user_id", user.id).eq("key", "today_action_cache").maybeSingle();
+      const active = cached?.value as {
+        projectId?: string; date?: string;
+        data?: { action?: string; log_row_id?: string; intelligence?: { recommendation_id?: string } };
+      } | null;
+      if (!cacheError && active?.projectId === projectId && active.date === today &&
+          active.data?.action === taskTitle && active.data.log_row_id === log_row_id &&
+          active.data.intelligence?.recommendation_id === log_row_id) {
+        const { data: shown, error } = await admin
+          .from("reflexion_learning_log")
+          .select("id")
+          .eq("id", log_row_id)
+          .eq("user_id", user.id)
+          .eq("project_id", projectId)
+          .eq("action_shown", taskTitle)
+          .not("recommendation_shown_at", "is", null)
+          .is("evidence_match_score", null)
+          .maybeSingle();
+        if (!error && shown?.id === log_row_id) linkedRowId = log_row_id;
+      }
+    } catch {
+      // A missing or unconfirmed row must not borrow another action's history.
+    }
+  }
+  if (linkedRowId) {
+    if (lifecycle.event === "blocked") {
+      await markRecommendationObserved(admin, {
+        userId: user.id, recommendationId: linkedRowId, taskTitle, outcome,
+      });
+    }
     const updated = await recordActionOutcome({
-      logRowId: log_row_id,
+      logRowId: linkedRowId,
       userId: user.id,
-      outcome: mappedOutcome,
+      onlyUnscored: true,
+      outcome: lifecycle.outcome,
     }).catch(() => false);
-    // The row the client referenced didn't update (wrong id, RLS mismatch,
-    // or it genuinely doesn't exist) — fall through to the same fallback
-    // insert used when there was no log_row_id at all, so the completion
-    // still gets recorded somewhere rather than silently vanishing a
-    // second way.
     if (!updated) await insertFallbackLog(user.id);
   } else {
     await insertFallbackLog(user.id);
@@ -431,7 +459,7 @@ export async function POST(req: Request) {
       project_id: projectId || null,
       stage:     stage || ctx?.current_stage || null,
       action_shown: taskTitle || null,
-      outcome:   outcome === "blocked" ? "partial" : outcome === "skipped" ? "overridden" : "completed",
+      outcome:   lifecycle.outcome,
       created_at: new Date().toISOString(),
     };
     const { error: alErr } = await admin.from("action_logs").insert(row);
@@ -447,11 +475,11 @@ export async function POST(req: Request) {
   // Preserve the recommendation identity across the Today -> Reflect handoff.
   // This is deliberately non-blocking: task completion must remain resilient
   // when the behavior-state cache is unavailable.
-  if (typeof recommendation_id === "string" && recommendation_id) {
+  if (keyed && linkedRowId && recommendation_id === linkedRowId) {
     admin.from("user_behavior_state").upsert({
       user_id: user.id,
       key: "today_recommendation_id",
-      value: recommendation_id,
+      value: linkedRowId,
       updated_at: new Date().toISOString(),
     }, { onConflict: "user_id,key" }).then(() => {}, () => {});
   }
