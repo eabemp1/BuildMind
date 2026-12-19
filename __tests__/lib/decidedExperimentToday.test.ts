@@ -12,7 +12,11 @@ vi.mock("@/lib/supabase/admin", () => ({createAdminClient:()=>({
 })}));
 vi.mock("@/app/api/ai/_planCheck", () => ({getRouteUser:async()=>({userId:"u"})}));
 vi.mock("@/lib/projectFacts", () => ({factsBlock:()=>"",loadFacts:async()=>[]}));
-vi.mock("@/lib/testMode", () => ({testModeRule:()=>"",loadTestMode:async()=>f.test}));
+vi.mock("@/lib/testMode", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/testMode")>(),
+  testModeRule: () => "",
+  loadTestMode: async () => f.test,
+}));
 vi.mock("@/lib/constraints", () => ({constraintsRule:()=>"",loadConstraints:async()=>[]}));
 vi.mock("@/lib/radar/store", () => ({radarPromptBlock:async()=>""}));
 vi.mock("@/lib/work/outcomeServer", () => ({
@@ -25,6 +29,9 @@ describe("Today experiment context admission", () => {
   beforeEach(() => {
     f.enabled=true;f.live=true;f.test=false;
     f.db=new FakeDb({
+      // Exercise the real event route's owned-project mode lookup, independently
+      // of the mocked Today read guard.
+      projects:[{id:"p",user_id:"u",name:"Bookings for local shops",description:"Simple appointment scheduling"}],
       milestones:[{id:"m",user_id:"u",project_id:"p",title:"First validated buyer",status:"in_progress"}],
       customer_experiments:[{id:"e",user_id:"u",project_id:"p",milestone_id:"m",status:"decided",decision:"change_message",goal:"Find first buyer",updated_at:t(2)}],
       experiment_events:[{id:"decline",experiment_id:"e",user_id:"u",who:"fixture",kind:"declined",created_at:t(4)}],
@@ -65,6 +72,7 @@ describe("Today experiment context admission", () => {
     expect(after).toContain("confirm a start date and one measurable success criterion");
     expect(after).not.toContain("different message");
     const { event: pilot } = await response.json();
+    expect(pilot).toMatchObject({ experiment_id: experimentId, synthetic: false });
     const correction = await POST(new Request("https://example.invalid/api/experiments/events", {
       method: "POST", body: JSON.stringify({
         experimentId, who: pilot.who, kind: "replied", correctsId: pilot.id,
@@ -81,6 +89,20 @@ describe("Today experiment context admission", () => {
     expect(await facts()).toContain("different message");
     expect(await facts()).not.toContain("confirm a start date");
     expect(experiment).toMatchObject({ status: "decided", decision: "change_message", updated_at: decidedAt });
+  });
+
+  it("does not save a pilot against a project owned by someone else", async () => {
+    const { POST } = await import("@/app/api/experiments/events/route");
+    const experimentId = "10000000-0000-4000-8000-000000000003";
+    f.db.rows("customer_experiments")[0].id = experimentId;
+    f.db.rows("projects")[0].user_id = "different-owner";
+    const before = [...f.db.rows("experiment_events")];
+
+    const response = await POST(new Request("https://example.invalid/api/experiments/events", {
+      method: "POST", body: JSON.stringify({ experimentId, who: "New founder", kind: "pilot_agreed" }),
+    }));
+    expect(response.status).toBe(503);
+    expect(f.db.rows("experiment_events")).toEqual(before);
   });
 
   it("still refreshes the activity time of a running experiment", async () => {

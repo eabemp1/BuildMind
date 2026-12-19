@@ -39,6 +39,14 @@ describe("recorded experiments improve only the right next decision", () => {
     expect(ended).toContain("Do not restart");
     expect(ended).not.toContain("confirm a start date");
   });
+  it("does not turn a legacy correction of a test entry into a real pilot recommendation", () => {
+    const declined = event("declined");
+    const testCorrection = event("replied", { id:"test", corrects_id:declined.id, synthetic:true, created_at:"2026-12-16T09:10:00Z" });
+    const apparentPilot = event("pilot_agreed", { id:"apparent", corrects_id:testCorrection.id, created_at:"2026-12-16T10:00:00Z" });
+    const text = guide({ ...base, events:[declined,testCorrection,apparentPilot] });
+    expect(text).toContain("different message");
+    expect(text).not.toContain("confirm a start date");
+  });
   it("does not count a self-reported paid entry alone as verified revenue or progress", () => {
     expect(guide({ ...base, decision:"continue", events:[event("paid")] })).toBe("");
   });
