@@ -3,12 +3,12 @@
  *
  * Tests for app/api/billing/checkout/route.ts
  *
- * Routing under test: Ghana (GH) pays in GHS through Paystack; new
- * international checkout stays off during the Polar hold. Auth, FX and the founding
+ * Routing under test: Ghana (GH) pays in GHS through Paystack; everyone
+ * else pays in USD through Polar. Auth, rate limit, FX and the founding
  * discount lookup are mocked so only the route's own logic is exercised.
  */
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const { mockGetUser, mockCreatePolar, mockFounding } = vi.hoisted(() => ({
   mockGetUser: vi.fn(),
@@ -44,7 +44,7 @@ vi.mock("../../lib/billing/polar", () => ({
 vi.mock("next/server", () => ({
   NextResponse: {
     json: (body: unknown, init?: ResponseInit) =>
-      new Response(JSON.stringify(body), { ...init, headers: { "Content-Type": "application/json" } }),
+      new Response(JSON.stringify(body), { ...init, headers: { "Content-Type": "application/json", ...init?.headers } }),
   },
 }));
 
@@ -70,7 +70,11 @@ function paystackOk() {
 
 let fetchMock: ReturnType<typeof vi.fn>;
 
+afterEach(() => vi.unstubAllEnvs());
 beforeEach(() => {
+  vi.stubEnv("VERCEL_ENV","production");
+  vi.stubEnv("POLAR_SERVER","production");
+  vi.stubEnv("POLAR_LIVE_BILLING","1");
   process.env.PAYSTACK_SECRET_KEY = "sk_test_key";
   process.env.PAYSTACK_BUILDER_PLAN_CODE = "PLN_builder_monthly";
   mockGetUser.mockReset().mockResolvedValue({ data: { user: USER }, error: null });
@@ -85,6 +89,34 @@ describe("POST /api/billing/checkout", () => {
     mockGetUser.mockResolvedValue({ data: { user: null }, error: null });
     const res = await POST(req("GH"));
     expect(res.status).toBe(401);
+  });
+
+  it("keeps international checkout off until explicitly enabled, without touching Paystack", async () => {
+    vi.stubEnv("POLAR_LIVE_BILLING","");
+    expect((await POST(req("US"))).status).toBe(503);
+    expect(mockCreatePolar).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect((await POST(req("GH"))).status).toBe(200);
+  });
+
+  describe("production hold after aligning with the live release", () => {
+    it.each(["US", "NG", null])("does not initialize a provider while held for country %s", async (country) => {
+      vi.stubEnv("POLAR_LIVE_BILLING", "");
+      const res = await POST(req(country));
+      expect(res.status).toBe(503);
+      expect(res.headers.get("Cache-Control")).toBe("no-store");
+      expect(await json(res)).toEqual({ error: "International checkout is temporarily unavailable." });
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(mockCreatePolar).not.toHaveBeenCalled();
+    });
+
+    it("does not let a client override a non-Ghana server country during the hold", async () => {
+      vi.stubEnv("POLAR_LIVE_BILLING", "");
+      const res = await POST(req("US", { plan: "builder", country: "GH" }));
+      expect(res.status).toBe(503);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(mockCreatePolar).not.toHaveBeenCalled();
+    });
   });
 
   describe("Ghana (Paystack, GHS)", () => {
@@ -150,20 +182,87 @@ describe("POST /api/billing/checkout", () => {
     });
   });
 
-  describe("International checkout during the Polar release hold", () => {
-    it.each(["US", "NG", null])("does not create a charge or session for country %s", async (country) => {
-      const res = await POST(req(country));
-      expect(res.status).toBe(503);
-      expect(await json(res)).toEqual({ error: "International checkout is temporarily unavailable." });
+  describe("International (Polar, USD)", () => {
+    it("routes non-Ghana traffic to Polar and never calls Paystack", async () => {
+      const res = await POST(req("US"));
+      expect(res.status).toBe(200);
+      const body = await json(res);
+      expect(body.url).toBe("https://polar.sh/checkout/xyz");
+      expect(body.currency).toBe("USD");
       expect(fetchMock).not.toHaveBeenCalled();
-      expect(mockCreatePolar).not.toHaveBeenCalled();
+      expect(mockCreatePolar).toHaveBeenCalledWith(expect.objectContaining({ userId: USER.id, email: USER.email, plan: "builder" }));
     });
 
-    it("does not let a client override a non-Ghana server country", async () => {
-      const res = await POST(req("US", { plan: "builder", country: "GH" }));
-      expect(res.status).toBe(503);
+    it("also uses Polar when the country is unknown", async () => {
+      const res = await POST(req(null));
+      expect(res.status).toBe(200);
+      expect(mockCreatePolar).toHaveBeenCalled();
+    });
+
+    it("passes the founding flag to Polar", async () => {
+      mockFounding.mockReturnValue(true);
+      await POST(req("US"));
+      expect(mockCreatePolar).toHaveBeenCalledWith(expect.objectContaining({ isFoundingMember: true }));
+    });
+
+    it("returns 502 when Polar fails", async () => {
+      mockCreatePolar.mockRejectedValue(new Error("POLAR_ACCESS_TOKEN is not set"));
+      const res = await POST(req("US"));
+      expect(res.status).toBe(502);
+      expect((await json(res)).error).toMatch(/POLAR_ACCESS_TOKEN/);
+    });
+  });
+});
+
+describe("isolated hosted sandbox checkout", () => {
+  function preview(userId = USER.id) {
+    vi.stubEnv("VERCEL_ENV", "preview");
+    vi.stubEnv("VERCEL_URL", "example.com");
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://buildmind.live");
+    vi.stubEnv("POLAR_SERVER", "sandbox");
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://staging.example.invalid");
+    vi.stubEnv("POLAR_SANDBOX_SUPABASE_ORIGIN", "https://staging.example.invalid");
+    vi.stubEnv("POLAR_SANDBOX_QA_USER_ID", userId);
+  }
+
+  it("routes only the fixture to Sandbox even from Ghana and returns only to this deployment", async () => {
+    preview();
+    try {
+      expect((await POST(req("GH"))).status).toBe(200);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(mockCreatePolar).toHaveBeenCalledWith(expect.objectContaining({
+        userId: USER.id,
+        successUrl: "https://example.com/upgrade",
+      }));
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("does not call either provider for a different preview user", async () => {
+    preview("different-fixture");
+    try {
+      expect((await POST(req("US"))).status).toBe(503);
       expect(fetchMock).not.toHaveBeenCalled();
       expect(mockCreatePolar).not.toHaveBeenCalled();
-    });
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("does not call a provider from an unexpected deployment origin", async () => {
+    preview();
+    vi.stubEnv("VERCEL_URL", "other.example.com");
+    try {
+      expect((await POST(req("US"))).status).toBe(503);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(mockCreatePolar).not.toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("does not call either provider for a mismatched preview database", async () => {
+    preview();
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://production.example.invalid");
+    try {
+      expect((await POST(req("GH"))).status).toBe(503);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(mockCreatePolar).not.toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); }
   });
 });

@@ -8,6 +8,7 @@ import {
   scheduleCancellation,
 } from "@/lib/billing/server";
 import { formatAccessDate } from "@/lib/billing/cancellation";
+import { hasPolarLiveBilling, hasPolarSandboxPreview } from "@/lib/billing/polarPreview";
 import { getPolarClient } from "@/lib/billing/polar";
 import { sendEmail } from "@/lib/email";
 
@@ -87,6 +88,33 @@ export async function POST(request: Request) {
   const subscriptionCode = snap?.providerSubscriptionId ?? metadata.billing_subscription_id;
   const emailToken = metadata.billing_subscription_token;
 
+  if (provider === "polar") {
+    // Never send a metadata-only subscription identifier to a payment processor.
+    if (snap?.provider !== "polar" || !snap.providerSubscriptionId || snap.status === "canceled") {
+      return NextResponse.json({ ok:false, error:"No active Polar subscription could be verified." }, { status:409 });
+    }
+    if (mode === "pause") {
+      return NextResponse.json({ ok:false, error:"Use Cancel to stop renewal without losing your paid time." }, { status:409 });
+    }
+    if (mode === "resume" && (snap.plan !== "builder" || !snap.canceledAt ||
+      !snap.periodEnd || !(Date.parse(snap.periodEnd) > Date.now()))) {
+      return NextResponse.json({ ok:false, error:"There is no pending cancellation to undo." }, { status:409 });
+    }
+    const preview = process.env.VERCEL_ENV === "preview";
+    if (preview ? !hasPolarSandboxPreview() || user.id !== process.env.POLAR_SANDBOX_QA_USER_ID?.trim() : !hasPolarLiveBilling()) {
+      return NextResponse.json({ ok:false, error:"Polar subscription changes are unavailable here." }, { status:503 });
+    }
+    if (await polarCancelAtPeriodEnd(snap.providerSubscriptionId, mode === "cancel")) {
+      return NextResponse.json({ ok:false, error:"We could not confirm the change with Polar. Please check your billing status before trying again." }, { status:502 });
+    }
+    // The authenticated webhook is the only writer for the Polar lifecycle.
+    return NextResponse.json({
+      ok:true, mode, pending:true, accessUntil:snap.periodEnd,
+      message:mode === "cancel" ? "Polar accepted the cancellation. Your billing status will update after confirmation."
+        : "Polar accepted the request to resume. Your billing status will update after confirmation.",
+    }, { status:202 });
+  }
+
   if (mode === "pause") {
     const pauseUntil = new Date(Date.now() + 30 * 86400000).toISOString();
     await persistUserPlan(user.id, "builder", {
@@ -101,22 +129,12 @@ export async function POST(request: Request) {
   }
 
   if (mode === "resume") {
-    if (provider === "polar" && typeof subscriptionCode === "string" && subscriptionCode) {
-      const err = await polarCancelAtPeriodEnd(subscriptionCode, false);
-      if (err) {
-        return NextResponse.json(
-          { ok: false, error: "We couldn't restart your subscription with the payment provider. Nothing was changed. Please try again." },
-          { status: 502 },
-        );
-      }
-    } else {
-      const res = await paystackSubscriptionCall("enable", subscriptionCode, emailToken);
-      if (res.error) {
-        return NextResponse.json(
-          { ok: false, error: "We couldn't restart your subscription with the payment provider. Nothing was changed. Please try again." },
-          { status: 502 },
-        );
-      }
+    const res = await paystackSubscriptionCall("enable", subscriptionCode, emailToken);
+    if (res.error) {
+      return NextResponse.json(
+        { ok: false, error: "We couldn't restart your subscription with the payment provider. Nothing was changed. Please try again." },
+        { status: 502 },
+      );
     }
     const resumed = await clearScheduledCancellation(user.id);
     if (!resumed) {
@@ -131,25 +149,15 @@ export async function POST(request: Request) {
   // ── Cancel ────────────────────────────────────────────────────────────────
   // Stop billing at the provider first; if that fails, change nothing.
   let providerNote: string | null = null;
-  if (provider === "polar" && typeof subscriptionCode === "string" && subscriptionCode) {
-    const err = await polarCancelAtPeriodEnd(subscriptionCode, true);
-    if (err) {
-      return NextResponse.json(
-        { ok: false, error: "We couldn't stop your billing with the payment provider, so nothing was cancelled and you won't lose access. Please try again in a moment." },
-        { status: 502 },
-      );
-    }
-  } else {
-    const res = await paystackSubscriptionCall("disable", subscriptionCode, emailToken);
-    if (res.error) {
-      return NextResponse.json(
-        { ok: false, error: "We couldn't stop your billing with the payment provider, so nothing was cancelled and you won't lose access. Please try again in a moment." },
-        { status: 502 },
-      );
-    }
-    if (!res.attempted) {
-      providerNote = "We have no recurring-billing record to stop automatically. If you were charged again, contact support and we'll refund it.";
-    }
+  const res = await paystackSubscriptionCall("disable", subscriptionCode, emailToken);
+  if (res.error) {
+    return NextResponse.json(
+      { ok: false, error: "We couldn't stop your billing with the payment provider, so nothing was cancelled and you won't lose access. Please try again in a moment." },
+      { status: 502 },
+    );
+  }
+  if (!res.attempted) {
+    providerNote = "We have no recurring-billing record to stop automatically. If you were charged again, contact support and we'll refund it.";
   }
 
   const { decision } = await scheduleCancellation(user.id, {
