@@ -39,8 +39,13 @@ describe("getISOWeekNumber", () => {
     expect(week).toBeLessThanOrEqual(53);
   });
 
-  it("returns week 1 for the first ISO week of 2025 (Jan 6)", () => {
-    expect(getISOWeekNumber(new Date("2025-01-06"))).toBe(2);
+  it.each([
+    ["2025-01-05T23:59:59.999Z", 1],
+    ["2025-01-06T00:00:00.000Z", 2],
+    ["2021-01-03T23:59:59.999Z", 53],
+    ["2021-01-04T00:00:00.000Z", 1],
+  ])("classifies %s by the UTC ISO week (week %i)", (instant, week) => {
+    expect(getISOWeekNumber(new Date(instant))).toBe(week);
   });
 
   it("is deterministic for the same date", () => {
