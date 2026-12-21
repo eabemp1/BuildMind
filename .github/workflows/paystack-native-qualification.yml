@@ -1,0 +1,32 @@
+name: Paystack native qualification
+
+on:
+  pull_request:
+    paths:
+      - 'docs/qualification/paystack-test-mode/**'
+      - '.github/workflows/paystack-native-qualification.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  disposable-postgres:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/paystack-staging-qualification'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    defaults:
+      run:
+        working-directory: docs/qualification/paystack-test-mode
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check reservation in a private temporary database
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          command -v initdb
+          command -v pg_ctl
+          command -v psql
+          python3 test_reservation_native.py reservation.fixture.sql
