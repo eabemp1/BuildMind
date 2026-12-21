@@ -1,23 +1,31 @@
 #!/usr/bin/env python3
 """Isolated native test; requires psql, initdb and pg_ctl on PATH."""
-import os, pathlib, selectors, subprocess, sys, tempfile, time
+import os, pathlib, selectors, shutil, subprocess, sys, tempfile, time
 
 u = "00000000-0000-4000-8000-000000000011"
 r = "bm-qa-paystack-00000000-0000-4000-8000-000000000012"
 fu = "00000000-0000-4000-8000-000000000099"
 ar = "bm-qa-paystack-00000000-0000-4000-8000-000000000013"
+if len(sys.argv) != 2:
+    raise SystemExit("Usage: python3 test_reservation_native.py reservation.fixture.sql")
+missing = [tool for tool in ("initdb", "pg_ctl", "psql") if shutil.which(tool) is None]
+if missing:
+    raise SystemExit("Native PostgreSQL tools not found on PATH: " + ", ".join(missing)
+                     + ". Add the PostgreSQL server binary directory and retry here only.")
 migration = pathlib.Path(sys.argv[1]).read_text()
-assert "p_reference is distinct from '"+r+"'" in migration
+if "p_reference is distinct from '"+r+"'" not in migration:
+    raise SystemExit("Expected the committed fictional reservation fixture.")
 env = {k:v for k,v in os.environ.items() if not k.startswith("PG")}
 with tempfile.TemporaryDirectory(prefix="bm-paystack-local-") as path:
     p = pathlib.Path(path); d = p/"data"; socket = p/"socket"; socket.mkdir()
     def cmd(*args, **kw):
         return subprocess.run(args, text=True, env=env, timeout=20, check=True, **kw)
     cmd("initdb","-D",str(d),"-U","qa_owner","-A","trust","--no-locale",stdout=subprocess.DEVNULL)
-    cmd("pg_ctl","-D",str(d),"-l",str(p/"postgres.log"),"-o",f"-c listen_addresses='' -k {socket}","-w","start",stdout=subprocess.DEVNULL)
     base=["psql","-X","-qAt","-v","ON_ERROR_STOP=1","-h",str(socket),"-U","qa_owner","-d","postgres"]
     children=[]
     try:
+        cmd("pg_ctl","-D",str(d),"-l",str(p/"postgres.log"),"-o",
+            f"-c listen_addresses='' -k {socket}","-w","-t","10","start",stdout=subprocess.DEVNULL)
         def sql(s):
             return cmd(*base,"-c",s,capture_output=True).stdout.strip()
         def same(name,a,b):
@@ -87,4 +95,5 @@ with tempfile.TemporaryDirectory(prefix="bm-paystack-local-") as path:
     finally:
         for c in children:
             if c.poll() is None: c.kill(); c.wait(timeout=5)
-        cmd("pg_ctl","-D",str(d),"-m","immediate","-w","stop",stdout=subprocess.DEVNULL)
+        if (d/"postmaster.pid").exists():
+            cmd("pg_ctl","-D",str(d),"-m","immediate","-w","-t","10","stop",stdout=subprocess.DEVNULL)
