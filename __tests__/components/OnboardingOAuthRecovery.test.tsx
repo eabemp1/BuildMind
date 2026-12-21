@@ -9,6 +9,7 @@ const fixture = vi.hoisted(() => ({
   status: vi.fn(),
   save: vi.fn(),
   setActive: vi.fn(),
+  getActive: vi.fn(),
   router: { replace: vi.fn(), push: vi.fn() },
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => fixture.router }));
@@ -30,7 +31,7 @@ vi.mock("@/lib/buildmind", () => ({
   getCurrentUser: fixture.user,
   getOnboardingStatus: fixture.status,
 }));
-vi.mock("@/lib/api", () => ({ setActiveProjectId: fixture.setActive }));
+vi.mock("@/lib/api", () => ({ getActiveProjectId: fixture.getActive, setActiveProjectId: fixture.setActive }));
 vi.mock("@/lib/supabase/client", () => ({
   createClient: () => ({ auth: { updateUser: vi.fn(async () => ({ error: null })) } }),
 }));
@@ -50,13 +51,13 @@ async function mountCallback() {
   await act(async () => { root.render(<OnboardingPage />); });
   await act(async () => {});
 }
-function setDraft(userId = "user-a", savedAt = Date.now()) {
+function setDraft(userId = "user-a", savedAt = Date.now(), worries = ["no_users"]) {
   sessionStorage.setItem(oauthDraftKey, JSON.stringify({
     userId, savedAt, founderName: "Fixture founder", startupName: "Fixture startup",
     idea: "Interview recruiters who already test candidate skills.",
     startupStage: "Validation",
     depthAnswers: { avoidance: "One real call", revenueModel: "", targetUsers: "Recruiters" },
-    worries: ["no_users"],
+    worries,
   }));
 }
 async function clickContinue() {
@@ -73,6 +74,7 @@ describe("recover onboarding after returning from integrations", () => {
     fixture.user.mockResolvedValue({ id: "user-a", email: "fixture@example.invalid" });
     fixture.status.mockResolvedValue(false);
     fixture.save.mockResolvedValue({ id: "new-project" });
+    fixture.getActive.mockReturnValue("new-project");
     host = document.createElement("div");
     document.body.append(host);
     root = createRoot(host);
@@ -101,6 +103,41 @@ describe("recover onboarding after returning from integrations", () => {
     }));
     expect(fixture.setActive).toHaveBeenCalledWith("new-project");
     expect(sessionStorage.getItem(oauthDraftKey)).toBeNull();
+  });
+
+  it.each([
+    ["I need customers", "/customers"],
+    ["Don't know if people want this", "/experiments"],
+    ["A competitor is ahead of me", "/break"],
+    ["Production costs are too high", "/work"],
+  ])("opens the scoped tool for %s when onboarding completes", async (worry, route) => {
+    setDraft("user-a", Date.now(), [worry]);
+    await mountCallback();
+    await clickContinue();
+    expect(fixture.setActive).toHaveBeenCalledWith("new-project");
+    expect(fixture.router.push).toHaveBeenCalledWith(route);
+  });
+
+  it("does not mistake time, money or lack of tools for a competing goal", async () => {
+    setDraft("user-a", Date.now(), ["No budget for this", "I don't have the tools or help I need", "Too little time", "I need customers"]);
+    await mountCallback();
+    await clickContinue();
+    expect(fixture.router.push).toHaveBeenCalledWith("/customers");
+  });
+
+  it("does not force a tool when two primary goals remain selected", async () => {
+    setDraft("user-a", Date.now(), ["No budget for this", "I need customers", "A competitor is ahead of me"]);
+    await mountCallback();
+    await clickContinue();
+    expect(fixture.router.push).toHaveBeenCalledWith("/today?first_session=true");
+  });
+
+  it("does not open a tool scoped to a different active project", async () => {
+    fixture.getActive.mockReturnValue("other-project");
+    setDraft("user-a", Date.now(), ["I need customers"]);
+    await mountCallback();
+    await clickContinue();
+    expect(fixture.router.push).toHaveBeenCalledWith("/today?first_session=true");
   });
 
   it.each(["missing", "wrong account", "expired"])("does not offer empty completion for a %s draft", async (kind) => {
