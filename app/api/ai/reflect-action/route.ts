@@ -708,6 +708,23 @@ Target users: ${project.target_users ?? "Not specified"}`;
                 .maybeSingle();
               if (row?.id) effectiveRecommendationId = candidate;
             }
+            // The pointer is one value per user, so a later check-in can replace it (or it may not be
+            // written yet). Only the row whose ID reproduces this receipt's hash can be recovered.
+            if (!effectiveRecommendationId) {
+              const { data: rows, error: rowsError } = await supabase
+                .from("reflexion_learning_log")
+                .select("id")
+                .eq("user_id", verifiedUserId)
+                .eq("project_id", projectId)
+                .eq("action_shown", pinnedCheckinTitle)
+                .not("recommendation_shown_at", "is", null)
+                .is("evidence_match_score", null)
+                .order("created_at", { ascending: false })
+                .limit(50);
+              if (!rowsError) {
+                effectiveRecommendationId = (rows as Array<{ id: string }> | null)?.find((r) => matchesReceipt(r.id))?.id;
+              }
+            }
           } catch {
             // Keep the reflection, but do not train from an unproven link.
           }

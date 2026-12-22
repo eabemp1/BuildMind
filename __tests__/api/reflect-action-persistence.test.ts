@@ -20,6 +20,10 @@ const state = vi.hoisted(() => ({
   insight: vi.fn(async () => null),
   fallbackSucceeds: false,
   swap: vi.fn(async (..._args: unknown[]) => undefined),
+  pointer: null as null | string,
+  shownRows: [] as Array<Record<string, string>>,
+  shownError: null as null | { message: string },
+  learningUpdateFilters: [] as unknown[][][],
 }));
 vi.mock("../../app/api/ai/_planCheck", () => ({ getRouteUser: async () => ({ userId: "authenticated-user", plan: "free" }) }));
 vi.mock("../../app/api/ai/_utils", () => ({
@@ -42,7 +46,7 @@ vi.mock("../../lib/supabase/admin", () => ({
       for (const method of ["select", "eq", "gte", "order", "limit", "is", "not"]) query[method] = () => query;
       query.eq = (column: string, value: unknown) => { filters.push([column, value]); if (column === "idempotency_key") keyLookup = true; return query; };
       query.insert = (values: Record<string, unknown>) => { insert = true; state.mutations.push(`${table}:insert`); if (table === "reflections") state.inserts.push(values); return query; };
-      query.update = (values: Record<string, unknown>) => { state.mutations.push(`${table}:update`); if (table === "reflexion_learning_log") state.learningUpdates.push(values); return query; };
+      query.update = (values: Record<string, unknown>) => { state.mutations.push(`${table}:update`); if (table === "reflexion_learning_log") { state.learningUpdates.push(values); state.learningUpdateFilters.push(filters); } return query; };
       query.upsert = () => { state.mutations.push(`${table}:upsert`); return query; };
       query.maybeSingle = async () => {
         if (table === "reflections") {
@@ -52,6 +56,7 @@ vi.mock("../../lib/supabase/admin", () => ({
           return { data: keyLookup ? state.byKey : state.duplicate, error: keyLookup ? state.byKeyError : state.duplicateError };
         }
         if (table === "user_behavior_state" && filters.some(([k,v]) => k === "key" && v === "today_recommendation_id")) state.unscopedPointerReads++;
+        if (table === "user_behavior_state" && state.pointer && filters.some(([k,v]) => k === "key" && v === "today_recommendation_id")) return { data: { value: state.pointer }, error: null };
         if (table === "today_checkin_receipts") return { data: state.receipts.find((r) => filters.every(([key, value]) => r[key as keyof typeof r] === value)) ?? null, error: null };
         // The founder owns this project, and this task belongs to it.
         if (table === "reflexion_learning_log" && (filters.some(([key, value]) => key === "outcome" && value === "pending") ||
@@ -65,7 +70,12 @@ vi.mock("../../lib/supabase/admin", () => ({
       };
       // Force a downstream failure after task update, to prove a persisted row
       // stays acknowledged even when noncritical post-save work is unavailable.
-      query.then = (resolve: (value: unknown) => void) => resolve({ data: null, error: null });
+      query.then = (resolve: (value: unknown) => void) => {
+        if (table === "reflexion_learning_log" && filters.some(([key]) => key === "action_shown")) {
+          return resolve({ data: state.shownRows.filter((row) => filters.every(([key, value]) => row[key as string] === value)), error: state.shownError });
+        }
+        return resolve({ data: null, error: null });
+      };
       return query;
     },
     rpc: () => { throw new Error("post-save service unavailable"); },
@@ -104,6 +114,10 @@ beforeEach(() => {
   state.insight.mockClear();
   state.fallbackSucceeds = false;
   state.swap.mockClear();
+  state.pointer = null;
+  state.shownRows = [];
+  state.shownError = null;
+  state.learningUpdateFilters = [];
 });
 it("reports not saved when persistence is disabled", async () => {
   state.enabled = false;
@@ -288,4 +302,49 @@ it("saves an unpinned reflection without consulting a user-wide prior recommenda
   const result = await send({ ...base, taskId: undefined, outcome: "blocked", blocker: "The contact page was inaccessible.", what_tried: "I wrote one draft yesterday." });
   expect(result.data.reflectionId).toBe("saved-reflection");
   expect(state.unscopedPointerReads).toBe(0);
+});
+
+const replacement = "55555555-5555-4555-8555-555555555555";
+const shownRow = (id: string, over: Record<string, string> = {}) =>
+  ({ id, user_id: "authenticated-user", project_id: base.projectId, action_shown: base.todayAction, ...over });
+const reflectPinned = async () => {
+  state.receipts.push({
+    operation_id: linkedCheckin, user_id: "authenticated-user", project_id: base.projectId,
+    day_key: pinnedDay, task_title: base.todayAction, outcome: "blocked",
+    action_identity: todayCheckInActionIdentity(base.todayAction, "MVP", linkedRecommendation, linkedRecommendation),
+  });
+  // Matches the Reflect page: a check-in ID is sent, a recommendation ID is not.
+  return send({ ...base, taskId: undefined, dayKey: pinnedDay, stage: "MVP", checkinId: linkedCheckin,
+    outcome: "blocked", blocker: "The contact page was inaccessible." });
+};
+const creditedIds = () => state.learningUpdateFilters.flatMap((filters) =>
+  filters.filter(([key]) => key === "id").map(([, id]) => id));
+
+it.each([["was overwritten by a later check-in", replacement], ["has not been written", null]])(
+  "credits the checked-in decision when the user-wide pointer %s", async (_label, pointer) => {
+    state.pointer = pointer;
+    state.shownRows = [shownRow(replacement), shownRow(linkedRecommendation)];
+    await reflectPinned();
+    expect(creditedIds().length).toBeGreaterThan(0);
+    expect(new Set(creditedIds())).toEqual(new Set([linkedRecommendation]));
+  });
+
+it.each([
+  ["only a same-worded replacement exists", [shownRow(replacement)]],
+  ["the row belongs to another owner", [shownRow(linkedRecommendation, { user_id: "someone-else" })]],
+  ["the row belongs to another project", [shownRow(linkedRecommendation, { project_id: "other-project" })]],
+])("credits nothing when %s", async (_label, rows) => {
+  state.pointer = replacement;
+  state.shownRows = rows;
+  const saved = await reflectPinned();
+  expect(saved.data.reflectionId).toBe("saved-reflection");
+  expect(state.learningUpdates).toEqual([]);
+});
+
+it("saves the reflection but credits nothing when the receipt lookup fails", async () => {
+  state.shownRows = [shownRow(linkedRecommendation)];
+  state.shownError = { message: "lookup failed" };
+  const saved = await reflectPinned();
+  expect(saved.data.reflectionId).toBe("saved-reflection");
+  expect(state.learningUpdates).toEqual([]);
 });
