@@ -919,7 +919,7 @@ ${JSON.stringify(structuredA)}`,
           // Today experience without replacing it — "what changed / what
           // BuildMind detected / why it matters / predicted top action" for
           // any UI that wants to surface it (see lib/founderIntelligence.ts).
-          intelligence: tctx.intelligenceSummary,
+          intelligence: tctx.intelligenceSummary && { ...tctx.intelligenceSummary, recommendation_id: null as string | null },
         };
 
         // Quality log (fire-and-forget)
@@ -947,17 +947,18 @@ ${JSON.stringify(structuredA)}`,
 
           if (adminForCache) {
             const learningSessionId = `today_action:${projectId ?? "none"}:${Date.now()}`;
-            // One row per recommendation: write the shown task onto the prediction row when there is one.
+            // Only reuse the prediction row if it describes the displayed action.
             const logRowId = (await adoptPredictionAsShown({
               recommendationId: tctx.recommendationId,
               userId,
+              projectId,
               sessionId: learningSessionId,
               stage,
               actionShown: finalData.action,
               criticPersona: criticPersona.name,
             })) ?? await recordActionShown({
               userId,
-              projectId: projectId ?? "",
+              projectId: projectId ?? undefined,
               sessionId: learningSessionId,
               stage,
               actionShown: finalData.action,
@@ -968,6 +969,7 @@ ${JSON.stringify(structuredA)}`,
               logError("today-action-stream/recordActionShown", err);
               return null;
             });
+            if (finalData.intelligence) finalData.intelligence.recommendation_id = logRowId ?? null;
             if (logRowId) {
               (finalData as typeof finalData & { log_row_id?: string }).log_row_id = logRowId;
             }
