@@ -17,6 +17,7 @@ import type { Ledger } from "@/lib/today/facts";
 import { guardRules } from "@/lib/today/rules";
 import { effectiveBand } from "@/lib/stages";
 import type { RecentTask } from "@/lib/todayMission";
+import { BLOCKER_ROUTES, type BlockerTool } from "@/lib/onboarding/blockerRoute";
 
 const DONE = new Set(["completed", "partial", "learned"]);
 
@@ -136,7 +137,7 @@ const BANK: Record<Band, Variant[]> = {
  * `excludeAction` is the task they just replaced, so Replace never shows the same one back.
  */
 /** What onboarding saves on the account (user metadata `first_task`): the Reflexion Strike's first task for this idea. */
-export interface SavedStrike { task: string; why: string; at: string }
+export interface SavedStrike { task: string; why: string; at: string; tool?: BlockerTool }
 
 const STRIKE_MAX_AGE_MS = 3 * 86_400_000;
 const STRIKE_MAX_CHARS = 220;
@@ -165,7 +166,9 @@ export function strikeFirstTask(saved: unknown, ledger?: Ledger, excludeAction?:
     why: why || "It is the quickest way to find out if your idea is real.",
     time: "30 minutes",
     done_when: "You have done it and written down what happened.",
-    first_step: "Open what you need for this and start with the first part.",
+    first_step: typeof o.tool === "string" && Object.prototype.hasOwnProperty.call(BLOCKER_ROUTES, o.tool)
+      ? BLOCKER_ROUTES[o.tool as BlockerTool].firstStep
+      : "Open what you need for this and start with the first part.",
   };
 }
 

@@ -11,6 +11,7 @@
  */
 
 import { useState, useRef, useEffect } from "react";
+import { routeForConcerns } from "@/lib/onboarding/blockerRoute";
 import { motion, AnimatePresence } from "framer-motion";
 import { useRouter } from "next/navigation";
 import { createProjectWithRoadmap, getCurrentUser, getOnboardingStatus } from "@/lib/buildmind";
@@ -557,7 +558,10 @@ function IdentityInputScreen({
 }
 
 // ── Step 3 — Founder State (what's worrying you) ─────────────────────────────
+const GOAL_CHIPS = ["I need my first customers", "I want to test my idea"];
+
 const WORRY_CHIPS = [
+  ...GOAL_CHIPS,
   "Not finishing things fast enough",
   "A competitor is ahead of me",
   "Avoiding talking to customers",
@@ -567,6 +571,12 @@ const WORRY_CHIPS = [
   "Feeling exhausted",
   "Too many things at once",
 ];
+
+/** The preview must promise the same first task that Today will show. */
+function withRoute(result: StrikeResult, worries: string[]): StrikeResult {
+  const route = routeForConcerns(worries);
+  return route ? { ...result, firstTask: route.task, rationale: route.why } : result;
+}
 
 function FounderStateScreen({
   onSubmit,
@@ -1787,11 +1797,13 @@ function OnboardingInner() {
       }
 
       // Persist founder worries into founder_memory
-      if (resolvedWorries.length > 0) {
+      // founder-state stores these as things the founder avoids; a goal is not avoidance.
+      const avoided = resolvedWorries.filter((w) => !GOAL_CHIPS.includes(w));
+      if (avoided.length > 0) {
         fetch("/api/onboarding/founder-state", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ worries: resolvedWorries }),
+          body: JSON.stringify({ worries: avoided }),
         }).catch(() => {});
       }
 
@@ -1809,9 +1821,13 @@ function OnboardingInner() {
 
       const supabase = createClient();
       // Keep the strike's first task (only a real answer, never the generic fallback) so Today can open with it.
-      const firstTask = strikeResult && !strikeResult.generic && strikeResult.firstTask?.trim()
-        ? { task: strikeResult.firstTask.trim().slice(0, 600), why: (strikeResult.rationale ?? "").trim().slice(0, 200), at: new Date().toISOString() }
-        : undefined;
+      // A concern with a tool of its own decides the first task; otherwise the strike's task is used.
+      const route = routeForConcerns(resolvedWorries);
+      const firstTask = route
+        ? { task: route.task, why: route.why, tool: route.tool, at: new Date().toISOString() }
+        : strikeResult && !strikeResult.generic && strikeResult.firstTask?.trim()
+          ? { task: strikeResult.firstTask.trim().slice(0, 600), why: (strikeResult.rationale ?? "").trim().slice(0, 200), at: new Date().toISOString() }
+          : undefined;
       await supabase.auth.updateUser({ data: { onboarding_completed: true, ...(firstTask ? { first_task: firstTask } : {}) } });
       fetch("/api/user/welcome-email", { method: "POST" }).catch(() => {});
 
@@ -1931,7 +1947,7 @@ function OnboardingInner() {
         </OnboardingShell>
       )}
       {screen === "strike" && strikeResult && (
-        <StrikeScreen key="strike" idea={idea} result={strikeResult} onContinue={handleStrikeContinue} onBack={() => setScreen("founder_state")} />
+        <StrikeScreen key="strike" idea={idea} result={withRoute(strikeResult, founderWorries)} onContinue={handleStrikeContinue} onBack={() => setScreen("founder_state")} />
       )}
       {screen === "founder_state" && (
         <FounderStateScreen
