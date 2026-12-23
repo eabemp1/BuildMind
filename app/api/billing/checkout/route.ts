@@ -4,11 +4,13 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { normalizePlan, type Plan } from "@/lib/plan";
 import { getClientIp, rateLimitAsync } from "@/lib/server/rateLimit";
 import { usdToPesewas } from "@/lib/fx";
-import { effectiveTier, normalizeCountryCode, pickGhsPlanCode, tierPriceUsd } from "@/lib/billing/regionalPricing";
+import { effectiveTier, normalizeCountryCode, pickGhsPlanCode, tierPriceUsd, tierPriceCents } from "@/lib/billing/regionalPricing";
+import { createPolarCheckout } from "@/lib/billing/polar";
+import { hasPolarLiveBilling, hasPolarSandboxPreview } from "@/lib/billing/polarPreview";
 
 /**
  * Countries billed in GHS via the local Paystack plan.
- * International checkout is held while Polar billing is unqualified.
+ * Everyone else is billed in USD.
  */
 const GHS_COUNTRIES = new Set(["GH", "GHANA"]);
 
@@ -64,6 +66,19 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Too many checkout attempts. Try again shortly." }, { status: 429 });
   }
 
+  const isPreview = process.env.VERCEL_ENV === "preview";
+  const previewHost = process.env.VERCEL_URL?.trim() ?? "";
+  const previewOrigin = `https://${previewHost}`;
+  if (
+    isPreview &&
+    (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(previewHost) ||
+      new URL(req.url).origin !== previewOrigin ||
+      !hasPolarSandboxPreview() ||
+      user.id !== process.env.POLAR_SANDBOX_QA_USER_ID?.trim())
+  ) {
+    return NextResponse.json({ error: "Sandbox checkout is not available on this preview." }, { status: 503 });
+  }
+
   const body = await req.json().catch(() => ({}));
   const requestedPlan = normalizePlan(body?.plan as string | undefined);
   const plan: Plan = PURCHASABLE_PLANS.includes(requestedPlan) ? requestedPlan : "builder";
@@ -78,11 +93,11 @@ export async function POST(req: Request) {
     .select("is_founding_member")
     .eq("user_id", user.id)
     .maybeSingle();
-  const isFoundingMember = Boolean(subRow?.is_founding_member);
+  const isFoundingMember = !isPreview && Boolean(subRow?.is_founding_member);
 
   // Price tier is decided from the CDN geo header ONLY — never from the body.
   const geoCountry = normalizeCountryCode(req.headers.get("x-vercel-ip-country"));
-  const tier = effectiveTier(geoCountry);
+  const tier = isPreview ? "standard" : effectiveTier(geoCountry);
   const usdPrice = tierPriceUsd(tier, isFoundingMember, plan);
   if (!usdPrice || usdPrice <= 0) {
     return NextResponse.json({ error: `Plan "${plan}" is not purchasable` }, { status: 400 });
@@ -90,16 +105,41 @@ export async function POST(req: Request) {
 
   // ── Currency routing ────────────────────────────────────────────────────────
   const country = resolveCountry(req, body);
-  const isGhs = GHS_COUNTRIES.has(country);
-  const baseUrl = appUrl(req);
+  // The isolated preview must never initialize Paystack or return to production.
+  const isGhs = !isPreview && GHS_COUNTRIES.has(country);
+  const baseUrl = isPreview ? previewOrigin : appUrl(req);
 
-  // Keep checkout and the webhook on the same hold; do not create a
-  // payable session when Polar entitlement delivery is unavailable.
+  // ── International (non-Ghana) — route through Polar ─────────────────────
+  // FIX: previously attempted a Paystack USD charge here, which silently
+  // failed for every non-Ghana customer because Paystack has not approved
+  // international payments on this account (a pending compliance review, not
+  // a code issue). Polar acts as Merchant of Record and handles global cards
+  // + tax compliance directly, so this path no longer depends on that
+  // approval at all.
   if (!isGhs) {
-    return NextResponse.json(
-      { error: "International checkout is temporarily unavailable." },
-      { status: 503, headers: { "Cache-Control": "no-store" } },
-    );
+    if (!isPreview && !hasPolarLiveBilling()) {
+      return NextResponse.json(
+        { error: "International checkout is temporarily unavailable." },
+        { status: 503, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+    const amountCents = tierPriceCents(tier, isFoundingMember, plan);
+    try {
+      const checkout = await createPolarCheckout({
+        userId: user.id,
+        email: user.email,
+        successUrl: `${baseUrl}/upgrade`,
+        amountCents,
+        plan,
+        isFoundingMember,
+        priceTier: tier,
+      });
+      return NextResponse.json({ url: checkout.url, plan, recurring: true, currency: "USD", tier });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not create checkout session";
+      console.error("[checkout] Polar checkout failed:", msg);
+      return NextResponse.json({ error: msg }, { status: 502 });
+    }
   }
 
   // ── Ghana — unchanged, still Paystack ───────────────────────────────────
