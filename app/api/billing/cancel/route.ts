@@ -101,7 +101,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok:false, error:"There is no pending cancellation to undo." }, { status:409 });
     }
     const preview = process.env.VERCEL_ENV === "preview";
-    if (preview ? !hasPolarSandboxPreview() || user.id !== process.env.POLAR_SANDBOX_QA_USER_ID?.trim() : !hasPolarLiveBilling()) {
+    const live = hasPolarLiveBilling();
+    // Stopping charges must work even while live billing is held. Resuming restarts charges, so it stays gated.
+    if (preview ? !hasPolarSandboxPreview() || user.id !== process.env.POLAR_SANDBOX_QA_USER_ID?.trim() : mode !== "cancel" && !live) {
       return NextResponse.json({ ok:false, error:"Polar subscription changes are unavailable here." }, { status:503 });
     }
     if (await polarCancelAtPeriodEnd(snap.providerSubscriptionId, mode === "cancel")) {
@@ -110,7 +112,8 @@ export async function POST(request: Request) {
     // The authenticated webhook is the only writer for the Polar lifecycle.
     return NextResponse.json({
       ok:true, mode, pending:true, accessUntil:snap.periodEnd,
-      message:mode === "cancel" ? "Polar accepted the cancellation. Your billing status will update after confirmation."
+      message:mode === "cancel" && !preview && !live ? "Polar accepted the cancellation, so your subscription will not renew. The status shown here may not update yet."
+        : mode === "cancel" ? "Polar accepted the cancellation. Your billing status will update after confirmation."
         : "Polar accepted the request to resume. Your billing status will update after confirmation.",
     }, { status:202 });
   }

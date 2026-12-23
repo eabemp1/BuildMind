@@ -49,6 +49,21 @@ describe("Polar cancellation ownership and canonical writes", () => {
     expect(m.update).not.toHaveBeenCalled();
     expect(m.persist).not.toHaveBeenCalled();
   });
+  it("still stops renewal while live billing is held, without writing to the database",async () => {
+    vi.stubEnv("POLAR_LIVE_BILLING","0");
+    const response = await submit("cancel");
+    expect(response.status).toBe(202);
+    expect((await response.json()).message).toContain("will not renew");
+    expect(m.update).toHaveBeenCalledWith({id:"owned-sub",subscriptionUpdate:{cancelAtPeriodEnd:true}});
+    expect(m.schedule).not.toHaveBeenCalled();
+    expect(m.persist).not.toHaveBeenCalled();
+  });
+  it("does not restart charges while live billing is held",async () => {
+    vi.stubEnv("POLAR_LIVE_BILLING","0");
+    m.snap.mockResolvedValue({...await m.snap(),canceledAt:"2026-12-18T00:00:00Z"});
+    expect((await submit("resume")).status).toBe(503);
+    expect(m.update).not.toHaveBeenCalled();
+  });
   it("does not use a metadata-only Polar subscription identifier",async () => {
     m.snap.mockResolvedValue(null);
     m.metadata.mockResolvedValue({data:{user:{user_metadata:{billing_provider:"polar",billing_subscription_id:"uncorrelated"}}}});
