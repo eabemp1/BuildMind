@@ -17,6 +17,7 @@ import { createProjectWithRoadmap, getCurrentUser, getOnboardingStatus } from "@
 import { getActiveProjectId, setActiveProjectId } from "@/lib/api";
 import { buildFirstAction, describeFirstActionBlocker, hasCompetingFirstActionConcerns, pickFirstActionConcern, readFirstAction } from "@/lib/onboarding/firstAction";
 import { createClient } from "@/lib/supabase/client";
+import { saveFirstStep } from "@/lib/onboarding/firstStepStore";
 import { identifyUser } from "@/lib/analytics";
 import { trackFunnelStep } from "@/lib/onboarding-analytics";
 import { clearOnboardingOAuthDraft, loadOnboardingOAuthDraft, saveOnboardingOAuthDraft } from "@/lib/onboarding/oauthDraft";
@@ -1841,6 +1842,7 @@ function OnboardingInner() {
       const scopedAction = firstAction && getActiveProjectId() === firstAction.projectId
         ? readFirstAction(firstAction, user.id, firstAction.projectId)
         : null;
+      if (scopedAction) saveFirstStep(scopedAction);
       router.push(scopedAction?.href ?? "/today?first_session=true");
     } catch {
       setError("Something went wrong saving your project. Please try again.");
