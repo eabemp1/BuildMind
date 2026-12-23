@@ -14,8 +14,10 @@ import { useState, useRef, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useRouter } from "next/navigation";
 import { createProjectWithRoadmap, getCurrentUser, getOnboardingStatus } from "@/lib/buildmind";
-import { setActiveProjectId } from "@/lib/api";
+import { getActiveProjectId, setActiveProjectId } from "@/lib/api";
+import { buildFirstAction, describeFirstActionBlocker, hasCompetingFirstActionConcerns, pickFirstActionConcern, readFirstAction } from "@/lib/onboarding/firstAction";
 import { createClient } from "@/lib/supabase/client";
+import { saveFirstStep } from "@/lib/onboarding/firstStepStore";
 import { identifyUser } from "@/lib/analytics";
 import { trackFunnelStep } from "@/lib/onboarding-analytics";
 import { clearOnboardingOAuthDraft, loadOnboardingOAuthDraft, saveOnboardingOAuthDraft } from "@/lib/onboarding/oauthDraft";
@@ -558,6 +560,11 @@ function IdentityInputScreen({
 
 // ── Step 3 — Founder State (what's worrying you) ─────────────────────────────
 const WORRY_CHIPS = [
+  "I need customers",
+  "Production costs are too high",
+  "I don't have the tools or help I need",
+  "No budget for this",
+  "Too little time",
   "Not finishing things fast enough",
   "A competitor is ahead of me",
   "Avoiding talking to customers",
@@ -577,6 +584,9 @@ function FounderStateScreen({
 }) {
   const [selected, setSelected] = useState<string[]>([]);
   const [note, setNote] = useState("");
+  const competingGoals = hasCompetingFirstActionConcerns(selected);
+  const firstConcern = pickFirstActionConcern(selected);
+  const firstTool = firstConcern && { customers: "Find Customers", experiment: "Experiments", competition: "Break My Startup", resources: "Work" }[firstConcern.kind];
 
   function toggle(chip: string) {
     setSelected(prev =>
@@ -648,6 +658,12 @@ function FounderStateScreen({
           })}
         </div>
 
+        {competingGoals && (
+          <p style={{ color: "var(--bm-text2)", fontSize: 13, margin: "0 0 14px" }}>
+            Pick one main goal for a focused start, or continue without choosing one.
+          </p>
+        )}
+
         {/* Optional text */}
         <label style={{
           fontFamily: "'DM Mono', monospace",
@@ -714,7 +730,7 @@ function FounderStateScreen({
               gap: 6,
             }}
           >
-            Run Break My Startup <ArrowRight size={13} />
+            {firstTool ? `Start with ${firstTool}` : competingGoals ? "Continue without choosing" : "Run Break My Startup"} <ArrowRight size={13} />
           </button>
         </div>
       </motion.div>
@@ -1684,29 +1700,28 @@ function OnboardingInner() {
     trackFunnelStep("identity_input_complete");
   };
 
-  // Break My Startup now runs AFTER the Founder State question. The analysis
-  // starts the moment the idea is submitted and computes in the background
-  // while the founder answers, so by the time the result screen opens it is
-  // usually ready (no added wait). strikeRequestId drops a stale response if
-  // the founder goes back and resubmits a different idea.
+  // Keep the legacy strike for unclear choices, without spending a model call
+  // before the founder tells us which tool they need.
   const strikeRequestId = useRef(0);
 
-  const handleIdeaSubmit = async (submittedIdea: string, submittedStage?: string) => {
+  const handleIdeaSubmit = (submittedIdea: string, submittedStage?: string) => {
     clearTeardownDraft();
     setIdea(submittedIdea);
     if (submittedStage) setStartupStage(submittedStage);
     setError(null);
     setStrikeResult(null);
+    ++strikeRequestId.current;
     setScreen("founder_state");
-    trackFunnelStep("reflexion_strike_started");
+  };
 
+  const runLegacyStrike = async (submittedIdea: string, stage: string) => {
+    trackFunnelStep("reflexion_strike_started");
     const requestId = ++strikeRequestId.current;
     try {
       const res = await fetch("/api/ai/reflexion-strike", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        // FIX: used the previous render's stage; the just-submitted one wins.
-        body: JSON.stringify({ startupDescription: submittedIdea, stage: submittedStage ?? startupStage }),
+        body: JSON.stringify({ startupDescription: submittedIdea, stage }),
       });
       const data = await res.json();
       if (requestId !== strikeRequestId.current) return;
@@ -1769,6 +1784,7 @@ function OnboardingInner() {
         // The founder's own words. The AI's market-gap sentence is a guess, and it used to be saved here as if the founder had said it.
         problem: idea,
         startup_stage: startupStage,
+        biggest_blocker: describeFirstActionBlocker(resolvedWorries),
       });
       // FIX: return value was previously discarded. For a founder's first
       // project this happened to work — selectActiveProject() falls back to
@@ -1779,6 +1795,12 @@ function OnboardingInner() {
       // fallback never triggers — they'd land on /today after finishing
       // onboarding for a brand-new project and see their old one instead.
       if (newProject?.id) setActiveProjectId(newProject.id);
+      const firstAction = buildFirstAction({
+        ownerId: user.id,
+        projectId: newProject?.id,
+        worries: resolvedWorries,
+        audience: resolvedDepthAnswers.targetUsers,
+      });
 
       // Persist founder name into user metadata
       if (founderName) {
@@ -1809,14 +1831,19 @@ function OnboardingInner() {
 
       const supabase = createClient();
       // Keep the strike's first task (only a real answer, never the generic fallback) so Today can open with it.
-      const firstTask = strikeResult && !strikeResult.generic && strikeResult.firstTask?.trim()
+      const firstTask = !firstAction && strikeResult && !strikeResult.generic && strikeResult.firstTask?.trim()
         ? { task: strikeResult.firstTask.trim().slice(0, 600), why: (strikeResult.rationale ?? "").trim().slice(0, 200), at: new Date().toISOString() }
         : undefined;
       await supabase.auth.updateUser({ data: { onboarding_completed: true, ...(firstTask ? { first_task: firstTask } : {}) } });
       fetch("/api/user/welcome-email", { method: "POST" }).catch(() => {});
 
       try { clearOnboardingOAuthDraft(window.sessionStorage); } catch { /* browser storage denied */ }
-      router.push("/today?first_session=true");
+      // Only open a tool if the newly created project is still selected.
+      const scopedAction = firstAction && getActiveProjectId() === firstAction.projectId
+        ? readFirstAction(firstAction, user.id, firstAction.projectId)
+        : null;
+      if (scopedAction) saveFirstStep(scopedAction);
+      router.push(scopedAction?.href ?? "/today?first_session=true");
     } catch {
       setError("Something went wrong saving your project. Please try again.");
       setScreen("integrations");
@@ -1829,16 +1856,15 @@ function OnboardingInner() {
     setFounderWorries(worries);
     setDepthAnswers(prev => ({ ...prev, avoidance: note || prev.avoidance }));
     trackFunnelStep("founder_state_complete");
-    // FIX: this used to call saveOnboarding() directly, skipping straight
-    // to completion. IntegrationsScreen (Notion/Linear connect) existed in
-    // this file the whole time but was only reachable through a narrow
-    // OAuth-redirect-return edge case — never as a normal step in the live
-    // flow, which is why it looked like it had "vanished." Per founder's
-    // request, restoring ONLY this one screen (not the Depth/Stage/Identity
-    // screens or PromiseScreen, which are separate orphaned paths from an
-    // older, longer onboarding design and were not asked for) —
-    // Founder State now leads to Integrations, which leads straight to save.
+    if (pickFirstActionConcern(worries) || hasCompetingFirstActionConcerns(worries)) {
+      ++strikeRequestId.current;
+      setStrikeResult(null);
+      setScreen("integrations");
+      return;
+    }
+    setStrikeResult(null);
     setScreen("strike");
+    void runLegacyStrike(idea, startupStage);
   };
 
   const handleDepthComplete = (answers: DepthAnswers) => {

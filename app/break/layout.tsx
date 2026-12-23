@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import FirstStepBanner from "@/components/FirstStepBanner";
 
 // /break is a client page, so its search metadata lives here. It is the main
 // public entry point (people share it), so it needs its own title, description
@@ -16,5 +17,5 @@ export const metadata: Metadata = {
 };
 
 export default function BreakLayout({ children }: { children: React.ReactNode }) {
-  return children;
+  return <><FirstStepBanner />{children}</>;
 }
