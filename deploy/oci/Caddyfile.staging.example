@@ -1,0 +1,21 @@
+# Direct public-IP -> Caddy -> loopback-only application. No CDN in front.
+# Replace placeholders with a dedicated QA hostname and real QA source IP/CIDR.
+# Never install this file for buildmind.live; never use 0.0.0.0/0 as the QA CIDR.
+stage.example.invalid {
+    @denied not remote_ip 192.0.2.1/32
+    respond @denied 403
+
+    # Provider callbacks and scheduled outbound side effects stay off initially.
+    @blocked path /api/billing/checkout /api/billing/cancel /api/billing/start-trial /api/billing/paystack/* /api/billing/polar/* /api/billing/reconcile /api/cron/* /api/morning-briefing /api/push/send-daily /api/push/test /api/ai/embed-tags /api/checkin/email-reply /api/user/welcome-email
+    respond @blocked 503
+
+    header X-Robots-Tag "noindex, nofollow"
+    reverse_proxy 127.0.0.1:3000 {
+        header_up -X-Vercel-*
+        header_up -Forwarded
+        header_up X-Real-IP {http.request.remote.host}
+        header_up X-Forwarded-For {http.request.remote.host}
+        header_up X-Forwarded-Proto https
+        flush_interval -1
+    }
+}
