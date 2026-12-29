@@ -191,6 +191,7 @@ describe("real SDK Streamable HTTP endpoint", () => {
       expect(tool.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
       expect(tool._meta.securitySchemes).toEqual([{ type: "oauth2", scopes: [MCP_SCOPE] }]);
       expect(tool.securitySchemes).toEqual(tool._meta.securitySchemes);
+      expect(tool.outputSchema).toMatchObject({ type: "object", additionalProperties: false });
     }
     expect(authorize).not.toHaveBeenCalled();
   });
@@ -217,6 +218,17 @@ describe("real SDK Streamable HTTP endpoint", () => {
       const rejected = await handleMcpPost(req(action, authHeader), config, deps);
       expect((await rejected.json()).result.isError).toBe(true);
     }
+  });
+  it("validates structured result schemas and fails closed on unexpected output fields", async () => {
+    const original = makeData();
+    const overridden = { ...original, listProjects: async () => ({ ...await original.listProjects(), secret: "must not return" }) };
+    const invalid = await handleMcpPost(req(call("list_buildmind_projects"), authHeader), config, {
+      authorize: async () => ({ data: overridden }),
+    });
+    const body = await invalid.json();
+    expect(body.result.isError).toBe(true);
+    expect(JSON.stringify(body)).not.toContain("must not return");
+    expect(JSON.stringify(body)).not.toContain("Invalid input");
   });
   it("rejects unsupported origins, hosts, oversized body and batches", async () => {
     expect((await handleMcpPost(req(rpc("tools/list"), { Origin: "https://evil.example" }), config, deps)).status).toBe(403);

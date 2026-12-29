@@ -41,7 +41,8 @@ The designed stable public resource is `https://buildmind.live/api/mcp` on the s
 app server. The exact configured HTTPS resource is also the JWT audience. Metadata:
 `/.well-known/oauth-protected-resource/api/mcp`. Unauthenticated MCP initialization
 and static tool listing expose no founder data; tool calls need OAuth. Tool
-descriptors declare `oauth2` with `buildmind:read`. A missing/invalid bearer receives
+descriptors declare `oauth2` with `buildmind:read`; strict input and output schemas
+reject unexpected fields before results leave the server. A missing/invalid bearer receives
 an HTTP 401 discovery challenge; the dispatch layer also denies unauthenticated tools.
 Stateless JSON responses require neither persistent sessions nor a worker. The origin
 and host are validated without trusting forwarding headers; POST JSON is limited
