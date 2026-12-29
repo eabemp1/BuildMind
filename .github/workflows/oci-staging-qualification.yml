@@ -1,0 +1,71 @@
+name: OCI staging container qualification (fixtures only)
+on:
+  push:
+    branches: [infra/oci-staging-qualification]
+    paths:
+      - deploy/oci/**
+      - .github/workflows/oci-staging-qualification.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: oci-staging-qualification-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  smoke:
+    if: github.ref == 'refs/heads/infra/oci-staging-qualification'
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04-arm
+            architecture: arm64
+            memory: 2g
+          - runner: ubuntu-24.04
+            architecture: x64
+            memory: 512m
+    runs-on: ${{ matrix.runner }}
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: https://qa-project.example.invalid
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: sb_publishable_ci_fixture
+      NEXT_PUBLIC_APP_URL: https://stage.example.invalid
+      NEXT_PUBLIC_DISCOVERY_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build native candidate (no real env or registry push)
+        run: |
+          docker build -f deploy/oci/Dockerfile -t buildmind-oci-fixture \
+            --build-arg NEXT_PUBLIC_SUPABASE_URL \
+            --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY \
+            --build-arg NEXT_PUBLIC_APP_URL \
+            --build-arg NEXT_PUBLIC_DISCOVERY_ENABLED .
+          docker run --rm --network none --entrypoint node buildmind-oci-fixture \
+            -e 'if(process.arch!==process.argv[1])process.exit(1);console.log(process.arch,process.version)' "${{ matrix.architecture }}"
+      - name: Smoke test offline runtime and held credentials
+        run: |
+          docker run -d --name oci-fixture --network none --memory "${{ matrix.memory }}" --cap-drop ALL --security-opt no-new-privileges \
+            -e NEXT_PUBLIC_SUPABASE_URL -e NEXT_PUBLIC_SUPABASE_ANON_KEY -e NEXT_PUBLIC_APP_URL -e NEXT_PUBLIC_DISCOVERY_ENABLED \
+            -e APP_URL=https://stage.example.invalid -e SUPABASE_SERVICE_ROLE_KEY=fixture-admin -e GROQ_API_KEY=fixture-free-qa \
+            buildmind-oci-fixture
+          trap 'docker logs --tail 40 oci-fixture || true; docker rm -f oci-fixture' EXIT
+          for attempt in $(seq 1 25); do
+            if docker exec oci-fixture node -e 'fetch("http://127.0.0.1:3000/", {redirect:"manual",signal:AbortSignal.timeout(3000)}).then(r=>{console.log(r.status);if(r.status!==200)process.exit(1)}).catch(()=>process.exit(1))'; then break; fi
+            if [ "$attempt" = 25 ]; then exit 1; fi
+            sleep 2
+          done
+          docker exec oci-fixture node -e 'fetch("http://127.0.0.1:3000/ocr/worker.min.js",{signal:AbortSignal.timeout(5000)}).then(async r=>{if(!r.ok||(await r.arrayBuffer()).byteLength<100)process.exit(1); console.log("OCR asset served")}).catch(()=>process.exit(1))'
+          docker stats --no-stream oci-fixture
+          if docker run --rm --network none -e NEXT_PUBLIC_SUPABASE_URL -e NEXT_PUBLIC_SUPABASE_ANON_KEY -e NEXT_PUBLIC_APP_URL -e NEXT_PUBLIC_DISCOVERY_ENABLED \
+            -e APP_URL=https://stage.example.invalid -e SUPABASE_SERVICE_ROLE_KEY=fixture-admin -e GROQ_API_KEY=fixture-free-qa -e CRON_SECRET=fixture-prohibited \
+            --entrypoint node buildmind-oci-fixture staging-guard.mjs; then
+            echo 'ERROR: guard accepted cron key'; exit 1
+          else
+            echo 'Guard rejected prohibited cron credential'
+          fi
+      - name: Validate Caddy staging template without serving traffic
+        if: matrix.architecture == 'arm64'
+        run: |
+          docker run --rm --network none -v "$PWD/deploy/oci/Caddyfile.staging.example:/etc/caddy/Caddyfile:ro" caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
