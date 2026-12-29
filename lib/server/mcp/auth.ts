@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { MCP_SCOPE, type McpConfig } from "./config";
 
 export type McpPrincipal = { userId: string };
-type VerifiedIdentity = { subject: string; issuer: string; clientId: string };
+type VerifiedIdentity = { subject: string; issuer: string; clientId: string; issuedAt: number };
 const MAX_AGE_SECONDS = 900;
 const jwksCache = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -44,7 +44,7 @@ export async function verifyMcpIdentity(token: string, config: McpConfig, getKey
       typeof payload.scope !== "string" || !payload.scope.split(/\s+/).includes(MCP_SCOPE) ||
       typeof payload.exp !== "number" || typeof payload.iat !== "number" ||
       payload.exp - payload.iat > MAX_AGE_SECONDS || payload.exp <= payload.iat) return null;
-    return { subject: payload.sub, issuer: config.issuer, clientId: config.clientId };
+    return { subject: payload.sub, issuer: config.issuer, clientId: config.clientId, issuedAt: payload.iat };
   } catch { return null; } // No bearer, JWT, upstream errors, or claims in logs/results.
 }
 
@@ -54,13 +54,17 @@ export async function verifyMcpIdentity(token: string, config: McpConfig, getKey
 export async function findMcpPrincipal(db: SupabaseClient, identity: VerifiedIdentity): Promise<McpPrincipal | null> {
   try {
     const { data, error } = await db.from("chatgpt_mcp_grants")
-      .select("user_id")
+      .select("user_id,granted_at")
       .eq("issuer", identity.issuer)
       .eq("subject", identity.subject)
       .eq("client_id", identity.clientId)
       .is("revoked_at", null)
       .maybeSingle();
-    if (error || typeof data?.user_id !== "string" || !uuid.test(data.user_id)) return null;
+    if (error || typeof data?.user_id !== "string" || !uuid.test(data.user_id) ||
+      typeof data.granted_at !== "string" || !Number.isFinite(Date.parse(data.granted_at)) ||
+      !Number.isFinite(identity.issuedAt) || identity.issuedAt * 1000 < Date.parse(data.granted_at)) return null;
+    // A token minted before explicit account consent cannot become active
+    // retroactively. Refresh/reconnect after consent is required.
     return { userId: data.user_id };
   } catch { return null; }
 }

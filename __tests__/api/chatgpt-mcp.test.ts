@@ -13,6 +13,12 @@ const P2 = "22222222-2222-4222-8222-222222222222";
 const P3 = "33333333-3333-4333-8333-333333333333";
 const env = {
   BUILDMIND_MCP_ENABLED: "1",
+  BUILDMIND_MCP_GRANT_LIFECYCLE_VERIFIED: "1",
+  BUILDMIND_MCP_ACCOUNT_LINK_ENABLED: "1",
+  BUILDMIND_MCP_LINK_PUBLIC_SUBJECT_VERIFIED: "1",
+  BUILDMIND_MCP_LINK_CLIENT_ID: "fixture-link-client",
+  BUILDMIND_MCP_LINK_CLIENT_SECRET: "fixture-link-secret-not-real",
+  BUILDMIND_MCP_LINK_COOKIE_KEY: Buffer.alloc(32, 9).toString("base64url"),
   BUILDMIND_MCP_ISSUER_ISOLATED: "1",
   BUILDMIND_MCP_RESOURCE: "https://buildmind.example/api/mcp",
   BUILDMIND_MCP_ISSUER: "https://issuer.example/oauth",
@@ -69,8 +75,8 @@ const fixture = {
     { user_id: USER, project_id: P2, from_stage: "Validation", to_stage: "MVP", evidence_type: "experiment" },
   ],
   chatgpt_mcp_grants: [
-    { user_id: USER, issuer: config.issuer, subject: "issuer-user-1", client_id: config.clientId, revoked_at: null },
-    { user_id: OTHER, issuer: config.issuer, subject: "issuer-user-2", client_id: config.clientId, revoked_at: "2026-12-28T09:00:00Z" },
+    { user_id: USER, issuer: config.issuer, subject: "issuer-user-1", client_id: config.clientId, granted_at: "2026-12-28T08:00:00Z", revoked_at: null },
+    { user_id: OTHER, issuer: config.issuer, subject: "issuer-user-2", client_id: config.clientId, granted_at: "2026-12-28T08:00:00Z", revoked_at: "2026-12-28T09:00:00Z" },
   ],
 };
 /** Query fixture deliberately returns extra columns even after select: output
@@ -122,7 +128,7 @@ describe("MCP configuration and OAuth", () => {
       }).setProtectedHeader({ alg: "ES256", typ }).sign(privateKey);
     };
     const verify = async (patch?: Record<string, unknown>, typ?: string) => verifyMcpIdentity(await signing(patch, typ), config, async () => publicKey);
-    expect(await verify()).toEqual({ subject: "issuer-user-1", issuer: config.issuer, clientId: config.clientId });
+    expect(await verify()).toMatchObject({ subject: "issuer-user-1", issuer: config.issuer, clientId: config.clientId, issuedAt: expect.any(Number) });
     for (const bad of [
       { aud: "authenticated" }, { aud: [config.resource, "other"] },
       { client_id: "other-client" }, { scope: "openid" }, { iss: "https://wrong.example" },
@@ -136,10 +142,12 @@ describe("MCP configuration and OAuth", () => {
   });
   it("maps only an active exact issuer/client/subject grant, never a user ID supplied by the client", async () => {
     const { db } = dbFixture();
-    expect(await findMcpPrincipal(db, { subject: "issuer-user-1", issuer: config.issuer, clientId: config.clientId })).toEqual({ userId: USER });
-    expect(await findMcpPrincipal(db, { subject: "issuer-user-2", issuer: config.issuer, clientId: config.clientId })).toBeNull();
-    expect(await findMcpPrincipal(db, { subject: USER, issuer: config.issuer, clientId: config.clientId })).toBeNull();
-    expect(await findMcpPrincipal(db, { subject: "issuer-user-1", issuer: config.issuer, clientId: "bad" })).toBeNull();
+    const issuedAt = Date.parse("2026-12-29T09:00:00Z") / 1000;
+    expect(await findMcpPrincipal(db, { subject: "issuer-user-1", issuer: config.issuer, clientId: config.clientId, issuedAt })).toEqual({ userId: USER });
+    expect(await findMcpPrincipal(db, { subject: "issuer-user-2", issuer: config.issuer, clientId: config.clientId, issuedAt })).toBeNull();
+    expect(await findMcpPrincipal(db, { subject: USER, issuer: config.issuer, clientId: config.clientId, issuedAt })).toBeNull();
+    expect(await findMcpPrincipal(db, { subject: "issuer-user-1", issuer: config.issuer, clientId: "bad", issuedAt })).toBeNull();
+    expect(await findMcpPrincipal(db, { subject: "issuer-user-1", issuer: config.issuer, clientId: config.clientId, issuedAt: Date.parse("2026-12-27T09:00:00Z") / 1000 })).toBeNull();
   });
 });
 describe("MCP founder intelligence", () => {

@@ -20,8 +20,8 @@ function secureUrl(value: string | undefined): URL | null {
       !url.search && !url.hash ? url : null;
   } catch { return null; }
 }
-export function getMcpConfig(env: NodeJS.ProcessEnv = process.env): McpConfig | null {
-  if (env.BUILDMIND_MCP_ENABLED !== "1" || env.BUILDMIND_MCP_ISSUER_ISOLATED !== "1") return null;
+export function getMcpIssuerConfig(env: NodeJS.ProcessEnv = process.env): McpConfig | null {
+  if (env.BUILDMIND_MCP_ISSUER_ISOLATED !== "1") return null;
   const resource = secureUrl(env.BUILDMIND_MCP_RESOURCE);
   const issuer = secureUrl(env.BUILDMIND_MCP_ISSUER);
   const jwks = secureUrl(env.BUILDMIND_MCP_JWKS_URL);
@@ -43,6 +43,26 @@ export function getMcpConfig(env: NodeJS.ProcessEnv = process.env): McpConfig | 
     clientId,
     allowedOrigins,
   };
+}
+// Public data tools cannot be enabled until the account-link workflow and
+// dedicated issuer are explicitly configured and verified. Keeping the tools
+// off while testing account linking is supported.
+export function validLinkEnvironment(env: NodeJS.ProcessEnv, mcpClient: string): boolean {
+  const id = env.BUILDMIND_MCP_LINK_CLIENT_ID;
+  const secret = env.BUILDMIND_MCP_LINK_CLIENT_SECRET;
+  const key = env.BUILDMIND_MCP_LINK_COOKIE_KEY;
+  return env.BUILDMIND_MCP_ACCOUNT_LINK_ENABLED === "1" &&
+    env.BUILDMIND_MCP_LINK_PUBLIC_SUBJECT_VERIFIED === "1" &&
+    !!id && id !== mcpClient && id.length <= 256 && !/\s/.test(id) &&
+    !!secret && secret.length >= 16 && secret.length <= 1024 &&
+    !!key && /^[A-Za-z0-9_-]{43}$/.test(key) &&
+    Buffer.from(key, "base64url").length === 32 &&
+    Buffer.from(key, "base64url").toString("base64url") === key;
+}
+export function getMcpConfig(env: NodeJS.ProcessEnv = process.env): McpConfig | null {
+  if (env.BUILDMIND_MCP_ENABLED !== "1" || env.BUILDMIND_MCP_GRANT_LIFECYCLE_VERIFIED !== "1") return null;
+  const config = getMcpIssuerConfig(env);
+  return config && validLinkEnvironment(env, config.clientId) ? config : null;
 }
 export function protectedResourceMetadata(config: McpConfig) {
   return {
