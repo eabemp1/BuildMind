@@ -7,7 +7,7 @@ import { Card } from "@/components/ui/card";
 
 interface Signal { quote: string; url: string; kind: "ask" | "complaint" | "workaround" | "wish"; theme: string; place: string }
 interface Result { signals: Signal[]; themes: Array<{ name: string; count: number }>; headline: string; stats?: { modelError?: string; resultsFound?: number; pagesRead?: number; proposed?: number } }
-interface Run { id: string; status: "running" | "done" | "failed"; result: Result | null; error: string | null }
+interface Run { id: string; status: "running" | "done" | "failed"; result: Result | null; error: string | null; created_at?: string; input?: { country?: string; city?: string; customer?: string; problem?: string } }
 
 const KIND: Record<Signal["kind"], string> = { ask: "Looking for it", complaint: "Unhappy with what exists", workaround: "Doing it by hand", wish: "Wishes it existed" };
 const inputCls = "min-h-[44px] w-full rounded-lg border border-[var(--bm-border2)] bg-[var(--bm-bg2)] px-3 py-2 text-[14px] text-[var(--bm-text)] outline-none focus:border-[var(--bm-accent-bd)]";
@@ -81,7 +81,7 @@ export function DemandCheck({ projectId, country, city, customer, defaultProblem
     const r = await fetch(`/api/demand?projectId=${projectId}`, { cache: "no-store" }).then((x) => x.json()).catch(() => null);
     if (r?.ok) setRun(r.run ?? null);
   }, [projectId]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { setRun(null); void load(); }, [load]);
 
   const running = run?.status === "running";
   useEffect(() => {
@@ -102,6 +102,9 @@ export function DemandCheck({ projectId, country, city, customer, defaultProblem
 
   const ready = country.trim().length >= 2 && customer.trim().length >= 3 && problem.trim().length >= 3 && !starting && !running;
   const result = run?.status === "done" ? run.result : null;
+  const ran = result ? run?.input : undefined;
+  const norm = (v?: string) => (v ?? "").trim().toLowerCase();
+  const changed = Boolean(ran) && (norm(ran?.country) !== norm(country) || norm(ran?.city) !== norm(city) || norm(ran?.customer) !== norm(customer) || norm(ran?.problem) !== norm(problem));
 
   return (
     <Card className="p-4 sm:p-5">
@@ -119,6 +122,12 @@ export function DemandCheck({ projectId, country, city, customer, defaultProblem
 
       {result && (
         <div className="mt-4">
+          {ran && (
+            <p className="mb-2 break-words text-[12px] leading-relaxed text-[var(--bm-text3)]">
+              Checked{run?.created_at ? ` ${new Date(run.created_at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}` : ""} for &ldquo;{ran.problem}&rdquo;, {ran.customer} in {[ran.city, ran.country].filter(Boolean).join(", ")}.
+            </p>
+          )}
+          {changed && <p role="status" className="mb-2 text-[13px] text-[var(--bm-amber)]">Your details have changed since this check. Check demand again for results that match them.</p>}
           <p className="text-[14px] leading-relaxed text-[var(--bm-text)]">{result.headline}</p>
           {result.stats?.modelError && <p className="mt-1 break-words text-[12px] text-[var(--bm-text3)]">Reason: {result.stats.modelError}</p>}
           {result.stats && <p className="mt-1 text-[12px] text-[var(--bm-text3)]">Results {result.stats.resultsFound ?? 0}, pages read {result.stats.pagesRead ?? 0}, quotes suggested {result.stats.proposed ?? 0}.</p>}

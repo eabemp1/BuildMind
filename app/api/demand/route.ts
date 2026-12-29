@@ -87,7 +87,7 @@ export async function GET(req: NextRequest) {
   const auth = await getRouteUser();
   if (!auth) return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   const projectId = req.nextUrl.searchParams.get("projectId");
-  let q = createAdminClient().from("demand_runs").select("id,status,result,error,created_at").eq("user_id", auth.userId).order("created_at", { ascending: false }).limit(1);
+  let q = createAdminClient().from("demand_runs").select("id,status,result,error,created_at,input").eq("user_id", auth.userId).order("created_at", { ascending: false }).limit(1);
   if (projectId) q = q.eq("project_id", projectId);
   const { data } = await q.maybeSingle();
   const run = data && data.status === "running" && Date.now() - new Date(data.created_at).getTime() > 6 * 60_000

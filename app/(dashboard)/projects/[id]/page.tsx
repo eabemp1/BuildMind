@@ -1146,57 +1146,6 @@ export default function ProjectDetailPage() {
     <div
       style={{ maxWidth: 1120, margin: "0 auto", padding: "20px clamp(12px, 4vw, 24px)", paddingBottom: 48 }}>
 
-      {showUpgrade ? (
-        <div style={{ background: "var(--bm-bg2)", border: "1px solid var(--bm-border)", borderRadius: 12, padding: "14px 16px", marginBottom: 16, display: "flex", gap: 12, alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}>
-          <div>
-            <div style={{ fontSize: 12, fontWeight: 800, color: "var(--bm-text)", marginBottom: 4 }}>Execution streak unlocked Builder tools</div>
-            <div style={{ fontSize: 12, color: "var(--bm-text3)", lineHeight: 1.5 }}>Your project is moving. Reports, startup kit, and deeper coaching can now compound that momentum.</div>
-          </div>
-          <button onClick={() => router.push("/upgrade")} style={{ background: "var(--bm-text)", border: "none", color: "var(--bm-bg)", borderRadius: 8, padding: "8px 12px", fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", flex: "1 1 120px", maxWidth: 180 }}>Upgrade</button>
-        </div>
-      ) : null}
-
-      {stageTransitionPrompt && !stageTransitionDismissed ? (
-        <div style={{ background: "var(--bm-bg2)", border: "1px solid var(--bm-border)", borderRadius: 12, padding: "14px 16px", marginBottom: 16 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "flex-start" }}>
-            <div>
-              <div style={{ fontSize: 12, fontWeight: 800, color: "var(--bm-text)", marginBottom: 6 }}>
-                Stage check: {stageTransitionPrompt.currentStage} → {stageTransitionPrompt.nextStage ?? "next stage"}
-              </div>
-              <div style={{ fontSize: 12, color: "var(--bm-text2)", lineHeight: 1.55 }}>{sanitizeOutput(stageTransitionPrompt.reason)}</div>
-            </div>
-            <button
-              onClick={() => {
-                storage.set(`bm_stage_transition_dismissed_${project.id}_${project.startup_stage}`, "1");
-                setStageTransitionDismissed(true);
-              }}
-              style={{ background: "none", border: "none", color: "var(--bm-text4)", cursor: "pointer", fontSize: 16, padding: 0, lineHeight: 1 }}>
-              ×
-            </button>
-          </div>
-        </div>
-      ) : null}
-
-      {/* REC 2.3: Transition Challenge Interstitial — acknowledge gate before today's work */}
-      {transitionChallenge && !challengeAcknowledged ? (
-        <div style={{ background: "rgba(251,191,36,0.06)", border: "1px solid rgba(251,191,36,0.22)", borderRadius: 12, padding: "14px 16px", marginBottom: 16 }}>
-          <div style={{ fontSize: 12, fontWeight: 800, color: "#fbbf24", marginBottom: 6 }}>
-            Milestone challenge: {transitionChallenge.milestone_title ?? "prove the next step"}
-          </div>
-          <div style={{ fontSize: 12, color: "var(--bm-text2)", lineHeight: 1.55, marginBottom: 10 }}>{transitionChallenge.milestone_sentence}</div>
-          <ul style={{ margin: "0 0 12px 16px", padding: 0, color: "var(--bm-text3)", fontSize: 12, lineHeight: 1.55 }}>
-            {transitionChallenge.challenges.slice(0, 3).map(item => <li key={item}>{item}</li>)}
-          </ul>
-          <button onClick={() => setChallengeAcknowledged(true)} style={{ background: "var(--bm-bg3)", border: "1px solid var(--bm-border)", color: "var(--bm-text2)", borderRadius: 8, padding: "7px 10px", fontSize: 12, cursor: "pointer", fontFamily: "inherit" }}>
-            I understand the risk
-          </button>
-        </div>
-      ) : null}
-
-      {/* CONSOLIDATION: ReadinessPrompt removed here — was a second banner
-          sourced from the now-retired detector, redundant with the "Stage
-          check" banner above (both now driven by the same shared function). */}
-
       <div className="mb-5 border-b border-[var(--bm-border)] pb-[18px]">
         <button onClick={() => router.push("/projects")}
           className="mb-2 flex min-h-[44px] items-center border-none bg-transparent p-0 text-[13px] font-medium text-[var(--bm-text3)] hover:text-[var(--bm-text)]">
@@ -1327,6 +1276,57 @@ export default function ProjectDetailPage() {
           </a>
         </div>
       </div>
+
+      {showUpgrade ? (
+        <div style={{ background: "var(--bm-bg2)", border: "1px solid var(--bm-border)", borderRadius: 12, padding: "14px 16px", marginBottom: 16, display: "flex", gap: 12, alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}>
+          <div>
+            <div style={{ fontSize: 12, fontWeight: 800, color: "var(--bm-text)", marginBottom: 4 }}>Execution streak unlocked Builder tools</div>
+            <div style={{ fontSize: 12, color: "var(--bm-text3)", lineHeight: 1.5 }}>Your project is moving. Reports, startup kit, and deeper coaching can now compound that momentum.</div>
+          </div>
+          <button onClick={() => router.push("/upgrade")} style={{ background: "var(--bm-text)", border: "none", color: "var(--bm-bg)", borderRadius: 8, padding: "8px 12px", fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", flex: "1 1 120px", maxWidth: 180 }}>Upgrade</button>
+        </div>
+      ) : null}
+
+      {stageTransitionPrompt && !stageTransitionDismissed ? (
+        <div style={{ background: "var(--bm-bg2)", border: "1px solid var(--bm-border)", borderRadius: 12, padding: "14px 16px", marginBottom: 16 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "flex-start" }}>
+            <div>
+              <div style={{ fontSize: 12, fontWeight: 800, color: "var(--bm-text)", marginBottom: 6 }}>
+                Stage check: {stageTransitionPrompt.currentStage} → {stageTransitionPrompt.nextStage ?? "next stage"}
+              </div>
+              <div style={{ fontSize: 12, color: "var(--bm-text2)", lineHeight: 1.55 }}>{sanitizeOutput(stageTransitionPrompt.reason)}</div>
+            </div>
+            <button
+              onClick={() => {
+                storage.set(`bm_stage_transition_dismissed_${project.id}_${project.startup_stage}`, "1");
+                setStageTransitionDismissed(true);
+              }}
+              style={{ background: "none", border: "none", color: "var(--bm-text4)", cursor: "pointer", fontSize: 16, padding: 0, lineHeight: 1 }}>
+              ×
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {/* REC 2.3: Transition Challenge Interstitial — acknowledge gate before today's work */}
+      {transitionChallenge && !challengeAcknowledged ? (
+        <div style={{ background: "rgba(251,191,36,0.06)", border: "1px solid rgba(251,191,36,0.22)", borderRadius: 12, padding: "14px 16px", marginBottom: 16 }}>
+          <div style={{ fontSize: 12, fontWeight: 800, color: "#fbbf24", marginBottom: 6 }}>
+            Milestone challenge: {transitionChallenge.milestone_title ?? "prove the next step"}
+          </div>
+          <div style={{ fontSize: 12, color: "var(--bm-text2)", lineHeight: 1.55, marginBottom: 10 }}>{transitionChallenge.milestone_sentence}</div>
+          <ul style={{ margin: "0 0 12px 16px", padding: 0, color: "var(--bm-text3)", fontSize: 12, lineHeight: 1.55 }}>
+            {transitionChallenge.challenges.slice(0, 3).map(item => <li key={item}>{item}</li>)}
+          </ul>
+          <button onClick={() => setChallengeAcknowledged(true)} style={{ background: "var(--bm-bg3)", border: "1px solid var(--bm-border)", color: "var(--bm-text2)", borderRadius: 8, padding: "7px 10px", fontSize: 12, cursor: "pointer", fontFamily: "inherit" }}>
+            I understand the risk
+          </button>
+        </div>
+      ) : null}
+
+      {/* CONSOLIDATION: ReadinessPrompt removed here — was a second banner
+          sourced from the now-retired detector, redundant with the "Stage
+          check" banner above (both now driven by the same shared function). */}
 
       {/* Next step: the one thing to do on this project */}
       {(() => {

@@ -527,6 +527,8 @@ function TodayContent() {
   const [debtSuppression, setDebtSuppression] = useState<DebtSuppression | null>(null);
   const [aiUsage, setAiUsage] = useState<{ monthlyUsed: number; monthlyLimit: number; unlimited: boolean } | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
+  // False until the saved-task checks (or generation) have finished once, so the baseline never flashes first.
+  const [actionChecked, setActionChecked] = useState(false);
   const [replacingTask, setReplacingTask] = useState(false);
   // FIX (task-repeat bug): holds the task text just rejected via "Replace
   // this task" so the next generation call can tell the server to exclude
@@ -811,6 +813,7 @@ function TodayContent() {
     supabase.auth.getUser().then(({ data }) => {
       const uid = data.user?.id ?? null;
       setUserId(uid);
+      if (!uid) setActionChecked(true); // nothing to look up: don't leave the skeleton up
 
       // Resolve display name from user metadata
       const meta = data.user?.user_metadata ?? {};
@@ -864,7 +867,7 @@ function TodayContent() {
           }
         }).catch(() => {});
       }
-    });
+    }).catch(() => setActionChecked(true));
 
   }, []);
 
@@ -1224,7 +1227,7 @@ function TodayContent() {
     }
 
     if (!signal.aborted) setActionLoading(false);
-    })();
+    })().finally(() => { if (!signal.aborted && project?.id && userId) setActionChecked(true); });
 
     return () => { abortController.abort(); };
     // FIX (Sept 22, 2026 — stream requests never appearing in Vercel logs at
@@ -1346,8 +1349,8 @@ function TodayContent() {
         time: "10 minutes",
         isAI: true,
       }
-    : actionLoading && !aiAction
-      ? null  // never show static fallback while AI is fetching
+    : (actionLoading || !actionChecked) && !aiAction
+      ? null  // never show static fallback while a saved or AI task may still arrive
       : aiAction ?? { ...staticAction, isAI: false };
   const checkInScope = JSON.stringify([
     userId, project?.id, actionData?.action ?? "", aiAction?.log_row_id ?? null,
