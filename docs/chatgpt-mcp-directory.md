@@ -20,14 +20,18 @@ Progress loop. The MVP exposes three **read-only** tools:
   its current stage. If the cache refers to another project, another stage, or is
   absent, return an explicit no-recommendation result. No new model run, hidden
   reasoning, drafts, customer target list, cached internal metadata, or "completed"
-  status claim. A saved action can be stale; check its date and visit Today to refresh.
+  status claim. Dates must be valid calendar dates, action text must be nonblank,
+  and unrecorded rationale/time are null rather than invented. A saved action can
+  be stale; check its date and visit Today to refresh.
 - `get_project_stage_readiness`: call the existing `computeStageProgress` and
   `computeStageReadiness` engines using only the selected project's own milestones,
   tasks, typed evidence and recent reflection aggregates. No raw reflections, artifact
   links, milestones' private titles, explicit MRR, or cross-project data. Deliberately
   excludes legacy unassigned reflections (which can differ from some native views),
   and refuses incomplete/failed or oversized query results rather than inventing
-  a readiness assessment. This is advice, not a stage change.
+  a readiness assessment. Shows bounded gaps from the existing evidence rubric
+  and a concrete next step, not a newly generated Today decision. This is advice,
+  not a stage change. Founder-recorded evidence/MRR are not verified payments.
 
 Tool descriptions mark founder-authored/AI text as data, not instructions. Do not
 send messages, accept/complete/reorder recommendations, log reflections, change stage,
@@ -293,6 +297,70 @@ and approve any configuration or migration only after protected staging.
 No API keys/fixed bearer tokens are valid public directory auth. Never upload
 client secrets, production secrets, refresh tokens, or reviewer passwords in the
 package or repo.
+
+## Founder usefulness and low-resource qualification
+
+The canonical engine has six stages (Idea, Validation, MVP, Launch, Growth,
+Revenue), five forward transitions. The integration preserves them and shares
+native stage readiness and evidence rules. Revenue is terminal for this rubric:
+report no subsequent stage, and guide founders back to actual business outcomes.
+Confidence is counted only when recorded as an integer 1–5; older nullable
+reflection rows remain unknown, not an invented score of 3. The existing three
+scored check-ins / measured average / override requirements are retained. Native
+Level Up now scopes project tasks, scores and overrides (retaining its deliberate
+legacy-unassigned reflection behavior); external MCP still excludes unassigned
+rows. Milestone completion uses a linear task scan, preserving reopened tasks and
+no-task semantics. Disabled MCP/issuer/link HTTP routes avoid loading heavy
+runtime modules; enabled code still enforces the normal authorization rules.
+
+Reproduce on a disposable Linux checkout with native PostgreSQL 17 (no real keys,
+production DB, `.env.local`, cron or remote services):
+
+```sh
+NEXT_PUBLIC_SUPABASE_URL=https://localhost:38443 \
+NEXT_PUBLIC_SUPABASE_ANON_KEY=fixture-public npm run build
+PGBIN=/path/to/pgsql/bin PGSHARE=/path/to/pgsql/share \
+node scripts/smoke-chatgpt-mcp-issuer-next.mjs --native --founder --profile=baseline
+PGBIN=/path/to/pgsql/bin PGSHARE=/path/to/pgsql/share \
+node scripts/smoke-chatgpt-mcp-issuer-next.mjs --native --founder --profile=low
+```
+
+The built server exercises native sign-in HTML, browser consent, resource query,
+MCP discovery and OAuth races, account/data isolation, limiter and log safety.
+Six synthetic founder journeys exercise missing milestones, unknown confidence,
+reopened work, a dense 120-milestone/480-task case, missing customer evidence,
+terminal Revenue, saved action cache isolation, actual native Level Up response
+and parallel readiness calls. These are fixtures, not real founder usage or traction.
+
+Hostless publishes a [Free account-wide shared pool](https://docs.hostless.cloud/billing/account-plans)
+of 0.3 vCPU, 512 MiB RAM and 512 MiB storage ([pricing](https://hostless.cloud/pricing)).
+This does **not** identify the current main app's actual allocation or performance.
+The profiling harness measures the branch's app process tree RSS at 100 ms
+intervals, separate from its disposable PostgreSQL and mock data HTTP processes.
+Local Node 24, TLS loopback and native fixture auth/RPCs differ from CI Node 22,
+real hosted PostgREST, ingress, other processes and database/network latency. A
+single small-sample p95 is not an SLA. Low mode pins one allowed CPU, uses a
+30ms-run/70ms-stop duty-cycle proxy and caps V8 old space to 320 MiB: neither
+an actual cgroup CPU quota nor a total-memory cap. It is not a capacity proof.
+
+Unrestricted baseline before disabled-route lazy loading: sampled peak app RSS
+479 MiB (off), 532.5 MiB (enabled), all six journeys passed. After lazy loading:
+465.7 MiB (off), 533.0 MiB (enabled); all six journeys and auth/race checks passed.
+Saved-action p50/p95 22.8/92.3ms (n=7), readiness 30.4/43.6ms (n=6), parallel
+readiness 70.7/85.9ms (n=6), login HTML 33.9/2753.1ms (n=4, includes cold page).
+The enabled branch exceeded the nominal entire pool; even the lower off sample
+is not a guarantee of headroom. No production/main deployment conclusion follows.
+The initial low proxy also failed before completing default-off probes. After
+lazy loading, actual 30.1% run fraction and 444.4 MiB peak app RSS were observed;
+startup took 5.25s, cold issuer probe 3.88s, and a later default-off JWKS probe
+exceeded its 15s request timeout. Enabled mode was never reached. Do not interpret
+that result as hosted failure or successful low-resource qualification. Leave MCP
+off: it does not change the present production workload. A separately authorized
+protected test-only deployment with genuine limits must measure cold and warm
+signed-in requests, actual container/cgroup peak memory and CPU, shared pool
+headroom, latency and OOM/restarts, log redaction and absence of billing/cron
+side effects. Repeat all real registered client OAuth and native Supabase tests
+before activation; no moving hosting or spending is indicated by this test alone.
 
 ## Directory draft and review material (not a submission package)
 

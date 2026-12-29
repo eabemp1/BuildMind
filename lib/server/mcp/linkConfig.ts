@@ -4,6 +4,7 @@ export const LINK_ENDPOINT = "/api/mcp/connect";
 export const LINK_CALLBACK = "/api/mcp/connect/callback";
 export const LINK_COOKIE = "__Host-bm-mcp-link";
 export const LINK_TTL_SECONDS = 300;
+export const LINK_RESPONSE_HEADERS = { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff" };
 
 export type LinkConfig = {
   mcp: McpConfig;

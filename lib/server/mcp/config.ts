@@ -3,6 +3,7 @@ import { getIssuerRuntime } from "./issuer/runtimeConfig";
  * explicit app grant flow are configured. Never accept ambient cookies or the
  * existing Supabase session JWTs as MCP credentials. */
 export const MCP_SCOPE = "buildmind:read";
+export const MCP_NO_STORE = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
 export const MCP_PATH = "/api/mcp";
 export const MCP_METADATA_PATH = "/.well-known/oauth-protected-resource/api/mcp";
 export type McpConfig = {

@@ -2,11 +2,11 @@ import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { rateLimitAsync } from "@/lib/server/rateLimit";
 import { getBrowserPrincipal } from "./browserPrincipal";
-import { getConnectionOrigin, getLinkConfig, LINK_COOKIE, LINK_PAGE, LINK_TTL_SECONDS, validConnectionRequest, type LinkConfig } from "./linkConfig";
+import { getConnectionOrigin, getLinkConfig, LINK_COOKIE, LINK_PAGE, LINK_TTL_SECONDS, LINK_RESPONSE_HEADERS, validConnectionRequest, type LinkConfig } from "./linkConfig";
 import { buildLinkAuthorization, canonicalCallback, createAttempt, proveIssuerSubject, readAttempt, type BrowserPrincipal, type LinkAttempt } from "./linkProof";
 import { makeLinkStore, type LinkStore } from "./linkStore";
 
-const headers = { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff" };
+const headers = LINK_RESPONSE_HEADERS;
 function response(status: number) { return new Response(null, { status, headers }); }
 function redirect(origin: string, status: string, clear = true) {
   const url = new URL(LINK_PAGE, origin);

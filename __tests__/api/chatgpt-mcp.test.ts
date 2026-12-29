@@ -166,6 +166,14 @@ describe("MCP founder intelligence", () => {
     const changed = { ...fixture, projects: fixture.projects.map(p => p.id === P1 ? { ...p, startup_stage: "Launch" } : p) };
     expect((await makeData(dbFixture(changed).db).getSavedRecommendation(P1)).recommendation).toBeNull();
   });
+  it("returns valid saved actions even when supporting fields are absent, never fabricates missing text or invalid dates", async () => {
+    const base = fixture.user_behavior_state[0].value;
+    const withCache = (cache: object) => makeData(dbFixture({...fixture,user_behavior_state:[{user_id:USER,key:"today_action_cache",value:cache}]}).db);
+    const result=await withCache({...base,data:{action:"Test one assumption",why:null,time:"  "}}).getSavedRecommendation(P1);
+    expect(result.recommendation).toMatchObject({action:"Test one assumption",rationale:null,estimatedTime:null});
+    expect((await withCache({...base,date:"2026-02-30"}).getSavedRecommendation(P1)).recommendation).toBeNull();
+    expect((await withCache({...base,data:{action:"   "}}).getSavedRecommendation(P1)).recommendation).toBeNull();
+  });
   it("rejects another owner's project before any recommendation or evidence read", async () => {
     const { db, reads } = dbFixture();
     await expect(makeData(db).getSavedRecommendation(P3)).rejects.toThrow("Project not found");
@@ -175,7 +183,9 @@ describe("MCP founder intelligence", () => {
   it("reuses project-scoped stage engine, excludes foreign/unassigned data and fails on upstream errors", async () => {
     const result = await makeData().getStageReadiness(P1, new Date("2026-12-29T12:00:00Z"));
     expect(result.stageProgress).toEqual({ milestones: 1, completedMilestones: 1, tasks: 1, completedTasks: 1, percent: 100 });
-    expect(result.reflections).toMatchObject({ count: 3, avgConfidence: 4, overrides: 0, meetsBar: true });
+    expect(result.reflections).toMatchObject({ count: 3, confidenceCount: 3, avgConfidence: 4, overrides: 0, meetsBar: true });
+    expect(result.nextStep.kind).toBe("review");
+    expect(result.evidence?.gaps.some(g=>g.label==="The specific solution, and why")).toBe(true);
     expect(result.tier).toBe("ready");
     expect(JSON.stringify(result)).not.toMatch(/Confidential numbers|Private milestone|current_mrr/);
     await expect(makeData(dbFixture(fixture, "project_stage_evidence").db).getStageReadiness(P1)).rejects.toThrow("temporarily unavailable");

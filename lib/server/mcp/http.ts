@@ -1,12 +1,12 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { rateLimitAsync } from "@/lib/server/rateLimit";
-import { allowedRequest, authChallenge, getMcpConfig, type McpConfig } from "./config";
+import { allowedRequest, authChallenge, getMcpConfig, MCP_NO_STORE, type McpConfig } from "./config";
 import { bearerToken, findMcpPrincipal, verifyMcpIdentity } from "./auth";
 import { makeMcpData, type McpData } from "./data";
 import { serveMcp } from "./server";
 
 const MAX_BYTES = 16 * 1024;
-export const noStore = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
+export const noStore = MCP_NO_STORE;
 function response(message: string, status: number, headers: Record<string, string> = {}) {
   return Response.json({ error: message }, { status, headers: { ...noStore, ...headers } });
 }

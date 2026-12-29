@@ -37,7 +37,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { STAGE_ORDER } from "@/lib/stages";
 import { computeStageProgress } from "@/lib/server/stageProgress";
-import { computeStageReadiness } from "@/lib/server/stageReadiness";
+import { computeStageReadiness, summarizeStageReflectionConfidence } from "@/lib/server/stageReadiness";
 import type { StageEvidenceType } from "@/lib/server/stageEvidence";
 
 export async function POST(req: Request) {
@@ -75,10 +75,10 @@ export async function POST(req: Request) {
 
   const [{ data: milestones }, { data: tasks }, { data: evidenceRows }, { data: reflections }, { count: overrideCount }, { count: lifetimeCompletedTasks }] = await Promise.all([
     admin.from("milestones").select("id, title, status, stage").eq("project_id", project_id).eq("user_id", user.id),
-    admin.from("tasks").select("milestone_id, is_completed, milestones!inner(project_id)").eq("milestones.project_id", project_id),
+    admin.from("tasks").select("milestone_id, is_completed, milestones!inner(project_id)").eq("user_id", user.id).eq("milestones.project_id", project_id),
     admin.from("project_stage_evidence").select("evidence_type").eq("project_id", project_id).eq("user_id", user.id).eq("from_stage", currentStage).eq("to_stage", nextStage),
-    admin.from("reflections").select("confidence, outcome").eq("user_id", user.id).gte("created_at", new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString()).order("created_at", { ascending: false }).limit(10),
-    admin.from("reflections").select("id", { count: "exact", head: true }).eq("user_id", user.id).in("outcome", ["skipped", "overridden", "blocked"]).gte("created_at", new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString()),
+    admin.from("reflections").select("confidence, outcome").eq("user_id", user.id).or(`project_id.eq.${project.id},project_id.is.null`).gte("created_at", new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString()).order("created_at", { ascending: false }).limit(10),
+    admin.from("reflections").select("id", { count: "exact", head: true }).eq("user_id", user.id).or(`project_id.eq.${project.id},project_id.is.null`).in("outcome", ["skipped", "overridden", "blocked"]).gte("created_at", new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString()),
     // Supporting context only — never gates readiness. Kept in the
     // response because it's still useful to show alongside the real
     // milestone count (e.g. "and your execution score backs it up").
@@ -87,17 +87,13 @@ export async function POST(req: Request) {
 
   const stageProgress = computeStageProgress(milestones ?? [], currentStage, tasks ?? []);
 
-  const reflectionCount = (reflections ?? []).length;
-  const avgConfidence = reflectionCount > 0
-    ? Math.round(((reflections ?? []).reduce((s, r) => s + (r.confidence ?? 3), 0) / reflectionCount) * 10) / 10
-    : null;
+  const scoredReflections = summarizeStageReflectionConfidence(reflections ?? []);
 
   const readiness = computeStageReadiness({
     stageProgress,
     nextStage,
     evidenceRows: (evidenceRows ?? []) as { evidence_type: StageEvidenceType }[],
-    reflectionCount,
-    avgConfidence,
+    ...scoredReflections,
     overrides: overrideCount ?? 0,
     derivedSlotKeys: Number((project as { current_mrr?: number | null }).current_mrr ?? 0) > 0 ? ["paying_customer_evidence"] : [],
   });

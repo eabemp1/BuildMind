@@ -12,12 +12,21 @@ import { randomBytes, randomUUID, createHash } from "node:crypto";
 import { generateKeyPair, exportJWK, SignJWT, jwtVerify } from "jose";
 import { PGlite } from "@electric-sql/pglite";
 import { nativeFixture, issuerMigrations, fixtureSchema } from "./mcp-native-fixture.mjs";
+import { founderFixture } from "./mcp-founder-fixture.mjs";
+import { profileSpawn, observeRuntime, latencySummary } from "./mcp-runtime-profile.mjs";
 
 const dbUrl = "https://localhost:38443";
 // Refuse any checkout which might load real env values or a non-fixture build.
 assert.ok(!(await readdir(".")).some(name => /^\.env(?:$|\.)/.test(name) && ![".env.example", ".env.docker.example"].includes(name)), "Use a clean isolated checkout; no .env files");
-const compiledIssuer = await readFile(".next/server/pages/api/mcp-issuer/[...path].js", "utf8");
-assert.ok(compiledIssuer.includes(dbUrl) && compiledIssuer.includes("fixture-public"), "Build with fixture-only Supabase values first");
+// The default-off issuer now lazy-loads its compiled server chunks, so
+// verify the fixture-only public values in the compiled server bundle set.
+const entry = ".next/server/pages/api/mcp-issuer/[...path].js";
+let fixtureBuild = false;
+for (const path of [entry, ...(await readdir(".next/server/chunks")).filter(n=>n.endsWith(".js")).map(n=>".next/server/chunks/"+n)]) {
+  const compiled=await readFile(path,"utf8");
+  if(compiled.includes(dbUrl)&&compiled.includes("fixture-public")) {fixtureBuild=true;break;}
+}
+assert.ok(fixtureBuild,"Build with fixture-only Supabase values first");
 const origin = "https://localhost:38445";
 const issuer = origin + "/api/mcp-issuer", resource = origin + "/api/mcp";
 const redirect = "https://chatgpt.com/connector_platform_oauth_redirect";
@@ -27,7 +36,13 @@ const sensitive = new Set();
 const secret = value => { if(typeof value === "string" && value.length>=20) sensitive.add(value); return value; };
 const key = () => secret(randomBytes(32).toString("base64url"));
 const native = process.argv.includes("--native");
-assert.ok(process.argv.slice(2).every(a=>a==="--native"),"Unknown smoke option");
+const founder = process.argv.includes("--founder");
+const profile = process.argv.slice(2).find(a=>a.startsWith("--profile="))?.split("=")[1]??null;
+assert.ok(process.argv.slice(2).every(a=>["--native","--founder","--profile=baseline","--profile=low"].includes(a)),"Unknown smoke option");
+assert.ok(!profile || (native && founder),"Runtime profiles require the full native founder fixture");
+const founderData = founder ? founderFixture(A,B,PA,PB) : null;
+const profiles=[], latencies=[];
+let monitor, completed=false;
 let output = "", logOverflow = false;
 const dir = await mkdtemp(join(tmpdir(), "bm-issuer-smoke-"));
 const pg = native ? await nativeFixture() : new PGlite();
@@ -103,6 +118,15 @@ try {
           [eq(url, "issuer"), eq(url, "subject"), eq(url, "client_id")]);
         return send(res, 200, result.rows.filter(r => !eq(url, "user_id") || r.user_id === eq(url, "user_id")));
       }
+      if (founderData && url.pathname.startsWith("/rest/v1/")) {
+        const table=url.pathname.split("/").at(-1);
+        const data=founderData.rows(table,url.searchParams);
+        if(data) {
+          // Real PostgREST sends Content-Range for HEAD exact counts.
+          if(req.method==="HEAD") { res.writeHead(200,{"Content-Range":data.count?`0-${data.count-1}/${data.count}`:"*/0"});res.end();return; }
+          return send(res,200,data.records);
+        }
+      }
       if (url.pathname === "/rest/v1/projects") {
         const records = [
           { user_id: A, id: PA, name: "Founder A fixture project", title: null, startup_stage: "validation", current_mrr: 0 },
@@ -155,31 +179,41 @@ try {
       cookie(url) { return [...values].filter(([, v]) => new URL(url).pathname.startsWith(v.path)).map(([n, v]) => n + "=" + v.value).join("; "); },
     };
   };
-  function call(url, { method = "GET", headers = {}, body, browser, native } = {}) {
+  function call(url, { method = "GET", headers = {}, body, browser, native, cold = false } = {}) {
     const parsed = new URL(url, origin);
     assert.equal(parsed.origin, origin, "fixture will never contact external endpoints");
     const cookie = [browser?.cookie(parsed.href), native].filter(Boolean).join("; ");
+    const startedAt=performance.now();
     return new Promise((resolve, reject) => {
-      const req = httpsRequest(parsed, { method, ca: tls.cert, servername: "localhost", headers: { ...headers, ...(cookie ? { cookie } : {}), ...(body ? { "content-length": Buffer.byteLength(body) } : {}) }, timeout: 15000 }, res => {
+      const req = httpsRequest(parsed, { method, ca: tls.cert, servername: "localhost", headers: { ...headers, ...(cookie ? { cookie } : {}), ...(body ? { "content-length": Buffer.byteLength(body) } : {}) }, timeout: cold ? 45000 : 15000 }, res => {
         const chunks = [];
         res.on("data", part => chunks.push(part));
         res.on("end", () => {
           browser?.save(res.headers);
           const text = Buffer.concat(chunks).toString();
-          resolve({ status: res.statusCode, headers: res.headers, text, json: () => JSON.parse(text) });
+          resolve({ status: res.statusCode, headers: res.headers, text, elapsedMs:performance.now()-startedAt, json: () => JSON.parse(text) });
         });
       });
-      req.on("error", reject); req.on("timeout", () => req.destroy(new Error("fixture request timeout")));
+      req.on("error", reject); req.on("timeout", () => req.destroy(new Error("fixture request timeout: " + method + " " + parsed.pathname.replace(/\/interaction\/[^/]+/,"/interaction/[fixture]").replace(/\/authorize\/[^/]+/,"/authorize/[fixture]"))));
       req.end(body);
     });
   }
-  async function start(env) {
-    next = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", "38444"], { env, stdio: ["ignore","pipe","pipe"] });
+  async function start(env,label="app") {
+    const launchAt=performance.now();
+    const spec=profileSpawn(profile,env,["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", "38444"]);
+    next=spawn(spec.command,spec.args,{env:spec.env,detached:spec.detached,stdio:["ignore","pipe","pipe"]});
+    monitor=observeRuntime(next,profile,label,spec.cpu);
     const capture = chunk => { if(output.length+chunk.length>1024*1024) logOverflow=true; else output+=String(chunk); };
     next.stdout.on("data",capture); next.stderr.on("data",capture);
     for (let i = 0; i < 80; i++) {
       if (next.exitCode !== null) throw Error("Next process failed to start");
-      try { if ((await call(issuer + "/jwks")).status !== 503) return; } catch { /* wait */ }
+      try {
+        const first=await call(issuer + "/jwks",{cold:!!profile});
+        if(first.status!==503) {
+          if(profile) {latencies.push(["app_start_ready",performance.now()-launchAt]);latencies.push(["cold_issuer_probe",first.elapsedMs]);}
+          return;
+        }
+      } catch { /* wait */ }
       await delay(250);
     }
     throw Error("Next fixture failed to start");
@@ -187,7 +221,13 @@ try {
   async function stop() {
     if (!next) return;
     const child = next; next = undefined;
-    if (child.exitCode === null) { child.kill(); await new Promise(resolve => child.once("exit", resolve)); }
+    if(monitor){profiles.push(monitor.finish());monitor=undefined;}
+    if (child.exitCode === null) {
+      const finished=new Promise(resolve=>child.once("exit",resolve));
+      if(profile) {try{process.kill(-child.pid,"SIGTERM");}catch{child.kill();}}
+      else child.kill();
+      await finished;
+    }
   }
   function proof(page) { const value = /name='csrf' value='([A-Za-z0-9_-]+)'/.exec(page.text)?.[1]; assert.ok(value, "CSRF form rendered"); return value; }
   function location(response) { assert.ok(response.headers.location, "expected redirect, received HTTP " + response.status); return new URL(response.headers.location, origin).href; }
@@ -244,19 +284,20 @@ try {
     "content-type": "application/json", accept: "application/json, text/event-stream", ...(token ? { authorization: "Bearer " + token } : {}),
   }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
 
-  await start(base);
+  await start(base,"default_off");
   assert.equal((await call(issuer + "/jwks")).status, 404);
   assert.equal((await call("/.well-known/oauth-authorization-server/api/mcp-issuer")).status, 404);
   assert.equal((await mcp(null, "list_buildmind_projects")).status, 404);
   assert.equal((await form(origin + "/api/mcp/connect", { intent: "begin" })).status, 404);
   assert.equal((await call("/api/mcp/connect/callback")).status, 404);
-  assert.equal((await call("/auth/login")).status, 200);
+  const signIn=await call("/auth/login",{cold:!!profile});assert.equal(signIn.status,200);if(profile)latencies.push(["app_sign_in_html",signIn.elapsedMs]);
   const settingsOff = await call("/settings/chatgpt");
   assert.ok([307, 404].includes(settingsOff.status), "signed-out/default-off settings unavailable");
   if (settingsOff.status === 307) assert.equal(new URL(location(settingsOff)).pathname, "/auth/login");
   await stop();
   console.log("PASS: built Next default-off issuer, metadata, resource, link endpoints and native sign-in");
-  await start(enabled);
+  await start(enabled,"issuer_and_mcp_enabled");
+  if(profile)for(let i=0;i<3;i++){const page=await call("/auth/login",{cold:i===0});assert.equal(page.status,200);latencies.push(["app_sign_in_html",page.elapsedMs]);}
   for (const path of [issuer + "/.well-known/openid-configuration", "/.well-known/oauth-authorization-server/api/mcp-issuer", "/.well-known/openid-configuration/api/mcp-issuer"]) {
     const discovery = await call(path);
     assert.equal(discovery.status, 200, "canonical OAuth discovery path " + new URL(path, origin).pathname);
@@ -326,6 +367,61 @@ try {
   assert.ok(pb.text.includes("Founder B fixture project") && !pb.text.includes("Founder A fixture project"));
   const forbidden = await mcp(ta.access_token, "get_saved_today_recommendation", { projectId: PB });
   assert.equal(forbidden.status, 200); assert.ok(forbidden.text.includes("Project not found") && !forbidden.text.includes("Founder B fixture project"));
+  if(founderData) {
+    const structured=(res,name)=>{
+      assert.equal(res.status,200,name+" HTTP");
+      const result=res.json().result;
+      assert.ok(result&&!result.isError,name+" tool result");
+      assert.ok(!res.text.includes("PRIVATE_FIXTURE_"),name+" must not return raw fixture records");
+      assert.ok(!res.text.includes("987654"),name+" must not leak peer financial value");
+      if(profile)latencies.push([name,res.elapsedMs]);
+      return result.structuredContent;
+    };
+    const listing=structured(await mcp(ta.access_token,"list_buildmind_projects"),"mcp_list");
+    assert.equal(listing.projects.length,founderData.examples.length);
+    assert.deepEqual(new Set(listing.projects.map(p=>p.stage)),new Set(founderData.examples.map(e=>e.stage)));
+    assert.ok(!listing.projects.some(p=>p.projectId===PB));
+    for(const example of founderData.examples) {
+      // Simulate a founder changing the saved Today snapshot in their normal
+      // app. The MCP tool only reads the matching saved record; no AI call.
+      founderData.setSaved(example);
+      const decision=structured(await mcp(ta.access_token,"get_saved_today_recommendation",{projectId:example.id}),"mcp_saved_action");
+      assert.equal(decision.stage,example.stage);assert.equal(decision.recommendation.action,example.action);
+      assert.equal(decision.recommendation.rationale,example.why);assert.equal(decision.recommendation.estimatedTime,example.time);
+      const readiness=structured(await mcp(ta.access_token,"get_project_stage_readiness",{projectId:example.id}),"mcp_readiness");
+      assert.equal(readiness.currentStage,example.stage);assert.equal(readiness.nextStage,example.next);
+      assert.equal(readiness.tier,example.tier,example.stage+" readiness");
+      assert.equal(readiness.nextStep.kind,example.step,example.stage+" actionable guidance");
+      assert.ok(readiness.nextStep.guidance.length>20);
+      if(example.missing) {
+        assert.ok(readiness.evidence.gaps.some(g=>example.missing.test(g.label)&&g.guidance.length>10&&g.acceptedTypes.length>0));
+      } else assert.equal(readiness.evidence,null);
+      if(example.stage==="Validation") {
+        assert.deepEqual(readiness.reflections,{count:3,confidenceCount:2,avgConfidence:5,overrides:0,meetsBar:false});
+        // The existing native Level Up API still uses legacy unassigned
+        // rows as its documented compatibility path, but cannot invent a
+        // score or count a different explicitly selected project.
+        const lv=await call(origin+"/api/project/level-up",{method:"POST",native:cookies.A,headers:{"content-type":"application/json"},body:JSON.stringify({project_id:example.id})});
+        assert.equal(lv.status,200);assert.equal(lv.json().readiness.tier,"checklist_only");
+        assert.equal(lv.json().readiness.reflection.confidenceCount,2);assert.equal(lv.json().readiness.reflection.avgConfidence,5);
+        if(profile)latencies.push(["native_level_up",lv.elapsedMs]);
+      }
+      if(example.stage==="Launch") assert.deepEqual(readiness.stageProgress,{milestones:120,completedMilestones:120,tasks:480,completedTasks:480,percent:100});
+      if(example.stage==="Revenue") assert.match(readiness.headline,/final stage.*no forward transition/);
+      console.log("PASS: synthetic founder journey:",example.stage,"→",example.next??"terminal",example.tier,example.step);
+    }
+    // Latest cache belongs only to Revenue; a different project receives
+    // truthful missing recommendation rather than another venture's action.
+    const absent=structured(await mcp(ta.access_token,"get_saved_today_recommendation",{projectId:PA}),"mcp_saved_action");
+    assert.equal(absent.recommendation,null);
+    // Warm concurrent reads for all stages, including the dense stage case.
+    for(let i=0;i<founderData.examples.length;i+=3) {
+      const batch=founderData.examples.slice(i,i+3);
+      const results=await Promise.all(batch.map(e=>mcp(ta.access_token,"get_project_stage_readiness",{projectId:e.id})));
+      results.forEach((r,j)=>assert.equal(structured(r,"mcp_readiness_concurrent").tier,batch[j].tier));
+    }
+    console.log("PASS: six canonical stages, five forward transitions, truthful missing data, 480-task dense case, native Level Up parity and parallel read-only readiness");
+  }
   // Exercise the real shared limiter through a tool call, not merely an SQL
   // counter. Pre-fill only the disposable fixture's current rate window.
   if (native) {
@@ -370,8 +466,16 @@ try {
   assert.ok(!logOverflow,"bounded Next output capture exceeded");
   for(const value of sensitive) assert.ok(!output.includes(value),"synthetic OAuth credential appeared in captured Next process output");
   console.log("PASS: no tracked synthetic OAuth credentials in captured Next process output");
+  completed=true;
 } finally {
-  if (next && next.exitCode === null) { next.kill(); await new Promise(resolve => next.once("exit", resolve)); }
+  if(monitor){profiles.push(monitor.finish());monitor=undefined;}
+  if(profile)console.log("RESOURCE_PROFILE "+JSON.stringify({completed,profiles,latencies:latencySummary(latencies),limitations:"app process tree only; local TLS and native auth/RPC fixture; project rows are mock HTTP data; no hosted quota, load benchmark or real PostgREST RTT"}));
+  if (next && next.exitCode === null) {
+    const child=next;const finished=new Promise(resolve=>child.once("exit",resolve));
+    if(profile){try{process.kill(-child.pid,"SIGTERM");}catch{child.kill();}}
+    else child.kill();
+    await finished;
+  }
   await shutdown(proxyServer); await shutdown(dbServer); await pg.close();
   await rm(dir, { recursive: true, force: true });
 }
