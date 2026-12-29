@@ -108,6 +108,14 @@ function getProjectCountWithTimeout(
 }
 
 export async function middleware(request: NextRequest) {
+  // MCP uses a separate resource-bound bearer and must never fall through
+  // the browser-session lookup or redirects. The routes enforce their own
+  // default-off, host/origin, OAuth and authorization controls.
+  if (request.nextUrl.pathname === "/api/mcp" ||
+      request.nextUrl.pathname === "/.well-known/oauth-protected-resource/api/mcp" ||
+      request.nextUrl.pathname === "/.well-known/openai-apps-challenge") {
+    return NextResponse.next();
+  }
   // Generate a per-request nonce for CSP (W5 fix — replaces static unsafe-inline)
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
   const isDev = process.env.NODE_ENV !== "production";
