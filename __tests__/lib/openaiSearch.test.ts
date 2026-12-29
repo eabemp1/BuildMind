@@ -23,6 +23,8 @@ describe("OpenAI web search", () => {
     const d = new Date("2026-11-23T10:00:00Z");
     expect(openaiSearchAllowed({}, d)).toBe(false);
     expect(openaiSearchAllowed({ OPENAI_API_KEY: "k", OPENAI_SEARCH: "off" }, d)).toBe(false);
+    expect(openaiSearchAllowed({ OPENAI_API_KEY: "k", OPENAI_FIRST: "off" }, d)).toBe(false);
+    expect(openaiSearchAllowed({ OPENAI_API_KEY: "k", OPENAI_FIRST: "off", OPENAI_SEARCH: "on" }, d)).toBe(true);
     const env = { OPENAI_API_KEY: "k", OPENAI_SEARCH_DAILY: "2" };
     const day2 = new Date("2026-11-24T10:00:00Z");
     expect([openaiSearchAllowed(env, day2), openaiSearchAllowed(env, day2), openaiSearchAllowed(env, day2)]).toEqual([true, true, false]);

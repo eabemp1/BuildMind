@@ -285,7 +285,7 @@ async function synthesiseWithAI(query: string): Promise<SearchResponse> {
 let openaiDay = ""; let openaiCalls = 0;
 /** Daily cap on paid OpenAI searches (OPENAI_SEARCH_DAILY, default 300; 0 or OPENAI_SEARCH=off disables). Counted per server instance, so it is a guard, not an exact meter. */
 export function openaiSearchAllowed(env: Record<string, string | undefined> = process.env, now = new Date()): boolean {
-  if (!env.OPENAI_API_KEY || (env.OPENAI_SEARCH ?? "on").toLowerCase() === "off") return false;
+  if (!env.OPENAI_API_KEY || (env.OPENAI_SEARCH ?? env.OPENAI_FIRST ?? "on").toLowerCase() === "off") return false;
   const cap = Number(env.OPENAI_SEARCH_DAILY ?? 300);
   if (!(cap > 0)) return false;
   const day = now.toISOString().slice(0, 10);
