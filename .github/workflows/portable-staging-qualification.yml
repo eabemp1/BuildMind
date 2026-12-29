@@ -1,0 +1,80 @@
+name: Portable staging container qualification (fixtures only)
+on:
+  push:
+    branches: [infra/portable-staging-qualification]
+    paths:
+      - deploy/portable/**
+      - deploy/oci/**
+      - .github/workflows/portable-staging-qualification.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: portable-qualification-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native-smoke:
+    if: github.ref == 'refs/heads/infra/portable-staging-qualification'
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04-arm
+            architecture: arm64
+            memory: 2g
+          - runner: ubuntu-24.04
+            architecture: x64
+            memory: 512m
+    runs-on: ${{ matrix.runner }}
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: https://qa-project.example.invalid
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: sb_publishable_ci_fixture
+      NEXT_PUBLIC_APP_URL: https://stage.example.invalid
+      NEXT_PUBLIC_DISCOVERY_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build candidate and run dependency-free staging tests
+        run: |
+          docker build -f deploy/portable/Dockerfile -t buildmind-portable-fixture \
+            --build-arg NEXT_PUBLIC_SUPABASE_URL \
+            --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY \
+            --build-arg NEXT_PUBLIC_APP_URL \
+            --build-arg NEXT_PUBLIC_DISCOVERY_ENABLED .
+          docker run --rm --network none --entrypoint node buildmind-portable-fixture \
+            -e 'if(process.arch!==process.argv[1])process.exit(1);console.log(process.arch,process.version)' "${{ matrix.architecture }}"
+      - name: Validate Compose (no resources created)
+        run: |
+          fixture="$(mktemp)"
+          chmod 600 "$fixture"
+          trap 'rm -f "$fixture"' EXIT
+          printf '%s\n' "NEXT_PUBLIC_APP_URL=$NEXT_PUBLIC_APP_URL" "NEXT_PUBLIC_SUPABASE_URL=$NEXT_PUBLIC_SUPABASE_URL" "NEXT_PUBLIC_SUPABASE_ANON_KEY=$NEXT_PUBLIC_SUPABASE_ANON_KEY" "NEXT_PUBLIC_DISCOVERY_ENABLED=$NEXT_PUBLIC_DISCOVERY_ENABLED" "APP_URL=$NEXT_PUBLIC_APP_URL" "SUPABASE_SERVICE_ROLE_KEY=fixture-admin" "GROQ_API_KEY=fixture-free-qa" > "$fixture"
+          BM_ENV_FILE="$fixture" docker compose --env-file "$fixture" -f deploy/portable/compose.yaml config --quiet
+      - name: Offline observe-only runtime smoke
+        run: |
+          docker run -d --name portable-fixture --network none --memory "${{ matrix.memory }}" --cap-drop ALL --security-opt no-new-privileges \
+            -e NEXT_PUBLIC_SUPABASE_URL -e NEXT_PUBLIC_SUPABASE_ANON_KEY -e NEXT_PUBLIC_APP_URL -e NEXT_PUBLIC_DISCOVERY_ENABLED \
+            -e APP_URL=https://stage.example.invalid -e SUPABASE_SERVICE_ROLE_KEY=fixture-admin -e GROQ_API_KEY=fixture-free-qa \
+            -e BM_JOBS=observe buildmind-portable-fixture
+          trap 'docker logs --tail 40 portable-fixture || true; docker rm -f portable-fixture' EXIT
+          for attempt in $(seq 1 25); do
+            if docker exec portable-fixture node -e 'fetch("http://127.0.0.1:3000/",{redirect:"manual",signal:AbortSignal.timeout(3000)}).then(r=>{console.log(r.status);if(r.status!==200||!r.headers.get("content-type")?.includes("text/html"))process.exit(1)}).catch(()=>process.exit(1))'; then break; fi
+            if [ "$attempt" = 25 ]; then exit 1; fi
+            sleep 2
+          done
+          docker exec portable-fixture node -e 'fetch("http://127.0.0.1:3000/ocr/worker.min.js",{redirect:"error",signal:AbortSignal.timeout(5000)}).then(async r=>{if(!r.ok||(await r.arrayBuffer()).byteLength<100)process.exit(1);console.log("OCR asset served")}).catch(()=>process.exit(1))'
+          docker stats --no-stream portable-fixture
+          if docker run --rm --network none \
+            -e NEXT_PUBLIC_SUPABASE_URL -e NEXT_PUBLIC_SUPABASE_ANON_KEY -e NEXT_PUBLIC_APP_URL -e NEXT_PUBLIC_DISCOVERY_ENABLED \
+            -e APP_URL=https://stage.example.invalid -e SUPABASE_SERVICE_ROLE_KEY=fixture-admin -e GROQ_API_KEY=fixture-free-qa -e BM_JOBS=run \
+            buildmind-portable-fixture; then
+            echo 'ERROR: staging launched active scheduler'; exit 1
+          fi
+          if docker run --rm --network none \
+            -e NEXT_PUBLIC_SUPABASE_URL -e NEXT_PUBLIC_SUPABASE_ANON_KEY -e NEXT_PUBLIC_APP_URL -e NEXT_PUBLIC_DISCOVERY_ENABLED \
+            -e APP_URL=https://stage.example.invalid -e SUPABASE_SERVICE_ROLE_KEY=fixture-admin -e GROQ_API_KEY=fixture-free-qa -e CRON_SECRET=fixture-unsafe \
+            buildmind-portable-fixture; then
+            echo 'ERROR: staging admitted cron credential'; exit 1
+          fi
