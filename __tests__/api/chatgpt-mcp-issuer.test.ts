@@ -224,10 +224,13 @@ beforeAll(async () => {
   await mongo.exec("CREATE SCHEMA auth; CREATE TABLE auth.users(id uuid PRIMARY KEY); CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;");
   await mongo.query("INSERT INTO auth.users VALUES($1),($2)", [A, B]);
   for (const migration of [
+    "20260510000000_ip_rate_limits.sql",
     "20261229000000_chatgpt_mcp_grants.sql",
     "20261229001000_chatgpt_mcp_account_link.sql",
     "20261229002000_chatgpt_mcp_issuer_store.sql",
     "20261229003000_chatgpt_mcp_issuer_interactions.sql",
+    "20261229004000_chatgpt_mcp_issuer_prune_bounded.sql",
+    "20261229005000_mcp_shared_rate_limit_service_role.sql",
   ]) await mongo.exec(readFileSync("supabase/migrations/" + migration, "utf8"));
   server = createServer((req, res) => { void route(req, res); });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -331,6 +334,43 @@ describe.sequential("first-party SDK issuer protocol and durable lifecycle", () 
       } finally { await mongo.exec("RESET ROLE"); }
     }
     await grant.destroy();
+  });
+  it("keeps shared limiter service-only without changing its successful counter contract", async () => {
+    for (const role of ["anon","authenticated"]) {
+      await mongo.exec("SET ROLE " + role);
+      try {
+        await expect(mongo.query("SELECT public.rate_limit_check_and_increment('mcp-issuer:global',60,1)")).rejects.toThrow();
+        await expect(mongo.query("SELECT * FROM public.ip_rate_limits")).rejects.toThrow();
+        await expect(mongo.query("SELECT public.mcp_issuer_prune_expired($1,1)",[policy.issuer])).rejects.toThrow();
+      } finally { await mongo.exec("RESET ROLE"); }
+    }
+    await mongo.exec("SET ROLE service_role");
+    try {
+      for (const expected of [1,2,-1]) {
+        const result = await mongo.query("SELECT public.rate_limit_check_and_increment('mcp-fixture:acl',3600,2) AS n");
+        expect(result.rows[0]).toEqual({n:expected});
+      }
+    } finally { await mongo.exec("RESET ROLE"); }
+  });
+  it("prunes bounded total rows, retains tombstones and never cascades extra payloads", async () => {
+    const cleanup = policy.issuer + "/cleanup-fixture", other = cleanup + "/other";
+    const f = "a".repeat(64), recent = "b".repeat(64);
+    for (const [hash,expiry] of [[f,"4 days"],[recent,"36 hours"]]) {
+      await mongo.query("INSERT INTO public.chatgpt_mcp_issuer_families(issuer,family_hash,user_id,subject,client_id,requires_consent,created_at,expires_at,revoked_at) VALUES($1,$2,$3,$4,$5,false,clock_timestamp()-interval '5 days',clock_timestamp()-$6::interval,clock_timestamp()-$6::interval)",[cleanup,hash,A,subjectA,policy.linkClientId,expiry]);
+    }
+    for (const hash of ["c","d","e"].map(x=>x.repeat(64))) {
+      await mongo.query("INSERT INTO public.chatgpt_mcp_issuer_objects(issuer,model,object_hash,payload_cipher,family_hash,user_id,expires_at) VALUES($1,'RefreshToken',$2,'fixture-encrypted-payload',$3,$4,clock_timestamp()-interval '4 days')",[cleanup,hash,f,A]);
+    }
+    await mongo.query("INSERT INTO public.chatgpt_mcp_issuer_objects(issuer,model,object_hash,payload_cipher,expires_at) VALUES($1,'Session',$2,'fixture-encrypted-payload',clock_timestamp()-interval '4 days'),($3,'Session',$4,'fixture-encrypted-payload',clock_timestamp()+interval '1 hour')",[other,"f".repeat(64),cleanup,"1".repeat(64)]);
+    const prune = async (limit: number | null) => (await mongo.query("SELECT public.mcp_issuer_prune_expired($1,$2) AS n",[cleanup,limit])).rows[0];
+    for (const invalid of [null,0,-1,501]) expect(await prune(invalid)).toEqual({n:0});
+    expect(await prune(2)).toEqual({n:2});
+    expect((await mongo.query("SELECT count(*)::int AS n FROM public.chatgpt_mcp_issuer_families WHERE issuer=$1 AND family_hash=$2",[cleanup,f])).rows[0]).toEqual({n:1});
+    expect(await prune(2)).toEqual({n:2});
+    expect(await prune(2)).toEqual({n:0});
+    expect((await mongo.query("SELECT family_hash FROM public.chatgpt_mcp_issuer_families WHERE issuer=$1",[cleanup])).rows).toEqual([{family_hash:recent}]);
+    expect((await mongo.query("SELECT object_hash FROM public.chatgpt_mcp_issuer_objects WHERE issuer=$1",[cleanup])).rows).toEqual([{object_hash:"1".repeat(64)}]);
+    expect((await mongo.query("SELECT object_hash FROM public.chatgpt_mcp_issuer_objects WHERE issuer=$1",[other])).rows).toEqual([{object_hash:"f".repeat(64)}]);
   });
   it("forces native authentication and explicit consent, with no GET grant or prompt=none bypass", async () => {
     const before = (await mongo.query("SELECT COUNT(*)::int AS n FROM public.chatgpt_mcp_issuer_families")).rows;

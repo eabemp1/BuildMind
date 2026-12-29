@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 import { generateKeyPair, exportJWK, SignJWT, jwtVerify } from "jose";
 import { PGlite } from "@electric-sql/pglite";
+import { nativeFixture, issuerMigrations, fixtureSchema } from "./mcp-native-fixture.mjs";
 
 const dbUrl = "https://localhost:38443";
 // Refuse any checkout which might load real env values or a non-fixture build.
@@ -22,9 +23,15 @@ const issuer = origin + "/api/mcp-issuer", resource = origin + "/api/mcp";
 const redirect = "https://chatgpt.com/connector_platform_oauth_redirect";
 const A = randomUUID(), B = randomUUID(), PA = randomUUID(), PB = randomUUID();
 const clientId = "fixture-chatgpt", linkId = "fixture-link";
-const key = () => randomBytes(32).toString("base64url");
+const sensitive = new Set();
+const secret = value => { if(typeof value === "string" && value.length>=20) sensitive.add(value); return value; };
+const key = () => secret(randomBytes(32).toString("base64url"));
+const native = process.argv.includes("--native");
+assert.ok(process.argv.slice(2).every(a=>a==="--native"),"Unknown smoke option");
+let output = "", logOverflow = false;
 const dir = await mkdtemp(join(tmpdir(), "bm-issuer-smoke-"));
-const pg = new PGlite();
+const pg = native ? await nativeFixture() : new PGlite();
+const serviceQuery = (sql,args) => native ? pg.queryAsService(sql,args) : pg.query(sql,args);
 let dbServer, proxyServer, next;
 const listen = (server, port, host = "127.0.0.1") => new Promise((resolve, reject) => {
   server.once("error", reject); server.listen(port, host, resolve);
@@ -39,12 +46,10 @@ try {
     "-addext", "subjectAltName=DNS:localhost", "-keyout", keyPath, "-out", certPath], { stdio: "ignore" });
   assert.equal(tlsResult.status, 0, "local TLS fixture certificate");
   const tls = { key: await readFile(keyPath), cert: await readFile(certPath) };
-  await pg.exec("CREATE SCHEMA auth; CREATE TABLE auth.users(id uuid PRIMARY KEY); CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;");
+  await pg.exec(fixtureSchema);
+  await pg.exec(await readFile("supabase/migrations/20260510000000_ip_rate_limits.sql","utf8"));
   await pg.query("INSERT INTO auth.users VALUES($1),($2)", [A, B]);
-  for (const migration of [
-    "20261229000000_chatgpt_mcp_grants.sql", "20261229001000_chatgpt_mcp_account_link.sql",
-    "20261229002000_chatgpt_mcp_issuer_store.sql", "20261229003000_chatgpt_mcp_issuer_interactions.sql",
-  ]) await pg.exec(await readFile("supabase/migrations/" + migration, "utf8"));
+  for (const migration of issuerMigrations) await pg.exec(await readFile("supabase/migrations/" + migration, "utf8"));
   const subjects = {};
   for (const id of [A, B]) {
     subjects[id] = (await pg.query("SELECT public.mcp_issuer_subject($1) AS subject", [id])).rows[0].subject;
@@ -56,15 +61,17 @@ try {
   const authJwk = { ...await exportJWK(authKeys.publicKey), kid: "fixture-supabase-key", alg: "ES256", use: "sig" };
   const providerKeys = await generateKeyPair("RS256", { extractable: true });
   const providerJwk = { ...await exportJWK(providerKeys.privateKey), kid: "fixture-issuer-key", alg: "RS256", use: "sig" };
+  for(const part of ["d","p","q","dp","dq","qi"]) secret(providerJwk[part]);
   async function nativeCookie(id, sessionId = randomUUID(), patch = {}) {
     const now = Math.floor(Date.now() / 1000);
     const token = await new SignJWT({ role: "authenticated", session_id: sessionId, is_anonymous: false, ...patch })
       .setProtectedHeader({ alg: "ES256", kid: authJwk.kid }).setIssuer(dbUrl + "/auth/v1")
       .setAudience("authenticated").setSubject(id).setIssuedAt(now).setExpirationTime(now + 3600).sign(authKeys.privateKey);
-    return "sb-localhost-auth-token=base64-" + Buffer.from(JSON.stringify({
+    secret(token);
+    return secret("sb-localhost-auth-token=base64-" + Buffer.from(JSON.stringify({
       access_token: token, refresh_token: "fixture-not-a-live-refresh-token", expires_at: now + 3600,
       expires_in: 3600, token_type: "bearer", user: user(id),
-    })).toString("base64url");
+    })).toString("base64url"));
   }
   const cookies = { A: await nativeCookie(A), B: await nativeCookie(B), switched: await nativeCookie(A), oauth: await nativeCookie(A, randomUUID(), { client_id: "oauth-client" }) };
   const send = (res, status, data) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(data)); };
@@ -85,15 +92,14 @@ try {
         const chunks = [];
         for await (const part of req) chunks.push(part);
         const args = JSON.parse(Buffer.concat(chunks).toString());
-        if (name === "rate_limit_check_and_increment") return send(res, 200, 1);
-        assert.match(name, /^(?:mcp_issuer_[a-z_]+|(?:begin|claim|verify|approve|cancel)_chatgpt_mcp_link|revoke_chatgpt_mcp_links)$/);
+        assert.match(name, /^(?:mcp_issuer_[a-z_]+|(?:begin|claim|verify|approve|cancel)_chatgpt_mcp_link|revoke_chatgpt_mcp_links|rate_limit_check_and_increment)$/);
         const pairs = Object.entries(args);
         const parameters = pairs.map(([k], i) => { assert.match(k, /^p_[a-z_]+$/); return k + "=>$" + (i + 1); }).join(",");
-        const result = await pg.query(name === "mcp_issuer_find" ? "SELECT * FROM public." + name + "(" + parameters + ")" : "SELECT public." + name + "(" + parameters + ") AS result", pairs.map(([, v]) => v));
+        const result = await serviceQuery(name === "mcp_issuer_find" ? "SELECT * FROM public." + name + "(" + parameters + ")" : "SELECT public." + name + "(" + parameters + ") AS result", pairs.map(([, v]) => v));
         return send(res, 200, name === "mcp_issuer_find" ? result.rows : result.rows[0].result);
       }
       if (url.pathname === "/rest/v1/chatgpt_mcp_grants") {
-        const result = await pg.query("SELECT user_id,granted_at::text FROM public.chatgpt_mcp_grants WHERE issuer=$1 AND subject=$2 AND client_id=$3 AND revoked_at IS NULL",
+        const result = await serviceQuery("SELECT user_id,granted_at::text FROM public.chatgpt_mcp_grants WHERE issuer=$1 AND subject=$2 AND client_id=$3 AND revoked_at IS NULL",
           [eq(url, "issuer"), eq(url, "subject"), eq(url, "client_id")]);
         return send(res, 200, result.rows.filter(r => !eq(url, "user_id") || r.user_id === eq(url, "user_id")));
       }
@@ -133,13 +139,14 @@ try {
     BUILDMIND_MCP_ISSUER_STORE_KEY: key(), BUILDMIND_MCP_ISSUER_CSRF_KEY: key(), BUILDMIND_MCP_LINK_COOKIE_KEY: key(),
     BUILDMIND_MCP_ISSUER_COOKIE_KEYS_JSON: JSON.stringify([key()]), BUILDMIND_MCP_ISSUER_JWKS_JSON: JSON.stringify({ keys: [providerJwk] }),
   };
-  const jar = () => {
-    const values = new Map();
+  const jar = (values = new Map()) => {
     return {
+      clone() { return jar(new Map(values)); },
       save(headers) {
         for (const cookie of headers["set-cookie"] ?? []) {
           const [raw, ...attrs] = cookie.split(";");
           const i = raw.indexOf("="), name = raw.slice(0, i), value = raw.slice(i + 1);
+          secret(value);
           const path = attrs.find(s => /^\s*path=/i.test(s))?.trim().slice(5) ?? "/";
           if (!value || attrs.some(s => /^\s*max-age=0$/i.test(s))) values.delete(name);
           else values.set(name, { value, path });
@@ -167,7 +174,9 @@ try {
     });
   }
   async function start(env) {
-    next = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", "38444"], { env, stdio: "ignore" });
+    next = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", "38444"], { env, stdio: ["ignore","pipe","pipe"] });
+    const capture = chunk => { if(output.length+chunk.length>1024*1024) logOverflow=true; else output+=String(chunk); };
+    next.stdout.on("data",capture); next.stderr.on("data",capture);
     for (let i = 0; i < 80; i++) {
       if (next.exitCode !== null) throw Error("Next process failed to start");
       try { if ((await call(issuer + "/jwks")).status !== 503) return; } catch { /* wait */ }
@@ -192,19 +201,43 @@ try {
     const loginUrl = location(await call(url, { browser, native }));
     return { browser, verifier, loginUrl };
   }
-  async function finish(flow, native) {
-    const login = await call(flow.loginUrl, { browser: flow.browser, native });
-    assert.equal(login.status, 200);
-    const loginResume = location(await form(flow.loginUrl, { action: "approve", csrf: proof(login) }, flow.browser, native));
-    const consentUrl = location(await call(loginResume, { browser: flow.browser, native }));
-    const consent = await call(consentUrl, { browser: flow.browser, native });
-    assert.equal(consent.status, 200);
-    const resume = location(await form(consentUrl, { action: "approve", csrf: proof(consent) }, flow.browser, native));
-    const callback = new URL(location(await call(resume, { browser: flow.browser, native })));
-    assert.equal(callback.origin + callback.pathname, redirect);
-    const code = callback.searchParams.get("code"); assert.ok(code);
+  async function raceStep(flow, action) {
+    const attempts = await Promise.all([flow.browser.clone(),flow.browser.clone()].map(async browser => ({ browser, response: await action(browser) })));
+    const winners = attempts.filter(a => a.response.status === 303);
+    assert.equal(winners.length, 1, "parallel browser interaction must have one redirect winner");
+    assert.equal(attempts.filter(a => [400,403,409].includes(a.response.status)).length,1);
+    flow.browser = winners[0].browser;
+    return winners[0].response;
+  }
+  async function exchange(code, verifier) {
     const token = await call(issuer + "/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ grant_type: "authorization_code", code, code_verifier: flow.verifier, client_id: clientId, redirect_uri: redirect, resource }).toString() });
+      body: new URLSearchParams({ grant_type: "authorization_code", code, code_verifier: verifier, client_id: clientId, redirect_uri: redirect, resource }).toString() });
+    if(token.status===200) { const t=token.json(); secret(t.access_token); secret(t.refresh_token); secret(t.id_token); }
+    return token;
+  }
+  async function renew(refresh) {
+    const token=await call(issuer + "/token",{ method:"POST",headers:{"content-type":"application/x-www-form-urlencoded"},
+      body:new URLSearchParams({ grant_type:"refresh_token",client_id:clientId,resource,refresh_token:refresh }).toString() });
+    if(token.status===200) { const t=token.json(); secret(t.access_token); secret(t.refresh_token); secret(t.id_token); }
+    return token;
+  }
+  async function finish(flow, cookie, { parallel=false, codeOnly=false } = {}) {
+    const login = await call(flow.loginUrl, { browser: flow.browser, native: cookie });
+    assert.equal(login.status, 200);
+    assert.equal(login.headers["referrer-policy"],"no-referrer");
+    assert.match(login.headers["cache-control"],/no-store/);
+    const approve = (url,csrf) => parallel ? raceStep(flow,browser=>form(url,{action:"approve",csrf},browser,cookie)) : form(url,{action:"approve",csrf},flow.browser,cookie);
+    const resumeReq = url => parallel ? raceStep(flow,browser=>call(url,{browser,native:cookie})) : call(url,{browser:flow.browser,native:cookie});
+    const loginResume = location(await approve(flow.loginUrl,proof(login)));
+    const consentUrl = location(await resumeReq(loginResume));
+    const consent = await call(consentUrl, { browser: flow.browser, native: cookie });
+    assert.equal(consent.status, 200);
+    const resume = location(await approve(consentUrl,proof(consent)));
+    const callback = new URL(location(await resumeReq(resume)));
+    assert.equal(callback.origin + callback.pathname, redirect);
+    const code = secret(callback.searchParams.get("code")); assert.ok(code);
+    if(codeOnly) return {code,verifier:flow.verifier};
+    const token=await exchange(code,flow.verifier);
     assert.equal(token.status, 200, "token exchange"); return token.json();
   }
   const mcp = (token, name, args = {}) => call(resource, { method: "POST", headers: {
@@ -241,6 +274,8 @@ try {
   const meta = (await call("/.well-known/oauth-protected-resource/api/mcp")).json();
   assert.equal(meta.resource, resource);
   assert.deepEqual(meta.authorization_servers, [issuer]);
+  const spoof = await call(issuer + "/.well-known/openid-configuration", {headers:{"x-forwarded-host":"evil.invalid","x-forwarded-proto":"http",forwarded:"host=evil.invalid;proto=http"}});
+  assert.equal(spoof.json().issuer,issuer,"fixture ingress replaces injected forwarding headers");
   const keys = (await call(issuer + "/jwks")).json();
   assert.equal(keys.keys[0].kid, providerJwk.kid);
   assert.ok(!keys.keys[0].d);
@@ -251,6 +286,7 @@ try {
   const linkStart = await form(origin + "/api/mcp/connect", { intent: "begin" }, linkBrowser, cookies.A);
   assert.equal(linkStart.status, 303, "link begin returned HTTP " + linkStart.status);
   const linkAuthorize = location(linkStart);
+  secret(new URL(linkAuthorize).searchParams.get("state"));
   assert.ok(linkAuthorize.startsWith(issuer + "/authorize?"), "native account-link begin");
   const linkLogin = location(await call(linkAuthorize, { browser: linkBrowser, native: cookies.A }));
   const firstPage = await call(linkLogin, { browser: linkBrowser, native: cookies.A });
@@ -261,6 +297,7 @@ try {
   const finalResume = location(await form(identityConsent, { action: "approve", csrf: proof(identityPage) }, linkBrowser, cookies.A));
   const linkCallback = location(await call(finalResume, { browser: linkBrowser, native: cookies.A }));
   assert.ok(linkCallback.startsWith(origin + "/api/mcp/connect/callback?"));
+  secret(new URL(linkCallback).searchParams.get("code"));
   const reviewed = location(await call(linkCallback, { browser: linkBrowser, native: cookies.A }));
   assert.equal(new URL(reviewed).searchParams.get("status"), "review");
   assert.equal((await pg.query("SELECT * FROM public.chatgpt_mcp_grants WHERE user_id=$1", [A])).rows.length, 0);
@@ -280,7 +317,7 @@ try {
   assert.equal((await form(flow.loginUrl, { action: "approve", csrf: proof(login) }, flow.browser, cookies.B)).status, 403);
   assert.equal((await form(flow.loginUrl, { action: "approve", csrf: proof(login) }, flow.browser, cookies.switched)).status, 403);
   const ta = await finish(flow, cookies.A);
-  const tb = await finish(await auth(cookies.B), cookies.B);
+  const tb = await finish(await auth(cookies.B), cookies.B, {parallel:native});
   assert.ok(ta.access_token && ta.refresh_token && tb.access_token && tb.refresh_token);
   const pa = await mcp(ta.access_token, "list_buildmind_projects");
   const pb = await mcp(tb.access_token, "list_buildmind_projects");
@@ -289,11 +326,50 @@ try {
   assert.ok(pb.text.includes("Founder B fixture project") && !pb.text.includes("Founder A fixture project"));
   const forbidden = await mcp(ta.access_token, "get_saved_today_recommendation", { projectId: PB });
   assert.equal(forbidden.status, 200); assert.ok(forbidden.text.includes("Project not found") && !forbidden.text.includes("Founder B fixture project"));
+  // Exercise the real shared limiter through a tool call, not merely an SQL
+  // counter. Pre-fill only the disposable fixture's current rate window.
+  if (native) {
+    const readKey="mcp-read:"+A;
+    const second=Number((await pg.query("SELECT mod(extract(epoch from clock_timestamp()),60) AS second")).rows[0].second);
+    if(second>58) await delay(Math.ceil((60-second)*1000)+100);
+    await pg.query("INSERT INTO public.ip_rate_limits(key,window_start,count) VALUES($1,floor(extract(epoch from now())/60)*60,30) ON CONFLICT(key,window_start) DO UPDATE SET count=30",[readKey]);
+    assert.equal((await mcp(ta.access_token,"list_buildmind_projects")).status,429);
+    await pg.query("DELETE FROM public.ip_rate_limits WHERE key=$1",[readKey]);
+    assert.equal((await mcp(ta.access_token,"list_buildmind_projects")).status,200);
+    console.log("PASS: built Next native shared limiter enforces HTTP 429 and permits unaffected account");
+  }
   const disconnected = location(await form(origin + "/api/mcp/connect", { intent: "disconnect" }, linkBrowser, cookies.A));
   assert.equal(new URL(disconnected).searchParams.get("status"), "disconnected");
   assert.equal((await mcp(ta.access_token, "list_buildmind_projects")).status, 401);
   assert.equal((await mcp(tb.access_token, "list_buildmind_projects")).status, 200);
   console.log("PASS: real native Supabase cookie verification, wrong origin/account/session and OAuth-cookie rejection; two separate consent/token/tool flows; tenant isolation, disconnect and unaffected peer");
+  if(native) {
+    assert.equal(pg.backendCount()>=2,true,"parallel HTTP RPCs use multiple native PostgreSQL backends");
+    console.log("PASS: actual parallel browser approval/resume HTTP requests have one winner on native DB");
+    const rotation=await renew(tb.refresh_token);
+    assert.equal(rotation.status,200,"real native refresh rotation");
+    const nextToken=rotation.json(); assert.notEqual(nextToken.refresh_token,tb.refresh_token);
+    assert.equal((await mcp(nextToken.access_token,"list_buildmind_projects")).status,200);
+    const replay=await Promise.all([renew(nextToken.refresh_token),renew(nextToken.refresh_token)]);
+    assert.ok(replay.filter(r=>r.status===200).length<=1);
+    assert.ok(replay.some(r=>r.status===400));
+    for(const r of replay) if(r.status===400) assert.equal(r.json().error,"invalid_grant");
+    for(const token of [tb.access_token,nextToken.access_token,...replay.filter(r=>r.status===200).map(r=>r.json().access_token)]) assert.equal((await mcp(token,"list_buildmind_projects")).status,401);
+    const code=await finish(await auth(cookies.B),cookies.B,{codeOnly:true});
+    const exchanges=await Promise.all([exchange(code.code,code.verifier),exchange(code.code,code.verifier)]);
+    assert.ok(exchanges.filter(r=>r.status===200).length<=1);
+    assert.ok(exchanges.some(r=>r.status===400));
+    for(const r of exchanges) {
+      if(r.status===200) assert.equal((await mcp(r.json().access_token,"list_buildmind_projects")).status,401);
+      else assert.equal(r.json().error,"invalid_grant");
+    }
+    console.log("PASS: actual native HTTP refresh rotation/replay and code race leave no surviving family");
+    console.log("Native HTTP fixture backend count:",pg.backendCount());
+  }
+  await stop();
+  assert.ok(!logOverflow,"bounded Next output capture exceeded");
+  for(const value of sensitive) assert.ok(!output.includes(value),"synthetic OAuth credential appeared in captured Next process output");
+  console.log("PASS: no tracked synthetic OAuth credentials in captured Next process output");
 } finally {
   if (next && next.exitCode === null) { next.kill(); await new Promise(resolve => next.once("exit", resolve)); }
   await shutdown(proxyServer); await shutdown(dbServer); await pg.close();

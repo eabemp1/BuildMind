@@ -176,22 +176,58 @@ browser cookies, real OIDC link proof and separate app-grant approval, wrong
 origin/user/changed-session/OAuth-client-cookie denial, two accounts completing
 OAuth PKCE code/token exchanges, actual MCP project listing and foreign-project
 refusal, and native disconnect denying one account while leaving the peer's
-token usable. The smoke uses disposable local Supabase HTTP/RPC and PGlite
-fixtures and the production Next build, not a mock Next router. A native Node
+token usable. The smoke uses disposable local Supabase HTTP/RPC fixtures and the production
+Next build, not a mock Next router. It can use embedded PGlite or a fresh native
+PostgreSQL cluster with pooled independent service-role SQL connections. A native Node
 request can lose its socket after body consumption; Koa uses the original
 validated request-local transport reference for secure-cookie protocol checks
 without substituting or mutating the socket. Run with a local-only
 build: `NEXT_PUBLIC_SUPABASE_URL=https://localhost:38443 NEXT_PUBLIC_SUPABASE_ANON_KEY=fixture-public npm run build`,
-then `node scripts/smoke-chatgpt-mcp-issuer-next.mjs`. No actual users, real
-credentials, network deployment or native multi-connection PostgreSQL proven.
+then `node scripts/smoke-chatgpt-mcp-issuer-next.mjs` for the embedded fixture.
+For native qualification, install trusted local PostgreSQL server binaries
+(no existing cluster or remote database URL is accepted), set `PGBIN` to their
+bin directory and `PGSHARE` to their share directory if extracted, then run:
+```sh
+PGBIN=/path/to/postgresql/bin PGSHARE=/path/to/postgresql/share node scripts/smoke-chatgpt-mcp-native-db.mjs
+PGBIN=/path/to/postgresql/bin PGSHARE=/path/to/postgresql/share node scripts/smoke-chatgpt-mcp-issuer-next.mjs --native
+```
+The native harness creates a brand-new loopback-only cluster with randomly
+generated SCRAM credentials, applies only the exact issuer/link/limiter SQL
+to synthetic users, uses the dev-only pinned node-postgres pool and destroys
+the cluster. No hosting service is provisioned and ordinary CI remains free
+of a new database dependency; CI's PGlite suite guards the same migrations.
+Actual PostgreSQL 17.12 fixture tests verified distinct backend PIDs and real
+`pg_blocking_pids` lock waits, not merely parallel promises on one connection:
+stable subject, one-winner link proof/approval and issuer approval/resume,
+code and refresh replay revocation, refresh/disconnect and consent/disconnect
+races in both orders, deletion/refresh-write races, no revoked-family or
+mapping resurrection, and unaffected peer grants. The native limiter admitted
+exactly 30 of 50 simultaneous service calls, rejected 20, and denied actual
+anon/authenticated roles. The production-build Next `--native` smoke also
+passed: its actual HTTPS consent/resume requests raced through independent
+native service-role SQL connections (two observed backends), one winner per
+approval/resume; real MCP reads enforce HTTP 429 from the hardened limiter,
+separate account access and foreign-project refusal; real SDK refresh rotation,
+concurrent refresh replay and code exchange leave no surviving family. The
+fixture ingress strips injected forwarding headers, rejects wrong Host/direct
+unforwarded HTTP and supplies verified HTTPS; interaction response headers
+suppress referrers/caching. The bounded Next stdout/stderr capture contained
+none of the tracked synthetic keys, native session JWTs, OAuth states/codes,
+cookies, access/refresh/ID tokens or private signing-key parts. Actual hosting
+access logs, PostgREST, TLS trust boundary and observability are not exercised.
+These are local correctness/small-batch measurements, not proof of hosting
+throughput. No actual users, real credentials, external PostgREST or hosted
+staging used.
 The script refuses live env files or a non-fixture build, generates temporary
 keys locally and binds to loopback, then destroys its fixtures. Normal BuildMind
 logout blocks new issuer interactions without verified browser auth; existing
 ChatGPT grants have their own TTL and remain valid until disconnect/expiry.
 
 **Remaining live/staging gates:** actual registered OpenAI client and callback
-and public issuer/key configuration; native concurrent PostgreSQL races and
-signed-in two-account private staging including the locally qualified link/settings proof path, rollover,
+and public issuer/key configuration; repeat the locally qualified native
+multi-connection database races against the actual staged PostgreSQL/Supabase
+version and service configuration; signed-in two-account private staging
+including the link/settings proof path, rollover,
 expiry, logout/relink policy, proxy/logging and live reviewer tests. No existing
 Supabase web login or billing changes are required. The public MCP route still
 requires the resource/grant lifecycle flags. Same-origin issuer is accepted
@@ -215,12 +251,35 @@ distribute new signing key at the end of the SDK key list to every instance
 before selecting it first, retain prior verification material through
 maximum lifetime + cache margin, then remove prior keys; resource tokens
 explicitly sign with the active kid. No shared secrets in source or logs.
-Provider payloads expire; production must verify a bounded call to
-`mcp_issuer_prune_expired` inside an already audited maintenance cadence
-before exposing the issuer, not add a duplicate scheduler. Keep tombstones
-past max token lifetime, enforce request limits and measure existing DB/compute
-usage; no hosting subscription has been introduced. Proxy/app logs must not
-record OAuth code/state/token query/body or cookies.
+Provider payloads expire. The additive
+`20261229004000_chatgpt_mcp_issuer_prune_bounded.sql` fixes the prior
+`LIMIT NULL` infinite batch and unbounded family cascade: one total budget
+(1–500 rows), deterministic candidate order, `FOR UPDATE SKIP LOCKED`,
+payload expiry margin of one day and family-marker expiry margin of two days.
+A family marker cannot be removed until child payloads are gone; active/recent
+markers and other issuers are untouched. The returned count includes both
+object and family rows. The native test proves bounds, retention and a real
+held-row skip. The current app has no caller/scheduler for this helper:
+production must qualify a bounded call inside an already audited maintenance
+cadence, not add a duplicate job.
+
+The additive `20261229005000_mcp_shared_rate_limit_service_role.sql` closes
+the existing shared limiter's implicit PUBLIC function execution and potential
+public-schema table grants (including MCP global/owner buckets). All in-repo
+application call sites already go through the server-only `rateLimitAsync`
+helper with `createAdminClient`; the valid RPC signature/counter behavior and
+existing schedule are unchanged. RLS and explicit ACL allow only service-role
+management; an explicit fixed search path prevents temporary-table shadowing
+of the existing SECURITY DEFINER function. Before applying in staging, confirm
+there are no undocumented external direct-RPC/table clients and the existing
+maintenance job runs under the intended privileged role. No live DB grants
+or scheduler changed.
+
+Keep tombstones past max token lifetime, enforce request limits and measure
+existing hosted DB/compute usage; no hosting subscription has been introduced.
+Proxy/app/platform logs must not record OAuth code/state/token query/body or
+cookies; actual hosting access logs, observability sinks and backend-private
+ingress remain hard staging gates.
 
 Existing revoked account mappings still fail closed and cannot reconnect
 automatically. Reconnect may be considered only after real mounted issuer
@@ -329,9 +388,13 @@ promise. Existing policies remain unchanged pending owner review.
 
 - [x] Implement same-runtime native issuer mount and verified browser-session
       interaction bridge (local fixture qualification, not live release).
+- [x] Qualify native multi-connection PostgreSQL issuer/link races, cleanup
+      boundedness and shared limiter ACL with disposable local users and real
+      lock-contention detection, plus actual built-Next native HTTP races,
+      read isolation, limiter 429 and credential-output audit (not hosted staging).
 - [ ] Register actual link/ChatGPT clients, verify exact redirect, public-subject
-      equivalence and resource scope/expiry. Complete native multi-connection
-      race, rollover and deletion checks in protected staging. Never load
+      equivalence and resource scope/expiry. Repeat native concurrency,
+      rollover and deletion checks in protected staging. Never load
       production credentials in this development checkout.
 - [ ] Verify no real issuer secrets or credential-bearing URL/body logs;
       establish bounded expiry cleanup using already audited maintenance,
@@ -370,3 +433,5 @@ Primary references (reviewed Dec 29, 2026):
 - https://github.com/panva/node-oidc-provider/releases
 - https://nextjs.org/docs/15/pages/building-your-application/routing/api-routes
 - https://www.rfc-editor.org/rfc/rfc8414
+- https://www.postgresql.org/docs/17/explicit-locking.html
+- https://node-postgres.com/features/transactions
