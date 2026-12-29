@@ -89,29 +89,36 @@ function ProgressContent() {
   const [activeTab, setActiveTab] = useState<Tab>(initialTab);
   const [reflectionCount, setReflectionCount] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [countError, setCountError] = useState(false);
+  const [countScope, setCountScope] = useState<string | null | undefined>(undefined);
+  const [retry, setRetry] = useState(0);
   const activeProjectId = useActiveProjectId();
 
   useEffect(() => {
+    let alive = true;
+    setLoading(true); setCountError(false);
     async function load() {
       try {
         const supabase = createClient();
         const { data: { user } } = await supabase.auth.getUser();
-        if (!user) { setLoading(false); return; }
+        if (!user) throw new Error("No account available");
         let reflectionQuery = supabase
           .from("reflections")
           .select("id", { count: "exact", head: true })
           .eq("user_id", user.id);
         if (activeProjectId) reflectionQuery = reflectionQuery.eq("project_id", activeProjectId);
-        const { count } = await reflectionQuery;
-        setReflectionCount(count ?? 0);
+        const { count, error } = await reflectionQuery;
+        if (error || count == null) throw new Error("Count unavailable");
+        if (alive) setReflectionCount(count);
       } catch {
-        // Non-fatal
+        if (alive) setCountError(true);
       } finally {
-        setLoading(false);
+        if (alive) { setCountScope(activeProjectId ?? null); setLoading(false); }
       }
     }
-    load();
-  }, [activeProjectId]);
+    void load();
+    return () => { alive = false; };
+  }, [activeProjectId, retry]);
 
   const TABS: { id: Tab; label: string; desc: string }[] = [
     { id: "week",     label: "This week",  desc: "" },
@@ -143,27 +150,28 @@ function ProgressContent() {
         <div
           style={{
             display: "flex",
-            gap: 0,
+            gap: 4, flexWrap: "wrap",
             background: "var(--bm-bg2)",
             border: "1px solid var(--bm-border)",
             borderRadius: 12,
             padding: 4,
-            overflowX: "auto",
+            minWidth: 0,
           }}
         >
           {TABS.map((tab) => (
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
+              aria-pressed={activeTab === tab.id} className="bm-readable-control"
               style={{
-                flex: 1,
+                flex: "1 1 104px",
                 padding: "10px 12px",
-                whiteSpace: "nowrap",
+                whiteSpace: "normal",
                 borderRadius: 9,
                 border: "none",
                 background: activeTab === tab.id ? "var(--bm-bg4)" : "transparent",
                 color: activeTab === tab.id ? "var(--bm-text)" : "var(--bm-text3)",
-                fontSize: 13,
+                fontSize: "var(--text-sm)",
                 fontWeight: activeTab === tab.id ? 600 : 400,
                 cursor: "pointer",
                 fontFamily: "inherit",
@@ -190,9 +198,14 @@ function ProgressContent() {
             exit={{ opacity: 0, y: -6 }}
             transition={{ duration: 0.2 }}
           >
-            {loading ? (
-              <div style={{ textAlign: "center", padding: "64px 0", color: "var(--bm-text4)", fontSize: 13 }}>
+            {loading || countScope !== (activeProjectId ?? null) ? (
+              <div role="status" style={{ textAlign: "center", padding: "64px 0", color: "var(--bm-text3)", fontSize: "var(--text-base)" }}>
                 Loading…
+              </div>
+            ) : countError && (activeTab === "week" || activeTab === "patterns") ? (
+              <div role="status" style={{ textAlign: "center", padding: "32px 0", color: "var(--bm-text2)" }}>
+                <p>Could not check the reflection history for this project.</p>
+                <button type="button" className="bm-readable-control" onClick={() => setRetry(v => v + 1)} style={{ padding: "8px 16px", background: "var(--bm-bg2)", color: "var(--bm-text)", border: "1px solid var(--bm-border2)", borderRadius: 8 }}>Retry</button>
               </div>
             ) : activeTab === "week" ? (
               <ThisWeekTab reflectionCount={reflectionCount} />

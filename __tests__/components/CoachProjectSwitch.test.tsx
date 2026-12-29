@@ -186,4 +186,23 @@ describe("both Coach surfaces scope in-flight replies to the selected project", 
     expect(chat()[0].body).toMatchObject({ projectId: "project-b", message: "Explicit B question" });
   });
 
+  it("keeps all quick actions available without clipping and labels the active project", async () => {
+    await show("project-a", false);
+    expect(panel("page").textContent).toContain("Project: Project A");
+    const more = Array.from(panel("page").querySelectorAll("button")).find(b=>b.textContent?.includes("More actions"))!;
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    expect(panel("page").textContent).not.toContain("Export my intelligence data");
+    await act(async()=>more.click());
+    expect(more.getAttribute("aria-expanded")).toBe("true");
+    expect(panel("page").textContent).toContain("Export my intelligence data");
+  });
+  it("does not claim research or preserve simulated reasoning while awaiting a reply", async () => {
+    await show("project-a", false);
+    await ask("page", "Research competitors");
+    expect(panel("page").textContent).toContain("Preparing a reply");
+    expect(panel("page").textContent).not.toContain("Searching the web for this");
+    await reply(chat()[0], "Actual reply");
+    expect(panel("page").textContent).toContain("Actual reply");
+    expect(panel("page").textContent).not.toContain("How I got here");
+  });
 });
