@@ -46,3 +46,30 @@ describe("publisher HTML notice validation", () => {
     expect(deadlineEvidence("2027-01-14", quote, textWith("Programme starts January 15, 2027."))).toMatchObject({precision: "day"});
   });
 });
+
+describe("published intake opening dates", () => {
+  const now = Date.parse("2027-01-10T12:00:00Z");
+  const quote = "Deadline: January 14, 2027";
+  const check = (notice: string) => deadlineEvidence("2027-01-14", quote, `${notice}\n${quote}`, now);
+
+  it.each([
+    "Applications open on January 12, 2027.",
+    "Registration will open 2027-01-12.",
+    "The application window opens on 12 January 2027.",
+    "Applications reopen January 12, 2027.",
+    "Applications open on January 10, 2027.",
+    "Applications are not yet open.",
+  ])("does not promote a listing ahead of its opening: %s", (notice) => {
+    expect(check(notice)).toBeNull();
+  });
+
+  it("allows a past opening and an unrelated future programme start", () => {
+    expect(check("Applications opened on January 8, 2027.\nProgramme starts January 12, 2027.")).toMatchObject({ precision: "day" });
+    expect(check("Applications open on January 8, 2027.")).toMatchObject({ precision: "day" });
+  });
+
+  it("holds contradictory or impossible opening dates instead of guessing", () => {
+    expect(check("Applications open on February 30, 2027.")).toBeNull();
+    expect(check("Applications open on January 7, 2027.\nApplications open on January 8, 2027.")).toBeNull();
+  });
+});

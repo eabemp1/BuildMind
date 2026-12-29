@@ -22,6 +22,8 @@ const monthNumber = (txt: string) => months.findIndex(m => m.toLowerCase().start
 const inactive = /\b(?:applications?|submissions?|registration)\s+(?:(?:are|is|has|have)\s+(?:now\s+|already\s+)?closed|closed\s+(?:on|for|since)|(?:will\s+)?not\s+(?:open|be accepted))\b/i;
 // Publishers often phrase a closure or change separately from the old deadline.
 const inactiveNotice = /\b(?:(?:this\s+)?(?:call(?:\s+for\s+applications)?|intake|application\s+window)|(?:applications?|submissions?|registration)(?:\s+for\s+(?:this|the)\s+(?:program(?:me)?|round|intake|call|cohort))?)\s+(?:(?:are|is|has|have)\s+(?:(?:now|already)\s+)?closed|(?:are|is)\s+no\s+longer\s+(?:being\s+accepted|accepted|open))\b/i;
+const notYetOpen = /\b(?:applications?|submissions?|registration|(?:application|intake) window)\s+(?:(?:are|is)\s+not\s+yet\s+open|(?:will\s+)?(?:re)?open(?:s)?\s+soon)\b/i;
+const openingLead = /\b(?:applications?|submissions?|registration|(?:application|intake) window)\s+(?:will\s+)?(?:re)?open(?:s|ed)?\s*(?:on\s+)?[:,-]?\s*$/i;
 const revisedDeadline = /\b(?:extended|moved|postponed|rescheduled|revised|changed)\s+(?:until|to)\s*:?\s*$/i;
 const uncertain = /\b(?:previous|prior round|last year['’]s|past round|archived|historical|extended from|tentative|not final|to be confirmed|subject to change|cancelled|canceled)\b/i;
 const lead = /\b(?:deadline(?:\s+(?:is|on|of|at))?|apply\s+by|submit\s+by|(?:applications?|submissions?|registration)\s+clos(?:es?|ing)(?:\s+on)?)\s*[:,-]?\s*$/i;
@@ -30,14 +32,25 @@ const asDay = (m: RegExpMatchArray) => m[1] ? isoDay(m[1], m[2], m[3])
   : isoDay(m[9], monthNumber(m[7]), m[8]);
 
 /** Attest a calendar day, not a timezone, cutoff hour, open intake or founder eligibility. */
-export function deadlineEvidence(expectedDate: string, quote: string, source: string): RadarDeadlineEvidence | null {
+export function deadlineEvidence(expectedDate: string, quote: string, source: string, now = Date.now()): RadarDeadlineEvidence | null {
   const claim = normalized(quote);
   const sourceText = normalized(source);
-  if (!claim || claim.length > 240 || inactive.test(sourceText) || inactiveNotice.test(sourceText)) return null;
+  if (!claim || claim.length > 240 || inactive.test(sourceText) || inactiveNotice.test(sourceText) || notYetOpen.test(sourceText)) return null;
   const claimDates = [...claim.matchAll(literalDates)];
   if (claimDates.length !== 1 || !lead.test(claim.slice(0, claimDates[0].index)) || asDay(claimDates[0]) !== expectedDate) return null;
   // Check full source statements, not a model-selected substring that can omit a qualifier.
   const statements = source.split(/\n+|(?<=[.!?])\s+(?=[A-Z])/).map(normalized);
+  // A future deadline doesn't make a future intake actionable. Use only
+  // literal, complete opening dates, never a supplied timezone or cutoff.
+  const openings = new Set(statements.flatMap(statement => [...statement.matchAll(literalDates)]
+    .filter(m => openingLead.test(statement.slice(0, m.index)))
+    .map(asDay)));
+  if (openings.size > 1) return null;
+  if (openings.size === 1) {
+    const [opening] = openings;
+    const today = new Date(now);
+    if (!opening || !Number.isFinite(today.getTime()) || opening >= today.toISOString().slice(0, 10) || opening > expectedDate) return null;
+  }
   const dated = statements.flatMap(statement => {
     const dates = [...statement.matchAll(literalDates)].filter(m => lead.test(statement.slice(0, m.index)));
     return dates.map(m => ({ statement, date: asDay(m) }));

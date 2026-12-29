@@ -64,6 +64,18 @@ it("real discovery, list route and account calendar preserve publisher proof, pr
     expect((await feed(new Request("http://offline"),{params:{token:"0".repeat(48)}})).status).toBe(404);
     expect(h.read).toHaveBeenCalledTimes(3);
     expect(h.model).toHaveBeenCalledTimes(3);
+    const upcoming = "https://example.org/solar-grant-upcoming";
+    h.search.mockResolvedValue({scraped:true,results:[{title:"Worldwide solar startup grant",url:upcoming,snippet:"Grant for solar startup founders"}]});
+    h.read.mockImplementation(async url => digestHtml(url, "<h1>Worldwide solar startup grant</h1><p>Applications open on January 10, 2030.</p><p>Deadline: January 14, 2030.</p><p>Open to founders worldwide.</p>"));
+    expect(await runDiscovery(h.db as unknown as SupabaseClient,{userId:uid,projectId:a,mode:"auto",where:"Ghana"}))
+      .toMatchObject({ok:true,added:[],stats:{undated:1}});
+    expect(h.db.rows("radar_items").find(r => r.url===upcoming)).toBeUndefined();
+    vi.setSystemTime(new Date("2030-01-11T15:00:00Z"));
+    expect(await runDiscovery(h.db as unknown as SupabaseClient,{userId:uid,projectId:a,mode:"auto",where:"Ghana"}))
+      .toMatchObject({ok:true,added:[{deadline_at:"2030-01-14T00:00:00.000Z"}]});
+    expect(h.db.rows("radar_items").find(r => r.url===upcoming)).toMatchObject({project_id:a,user_id:uid});
+    expect(h.read).toHaveBeenCalledTimes(5);
+    expect(h.model).toHaveBeenCalledTimes(5);
     expect(unexpectedNetwork).not.toHaveBeenCalled();
   } finally {
     vi.useRealTimers();

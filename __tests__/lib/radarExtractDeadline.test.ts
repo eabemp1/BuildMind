@@ -56,3 +56,12 @@ it("carries the HTTP-checked final URL only for automatic discovery", async () =
   expect(await extractDraft({ url, origin: "discovery" }, now)).toMatchObject({ url, finalUrl });
   expect(await extractDraft({ url }, now)).not.toHaveProperty("finalUrl");
 });
+
+it("withholds a dated automatic listing until its explicitly announced intake opens", async () => {
+  const deadline = "Apply by January 14, 2027.";
+  setup("Applications open January 10, 2027.\n" + deadline, deadline);
+  expect(await extractDraft({ url, origin: "discovery" }, now)).toMatchObject({ deadline_at: null });
+  expect(await extractDraft({ url, origin: "discovery" }, Date.parse("2027-01-11T00:00:00Z")))
+    .toMatchObject({ deadline_at: "2027-01-14T00:00:00.000Z" });
+  expect(await extractDraft({ url }, now)).toMatchObject({ deadline_at: "2027-01-14T23:59:00.000Z" });
+});

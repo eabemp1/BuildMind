@@ -198,11 +198,12 @@ export async function getWeeklyReportMetrics(activeProjectId?: string): Promise<
   }
 
   const start = weekStart();
+  // Keep both lookbacks on Monday at UTC midnight, even across DST changes.
   const previousStart = new Date(start);
-  previousStart.setDate(start.getDate() - 7);
+  previousStart.setUTCDate(start.getUTCDate() - 7);
   // For the 4-week dot calendar
   const fourWeeksAgo = new Date(start);
-  fourWeeksAgo.setDate(start.getDate() - 28);
+  fourWeeksAgo.setUTCDate(start.getUTCDate() - 28);
 
   // ── PATCH 2: reflexion_learning_log with outcome column ───────────────────
   // We now select `outcome` so we can correctly count only "completed" rows in

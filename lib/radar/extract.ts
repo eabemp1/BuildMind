@@ -96,7 +96,7 @@ export async function extractDraft(input: { url?: string | null; text?: string |
     const iso = plausibleDate(ai[key], now);
     if (!iso) return null;
     if (key === "deadline_at" && input.origin === "discovery") {
-      const evidence = fetchedText && deadlineEvidence(iso.slice(0, 10), String(q.deadline_at ?? ""), fetchedText);
+      const evidence = fetchedText && deadlineEvidence(iso.slice(0, 10), String(q.deadline_at ?? ""), fetchedText, now);
       if (!evidence) { dropped.push("deadline_at: no unambiguous deadline on the source page"); return null; }
       // Existing storage uses a timestamp. Midnight UTC is a conservative calendar-day
       // marker, not a claim about the source's cutoff hour or time zone.
