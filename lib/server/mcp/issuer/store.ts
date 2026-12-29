@@ -112,6 +112,11 @@ export function makeIssuerStorage(config: IssuerStorage, rpc: Rpc) {
   };
   return {
     adapter: factory,
+    async claimInteraction(uid: string, resume: boolean) {
+      return await rpc("mcp_issuer_claim_interaction", {
+        p_issuer: config.issuer, p_object_hash: objectDigest(uid), p_resume: resume,
+      }) === true;
+    },
     async subject(userId: string) {
       const result = await rpc("mcp_issuer_subject", { p_user_id: userId });
       if (typeof result !== "string" || !uuid.test(result)) throw new Error("Issuer account unavailable");

@@ -38,6 +38,15 @@ const nextConfig = {
     ];
   },
 
+  // RFC 8414 issuer-path discovery and the OIDC alternate discovery form
+  // route to the same certified provider in the existing Node runtime.
+  async rewrites() {
+    return [
+      { source: "/.well-known/oauth-authorization-server/api/mcp-issuer", destination: "/api/mcp-issuer/.well-known/oauth-authorization-server" },
+      { source: "/.well-known/openid-configuration/api/mcp-issuer", destination: "/api/mcp-issuer/.well-known/openid-configuration" },
+    ];
+  },
+
   // Security headers applied to all routes
   async headers() {
     return [

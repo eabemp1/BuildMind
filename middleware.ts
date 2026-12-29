@@ -112,6 +112,9 @@ export async function middleware(request: NextRequest) {
   // the browser-session lookup or redirects. The routes enforce their own
   // default-off, host/origin, OAuth and authorization controls.
   if (request.nextUrl.pathname === "/api/mcp" ||
+      request.nextUrl.pathname.startsWith("/api/mcp-issuer/") ||
+      request.nextUrl.pathname === "/.well-known/oauth-authorization-server/api/mcp-issuer" ||
+      request.nextUrl.pathname === "/.well-known/openid-configuration/api/mcp-issuer" ||
       request.nextUrl.pathname === "/.well-known/oauth-protected-resource/api/mcp" ||
       request.nextUrl.pathname === "/.well-known/openai-apps-challenge") {
     return NextResponse.next();

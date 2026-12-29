@@ -92,7 +92,7 @@ proof: safe issuer-side refresh-family revocation and a fresh issuance policy
 must be proven before implementing reconnect for that same identity. Disconnect
 does not erase previously returned data from ChatGPT.
 
-**First-party OAuth authorization server (protocol/store qualified, not mounted):**
+**First-party OAuth authorization server (native mount implemented, development only):**
 the pinned, OpenID-certified `oidc-provider 9.16.4` supplies the actual
 authorization-code/PKCE and refresh/revoke implementations. The separate
 provider factory `lib/server/mcp/issuer/provider.ts` registers exactly two
@@ -125,59 +125,88 @@ refresh in disposable tests. Internal subjects, credential payloads and
 family state are excluded from ordinary account export; human-relevant
 connection metadata remains exported as before. No live migration was applied.
 
-Fixture qualification uses actual prefixed native HTTP requests to the SDK
-and the exact additive SQL against embedded PGlite PostgreSQL. It exercises
-metadata/JWKS (no private material), public-subject equivalence for the two
-fixed clients, code redirect/resource and PKCE failures, signed token issue,
-issuer restart with durable storage, two-key rotation and old-key
-verification, refresh rotation/replay/concurrent claims, RFC7009 refresh
-revoke, disconnect/account deletion and resource-validator rejection after
-family revocation. This is not a hosted Next or signed-in user test; the
-fixture's interaction controller selects only synthetic accounts and lives
-in tests. Native multi-connection PostgreSQL race tests remain required.
+The native Pages API route `/api/mcp-issuer/[...path]` uses the SDK's native
+Node request/response callback with body parsing disabled. No custom server
+or second runtime is introduced; all rendered UI remains App Router. It
+preserves the canonical prefix for SDK discovery and resume, also exposing
+RFC 8414 discovery at `/.well-known/oauth-authorization-server/api/mcp-issuer`
+and OIDC issuer-appended discovery at
+`/api/mcp-issuer/.well-known/openid-configuration`. Only exact SDK discovery,
+JWKS, authorize/resume, interaction, token and revoke endpoints are mounted.
+JSON discovery advertises the resource scope and code-query response mode.
+No direct HTTP, arbitrary host, bearer-as-website-session, blind forwarding,
+open redirect, dynamic client registration or client-credentials flow is
+accepted. A shared distributed anonymous endpoint budget and account-level
+interaction budget fail closed. Publisher MUST protect the backend from
+direct access and overwrite incoming forwarding headers at TLS ingress before
+setting the independent proxy verification flag (not a proof by itself).
 
-**What is NOT implemented or verified:** the production Next Pages API
-native Node req/res mount and independently reviewed existing-Supabase
-browser-session interaction/consent bridge, actual registered OpenAI client
-and public issuer/key configuration, native concurrent PostgreSQL and
-signed-in two-account staging, stable live URLs and public release review.
-The actual SDK factory and durable token lifecycle are ready for that next
-integration step, but not instantiated in production; current config blocks
-a same-origin issuer rather than letting a setting bypass the missing bridge.
-The existing external OIDC link path remains default-off. The first-party
-route must not be enabled until the app's normal login is independently
-verified, the two clients use the same public subject, and real redirect,
-grant, revocation, key/proxy and migration tests pass. Keep the existing
-feature flags off; flags cannot prove isolation.
+Every authorization forces fresh native-session login confirmation and
+explicit approval, regardless of previous SDK sessions; silent
+`prompt=none` requests cannot bypass them. The bridge verifies the existing
+Supabase user's signed browser-session ID using the existing auth calls,
+rejects OAuth-client/session impostors, and marks login with a server-HMAC
+binding of the actual user/session (not an ID supplied by ChatGPT). A signed-out
+browser opens the existing sign-in page in another tab and returns to the
+interaction; the app's login routing is unchanged. Both identity confirmation
+and consent POSTs require exact origin and a CSRF HMAC bound to the current
+account, session, interaction UID and prompt; GETs grant nothing. The
+`20261229003000_chatgpt_mcp_issuer_interactions.sql` migration atomically
+claims each approval and final SDK resume exactly once across app instances.
+The bridge checks the same native session when resuming the actual SDK code
+flow, including for cancellation. An interrupted/expired/replayed interaction
+must start over. The link client only issues identity proof for the existing
+settings flow; the MCP client requires an exact current app grant and shows a
+separate read-only approval before creating a new grant family. Disconnect
+and account deletion continue to revoke issuance/refresh/resource reads.
+
+Disposable qualification exercises the **actual mounted native HTTP handler**
+and additive migration SQL against embedded PGlite: public discovery/JWKS,
+signed token issuance, two distinct public-subject clients, exact redirect and
+resource/PKCE failures, denied missing browser session, CSRF and wrong origin,
+account/session switch at approval and resume, simultaneous approval/resume
+claims, cancel and silent consent denial, live app grant requirement, issuer
+restart/rotation, code and refresh replay, refresh races, RFC7009 revoke,
+disconnect/deletion and resource-validator refusal. The test fixture injects
+only synthetic browser principals into the handler, never a production route.
+The built production Next smoke passes the **actual** end-to-end route:
+default-off issuer and resource, all discovery aliases and public-only JWKS,
+wrong Host/direct HTTP rejection, OAuth challenge, native signed Supabase
+browser cookies, real OIDC link proof and separate app-grant approval, wrong
+origin/user/changed-session/OAuth-client-cookie denial, two accounts completing
+OAuth PKCE code/token exchanges, actual MCP project listing and foreign-project
+refusal, and native disconnect denying one account while leaving the peer's
+token usable. The smoke uses disposable local Supabase HTTP/RPC and PGlite
+fixtures and the production Next build, not a mock Next router. A native Node
+request can lose its socket after body consumption; Koa uses the original
+validated request-local transport reference for secure-cookie protocol checks
+without substituting or mutating the socket. Run with a local-only
+build: `NEXT_PUBLIC_SUPABASE_URL=https://localhost:38443 NEXT_PUBLIC_SUPABASE_ANON_KEY=fixture-public npm run build`,
+then `node scripts/smoke-chatgpt-mcp-issuer-next.mjs`. No actual users, real
+credentials, network deployment or native multi-connection PostgreSQL proven.
+The script refuses live env files or a non-fixture build, generates temporary
+keys locally and binds to loopback, then destroys its fixtures. Normal BuildMind
+logout blocks new issuer interactions without verified browser auth; existing
+ChatGPT grants have their own TTL and remain valid until disconnect/expiry.
+
+**Remaining live/staging gates:** actual registered OpenAI client and callback
+and public issuer/key configuration; native concurrent PostgreSQL races and
+signed-in two-account private staging including the locally qualified link/settings proof path, rollover,
+expiry, logout/relink policy, proxy/logging and live reviewer tests. No existing
+Supabase web login or billing changes are required. The public MCP route still
+requires the resource/grant lifecycle flags. Same-origin issuer is accepted
+only for the independently configured first-party runtime with its own flag,
+exact canonical resource/issuer/JWKS and non-overlapping secret keys. Keep
+all flags OFF until staging. Existing external issuer path remains default-off.
 
 Do not reuse a normal Supabase access/session token or simply enable Supabase's
 OAuth server against the existing project: its default access tokens have an
 `authenticated` audience and broad same-user Data API permissions. Its standard
-scopes are OIDC data scopes, not this restricted API permission. A resource-specific
-issuer (can be implemented on the existing runtime if it remains within the
-operating budget, or a separately proven zero-additional-cost solution) needs to
-issue only dedicated resource-bound tokens. Current config deliberately rejects
-the existing Supabase issuer origin. A future proposal to use Supabase OAuth
-requires **independent** proof of direct Data API, RPC, storage, GraphQL, realtime,
-and web-session isolation plus proper scoped grants, resource binding, and
-revocation; do not weaken this guard as a shortcut.
-
-For remaining issuer integration, use the verified factory inside the same
-Next runtime only if a native `pages/api` catch-all with `bodyParser:false`
-preserves the original URL and strips its mount prefix exactly like the
-tested HTTP fixture. This route must be restricted to the certified SDK
-endpoints and hardened for request size and trusted proxy/host/origin.
-Do not rewrite or replace the existing Next server or primary authentication.
-The issuer interaction UI must first verify the existing native Supabase
-browser session (user and signed session ID, not issuer bearer or an
-unverified user ID), establish the opaque subject via the service-only
-mapping, and resume the actual SDK interaction only with explicit same-origin
-CSRF-bound approval. For the link client, issue proof only; the existing
-`/settings/chatgpt` explicit consent creates the account grant. For the
-MCP client, require that exact live grant and fresh verified same-account
-interaction before resource issuance, not a leftover issuer cookie or silent
-`prompt=none` shortcut. Verify logout/account switch and expired interactions
-cannot approve; fixture interactions are not production authentication code.
+scopes are OIDC data scopes, not this restricted API permission. Current
+config deliberately rejects the existing Supabase issuer origin. A future
+proposal to use Supabase OAuth requires independent proof of direct Data API,
+RPC, storage, GraphQL, realtime and web-session isolation plus proper scoped
+grants, resource binding and revocation; do not weaken this guard.
 
 Configure all private issuer signing/encryption/cookie/client material
 server-side and separately from Supabase and the link-cookie key. No generated
@@ -298,12 +327,12 @@ promise. Existing policies remain unchanged pending owner review.
 
 ## Qualification before merge/deploy/submission
 
-- [ ] Integrate the certified issuer factory and durable adapter in a real
-      same-runtime Next native route with existing-browser-session consent
-      interaction bridge. Register actual link/ChatGPT clients, verify real
-      exact redirect, public-subject equivalence and resource scope/expiry.
-      Complete native multi-connection race, rollover and deletion checks in
-      protected staging. Never load production credentials.
+- [x] Implement same-runtime native issuer mount and verified browser-session
+      interaction bridge (local fixture qualification, not live release).
+- [ ] Register actual link/ChatGPT clients, verify exact redirect, public-subject
+      equivalence and resource scope/expiry. Complete native multi-connection
+      race, rollover and deletion checks in protected staging. Never load
+      production credentials in this development checkout.
 - [ ] Verify no real issuer secrets or credential-bearing URL/body logs;
       establish bounded expiry cleanup using already audited maintenance,
       throughput/capacity and restart/rotation proof.
@@ -339,3 +368,5 @@ Primary references (reviewed Dec 29, 2026):
 - https://better-auth.com/docs/plugins/oauth-provider
 - https://github.com/panva/node-oidc-provider
 - https://github.com/panva/node-oidc-provider/releases
+- https://nextjs.org/docs/15/pages/building-your-application/routing/api-routes
+- https://www.rfc-editor.org/rfc/rfc8414

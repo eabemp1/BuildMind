@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { AddressInfo } from "node:net";
 import { createLocalJWKSet, decodeProtectedHeader, exportJWK, generateKeyPair, jwtVerify } from "jose";
 import * as oidc from "openid-client";
@@ -8,6 +8,8 @@ import { PGlite } from "@electric-sql/pglite";
 import type Provider from "oidc-provider";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { makeIssuerStorage, familyDigest } from "@/lib/server/mcp/issuer/store";
+import { makeIssuerHandler } from "@/lib/server/mcp/issuer/http";
+import { getIssuerRuntime } from "@/lib/server/mcp/issuer/runtimeConfig";
 import { createIssuerProvider, type IssuerPolicy } from "@/lib/server/mcp/issuer/provider";
 import { findMcpPrincipal, verifyMcpIdentity } from "@/lib/server/mcp/auth";
 import { MCP_SCOPE, type McpConfig } from "@/lib/server/mcp/config";
@@ -16,7 +18,9 @@ const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const mongo = new PGlite();
 let subjectA: string, subjectB: string;
-let selected = A;
+let selected: string | null = A;
+let browserSession = "aaaaaaaa-0000-4000-8000-000000000001";
+let handler: ReturnType<typeof makeIssuerHandler>;
 let provider: Provider;
 let server: ReturnType<typeof createServer>;
 let policy: IssuerPolicy;
@@ -68,62 +72,25 @@ async function principalFor(token: string) {
   const identity = await verifyMcpIdentity(token, resourceConfig, publicKeys);
   return identity ? findMcpPrincipal(fakeSupabase(), identity) : null;
 }
+function mountHandler() {
+  const runtime = {
+    policy,
+    storage: { issuer: policy.issuer, mcpClientId: policy.mcpClientId, linkClientId: policy.linkClientId, encryptionKey: Buffer.alloc(32, 7) },
+    csrfKey: Buffer.alloc(32, 8), trustHttpsProxy: false,
+  };
+  handler = makeIssuerHandler(runtime, {
+    provider,
+    principal: async () => selected ? { userId: selected, sessionId: browserSession } : null,
+    subject: store.subject,
+    claim: store.claimInteraction,
+    granted: async (userId, subject) => !!(await mongo.query(
+      "SELECT 1 FROM public.chatgpt_mcp_grants WHERE issuer=$1 AND client_id=$2 AND user_id=$3 AND subject=$4 AND revoked_at IS NULL",
+      [policy.issuer, policy.mcpClientId, userId, subject])).rows.length,
+    rate: async () => true,
+  }, true);
+}
 async function route(req: IncomingMessage, res: ServerResponse) {
-  try {
-    const url = new URL(req.url!, new URL(policy.issuer).origin);
-    const p = url.pathname;
-    // Synthetic-only host interaction. Deliberate explicit POSTs in test drive
-    // the actual SDK login/consent helpers; no fixture interaction is shipped as
-    // a production route or accepts an account ID from the request.
-    if (p.startsWith(mount + "/interaction/")) {
-      const details = await provider.interactionDetails(req, res);
-      if (p !== mount + "/interaction/" + details.uid) { res.writeHead(404).end(); return; }
-      if (req.method === "GET") {
-        res.setHeader("Content-Type", "application/json");
-        res.end(JSON.stringify({ prompt: details.prompt.name }));
-        return;
-      }
-      if (req.method !== "POST" || req.headers.origin !== new URL(policy.issuer).origin) {
-        res.writeHead(403).end(); return;
-      }
-      const subject = selected === A ? subjectA : subjectB;
-      if (details.prompt.name === "login") {
-        await provider.interactionFinished(req, res, { login: { accountId: subject, remember: false, ts: Math.floor(Date.now() / 1000) } }, { mergeWithLastSubmission: false });
-        return;
-      }
-      if (details.prompt.name === "consent") {
-        if (details.session?.accountId !== subject) { res.writeHead(403).end(); return; }
-        const grant = new provider.Grant({ accountId: subject, clientId: String(details.params.client_id) });
-        const scope = details.prompt.details.missingOIDCScope;
-        if (Array.isArray(scope)) grant.addOIDCScope(scope.join(" "));
-        const resources = details.prompt.details.missingResourceScopes;
-        if (resources && typeof resources === "object") for (const [identifier, values] of Object.entries(resources)) {
-          if (Array.isArray(values)) grant.addResourceScope(identifier, values.join(" "));
-        }
-        // Explicit test approval: always capture granted available/requested
-        // scopes from the exact configured fixture policy only.
-        if (details.params.client_id === policy.mcpClientId) {
-          grant.addOIDCScope("openid offline_access");
-          grant.addResourceScope(policy.resource, MCP_SCOPE);
-        } else grant.addOIDCScope("openid");
-        const grantId = await grant.save();
-        await provider.interactionFinished(req, res, { consent: { grantId } }, { mergeWithLastSubmission: true });
-        return;
-      }
-      res.writeHead(400).end();
-      return;
-    }
-    if (!p.startsWith(mount + "/")) { res.writeHead(404).end(); return; }
-    // Native Node mount shape used by Koa/Express and proposed Next pages API.
-    (req as IncomingMessage & { originalUrl?: string }).originalUrl = req.url;
-    req.url = req.url!.slice(mount.length);
-    await provider.callback()(req, res);
-  } catch (e) {
-    // Fixture diagnostic deliberately only prints the class, not callback
-    // params, codes, cookies, tokens, secrets or error payloads.
-    if (!res.headersSent) res.writeHead(500).end((e as Error).name);
-    else res.end();
-  }
+  await handler(req, res);
 }
 function request(method: string, url: string, params?: URLSearchParams, cookie?: string) {
   return fetch(url, {
@@ -174,10 +141,12 @@ async function authorize(client = policy.mcpClientId) {
     jar.apply(res);
     if (new URL(next).pathname.startsWith(mount + "/interaction/")) {
       expect(res.status).toBe(200);
-      expect(["login", "consent"]).toContain((await res.json()).prompt);
+      const html = await res.text();
+      const proof = /name='csrf' value='([A-Za-z0-9_-]+)'/.exec(html)?.[1];
+      expect(proof).toBeTruthy();
       interactions++;
       // Explicitly approve the synthetic interaction rather than letting a GET mint a grant.
-      res = await request("POST", next, new URLSearchParams({ approve: "yes" }), jar.for(next));
+      res = await request("POST", next, new URLSearchParams({ action: "approve", csrf: proof! }), jar.for(next));
       jar.apply(res);
     }
     const location = res.headers.get("location");
@@ -194,6 +163,41 @@ async function authorize(client = policy.mcpClientId) {
     expect(new URL(next).origin).toBe(new URL(policy.issuer).origin);
   }
   throw Error("interaction did not finish");
+}
+async function startInteraction(prompt = "login consent") {
+  const start = new URL(policy.issuer + "/authorize");
+  start.search = new URLSearchParams({
+    client_id: policy.mcpClientId, redirect_uri: policy.mcpRedirectUri, response_type: "code",
+    scope: "openid offline_access " + MCP_SCOPE, resource: policy.resource, state: "fixture-state",
+    nonce: oidc.randomNonce(), prompt,
+    code_challenge: await oidc.calculatePKCECodeChallenge(oidc.randomPKCECodeVerifier()), code_challenge_method: "S256",
+  }).toString();
+  const jar = cookieJar();
+  const response = await request("GET", start.href);
+  jar.apply(response);
+  return { jar, response, next: new URL(response.headers.get("location")!, policy.issuer).href };
+}
+async function browserGet(flow: Awaited<ReturnType<typeof startInteraction>>) {
+  const response = await request("GET", flow.next, undefined, flow.jar.for(flow.next));
+  flow.jar.apply(response);
+  const html = await response.text();
+  return { response, html, proof: /name='csrf' value='([A-Za-z0-9_-]+)'/.exec(html)?.[1] };
+}
+async function browserPost(flow: Awaited<ReturnType<typeof startInteraction>>, proof: string, action = "approve", origin = new URL(policy.issuer).origin) {
+  const response = await fetch(flow.next, { method: "POST", redirect: "manual",
+    headers: { cookie: flow.jar.for(flow.next), Origin: origin, "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ action, csrf: proof }),
+  });
+  flow.jar.apply(response);
+  return response;
+}
+async function nextInteraction(flow: Awaited<ReturnType<typeof startInteraction>>, response: Response) {
+  flow.next = new URL(response.headers.get("location")!, policy.issuer).href;
+  const resume = await request("GET", flow.next, undefined, flow.jar.for(flow.next));
+  flow.jar.apply(resume);
+  expect(resume.status).toBe(303);
+  flow.next = new URL(resume.headers.get("location")!, policy.issuer).href;
+  return browserGet(flow);
 }
 async function codeToken(code: string, verifier: string) {
   return request("POST", policy.issuer + "/token", new URLSearchParams({
@@ -223,6 +227,7 @@ beforeAll(async () => {
     "20261229000000_chatgpt_mcp_grants.sql",
     "20261229001000_chatgpt_mcp_account_link.sql",
     "20261229002000_chatgpt_mcp_issuer_store.sql",
+    "20261229003000_chatgpt_mcp_issuer_interactions.sql",
   ]) await mongo.exec(readFileSync("supabase/migrations/" + migration, "utf8"));
   server = createServer((req, res) => { void route(req, res); });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -245,6 +250,7 @@ beforeAll(async () => {
   subjectA = await store.subject(A); subjectB = await store.subject(B);
   await consent(A, subjectA); await consent(B, subjectB);
   provider = createIssuerProvider(policy, store, true);
+  mountHandler();
   const jwksResponse = await request("GET", policy.issuer + "/jwks");
   const keys = await jwksResponse.json();
   publicKeys = createLocalJWKSet(keys);
@@ -260,9 +266,19 @@ describe.sequential("first-party SDK issuer protocol and durable lifecycle", () 
     const meta = await res.json();
     expect(meta.issuer).toBe(policy.issuer);
     expect(meta.authorization_endpoint).toBe(policy.issuer + "/authorize");
+    for (const path of ["/.well-known/oauth-authorization-server/api/mcp-issuer", "/.well-known/openid-configuration/api/mcp-issuer"]) {
+      const alias = await request("GET", new URL(path, policy.issuer).href);
+      expect(alias.status).toBe(200);
+      expect((await alias.json()).issuer).toBe(policy.issuer);
+    }
     expect(meta.token_endpoint).toBe(policy.issuer + "/token");
     expect(meta.jwks_uri).toBe(policy.issuer + "/jwks");
     expect(meta.code_challenge_methods_supported).toEqual(["S256"]);
+    expect(meta.scopes_supported).toContain(MCP_SCOPE);
+    expect(meta.response_modes_supported).toEqual(["query"]);
+    // All rendered UI remains App Router. The Pages API route must not
+    // introduce a rendered page relying on nullable Pages navigation hooks.
+    expect(readdirSync("pages")).toEqual(["api"]);
     expect(meta.grant_types_supported).not.toContain("client_credentials");
     expect(meta.registration_endpoint).toBeUndefined();
     const jwks = await (await request("GET", policy.issuer + "/jwks")).json();
@@ -270,6 +286,31 @@ describe.sequential("first-party SDK issuer protocol and durable lifecycle", () 
     for (const key of jwks.keys) for (const field of ["d", "p", "q", "dp", "dq", "qi"]) expect(key).not.toHaveProperty(field);
     expect(jwks.keys[0].kid).toBe("fixture-key");
     expect((await request("POST", policy.issuer + "/token", new URLSearchParams({ client_id: policy.mcpClientId, grant_type: "client_credentials" }))).status).toBe(400);
+  });
+  it("requires independent first-party release flags and separate secrets for a canonical HTTPS mount", () => {
+    const origin = "https://buildmind.example";
+    const env = {
+      BUILDMIND_MCP_FIRST_PARTY_ISSUER_ENABLED: "1", BUILDMIND_MCP_ISSUER_ISOLATED: "1",
+      BUILDMIND_MCP_ACCOUNT_LINK_ENABLED: "1", BUILDMIND_MCP_LINK_PUBLIC_SUBJECT_VERIFIED: "1",
+      NEXT_PUBLIC_SUPABASE_URL: "https://db.example", NEXT_PUBLIC_SUPABASE_ANON_KEY: "fixture",
+      SUPABASE_SERVICE_ROLE_KEY: "fixture", BUILDMIND_MCP_ISSUER: origin + mount,
+      BUILDMIND_MCP_JWKS_URL: origin + mount + "/jwks", BUILDMIND_MCP_RESOURCE: origin + "/api/mcp",
+      BUILDMIND_MCP_CLIENT_ID: policy.mcpClientId, BUILDMIND_MCP_CLIENT_REDIRECT_URI: policy.mcpRedirectUri,
+      BUILDMIND_MCP_LINK_CLIENT_ID: policy.linkClientId, BUILDMIND_MCP_LINK_CLIENT_SECRET: policy.linkClientSecret,
+      BUILDMIND_MCP_ISSUER_STORE_KEY: Buffer.alloc(32, 1).toString("base64url"),
+      BUILDMIND_MCP_ISSUER_CSRF_KEY: Buffer.alloc(32, 2).toString("base64url"),
+      BUILDMIND_MCP_LINK_COOKIE_KEY: Buffer.alloc(32, 3).toString("base64url"),
+      BUILDMIND_MCP_ISSUER_COOKIE_KEYS_JSON: JSON.stringify([Buffer.alloc(32, 4).toString("base64url")]),
+      BUILDMIND_MCP_ISSUER_JWKS_JSON: JSON.stringify(policy.jwks)
+    };
+    expect(getIssuerRuntime(env)?.policy.issuer).toBe(origin + mount);
+    for (const patch of [
+      { BUILDMIND_MCP_FIRST_PARTY_ISSUER_ENABLED: "0" },
+      { BUILDMIND_MCP_CLIENT_REDIRECT_URI: "https://attacker.invalid/callback" },
+      { BUILDMIND_MCP_ISSUER: "https://other.example/api/mcp-issuer" },
+      { BUILDMIND_MCP_ISSUER_CSRF_KEY: env.BUILDMIND_MCP_ISSUER_STORE_KEY },
+      { BUILDMIND_MCP_ISSUER_JWKS_JSON: "{}" },
+    ]) expect(getIssuerRuntime({ ...env, ...patch })).toBeNull();
   });
   it("stores only encrypted protocol payloads; denies role access and raw-ID lookup", async () => {
     const grant = new provider.Grant({ accountId: subjectA, clientId: policy.mcpClientId });
@@ -286,9 +327,82 @@ describe.sequential("first-party SDK issuer protocol and durable lifecycle", () 
         await expect(mongo.query("SELECT public.mcp_issuer_family_active($1,$2,$3,$4)", [policy.issuer, familyDigest(id), subjectA, policy.mcpClientId])).rejects.toThrow();
         await expect(mongo.query("SELECT public.mcp_issuer_revoke_family($1,$2)", [policy.issuer, familyDigest(id)])).rejects.toThrow();
         await expect(mongo.query("SELECT public.mcp_issuer_subject($1)", [A])).rejects.toThrow();
+        await expect(mongo.query("SELECT public.mcp_issuer_claim_interaction($1,$2,false)", [policy.issuer, familyDigest(id)])).rejects.toThrow();
       } finally { await mongo.exec("RESET ROLE"); }
     }
     await grant.destroy();
+  });
+  it("forces native authentication and explicit consent, with no GET grant or prompt=none bypass", async () => {
+    const before = (await mongo.query("SELECT COUNT(*)::int AS n FROM public.chatgpt_mcp_issuer_families")).rows;
+    const flow = await startInteraction();
+    selected = null;
+    try {
+      const signedOut = await browserGet(flow);
+      expect(signedOut.response.status).toBe(401);
+      expect(signedOut.html).toContain("/auth/login");
+      expect(signedOut.proof).toBeUndefined();
+    } finally { selected = A; }
+    const login = await browserGet(flow);
+    expect(login.response.status).toBe(200);
+    expect(login.html).toContain("Confirm your BuildMind sign-in");
+    expect((await browserPost(flow, "invalid-csrf")).status).toBe(403);
+    expect((await browserPost(flow, login.proof!, "approve", "https://attacker.invalid")).status).toBe(403);
+    const consentPage = await nextInteraction(flow, await browserPost(flow, login.proof!));
+    expect(consentPage.response.status).toBe(200);
+    expect(consentPage.html).toContain("Approve read-only ChatGPT access");
+    expect((await mongo.query("SELECT COUNT(*)::int AS n FROM public.chatgpt_mcp_issuer_families")).rows).toEqual(before);
+    const denied = await browserPost(flow, consentPage.proof!, "deny");
+    const resume = new URL(denied.headers.get("location")!, policy.issuer).href;
+    const rejected = await request("GET", resume, undefined, flow.jar.for(resume));
+    expect(new URL(rejected.headers.get("location")!).searchParams.get("error")).toBe("access_denied");
+    expect((await mongo.query("SELECT COUNT(*)::int AS n FROM public.chatgpt_mcp_issuer_families")).rows).toEqual(before);
+    const silent = await startInteraction("none");
+    const error = new URL(silent.response.headers.get("location")!);
+    expect(error.searchParams.has("code")).toBe(false);
+    expect(error.searchParams.get("error")).toBe("login_required");
+  });
+  it("rejects switched account, replaced session, concurrent approval and resumed POST replay", async () => {
+    const flow = await startInteraction();
+    const login = await browserGet(flow);
+    selected = B;
+    try { expect((await browserPost(flow, login.proof!)).status).toBe(403); }
+    finally { selected = A; }
+    const originalSession = browserSession;
+    browserSession = "bbbbbbbb-0000-4000-8000-000000000001";
+    try { expect((await browserPost(flow, login.proof!)).status).toBe(403); }
+    finally { browserSession = originalSession; }
+    const approvals = await Promise.all([browserPost(flow, login.proof!), browserPost(flow, login.proof!)]);
+    expect(approvals.map(r => r.status).sort()).toEqual([303, 409]);
+    const consentPage = await nextInteraction(flow, approvals.find(r => r.status === 303)!);
+    selected = B;
+    try { expect((await browserGet(flow)).response.status).toBe(403); }
+    finally { selected = A; }
+    browserSession = "bbbbbbbb-0000-4000-8000-000000000002";
+    try { expect((await browserPost(flow, consentPage.proof!)).status).toBe(403); }
+    finally { browserSession = originalSession; }
+    const approved = await browserPost(flow, consentPage.proof!);
+    expect(approved.status).toBe(303);
+    const resume = new URL(approved.headers.get("location")!, policy.issuer).href;
+    selected = B;
+    try { expect((await request("GET", resume, undefined, flow.jar.for(resume))).status).toBe(403); }
+    finally { selected = A; }
+    const results = await Promise.all([request("GET", resume, undefined, flow.jar.for(resume)), request("GET", resume, undefined, flow.jar.for(resume))]);
+    const codes = results.filter(r => r.status === 303 && r.headers.get("location")?.includes("code="));
+    expect(codes).toHaveLength(1);
+    expect(results.filter(r => r.status >= 400)).toHaveLength(1);
+    expect((await browserPost(flow, consentPage.proof!)).status).toBeGreaterThanOrEqual(400);
+  });
+  it("refuses consent without a live app grant, even with a valid native session", async () => {
+    await mongo.query("DELETE FROM public.chatgpt_mcp_grants WHERE user_id=$1", [B]);
+    selected = B;
+    try {
+      const flow = await startInteraction();
+      const login = await browserGet(flow);
+      const denied = await nextInteraction(flow, await browserPost(flow, login.proof!));
+      expect(denied.response.status).toBe(403);
+      expect(denied.html).toContain("/settings/chatgpt");
+      expect(denied.proof).toBeUndefined();
+    } finally { selected = A; await consent(B, subjectB); }
   });
   it("requires S256 PKCE, exact registered redirect/resource, and issues a bounded resource token", async () => {
     const auth = await authorize();
@@ -351,6 +465,7 @@ describe.sequential("first-party SDK issuer protocol and durable lifecycle", () 
     expect(decodeProtectedHeader(prior.access_token).kid).toBe("fixture-key");
     policy = { ...policy, jwks: { keys: [...policy.jwks.keys].reverse() } };
     provider = createIssuerProvider(policy, store, true);
+  mountHandler();
     const keys = await (await request("GET", policy.issuer + "/jwks")).json();
     publicKeys = createLocalJWKSet(keys);
     expect(keys.keys.map((k: { kid: string }) => k.kid)).toEqual(expect.arrayContaining(["fixture-key", "fixture-next-key"]));

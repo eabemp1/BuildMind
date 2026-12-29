@@ -1,4 +1,4 @@
-import Provider, { errors, type Configuration, type JWKS } from "oidc-provider";
+import Provider, { errors, interactionPolicy, type Configuration, type JWKS } from "oidc-provider";
 import type { EventEmitter } from "node:events";
 import { MCP_SCOPE } from "../config";
 import { familyDigest, type makeIssuerStorage } from "./store";
@@ -61,12 +61,20 @@ export function validateIssuerPolicy(config: IssuerPolicy, loopbackFixture = fal
   }
 }
 
-/** Certified protocol implementation only. Account interactions must be mounted
- * by an independently verified native browser-session/consent bridge. This
- * factory is intentionally NOT called by a production route yet. */
+/** Certified protocol implementation. Native interactions are independently
+ * verified by the application adapter; never trust a provider session alone. */
 export function createIssuerProvider(policy: IssuerPolicy, store: Stored, loopbackFixture = false) {
   validateIssuerPolicy(policy, loopbackFixture);
   const activeKid = policy.jwks.keys[0].kid;
+  const interactionRules = interactionPolicy.base();
+  interactionRules.get("login")!.checks.add(new interactionPolicy.Check(
+    "buildmind_native_session", "BuildMind sign-in must be confirmed",
+    ctx => !ctx.oidc.result?.login,
+  ));
+  interactionRules.get("consent")!.checks.add(new interactionPolicy.Check(
+    "buildmind_explicit_consent", "BuildMind access must be explicitly approved",
+    ctx => !ctx.oidc.result?.consent,
+  ));
   const config: Configuration = {
     adapter: name => store.adapter(name),
     jwks: policy.jwks,
@@ -93,8 +101,9 @@ export function createIssuerProvider(policy: IssuerPolicy, store: Stored, loopba
     claims: { openid: ["sub"] },
     cookies: {
       keys: policy.cookieKeys,
+      names: { session: "bm_oidc_session", interaction: "bm_oidc_interaction", resume: "bm_oidc_resume" },
       short: { secure: !loopbackFixture, httpOnly: true, sameSite: "lax" },
-      long: { secure: !loopbackFixture, httpOnly: true, sameSite: "lax" },
+      long: { path: "/api/mcp-issuer", secure: !loopbackFixture, httpOnly: true, sameSite: "lax" },
     },
     // Never permit implicit or no-PKCE exchange, even for the confidential proof client.
     pkce: { required: () => true },
@@ -110,6 +119,8 @@ export function createIssuerProvider(policy: IssuerPolicy, store: Stored, loopba
     features: {
       devInteractions: { enabled: false },
       registration: { enabled: false },
+      rpInitiatedLogout: { enabled: false },
+      userinfo: { enabled: false },
       introspection: { enabled: false },
       revocation: {
         enabled: true,
@@ -131,7 +142,18 @@ export function createIssuerProvider(policy: IssuerPolicy, store: Stored, loopba
     },
     routes: { authorization: "/authorize", token: "/token", revocation: "/revoke", jwks: "/jwks" },
     interactions: {
+      policy: interactionRules,
       url: (_ctx, interaction) => new URL(policy.issuer).pathname + "/interaction/" + interaction.uid,
+    },
+    // Every authorization gets a fresh consent family; never resurrect or
+    // silently reuse a provider-session grant from an earlier browser session.
+    async loadExistingGrant(ctx) {
+      const id = ctx.oidc.result?.consent?.grantId;
+      return id ? ctx.oidc.provider.Grant.find(id) : undefined;
+    },
+    async renderError(ctx) {
+      ctx.type = "html";
+      ctx.body = "<!doctype html><html lang='en'><meta charset='utf-8'><title>BuildMind connection</title><p>The connection could not be completed. Please restart it.</p></html>";
     },
     async findAccount(_ctx, accountId) {
       return await store.accountActive(accountId) ? { accountId, async claims() { return { sub: accountId }; } } : undefined;
@@ -147,6 +169,17 @@ export function createIssuerProvider(policy: IssuerPolicy, store: Stored, loopba
     },
   };
   const provider = new Provider(policy.issuer, config);
+  // The SDK discovers OIDC scopes from its static OIDC scope config. The
+  // resource scope is separately configured by RFC 8707; advertise it here
+  // without incorrectly treating it as an OIDC identity scope. The mounted
+  // browser flow supports only authorization-code query redirects.
+  provider.use(async (ctx, next) => {
+    await next();
+    if (["/.well-known/openid-configuration", "/.well-known/oauth-authorization-server"].includes(ctx.path) &&
+        ctx.status === 200 && ctx.body && typeof ctx.body === "object") {
+      ctx.body = { ...ctx.body, scopes_supported: ["openid", "offline_access", MCP_SCOPE], response_modes_supported: ["query"] };
+    }
+  });
   // Never print Koa/OAuth request context or credential-bearing errors.
   (provider as unknown as EventEmitter).on("error", () => undefined);
   return provider;

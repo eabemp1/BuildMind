@@ -1,3 +1,4 @@
+import { getIssuerRuntime } from "./issuer/runtimeConfig";
 /** Disabled unless a separately verified, resource-bound OAuth issuer and
  * explicit app grant flow are configured. Never accept ambient cookies or the
  * existing Supabase session JWTs as MCP credentials. */
@@ -11,7 +12,7 @@ export type McpConfig = {
   jwks: URL;
   clientId: string;
   allowedOrigins: ReadonlySet<string>;
-  /** Synthetic/local issuer qualification only until a verified production mount exists. */
+  /** First-party issuer additionally enforces authoritative family status on every MCP call. */
   firstPartyIssuer?: boolean;
 };
 
@@ -36,10 +37,10 @@ export function getMcpIssuerConfig(env: NodeJS.ProcessEnv = process.env): McpCon
       jwks.origin !== issuer.origin || !supabase || issuer.origin === supabase.origin ||
       !env.SUPABASE_SERVICE_ROLE_KEY || !clientId || clientId.length > 256 ||
       /\s/.test(clientId)) return null;
-  // The first-party provider is qualified through its protocol/store fixture
-  // but intentionally not mounted in the live Next app. Do not let a simple
-  // env change enable it before its real browser-session bridge is qualified.
-  if (issuer.origin === resource.origin) return null;
+  const firstPartyIssuer = issuer.origin === resource.origin;
+  // Same-origin is accepted only for the separately configured certified
+  // first-party runtime, not arbitrary same-origin JWT issuers.
+  if (firstPartyIssuer && !getIssuerRuntime(env)) return null;
   const allowedOrigins = new Set([resource.origin, "https://chatgpt.com"]);
   return {
     resource: resource.href,
@@ -48,6 +49,7 @@ export function getMcpIssuerConfig(env: NodeJS.ProcessEnv = process.env): McpCon
     jwks,
     clientId,
     allowedOrigins,
+    ...(firstPartyIssuer ? { firstPartyIssuer: true } : {}),
   };
 }
 // Public data tools cannot be enabled until the account-link workflow and
