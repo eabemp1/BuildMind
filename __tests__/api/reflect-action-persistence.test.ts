@@ -3,7 +3,7 @@ import { todayCheckInActionIdentity } from "@/lib/today/checkInIdentity";
 const state = vi.hoisted(() => ({
   enabled: true,
   taskTitle: undefined as string | undefined,
-  receipts: [] as Array<{ operation_id: string; user_id: string; project_id: string; day_key: string; task_title: string | null; outcome: string; action_identity?: string }>,
+  receipts: [] as Array<{ operation_id: string; user_id: string; project_id: string; day_key: string; task_title: string | null; outcome: string; action_identity?: string; binding_checked?: boolean; recommendation_id?: string | null; action_stage?: string | null }>,
   usage: vi.fn(async () => undefined),
   duplicate: null as null | { id: string },
   duplicateError: null as null | { message: string },
@@ -347,4 +347,21 @@ it("saves the reflection but credits nothing when the receipt lookup fails", asy
   const saved = await reflectPinned();
   expect(saved.data.reflectionId).toBe("saved-reflection");
   expect(state.learningUpdates).toEqual([]);
+});
+
+
+it("does not recover a row for a new receipt whose transaction declined binding", async () => {
+  state.pointer = linkedRecommendation;
+  state.shownRows = [shownRow(linkedRecommendation)];
+  state.receipts.push({operation_id:linkedCheckin,user_id:"authenticated-user",project_id:base.projectId,day_key:pinnedDay,task_title:base.todayAction,outcome:"blocked",action_identity:todayCheckInActionIdentity(base.todayAction,"MVP",linkedRecommendation,linkedRecommendation),binding_checked:true,recommendation_id:null,action_stage:null});
+  await send({...base,taskId:undefined,dayKey:pinnedDay,stage:"MVP",checkinId:linkedCheckin,outcome:"blocked",blocker:"Blocked"});
+  expect(state.learningUpdates).toEqual([]);
+  expect(state.unscopedPointerReads).toBe(0);
+});
+it("uses only the bound recommendation and recorded stage after the project changes", async () => {
+  state.pointer = replacement;
+  state.receipts.push({operation_id:linkedCheckin,user_id:"authenticated-user",project_id:base.projectId,day_key:pinnedDay,task_title:base.todayAction,outcome:"blocked",action_identity:todayCheckInActionIdentity(base.todayAction,"MVP",linkedRecommendation,linkedRecommendation),binding_checked:true,recommendation_id:linkedRecommendation,action_stage:"MVP"});
+  await send({...base,taskId:undefined,dayKey:pinnedDay,stage:"Growth",checkinId:linkedCheckin,outcome:"blocked",blocker:"Blocked",recommendationId:replacement});
+  expect(new Set(creditedIds())).toEqual(new Set([linkedRecommendation]));
+  expect(state.unscopedPointerReads).toBe(0);
 });

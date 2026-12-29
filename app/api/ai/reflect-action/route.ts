@@ -288,6 +288,9 @@ export async function POST(request: Request) {
 
     let pinnedCheckinTitle: string | null = null;
     let pinnedCheckinIdentity: string | null = null;
+    let bindingChecked = false;
+    let boundRecommendationId: string | null = null;
+    let boundActionStage: string | null = null;
     if (body.checkinId) {
       const unavailable = () => NextResponse.json({ success: false, error: "Could not verify the Today check-in. Please retry." }, { status: 503 });
       if (!body.projectId || body.taskId || body.dayKey !== reflectionDay) {
@@ -296,7 +299,7 @@ export async function POST(request: Request) {
       if (!hasAdminEnv()) return unavailable();
       try {
         const { data: checkin, error } = await createAdminClient().from("today_checkin_receipts")
-          .select("task_title, outcome, action_identity").eq("user_id", routeUser.userId).eq("project_id", body.projectId)
+          .select("task_title, outcome, action_identity, binding_checked, recommendation_id, action_stage").eq("user_id", routeUser.userId).eq("project_id", body.projectId)
           .eq("day_key", reflectionDay).eq("operation_id", body.checkinId).maybeSingle();
         if (error) return unavailable();
         if (!checkin?.task_title?.trim() || !["completed", "partial", "blocked", "learned"].includes(checkin.outcome)) {
@@ -304,6 +307,9 @@ export async function POST(request: Request) {
         }
         pinnedCheckinTitle = checkin.task_title;
         pinnedCheckinIdentity = checkin.action_identity ?? null;
+        bindingChecked = checkin.binding_checked === true;
+        boundRecommendationId = checkin.recommendation_id ?? null;
+        boundActionStage = checkin.action_stage ?? null;
       } catch { return unavailable(); }
     }
 
@@ -685,8 +691,8 @@ Target users: ${project.target_users ?? "Not specified"}`;
             (typeof project.startup_stage === "string" &&
               matchesDisplayedRecommendationReceipt(pinnedCheckinIdentity, pinnedCheckinTitle!, project.startup_stage, candidate));
           try {
-            let candidate = recommendationId;
-            if (!candidate) {
+            let candidate = bindingChecked ? boundRecommendationId ?? undefined : recommendationId;
+            if (!bindingChecked && !candidate) {
               const { data: stored } = await supabase
                 .from("user_behavior_state")
                 .select("value")
@@ -695,7 +701,7 @@ Target users: ${project.target_users ?? "Not specified"}`;
                 .maybeSingle();
               if (typeof stored?.value === "string") candidate = stored.value;
             }
-            if (candidate && /^[0-9a-f-]{36}$/i.test(candidate) && matchesReceipt(candidate)) {
+            if (candidate && /^[0-9a-f-]{36}$/i.test(candidate) && (bindingChecked ? boundActionStage !== null && matchesDisplayedRecommendationReceipt(pinnedCheckinIdentity, pinnedCheckinTitle, boundActionStage, candidate) : matchesReceipt(candidate))) {
               const { data: row } = await supabase
                 .from("reflexion_learning_log")
                 .select("id")
@@ -710,7 +716,7 @@ Target users: ${project.target_users ?? "Not specified"}`;
             }
             // The pointer is one value per user, so a later check-in can replace it (or it may not be
             // written yet). Only the row whose ID reproduces this receipt's hash can be recovered.
-            if (!effectiveRecommendationId) {
+            if (!bindingChecked && !effectiveRecommendationId) {
               const { data: rows, error: rowsError } = await supabase
                 .from("reflexion_learning_log")
                 .select("id")

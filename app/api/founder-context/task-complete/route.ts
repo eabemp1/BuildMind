@@ -139,18 +139,22 @@ export async function POST(req: Request) {
   // A blocked or skipped check-in is recorded, but it earns no momentum, XP, streak day or completion.
   type Receipt = CompleteTaskAtomicResult & { tasksCompletedTotal: number; isFirstTask: boolean; executionScore: number };
   let receipt: Receipt | undefined;
+  let linkedRowId: string | null = null;
   if (keyed) {
-    const { data, error } = await admin.rpc("complete_today_checkin_with_handoff", {
+    const { data, error } = await admin.rpc("complete_today_checkin_with_binding", {
       p_user_id: user.id, p_operation_id: operationId, p_project_id: projectId,
       p_day_key: today, p_outcome: outcome,
       p_action_identity: actionIdentity,
       p_signal: signal, p_days_since_last_update: daysSinceLastUpdate, p_stage: stage || null,
       p_task_title: taskTitle,
-    }).single<{ replayed: boolean; receipt: Receipt }>();
+      p_recommendation_id: typeof log_row_id === "string" && uuid.test(log_row_id) && recommendation_id === log_row_id ? log_row_id : null,
+      p_action_stage: stage,
+    }).single<{ replayed: boolean; receipt: Receipt; bound_recommendation_id: string | null }>();
     if (error || !data) {
       return NextResponse.json({ ok: false, error: "Could not confirm check-in." }, { status: error?.code === "22023" ? 409 : 503 });
     }
     receipt = data.receipt;
+    linkedRowId = data.bound_recommendation_id ?? null;
     if (data.replayed) return NextResponse.json({
       ...receipt, ok: true, replayed: true, xpEarned: receipt.xp_earned,
       consecutiveTasksCompleted: receipt.consecutive, lastCheckinDate: today, pattern: null,
@@ -394,39 +398,7 @@ export async function POST(req: Request) {
     }
   }
 
-  // Older tabs and retries can carry the ID of a different action. A check-in
-  // still records operational progress, but only updates an existing learning
-  // row if the exact shown action belongs to this owner and project.
-  let linkedRowId: string | null = null;
-  if (keyed && typeof log_row_id === "string" && uuid.test(log_row_id) && recommendation_id === log_row_id &&
-      typeof projectId === "string" && uuid.test(projectId) &&
-      typeof taskTitle === "string" && taskTitle.trim()) {
-    try {
-      const { data: cached, error: cacheError } = await admin.from("user_behavior_state")
-        .select("value").eq("user_id", user.id).eq("key", "today_action_cache").maybeSingle();
-      const active = cached?.value as {
-        projectId?: string; date?: string;
-        data?: { action?: string; log_row_id?: string; intelligence?: { recommendation_id?: string } };
-      } | null;
-      if (!cacheError && active?.projectId === projectId && active.date === today &&
-          active.data?.action === taskTitle && active.data.log_row_id === log_row_id &&
-          active.data.intelligence?.recommendation_id === log_row_id) {
-        const { data: shown, error } = await admin
-          .from("reflexion_learning_log")
-          .select("id")
-          .eq("id", log_row_id)
-          .eq("user_id", user.id)
-          .eq("project_id", projectId)
-          .eq("action_shown", taskTitle)
-          .not("recommendation_shown_at", "is", null)
-          .is("evidence_match_score", null)
-          .maybeSingle();
-        if (!error && shown?.id === log_row_id) linkedRowId = log_row_id;
-      }
-    } catch {
-      // A missing or unconfirmed row must not borrow another action's history.
-    }
-  }
+  // The check-in transaction persisted its exact eligible displayed row, or no binding.
   if (linkedRowId) {
     if (lifecycle.event === "blocked") {
       await markRecommendationObserved(admin, {

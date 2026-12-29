@@ -36,9 +36,9 @@ vi.mock("@/lib/supabase/admin", () => ({
       };
       return q;
     },
-    rpc: (name: string) => ({ single: async () => {
+    rpc: (name: string, args: Record<string, unknown>) => ({ single: async () => {
       const score = { momentum: 8, streak: 0, xp: 0, xp_earned: 0, consecutive: 0 };
-      return { data: name === "complete_today_checkin_with_handoff" ? { replayed: false, receipt: score } : score, error: null };
+      return { data: name === "complete_today_checkin_with_binding" ? { replayed: false, receipt: score, bound_recommendation_id: fixture.shownTitle === args.p_task_title && fixture.currentRow === args.p_recommendation_id ? fixture.currentRow : null } : score, error: null };
     } }),
   }),
 }));
