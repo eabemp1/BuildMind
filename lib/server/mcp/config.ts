@@ -11,6 +11,8 @@ export type McpConfig = {
   jwks: URL;
   clientId: string;
   allowedOrigins: ReadonlySet<string>;
+  /** Synthetic/local issuer qualification only until a verified production mount exists. */
+  firstPartyIssuer?: boolean;
 };
 
 function secureUrl(value: string | undefined): URL | null {
@@ -34,6 +36,10 @@ export function getMcpIssuerConfig(env: NodeJS.ProcessEnv = process.env): McpCon
       jwks.origin !== issuer.origin || !supabase || issuer.origin === supabase.origin ||
       !env.SUPABASE_SERVICE_ROLE_KEY || !clientId || clientId.length > 256 ||
       /\s/.test(clientId)) return null;
+  // The first-party provider is qualified through its protocol/store fixture
+  // but intentionally not mounted in the live Next app. Do not let a simple
+  // env change enable it before its real browser-session bridge is qualified.
+  if (issuer.origin === resource.origin) return null;
   const allowedOrigins = new Set([resource.origin, "https://chatgpt.com"]);
   return {
     resource: resource.href,

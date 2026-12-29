@@ -92,22 +92,63 @@ proof: safe issuer-side refresh-family revocation and a fresh issuance policy
 must be proven before implementing reconnect for that same identity. Disconnect
 does not erase previously returned data from ChatGPT.
 
-**What is NOT implemented or verified:** a real dedicated authorization server
-deployment/configuration, ChatGPT-facing authorization-code/token issuance,
-refresh-token rotation and issuer-side revocation lifecycle, public-subject
-equivalence across the two client registrations, reviewer account, live URLs,
-real resource/audience issuance, native concurrent PostgreSQL/staged browser
-verification, and public release review. This is an actual account-link client
-and grant lifecycle, not a complete authorization server. The two client IDs
-must be distinct. OIDC issuers may use pairwise subjects; require verified
-public subject equivalence between the link client's ID token and the ChatGPT
-client's access token for the same account. Discovery must advertise public
-subjects but this alone is insufficient to prove the actual registrations use
-the same subject. Do not enable the public MCP tool endpoint until independently
-verified. Keep `BUILDMIND_MCP_ENABLED`, `BUILDMIND_MCP_ISSUER_ISOLATED`,
-`BUILDMIND_MCP_ACCOUNT_LINK_ENABLED`, `BUILDMIND_MCP_LINK_PUBLIC_SUBJECT_VERIFIED`
-and `BUILDMIND_MCP_GRANT_LIFECYCLE_VERIFIED` off by default; flags cannot prove
-isolation. Staging can qualify account linking independently with tools off.
+**First-party OAuth authorization server (protocol/store qualified, not mounted):**
+the pinned, OpenID-certified `oidc-provider 9.16.4` supplies the actual
+authorization-code/PKCE and refresh/revoke implementations. The separate
+provider factory `lib/server/mcp/issuer/provider.ts` registers exactly two
+clients, no dynamic registration or client-credentials grant: a fixed public
+ChatGPT connector client with S256 PKCE + the exact registered redirect and
+`buildmind:read` resource; and the separate confidential existing account-link
+proof client with its exact callback and public subject. The actual OpenAI
+callback must be copied from the management page (stable
+`https://chatgpt.com/connector_platform_oauth_redirect` or callback-ID-specific
+`https://chatgpt.com/connector/oauth/{callback_id}`); do not guess or add wildcard
+redirects. The SDK signs access tokens only for the exact RFC 8707 resource
+with RS256, `at+jwt`, the configured client, scope and five-minute TTL; refresh
+requires explicit offline scope, rotates on every successful exchange and has
+a durable original grant-family cap of 24 hours.
+
+The additive `20261229002000_chatgpt_mcp_issuer_store.sql` migration provides
+a random stable public subject per existing BuildMind account, isolated
+service-role-only account/family/object tables, authenticated-encrypted SDK
+payloads (AES-256-GCM with issuer/model/object-digest AAD and server-only key),
+and hashed opaque IDs. The database atomically compare-and-sets code and
+refresh consumption. Concurrent losers revoke the entire family, retain a
+revocation tombstone, and block further writes to the family. The resource
+JWT carries only a signed opaque grant-family digest; the MCP resource
+verifier in first-party mode checks the current family/account/consent in
+addition to signature. This matters because the SDK's JWT access tokens are
+self-contained and not individually persisted; family revocation blocks them
+without waiting for their expiry. RFC 7009 refresh-token revocation, existing
+BuildMind disconnect and user deletion all stop subsequent JWT use and
+refresh in disposable tests. Internal subjects, credential payloads and
+family state are excluded from ordinary account export; human-relevant
+connection metadata remains exported as before. No live migration was applied.
+
+Fixture qualification uses actual prefixed native HTTP requests to the SDK
+and the exact additive SQL against embedded PGlite PostgreSQL. It exercises
+metadata/JWKS (no private material), public-subject equivalence for the two
+fixed clients, code redirect/resource and PKCE failures, signed token issue,
+issuer restart with durable storage, two-key rotation and old-key
+verification, refresh rotation/replay/concurrent claims, RFC7009 refresh
+revoke, disconnect/account deletion and resource-validator rejection after
+family revocation. This is not a hosted Next or signed-in user test; the
+fixture's interaction controller selects only synthetic accounts and lives
+in tests. Native multi-connection PostgreSQL race tests remain required.
+
+**What is NOT implemented or verified:** the production Next Pages API
+native Node req/res mount and independently reviewed existing-Supabase
+browser-session interaction/consent bridge, actual registered OpenAI client
+and public issuer/key configuration, native concurrent PostgreSQL and
+signed-in two-account staging, stable live URLs and public release review.
+The actual SDK factory and durable token lifecycle are ready for that next
+integration step, but not instantiated in production; current config blocks
+a same-origin issuer rather than letting a setting bypass the missing bridge.
+The existing external OIDC link path remains default-off. The first-party
+route must not be enabled until the app's normal login is independently
+verified, the two clients use the same public subject, and real redirect,
+grant, revocation, key/proxy and migration tests pass. Keep the existing
+feature flags off; flags cannot prove isolation.
 
 Do not reuse a normal Supabase access/session token or simply enable Supabase's
 OAuth server against the existing project: its default access tokens have an
@@ -121,24 +162,43 @@ requires **independent** proof of direct Data API, RPC, storage, GraphQL, realti
 and web-session isolation plus proper scoped grants, resource binding, and
 revocation; do not weaken this guard as a shortcut.
 
-For remaining issuer work, select an audited OAuth authorization server that
-supports the exact resource audience, signed RFC 9068 access tokens, OAuth 2.1
-authorization-code flow with S256 PKCE and exact registered ChatGPT redirect
-URIs, rotating refresh credentials and revoke/terminate grants. Do not replace
-or migrate the existing Supabase authentication. An issuer running on the
-existing runtime with a verified durable adapter, or another proven
-zero-additional-cost option, remains a separately evaluated step. A full AS
-implementation with a bespoke cookie/session bridge was deliberately not
-added in this branch. Register the distinct link client with a public subject,
-exact callback URL and client_secret_basic; server-only config must contain
-the registered secret and a random 32-byte encrypted-cookie key. Verify
-cross-client subject equivalence with two synthetic accounts, no email-based
-linking. Set access-token issuance after consent; never accept tokens minted
-before the account grant. Before production, implement issuer-side refresh
-revocation and rotation, deny all old refresh families even after account
-deletion, and revisit reconnect explicitly. Use proxy log configuration that
-does not capture OAuth query/body secrets and no-referrer responses; never
-record provider code/state/tokens in application logs.
+For remaining issuer integration, use the verified factory inside the same
+Next runtime only if a native `pages/api` catch-all with `bodyParser:false`
+preserves the original URL and strips its mount prefix exactly like the
+tested HTTP fixture. This route must be restricted to the certified SDK
+endpoints and hardened for request size and trusted proxy/host/origin.
+Do not rewrite or replace the existing Next server or primary authentication.
+The issuer interaction UI must first verify the existing native Supabase
+browser session (user and signed session ID, not issuer bearer or an
+unverified user ID), establish the opaque subject via the service-only
+mapping, and resume the actual SDK interaction only with explicit same-origin
+CSRF-bound approval. For the link client, issue proof only; the existing
+`/settings/chatgpt` explicit consent creates the account grant. For the
+MCP client, require that exact live grant and fresh verified same-account
+interaction before resource issuance, not a leftover issuer cookie or silent
+`prompt=none` shortcut. Verify logout/account switch and expired interactions
+cannot approve; fixture interactions are not production authentication code.
+
+Configure all private issuer signing/encryption/cookie/client material
+server-side and separately from Supabase and the link-cookie key. No generated
+fallback keys on boot. Publish only public JWKS. For controlled rotation:
+distribute new signing key at the end of the SDK key list to every instance
+before selecting it first, retain prior verification material through
+maximum lifetime + cache margin, then remove prior keys; resource tokens
+explicitly sign with the active kid. No shared secrets in source or logs.
+Provider payloads expire; production must verify a bounded call to
+`mcp_issuer_prune_expired` inside an already audited maintenance cadence
+before exposing the issuer, not add a duplicate scheduler. Keep tombstones
+past max token lifetime, enforce request limits and measure existing DB/compute
+usage; no hosting subscription has been introduced. Proxy/app logs must not
+record OAuth code/state/token query/body or cookies.
+
+Existing revoked account mappings still fail closed and cannot reconnect
+automatically. Reconnect may be considered only after real mounted issuer
+refresh rotation/RFC7009 revoke, disconnect, deletion and new grant-generation
+tests on protected staging prove old families stay unusable. The fixture
+passes these token-family boundaries; that is not an authorization to unlock
+the existing reconnect guard.
 
 The owner must configure a supported OAuth issuer, choose the registered client
 and approve any configuration or migration only after protected staging.
@@ -238,11 +298,15 @@ promise. Existing policies remain unchanged pending owner review.
 
 ## Qualification before merge/deploy/submission
 
-- [ ] Provision/configure real isolated OAuth issuer and exact registered
-      confidential link + ChatGPT clients. Verify matching public subject
-      for the same account, authorization code/PKCE and token issuance after
-      explicit consent, resource/scope/expiry, provider refresh rotation
-      and revocation. Never load production credentials.
+- [ ] Integrate the certified issuer factory and durable adapter in a real
+      same-runtime Next native route with existing-browser-session consent
+      interaction bridge. Register actual link/ChatGPT clients, verify real
+      exact redirect, public-subject equivalence and resource scope/expiry.
+      Complete native multi-connection race, rollover and deletion checks in
+      protected staging. Never load production credentials.
+- [ ] Verify no real issuer secrets or credential-bearing URL/body logs;
+      establish bounded expiry cleanup using already audited maintenance,
+      throughput/capacity and restart/rotation proof.
 - [ ] Qualify the implemented consent/disconnect UI in signed-in private staging
       (including CSRF, replay, cross-browser session switch, issuer offline,
       denial and two accounts); verify no token/log disclosure and no old
@@ -274,3 +338,4 @@ Primary references (reviewed Dec 29, 2026):
 - https://github.com/panva/openid-client
 - https://better-auth.com/docs/plugins/oauth-provider
 - https://github.com/panva/node-oidc-provider
+- https://github.com/panva/node-oidc-provider/releases

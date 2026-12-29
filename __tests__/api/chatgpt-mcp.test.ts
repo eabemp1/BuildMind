@@ -111,6 +111,7 @@ describe("MCP configuration and OAuth", () => {
   it("is deliberately off by default and refuses built-in session issuer", () => {
     expect(getMcpConfig({})).toBeNull();
     expect(getMcpConfig({ ...env, BUILDMIND_MCP_ISSUER_ISOLATED: "0" })).toBeNull();
+    expect(getMcpConfig({ ...env, BUILDMIND_MCP_ISSUER: "https://buildmind.example/api/mcp-issuer", BUILDMIND_MCP_JWKS_URL: "https://buildmind.example/api/mcp-issuer/jwks" })).toBeNull();
     expect(getMcpConfig({ ...env, BUILDMIND_MCP_ISSUER: "https://db.example/auth/v1", BUILDMIND_MCP_JWKS_URL: "https://db.example/auth/v1/jwks" })).toBeNull();
     expect(getMcpConfig({ ...env, BUILDMIND_MCP_JWKS_URL: "https://attacker.example/jwks" })).toBeNull();
     expect(getMcpConfig({ ...env, SUPABASE_SERVICE_ROLE_KEY: undefined })).toBeNull();

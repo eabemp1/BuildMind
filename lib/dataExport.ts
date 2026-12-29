@@ -108,6 +108,9 @@ export const EXPORT_CATEGORIES: ReadonlyArray<ExportCategory> = [
 
 /** Tables that hold a user id but are deliberately not exported, with the reason shown to the user. */
 export const EXCLUDED_TABLES: ReadonlyArray<{ table: string; reason: string }> = [
+  { table: "chatgpt_mcp_issuer_accounts", reason: "Internal pseudonymous issuer account binding; connection metadata is exported separately." },
+  { table: "chatgpt_mcp_issuer_families", reason: "Internal OAuth grant-family state and revocation tombstones; account connection metadata is exported separately." },
+  { table: "chatgpt_mcp_issuer_objects", reason: "Encrypted OAuth credential and interaction state; credentials and transient protocol records are not exported." },
   { table: "chatgpt_mcp_link_attempts", reason: "Temporary, single-use connection verification state; active grant and revocation metadata are exported separately." },
   { table: "integrations", reason: "Holds the access keys for apps you connected. Keys are never exported." },
   { table: "push_subscriptions", reason: "Holds your browser or phone's push-notification keys. Not useful as data and sensitive." },
