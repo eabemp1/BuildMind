@@ -14,6 +14,8 @@ import { PGlite } from "@electric-sql/pglite";
 import { nativeFixture, issuerMigrations, fixtureSchema } from "./mcp-native-fixture.mjs";
 import { founderFixture } from "./mcp-founder-fixture.mjs";
 import { profileSpawn, observeRuntime, latencySummary } from "./mcp-runtime-profile.mjs";
+import { inspectFixtureImage, startContainer } from "./mcp-cgroup-profile.mjs";
+const cgroup=process.argv.includes("--profile=cgroup");
 
 const dbUrl = "https://localhost:38443";
 // Refuse any checkout which might load real env values or a non-fixture build.
@@ -22,9 +24,11 @@ assert.ok(!(await readdir(".")).some(name => /^\.env(?:$|\.)/.test(name) && ![".
 // verify the fixture-only public values in the compiled server bundle set.
 const entry = ".next/server/pages/api/mcp-issuer/[...path].js";
 let fixtureBuild = false;
+if(cgroup){inspectFixtureImage();fixtureBuild=true;} else {
 for (const path of [entry, ...(await readdir(".next/server/chunks")).filter(n=>n.endsWith(".js")).map(n=>".next/server/chunks/"+n)]) {
   const compiled=await readFile(path,"utf8");
   if(compiled.includes(dbUrl)&&compiled.includes("fixture-public")) {fixtureBuild=true;break;}
+}
 }
 assert.ok(fixtureBuild,"Build with fixture-only Supabase values first");
 const origin = "https://localhost:38445";
@@ -38,8 +42,11 @@ const key = () => secret(randomBytes(32).toString("base64url"));
 const native = process.argv.includes("--native");
 const founder = process.argv.includes("--founder");
 const profile = process.argv.slice(2).find(a=>a.startsWith("--profile="))?.split("=")[1]??null;
-assert.ok(process.argv.slice(2).every(a=>["--native","--founder","--profile=baseline","--profile=low"].includes(a)),"Unknown smoke option");
+assert.ok(process.argv.slice(2).every(a=>["--native","--founder","--profile=baseline","--profile=low","--profile=cgroup","--phase=off","--phase=enabled"].includes(a)),"Unknown smoke option");
 assert.ok(!profile || (native && founder),"Runtime profiles require the full native founder fixture");
+const phase=process.argv.includes("--phase=off")?"off":process.argv.includes("--phase=enabled")?"enabled":"both";
+assert.ok(phase==="both"||cgroup);
+let container;
 const founderData = founder ? founderFixture(A,B,PA,PB) : null;
 const profiles=[], latencies=[];
 let monitor, completed=false;
@@ -200,20 +207,22 @@ try {
   }
   async function start(env,label="app") {
     const launchAt=performance.now();
-    const spec=profileSpawn(profile,env,["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", "38444"]);
-    next=spawn(spec.command,spec.args,{env:spec.env,detached:spec.detached,stdio:["ignore","pipe","pipe"]});
-    monitor=observeRuntime(next,profile,label,spec.cpu);
+    if(cgroup){container=await startContainer(env,dir,certPath,label);next=container.child;} else {
+      const spec=profileSpawn(profile,env,["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", "38444"]);
+      next=spawn(spec.command,spec.args,{env:spec.env,detached:spec.detached,stdio:["ignore","pipe","pipe"]});
+      monitor=observeRuntime(next,profile,label,spec.cpu);
+    }
     const capture = chunk => { if(output.length+chunk.length>1024*1024) logOverflow=true; else output+=String(chunk); };
     next.stdout.on("data",capture); next.stderr.on("data",capture);
-    for (let i = 0; i < 80; i++) {
+    for (let i = 0; i < 80 && performance.now()-launchAt<150000; i++) {
       if (next.exitCode !== null) throw Error("Next process failed to start");
-      try {
-        const first=await call(issuer + "/jwks",{cold:!!profile});
-        if(first.status!==503) {
-          if(profile) {latencies.push(["app_start_ready",performance.now()-launchAt]);latencies.push(["cold_issuer_probe",first.elapsedMs]);}
-          return;
-        }
-      } catch { /* wait */ }
+      let first;
+      try { first=await call(issuer + "/jwks",{cold:!!profile}); } catch { /* wait */ }
+      if(first&&first.status!==503) {
+        if(cgroup)container.sampleStartup();
+        if(profile) {latencies.push(["app_start_ready",performance.now()-launchAt]);latencies.push(["cold_issuer_probe",first.elapsedMs]);}
+        return;
+      }
       await delay(250);
     }
     throw Error("Next fixture failed to start");
@@ -221,6 +230,7 @@ try {
   async function stop() {
     if (!next) return;
     const child = next; next = undefined;
+    if(container){const info=await container.finish();container=undefined;profiles.push(info);assert.ok(info.preStop.running && !info.final.oomKilled && info.final.restartCount===0 && !info.beforeStop.metricError && /(?:^|;)oom_kill 0(?:;|$)/.test(info.beforeStop["memory.events"]),"container exited/OOM/restarted or cgroup metrics missing");return;}
     if(monitor){profiles.push(monitor.finish());monitor=undefined;}
     if (child.exitCode === null) {
       const finished=new Promise(resolve=>child.once("exit",resolve));
@@ -284,6 +294,7 @@ try {
     "content-type": "application/json", accept: "application/json, text/event-stream", ...(token ? { authorization: "Bearer " + token } : {}),
   }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
 
+  if(phase!=="enabled"){
   await start(base,"default_off");
   assert.equal((await call(issuer + "/jwks")).status, 404);
   assert.equal((await call("/.well-known/oauth-authorization-server/api/mcp-issuer")).status, 404);
@@ -294,8 +305,14 @@ try {
   const settingsOff = await call("/settings/chatgpt");
   assert.ok([307, 404].includes(settingsOff.status), "signed-out/default-off settings unavailable");
   if (settingsOff.status === 307) assert.equal(new URL(location(settingsOff)).pathname, "/auth/login");
+  if(cgroup){
+    for(const path of ["/","/today","/ocr/worker.min.js"]){const p=await call(path,{cold:true});assert.equal(p.status,path==="/today"?307:200);latencies.push(["native_"+path,p.elapsedMs]);}
+    for(let n=0;n<2;n++)for(const p of await Promise.all(["/","/auth/login","/today"].map(async path=>({path,result:await call(path)})))){assert.equal(p.result.status,p.path==="/today"?307:200);latencies.push(["native_concurrent_"+p.path,p.result.elapsedMs]);}
+  }
   await stop();
   console.log("PASS: built Next default-off issuer, metadata, resource, link endpoints and native sign-in");
+  }
+  if(phase!=="off"){
   await start(enabled,"issuer_and_mcp_enabled");
   if(profile)for(let i=0;i<3;i++){const page=await call("/auth/login",{cold:i===0});assert.equal(page.status,200);latencies.push(["app_sign_in_html",page.elapsedMs]);}
   for (const path of [issuer + "/.well-known/openid-configuration", "/.well-known/oauth-authorization-server/api/mcp-issuer", "/.well-known/openid-configuration/api/mcp-issuer"]) {
@@ -463,13 +480,15 @@ try {
     console.log("Native HTTP fixture backend count:",pg.backendCount());
   }
   await stop();
+  }
   assert.ok(!logOverflow,"bounded Next output capture exceeded");
   for(const value of sensitive) assert.ok(!output.includes(value),"synthetic OAuth credential appeared in captured Next process output");
   console.log("PASS: no tracked synthetic OAuth credentials in captured Next process output");
   completed=true;
 } finally {
   if(monitor){profiles.push(monitor.finish());monitor=undefined;}
-  if(profile)console.log("RESOURCE_PROFILE "+JSON.stringify({completed,profiles,latencies:latencySummary(latencies),limitations:"app process tree only; local TLS and native auth/RPC fixture; project rows are mock HTTP data; no hosted quota, load benchmark or real PostgREST RTT"}));
+  if(container){try{profiles.push(await container.finish())}catch{console.log("CGROUP_PROFILE cleanup/inspection failed")};container=undefined;next=undefined;}
+  if(profile)console.log("RESOURCE_PROFILE "+JSON.stringify({completed,profiles,latencies:latencySummary(latencies),limitations:cgroup?"actual Docker cgroup app and portable supervisor only; host-loopback fixture DB/TLS; no production data, actual Hostless allocation or external PostgREST RTT":"app process tree only; local TLS and native auth/RPC fixture; project rows are mock HTTP data; no hosted quota, load benchmark or real PostgREST RTT"}));
   if (next && next.exitCode === null) {
     const child=next;const finished=new Promise(resolve=>child.once("exit",resolve));
     if(profile){try{process.kill(-child.pid,"SIGTERM");}catch{child.kill();}}

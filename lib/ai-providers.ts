@@ -350,7 +350,7 @@ export async function checkAllProviders(): Promise<ProviderHealth[]> {
 
   const openaiModels = [...new Set([OPENAI_MODEL, OPENAI_REASONING_MODEL])];
   const results = await Promise.all([
-    ...openaiModels.map((m) => probe("openai", m, Boolean(OPENAI_API_KEY), () => openAICall(ping, m, 0, 120, false))),
+    ...openaiModels.map((m) => probe("openai", m, OPENAI_ENABLED, () => openAICall(ping, m, 0, 120, false))),
     probe("groq", GROQ_MODEL, Boolean(GROQ_API_KEY), () => groqCall(ping, GROQ_MODEL, 0, 120, false)),
     probe("groq", "qwen/qwen3.8-27b", Boolean(GROQ_API_KEY), () => groqCall(ping, "qwen/qwen3.8-27b", 0, 120, false)),
     probe("openrouter", OPENROUTER_MODEL, Boolean(OPENROUTER_API_KEY), () => openRouterCall(ping, OPENROUTER_MODEL, 0, 120, false)),
@@ -1204,7 +1204,7 @@ export async function geminiVisionJSON<T>(
 // ── One strict OpenAI call: no fallback chain ────────────────────────────────
 /** The model used to review a finished Break My Startup report. OPENAI_REVIEW_MODEL changes it; OPENAI_REVIEW=off disables it. */
 export const REVIEW_MODEL = process.env.OPENAI_REVIEW_MODEL?.trim() || "gpt-6.2-astra";
-export const reviewEnabled = () => Boolean(OPENAI_API_KEY) && (process.env.OPENAI_REVIEW ?? "on").toLowerCase() !== "off";
+export const reviewEnabled = () => Boolean(OPENAI_API_KEY) && (process.env.OPENAI_REVIEW ?? process.env.OPENAI_FIRST ?? "on").toLowerCase() !== "off";
 
 export interface StrictResult<T> { ok: boolean; value?: T; requested: string; actual: string | null; ms: number; reason?: string }
 
@@ -1215,6 +1215,7 @@ export interface StrictResult<T> { ok: boolean; value?: T; requested: string; ac
 export async function callOpenAIStrict<T>(messages: ChatMessage[], o: { model: string; maxTokens: number; timeoutMs: number; schema: { name: string; schema: Record<string, unknown> } }): Promise<StrictResult<T>> {
   const t0 = Date.now();
   if (!OPENAI_API_KEY) return { ok: false, requested: o.model, actual: null, ms: 0, reason: "OPENAI_API_KEY not set" };
+  if (!reviewEnabled()) return { ok: false, requested: o.model, actual: null, ms: 0, reason: "OpenAI review disabled" };
   try {
     const text = await openAICall(messages, o.model, 0, o.maxTokens, true, { timeoutMs: o.timeoutMs, schema: o.schema });
     const value = JSON.parse(extractJSONText(sanitizeModelOutput(text))) as T;

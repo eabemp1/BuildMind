@@ -104,6 +104,11 @@ function deduplicateWithEmbeddings(tags: string[], embeddings: number[][]): stri
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
   const start = Date.now();
+  // Skip the paid request and leave existing vectors/metadata intact. An explicit
+  // OPENAI_EMBEDDINGS=on overrides the default inherited from OPENAI_FIRST.
+  if ((process.env.OPENAI_EMBEDDINGS ?? process.env.OPENAI_FIRST ?? "on").toLowerCase() === "off") {
+    return NextResponse.json({ skipped: true, reason: "OpenAI embeddings disabled", processed: 0, durationMs: Date.now() - start });
+  }
 
   const authHeader = req.headers.get("authorization");
   const cronSecret = process.env.CRON_SECRET;
