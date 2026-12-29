@@ -16,11 +16,16 @@ import { LEGACY_PASSWORD_RESET_PATH, PASSWORD_RESET_PATH } from "@/lib/auth/pass
 // so a slow backend degrades gracefully instead of 504ing every route.
 const MIDDLEWARE_TIMEOUT_MS = 6000;
 
-function withTimeout<T>(promise: Promise<T>, fallback: T, ms = MIDDLEWARE_TIMEOUT_MS): Promise<T> {
-  return Promise.race([
-    promise,
-    new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms)),
-  ]);
+async function withTimeout<T>(promise: Promise<T>, fallback: T, ms = MIDDLEWARE_TIMEOUT_MS): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((resolve) => { timer = setTimeout(() => resolve(fallback), ms); }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 const MIDDLEWARE_TIMED_OUT = Symbol("middleware-timed-out");
@@ -32,10 +37,7 @@ type TimedOut = typeof MIDDLEWARE_TIMED_OUT;
  *  auth response) or where "timed out" must stay distinguishable from a
  *  real result down the line. */
 function withTimeoutSentinel<T>(promise: Promise<T>, ms = MIDDLEWARE_TIMEOUT_MS): Promise<T | TimedOut> {
-  return Promise.race([
-    promise,
-    new Promise<TimedOut>((resolve) => setTimeout(() => resolve(MIDDLEWARE_TIMED_OUT), ms)),
-  ]);
+  return withTimeout<T | TimedOut>(promise, MIDDLEWARE_TIMED_OUT, ms);
 }
 
 /** Resolves to { user, error, timedOut }.
@@ -206,6 +208,15 @@ export async function middleware(request: NextRequest) {
     response.cookies.getAll().forEach((c) => redirected.cookies.set(c));
     return redirected;
   };
+
+  // Cookie-free API traffic has no SSR session to hydrate. Keep CSP, referral
+  // capture, env checks, and every handler's own authentication in place.
+  // Preserve the normal path for bearer requests, chunked cookies and pages.
+  if (pathname.startsWith("/api/") &&
+      !request.headers.has("cookie") && !request.headers.has("authorization") &&
+      request.cookies.getAll().length === 0) {
+    return response;
+  }
 
   const supabase = supabaseConfigured
     ? createServerClient(
