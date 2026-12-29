@@ -36,6 +36,8 @@ export default function WorkApp({ outcomePilotEnabled = false }: { outcomePilotE
   const [view, setView] = React.useState<View>({ name: "catalog" });
   const [rows, setRows] = React.useState<LibraryRow[]>([]);
   const [setup, setSetup] = React.useState(false);
+  const [libraryState, setLibraryState] = React.useState<"loading" | "ready" | "error">("loading");
+  const libraryRequest = React.useRef(0);
   const [project, setProject] = React.useState<Project>(null);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState("");
@@ -109,11 +111,15 @@ export default function WorkApp({ outcomePilotEnabled = false }: { outcomePilotE
   }, [query]);
 
   const load = React.useCallback(async () => {
+    const generation = ++libraryRequest.current;
+    setLibraryState("loading");
     const q = projectId ? `?projectId=${projectId}` : "";
     const r = await api<{ setup?: boolean; items?: LibraryRow[]; project?: Project }>(`/api/work/items${q}`);
-    if (r.ok && r.data) { setRows(r.data.items ?? []); setSetup(!!r.data.setup); setProject(r.data.project ?? null); }
+    if (generation !== libraryRequest.current) return;
+    if (r.ok && r.data) { setRows(r.data.items ?? []); setSetup(!!r.data.setup); setProject(r.data.project ?? null); setLibraryState("ready"); }
+    else setLibraryState("error");
   }, [projectId]);
-  React.useEffect(() => { void load(); }, [load]);
+  React.useEffect(() => { void load(); return () => { libraryRequest.current++; }; }, [load]);
 
   const pickRef = React.useRef<(e: CatalogEntry) => void>(() => {});
   const openRef = React.useRef<(id: string) => Promise<void>>(async () => {});
@@ -196,7 +202,7 @@ export default function WorkApp({ outcomePilotEnabled = false }: { outcomePilotE
         <Catalog entries={entries} recommended={recommended} recent={rows.slice(0, 3).map((r) => ({ id: r.id, title: r.title, kind: r.kind }))} onPick={pick} onOpenItem={(id) => void openItem(id)} />
       )}
       {home && tab === "new" && <VoiceSample />}
-      {home && tab === "library" && <Library rows={rows} setup={setup} onOpen={(id, row) => void openItem(id, row)} />}
+      {home && tab === "library" && <Library rows={rows} setup={setup} state={libraryState} onRetry={() => void load()} onOpen={(id, row) => void openItem(id, row)} />}
 
       {view.name === "brief" && SPEC_BY_ID[view.specId] && (
         <BriefForm spec={SPEC_BY_ID[view.specId]} project={project} given={view.given} busy={busy} error={error}

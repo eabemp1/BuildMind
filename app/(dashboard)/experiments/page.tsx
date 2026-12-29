@@ -43,6 +43,7 @@ function ProjectExperiments({ projectId }: { projectId?: string }) {
   const [list, setList] = useState<LoopExperiment[] | null>(null);
   const [setup, setSetup] = useState(false);
   const [err, setErr] = useState("");
+  const [listError, setListError] = useState(false);
   const loadSeq = useRef(0);
   const current = useRef(false);
   const [goal, setGoal] = useState(""); const [hyp, setHyp] = useState(""); const [aud, setAud] = useState("");
@@ -51,9 +52,10 @@ function ProjectExperiments({ projectId }: { projectId?: string }) {
   const load = useCallback(async () => {
     if (!current.current) return;
     const seq = ++loadSeq.current;
+    setListError(false);
     const r = await fetch(`/api/experiments${projectId ? `?projectId=${projectId}` : ""}`, { cache: "no-store" }).then((x) => x.json()).catch(() => null);
     if (!current.current || seq !== loadSeq.current) return;
-    if (!r?.ok) { setErr(r?.error ?? "Could not load experiments."); setList([]); return; }
+    if (!r?.ok) { setListError(true); return; }
     setSetup(Boolean(r.setup)); setList(r.experiments as LoopExperiment[]);
   }, [projectId]);
   useEffect(() => {
@@ -91,8 +93,9 @@ function ProjectExperiments({ projectId }: { projectId?: string }) {
         <Button onClick={() => void create()} disabled={busy || goal.trim().length < 8} style={{ minHeight: 44 }}>{busy ? "Starting…" : "Start experiment"}</Button>
       </Card>
 
-      {list === null && <p className="text-[13px] text-[var(--bm-text3)]">Loading…</p>}
-      {list?.length === 0 && !setup && <p className="text-[13px] text-[var(--bm-text3)]">No experiments yet. Start one above.</p>}
+      {listError ? <div role="status" className="text-[var(--text-base)] text-[var(--bm-text2)]">{list?.length ? "Could not refresh experiments. Showing the last loaded records." : "Could not load experiments."} <Button variant="secondary" className="bm-readable-control" onClick={() => void load()}>Retry</Button></div>
+        : list === null ? <p role="status" className="text-[var(--text-base)] text-[var(--bm-text3)]">Loading experiments…</p>
+        : list.length === 0 && !setup ? <p role="status" className="text-[var(--text-base)] text-[var(--bm-text3)]">No experiments yet. Start one above.</p> : null}
       {list?.map((e) => <ExperimentCard key={e.id} exp={e} activeProjectId={projectId} onChange={load} />)}
     </div>
   );
@@ -182,7 +185,7 @@ function ExperimentCard({ exp, activeProjectId, onChange }: { exp: LoopExperimen
       <div className="flex flex-wrap items-center gap-2 text-[13px]">
         <span className="font-semibold">Stage: {LOOP_STAGE_LABEL[stage]}</span>
         <label className="flex items-center gap-1 text-[12px] text-[var(--bm-text3)]">I am really at
-          <select style={{ ...field, width: "auto", minHeight: 36 }} value={exp.stage ?? ""} onChange={(e) => void setStage(e.target.value)} aria-label="Stage">
+          <select style={{ ...field, width: "auto", maxWidth: "100%", minHeight: 44 }} value={exp.stage ?? ""} onChange={(e) => void setStage(e.target.value)} aria-label="Stage">
             <option value="">{exp.project_stage ? `Use my project stage (${exp.project_stage})` : "Use my project stage"}</option>
             {LOOP_STAGES.map((st) => <option key={st} value={st}>{LOOP_STAGE_LABEL[st]}</option>)}
           </select>

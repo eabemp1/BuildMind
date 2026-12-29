@@ -1,11 +1,11 @@
 import type React from "react";
 
 export const card: React.CSSProperties = { background: "var(--bm-bg2)", border: "1px solid var(--bm-border)", borderRadius: 14, padding: 16 };
-export const muted: React.CSSProperties = { fontSize: 12.5, color: "var(--bm-text3)", lineHeight: 1.5, margin: 0 };
+export const muted: React.CSSProperties = { fontSize: "var(--text-sm)", color: "var(--bm-text3)", lineHeight: 1.6, margin: 0 };
 export const input: React.CSSProperties = { width: "100%", boxSizing: "border-box", background: "var(--bm-bg3)", border: "1px solid var(--bm-border2)", borderRadius: 9, padding: "10px 12px", color: "var(--bm-text)", fontFamily: "inherit", fontSize: 14, lineHeight: 1.5 };
 export const label: React.CSSProperties = { display: "block", fontSize: 12.5, fontWeight: 600, color: "var(--bm-text2)", marginBottom: 6 };
 export const btn = (primary = false, on = false): React.CSSProperties => ({
-  minHeight: 36, padding: "0 14px", borderRadius: 9, fontFamily: "inherit", fontSize: 13, fontWeight: 600, cursor: "pointer",
+  minHeight: 44, padding: "8px 14px", borderRadius: 9, fontFamily: "inherit", fontSize: "var(--text-base)", fontWeight: 600, cursor: "pointer",
   border: `1px solid ${primary || on ? "var(--bm-text)" : "var(--bm-border2)"}`,
   background: primary ? "var(--bm-text)" : on ? "var(--bm-bg3)" : "transparent",
   color: primary ? "var(--bm-bg)" : "var(--bm-text2)",
@@ -20,13 +20,13 @@ export const WORK_CSS = `
 .wk-row:hover .wk-tile{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:9px;background:var(--bm-accent-dim);color:var(--bm-accent);flex-shrink:0}
 .wk-go{color:var(--bm-text);transform:translateX(2px)}
 .wk-go{color:var(--bm-text3);font-size:18px;line-height:1;transition:transform .15s,color .15s;flex-shrink:0}
-.wk-row:focus-visible,.wk-btn:focus-visible,.wk-tab:focus-visible,.wk-hero:focus-visible{outline:2px solid var(--bm-accent);outline-offset:-2px}
+.wk-row:focus-visible,.wk-btn:focus-visible,.wk-tab:focus-visible,.wk-hero:focus-visible{outline:2px solid var(--bm-accent-text);outline-offset:-2px}
 .wk-hero{display:block;text-decoration:none;position:relative;padding:18px;border:1px solid var(--bm-border2);border-radius:14px;background:var(--bm-bg2)}
 .wk-hero:hover{background:var(--bm-bg3)}
 .wk-tabs{display:inline-flex;gap:2px;padding:3px;border-radius:11px;background:var(--bm-bg3)}
-.wk-tab{border:0;background:transparent;color:var(--bm-text2);font-family:inherit;font-size:13px;font-weight:600;padding:7px 16px;border-radius:8px;cursor:pointer}
+.wk-tab{border:0;background:transparent;color:var(--bm-text2);font-family:inherit;font-size:var(--text-base);font-weight:600;min-height:44px;padding:8px 16px;border-radius:8px;cursor:pointer}
 .wk-tab[aria-selected="true"]{background:var(--bm-bg2);color:var(--bm-text);box-shadow:0 0 0 1px var(--bm-border2)}
-.wk-search:focus{outline:2px solid var(--bm-accent);outline-offset:1px}
+.wk-search:focus{outline:2px solid var(--bm-accent-text);outline-offset:1px}
 .wk-card{border:1px solid var(--bm-border2);border-radius:14px;background:var(--bm-bg2);padding:14px 16px;display:grid;gap:8px}
 .wk-card ul{list-style:none;padding:0;margin:0;display:grid;gap:6px}
 .wk-card li{position:relative;padding-left:16px}

@@ -27,7 +27,7 @@ interface Props {
   hasLastRecommendation: boolean;
   onRetry: () => void;
   onUseLastRecommendation: () => void;
-  onContinueBaseline: () => void;
+  onContinueBaseline?: () => void;
   projectId?: string;
 }
 
@@ -108,7 +108,7 @@ export function IntelligenceUnavailableCard({
         While intelligence is unavailable, you can:
       </p>
       <div style={{ maxWidth: 300, margin: "0 auto", display: "flex", flexDirection: "column", gap: 6 }}>
-        <button
+        {onContinueBaseline && <button
           onClick={onContinueBaseline}
           style={{
             textAlign: "left", padding: "9px 12px", borderRadius: "var(--r-lg)",
@@ -117,7 +117,7 @@ export function IntelligenceUnavailableCard({
           }}
         >
           🎯 Continue with today&apos;s baseline task
-        </button>
+        </button>}
         <a
           href="/progress"
           style={{

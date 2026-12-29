@@ -1,13 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, ExternalLink, Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 
 interface Signal { quote: string; url: string; kind: "ask" | "complaint" | "workaround" | "wish"; theme: string; place: string }
 interface Result { signals: Signal[]; themes: Array<{ name: string; count: number }>; headline: string; stats?: { modelError?: string; resultsFound?: number; pagesRead?: number; proposed?: number } }
-interface Run { id: string; status: "running" | "done" | "failed"; result: Result | null; error: string | null }
+interface Run { id: string; status: "running" | "done" | "failed"; result: Result | null; error: string | null; created_at?: string; input?: { country?: string; city?: string; customer?: string; problem?: string } }
 
 const KIND: Record<Signal["kind"], string> = { ask: "Looking for it", complaint: "Unhappy with what exists", workaround: "Doing it by hand", wish: "Wishes it existed" };
 const inputCls = "min-h-[44px] w-full rounded-lg border border-[var(--bm-border2)] bg-[var(--bm-bg2)] px-3 py-2 text-[14px] text-[var(--bm-text)] outline-none focus:border-[var(--bm-accent-bd)]";
@@ -69,7 +69,11 @@ function SignupPage({ projectId, problem, found }: { projectId: string; problem:
   );
 }
 
-export function DemandCheck({ projectId, country, city, customer, defaultProblem }: { projectId: string; country: string; city: string; customer: string; defaultProblem: string }) {
+type DemandCheckProps = { projectId: string; country: string; city: string; customer: string; defaultProblem: string };
+export function DemandCheck(props: DemandCheckProps) {
+  return <ProjectDemandCheck key={props.projectId} {...props} />;
+}
+function ProjectDemandCheck({ projectId, country, city, customer, defaultProblem }: DemandCheckProps) {
   const [problem, setProblem] = useState(defaultProblem);
   const [run, setRun] = useState<Run | null>(null);
   const [error, setError] = useState("");
@@ -77,31 +81,63 @@ export function DemandCheck({ projectId, country, city, customer, defaultProblem
 
   useEffect(() => { setProblem((p) => p || defaultProblem); }, [defaultProblem]);
 
+  const [readState, setReadState] = useState<"loading" | "ready" | "error">("loading");
+  const alive = useRef(false);
+  const readVersion = useRef(0);
+  const startingRef = useRef(false);
   const load = useCallback(async () => {
-    const r = await fetch(`/api/demand?projectId=${projectId}`, { cache: "no-store" }).then((x) => x.json()).catch(() => null);
-    if (r?.ok) setRun(r.run ?? null);
+    const version = ++readVersion.current;
+    try {
+      const res = await fetch(`/api/demand?projectId=${encodeURIComponent(projectId)}`, { cache: "no-store" });
+      const payload = await res.json().catch(() => null);
+      if (!alive.current || version !== readVersion.current) return;
+      if (!res.ok || !payload?.ok) { setReadState("error"); return; }
+      setRun(payload.run ?? null); setReadState("ready");
+    } catch {
+      if (alive.current && version === readVersion.current) setReadState("error");
+    }
   }, [projectId]);
-  useEffect(() => { void load(); }, [load]);
-
+  useEffect(() => {
+    alive.current = true; void load();
+    return () => { alive.current = false; readVersion.current++; };
+  }, [load]);
   const running = run?.status === "running";
   useEffect(() => {
     if (!running) return;
-    const t = setInterval(() => { void load(); }, 4000);
-    return () => clearInterval(t);
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      await load();
+      if (!stopped) timer = setTimeout(poll, 4000);
+    };
+    timer = setTimeout(poll, 4000);
+    return () => { stopped = true; clearTimeout(timer); };
   }, [running, load]);
-
   async function start() {
+    if (startingRef.current || running) return;
+    startingRef.current = true;
+    ++readVersion.current;
     setStarting(true); setError("");
     try {
       const res = await fetch("/api/demand", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ projectId, country, city, customer, problem }) });
       const json = await res.json().catch(() => null);
+      if (!alive.current) return;
       if (!res.ok || !json?.ok) { setError(json?.error ?? "Something went wrong. Try again."); return; }
+      setRun(null); setReadState("loading");
       await load();
-    } catch { setError("Could not reach the server. Try again."); } finally { setStarting(false); }
+    } catch {
+      if (alive.current) setError("Could not reach the server. Try again.");
+    } finally {
+      startingRef.current = false;
+      if (alive.current) setStarting(false);
+    }
   }
 
-  const ready = country.trim().length >= 2 && customer.trim().length >= 3 && problem.trim().length >= 3 && !starting && !running;
+  const ready = country.trim().length >= 2 && customer.trim().length >= 3 && problem.trim().length >= 3 && !starting && !running && readState === "ready";
   const result = run?.status === "done" ? run.result : null;
+  const ran = result ? run?.input : undefined;
+  const norm = (v?: string) => (v ?? "").trim().toLowerCase();
+  const changed = Boolean(ran) && (norm(ran?.country) !== norm(country) || norm(ran?.city) !== norm(city) || norm(ran?.customer) !== norm(customer) || norm(ran?.problem) !== norm(problem));
 
   return (
     <Card className="p-4 sm:p-5">
@@ -113,12 +149,22 @@ export function DemandCheck({ projectId, country, city, customer, defaultProblem
       <Button className="mt-4 w-full sm:w-auto" disabled={!ready} onClick={() => void start()}>
         {starting || running ? <><Loader2 size={14} className="animate-spin" /> Checking…</> : "Check demand"}
       </Button>
+      {readState === "loading" && !starting && <p role="status" className="mt-2 text-[13px] text-[var(--bm-text2)]">Loading your previous check…</p>}
+      {readState === "error" && <p role="alert" className="mt-2 text-[13px] text-[var(--bm-text2)]">Could not load the latest check. {run ? "Showing the last loaded result." : "No result could be confirmed."} <button className="underline bm-readable-control" onClick={() => { setReadState("loading"); void load(); }}>Retry</button></p>}
+      {readState === "ready" && !run && !starting && <p role="status" className="mt-2 text-[13px] text-[var(--bm-text3)]">No saved demand check yet.</p>}
       {running && <p className="mt-2 text-[13px] leading-relaxed text-[var(--bm-text2)]">Reading public posts. This takes a few minutes. You can use other pages and come back.</p>}
       {error && <p role="alert" className="mt-3 text-[13px] text-[var(--bm-red)]">{error}</p>}
       {run?.status === "failed" && <p role="alert" className="mt-3 text-[13px] text-[var(--bm-red)]">{run.error ?? "The check failed."} Try again.</p>}
 
       {result && (
         <div className="mt-4">
+          {ran && (
+            <p className="mb-2 break-words text-[12px] leading-relaxed text-[var(--bm-text3)]">
+              Checked{run?.created_at ? ` ${new Date(run.created_at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}` : ""} for &ldquo;{ran.problem}&rdquo;, {ran.customer} in {[ran.city, ran.country].filter(Boolean).join(", ")}.
+            </p>
+          )}
+          {!ran && <p role="status" className="mb-2 text-[13px] text-[var(--bm-text2)]">The inputs for this older check are unavailable. Check again to confirm it matches your current details.</p>}
+          {changed && <p role="status" className="mb-2 text-[13px] text-[var(--bm-amber)]">Your details have changed since this check. Check demand again for results that match them.</p>}
           <p className="text-[14px] leading-relaxed text-[var(--bm-text)]">{result.headline}</p>
           {result.stats?.modelError && <p className="mt-1 break-words text-[12px] text-[var(--bm-text3)]">Reason: {result.stats.modelError}</p>}
           {result.stats && <p className="mt-1 text-[12px] text-[var(--bm-text3)]">Results {result.stats.resultsFound ?? 0}, pages read {result.stats.pagesRead ?? 0}, quotes suggested {result.stats.proposed ?? 0}.</p>}
@@ -136,7 +182,9 @@ export function DemandCheck({ projectId, country, city, customer, defaultProblem
               </li>
             ))}
           </ul>
-          <SignupPage projectId={projectId} problem={problem} found={result.signals.length} />
+          {readState === "ready" && ran && !changed ? <SignupPage projectId={projectId} problem={problem} found={result.signals.length} /> : (
+            <p className="mt-4 text-[13px] text-[var(--bm-text2)]">Check demand again for the current details before creating a sign-up page from these results.</p>
+          )}
         </div>
       )}
     </Card>

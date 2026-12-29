@@ -35,7 +35,7 @@ export function DecisionBrief({
   const ease = [0.16, 1, 0.3, 1] as const;
 
   return (
-    <section aria-label="Today's task" style={{ position: "relative", padding: "6px 0 4px 20px" }}>
+    <section className="bm-readable-copy" aria-label="Today's task" style={{ position: "relative", padding: "6px 0 4px 20px" }}>
       <motion.span
         aria-hidden
         initial={reduce ? false : { scaleY: 0 }}
@@ -45,11 +45,11 @@ export function DecisionBrief({
       />
 
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 10 }}>
-        <span style={{ fontFamily: "'DM Mono', monospace", fontSize: 12, color: accent, fontWeight: 500 }}>
+        <span style={{ fontFamily: "'DM Mono', monospace", fontSize: "var(--text-sm)", color: accent === "var(--bm-accent)" ? "var(--bm-accent-text)" : accent, fontWeight: 500 }}>
           {lowConfidence ? "Finding out first" : kicker ?? "Today"}
         </span>
         {time ? (
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontFamily: "'DM Mono', monospace", fontSize: 12, color: "var(--bm-text4)" }}>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontFamily: "'DM Mono', monospace", fontSize: "var(--text-xs)", color: "var(--bm-text3)" }}>
             <Clock size={12} />{time}
           </span>
         ) : null}
@@ -61,14 +61,14 @@ export function DecisionBrief({
         transition={{ duration: reduce ? 0 : 0.7, ease, delay: reduce ? 0 : 0.15 }}
         style={{
           margin: 0, fontFamily: "var(--font-syne), 'Syne', sans-serif", fontWeight: 600, color: "var(--bm-text)",
-          fontSize: "clamp(22px, 4.6vw, 32px)", lineHeight: 1.22, letterSpacing: "-0.02em", textWrap: "balance",
+          fontSize: "clamp(1.375rem, 4.6vw, 2rem)", lineHeight: 1.28, letterSpacing: "-0.02em", textWrap: "balance",
         }}
       >
         {action}
       </motion.h2>
 
       {lowConfidence ? (
-        <p style={{ margin: "12px 0 0", fontSize: 13, lineHeight: 1.55, color: "var(--bm-text3)" }}>
+        <p style={{ margin: "12px 0 0", fontSize: "var(--text-base)", lineHeight: 1.6, color: "var(--bm-text3)" }}>
           This is a question for the real world, not a guess. What you learn will shape the next recommendation.
         </p>
       ) : null}
@@ -78,7 +78,7 @@ export function DecisionBrief({
           initial={reduce ? false : { opacity: 0 }}
           animate={{ opacity: 1 }}
           transition={{ duration: reduce ? 0 : 0.6, delay: reduce ? 0 : 0.5 }}
-          style={{ margin: "16px 0 0", maxWidth: "62ch", fontSize: 15, lineHeight: 1.65, color: "var(--bm-text2)" }}
+          style={{ margin: "16px 0 0", maxWidth: "62ch", fontSize: "var(--text-md)", lineHeight: 1.65, color: "var(--bm-text2)" }}
         >
           {rationale}
         </motion.p>
@@ -87,20 +87,20 @@ export function DecisionBrief({
       {reasons && reasons.length > 0 ? (
         <ul style={{ margin: "12px 0 0", padding: 0, listStyle: "none", display: "grid", gap: 4 }}>
           {reasons.slice(0, 2).map((r) => (
-            <li key={r} style={{ fontSize: 12.5, lineHeight: 1.5, color: "var(--bm-text3)" }}>{r}</li>
+            <li key={r} style={{ fontSize: "var(--text-base)", lineHeight: 1.6, color: "var(--bm-text3)" }}>{r}</li>
           ))}
         </ul>
       ) : null}
 
       {expectedEvidence ? (
-        <p style={{ margin: "14px 0 0", maxWidth: "62ch", fontSize: 12.5, lineHeight: 1.55, color: "var(--bm-text3)" }}>
-          You will know it worked when: {expectedEvidence}
+        <p style={{ margin: "14px 0 0", maxWidth: "62ch", fontSize: "var(--text-base)", lineHeight: 1.65, color: "var(--bm-text3)" }}>
+          <strong style={{ color: "var(--bm-text2)" }}>You will know it worked when:</strong> {expectedEvidence}
         </p>
       ) : null}
 
       {onExecute ? (
         <div style={{ marginTop: 18 }}>
-          <Button size="sm" onClick={onExecute}>
+          <Button size="sm" className="bm-readable-control" onClick={onExecute}>
             {executeLabel} <ArrowRight size={13} />
           </Button>
         </div>
