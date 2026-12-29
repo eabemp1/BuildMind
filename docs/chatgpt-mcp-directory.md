@@ -59,7 +59,9 @@ every call; the existing distributed limiter allows 30 calls per user/minute,
 fail-closed if its service/RPC is unavailable. Each query is explicitly owner scoped,
 and project reads check ownership before reading project data. DB query errors are
 not returned to the caller. The migration is additive, default-denied under RLS,
-and unexecuted on production.
+and unexecuted on production. The existing founder-only account data export includes
+their own connection issuer, client and grant/revocation dates (no OAuth tokens or
+internal account-identity binding).
 
 **What is NOT implemented or verified:** the actual OAuth authorization server and
 user-facing authenticated grant consent/disconnect flow, discovery at the issuer,
