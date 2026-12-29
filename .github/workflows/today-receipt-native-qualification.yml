@@ -1,0 +1,32 @@
+name: Today receipt native qualification
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/test_today_checkin_binding_native.py'
+      - 'supabase/migrations/20261210000000_today_checkin_receipts.sql'
+      - 'supabase/migrations/20261211160000_today_reflection_handoff.sql'
+      - 'supabase/migrations/20261229000100_today_checkin_binding.sql'
+      - '.github/workflows/today-receipt-native-qualification.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  disposable-postgres:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'reconcile/205-current-main-20261219'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Qualify native PostgreSQL receipt and binding concurrency
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          command -v initdb
+          command -v pg_ctl
+          command -v psql
+          python3 scripts/test_today_checkin_binding_native.py
