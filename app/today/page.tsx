@@ -611,7 +611,9 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
   // (lib/riskSignals.ts). recoveryActive gates RecoveryModeCard (the
   // ongoing active state); riskAssessment + the dismiss flag gate
   // ChurnRiskInterrupt (the one-time detection prompt).
-  const [recoveryActive, setRecoveryActive] = useState(false);
+  const [recoveryProjectId, setRecoveryProjectId] = useState<string | null>(null);
+  const [recoveryOfferProjectId, setRecoveryOfferProjectId] = useState<string | null>(null);
+  const recoveryActive = Boolean(project?.id && recoveryProjectId === project.id);
   const [momentumScoreForTicker, setMomentumScoreForTicker] = useState<number | null>(null);
   const [riskAssessment, setRiskAssessment] = useState<ChurnRiskAssessment | null>(null);
   const [riskInterruptDismissed, setRiskInterruptDismissed] = useState(false);
@@ -663,20 +665,6 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
 
     // The morning briefing is fetched per project: see the effect keyed to project?.id below.
 
-    // ── Recovery Mode check ─────────────────────────────────────────────────
-    fetch("/api/recovery-mode", { cache: "no-store" })
-      .then(r => r.ok ? r.json() : null)
-      .then((d: { recoveryActive?: boolean; momentumScore?: number; daysInactive?: number } | null) => {
-        if (d?.recoveryActive) setRecoveryActive(true);
-        if (typeof d?.momentumScore === "number") setMomentumScoreForTicker(d.momentumScore);
-        // Decay banner: if momentum < 50 and days_inactive > 0
-        if (d && !d.recoveryActive && typeof d.momentumScore === "number" && d.momentumScore < 50) {
-          setDecayDrop(50 - d.momentumScore);
-        }
-        setRecoveryChecked(true);
-      })
-      .catch(() => { setRecoveryChecked(true); });
-
     // ── Restore saved cognitive load from today ─────────────────────────────
     const todayKey = new Date().toISOString().slice(0, 10);
     const savedCogLoad = typeof localStorage !== "undefined"
@@ -684,6 +672,26 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
       : null;
     if (savedCogLoad) { setCogLoad(savedCogLoad); setCogLoadSaved(true); }
   }, []);
+
+  // Recovery evidence is scoped to the selected project; ignore delayed responses after switching.
+  const selectedRecoveryProjectId = project?.id;
+  const recoveryProjectRef = useRef(selectedRecoveryProjectId);
+  recoveryProjectRef.current = selectedRecoveryProjectId;
+  useEffect(() => {
+    if (!selectedRecoveryProjectId) return;
+    let current=true;
+    fetch(`/api/recovery-mode?projectId=${encodeURIComponent(selectedRecoveryProjectId)}`,{cache:"no-store"})
+      .then(r=>r.ok?r.json():null).then(d=>{
+        if(!current||!d?.ok)return;
+        setRecoveryProjectId(d.recoveryActive && d.projectId===selectedRecoveryProjectId?selectedRecoveryProjectId:null);
+        setRecoveryOfferProjectId(d.offerInactivityRecovery?selectedRecoveryProjectId:null);
+        if(typeof d.momentumScore==="number"){
+          setMomentumScoreForTicker(d.momentumScore);
+          setDecayDrop(!d.recoveryActive&&d.momentumScore<50?50-d.momentumScore:null);
+        }
+      }).catch(()=>{}).finally(()=>{if(current)setRecoveryChecked(true);});
+    return()=>{current=false;};
+  },[selectedRecoveryProjectId]);
 
   // ── Morning briefing — project-scoped. It makes claims about one project (stage, gap, risk), so it is
   // cleared when the open project changes and a late reply for the previous project is dropped.
@@ -2063,12 +2071,25 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
   // until this is resolved" is the whole point, matching the Figma copy.
   // Covers both triggers (inactivity decay + churn risk) — see
   // components/RecoveryModeCard.tsx for how it tells them apart. ──
-  if (recoveryActive) {
+  if (recoveryActive || (project?.id && recoveryOfferProjectId === project.id)) {
     return (
       <div style={{ maxWidth: 820, margin: "0 auto", padding: "24px 24px" }}>
         <RecoveryModeCard
-          onComplete={() => setRecoveryActive(false)}
-          onDismiss={() => setRecoveryActive(false)}
+          key={project!.id}
+          projectId={project!.id}
+          offerInactivityRecovery={!recoveryActive}
+          onComplete={() => {
+            if (recoveryProjectRef.current !== project!.id) return;
+            setRecoveryProjectId(null); setRecoveryOfferProjectId(null);
+            storage.set(`bm_risk_interrupt_dismissed_${project!.id}_${new Date().toISOString().slice(0,10)}`,"1");
+            setRiskInterruptDismissed(true);
+          }}
+          onDismiss={() => {
+            if (recoveryProjectRef.current !== project!.id) return;
+            setRecoveryProjectId(null); setRecoveryOfferProjectId(null);
+            storage.set(`bm_risk_interrupt_dismissed_${project!.id}_${new Date().toISOString().slice(0,10)}`,"1");
+            setRiskInterruptDismissed(true);
+          }}
         />
       </div>
     );
@@ -2083,14 +2104,14 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
       <ChurnRiskInterrupt
         assessment={riskAssessment}
         onBeginRecovery={async () => {
-          try {
-            const res = await fetch("/api/recovery-mode", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ trigger: "risk", projectId: project.id }),
-            });
-            if (res.ok) setRecoveryActive(true);
-          } catch {}
+          const res = await fetch("/api/recovery-mode", {
+            method:"POST", headers:{"Content-Type":"application/json"},
+            body:JSON.stringify({trigger:"risk",projectId:project.id}),
+          });
+          const d=await res.json();
+          if(!res.ok) throw new Error(typeof d.error==="string"?d.error:"Recovery could not start.");
+          if(d.projectId!==project.id||!d.missionId) throw new Error("Recovery was not confirmed.");
+          if(recoveryProjectRef.current===project.id) setRecoveryProjectId(project.id);
         }}
         onDismiss={() => {
           storage.set(dismissedKey, "1");
