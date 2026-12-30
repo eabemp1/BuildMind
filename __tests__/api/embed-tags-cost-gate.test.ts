@@ -20,6 +20,7 @@ describe("embedding cost switch retains auth and never mutates when unavailable"
     vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "fixture-admin");
     vi.stubEnv("CRON_SECRET", "fixture-cron");
     vi.stubEnv("OPENAI_API_KEY", "fixture-key");
+    vi.stubEnv("OPENAI_EMBEDDINGS_API_KEY", "separate-fixture-key");
     vi.stubEnv("OPENAI_FIRST", "off");
     vi.stubEnv("OPENAI_EMBEDDINGS", "");
     delete process.env.OPENAI_EMBEDDINGS;
@@ -74,10 +75,18 @@ describe("embedding cost switch retains auth and never mutates when unavailable"
 
   it("never clears vectors if explicitly enabled but the provider key is missing", async () => {
     vi.stubEnv("OPENAI_EMBEDDINGS", "on");
-    vi.stubEnv("OPENAI_API_KEY", "");
-    delete process.env.OPENAI_API_KEY;
+    vi.stubEnv("OPENAI_EMBEDDINGS_API_KEY", "");
+    delete process.env.OPENAI_EMBEDDINGS_API_KEY;
     const response = await GET(get("fixture-cron"));
     expect(await response.json()).toMatchObject({ skipped: true, reason: "OpenAI embeddings unavailable", processed: 0 });
+    expect(db.from).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("never uses the gated primary key as the embeddings key", async () => {
+    vi.stubEnv("OPENAI_EMBEDDINGS", "on");
+    vi.stubEnv("OPENAI_EMBEDDINGS_API_KEY", "fixture-key");
+    expect(await (await GET(get("fixture-cron"))).json()).toMatchObject({ skipped: true, reason: "OpenAI embeddings unavailable", processed: 0 });
     expect(db.from).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
   });
