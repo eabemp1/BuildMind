@@ -1,7 +1,7 @@
 "use client";
 
 import LimitsCard from "@/components/settings/LimitsCard";
-import { FormEvent, Suspense, useEffect, useState, useCallback } from "react";
+import { FormEvent, Suspense, useEffect, useState, useCallback, useRef } from "react";
 import { useSearchParams } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { createClient } from "@/lib/supabase/client";
@@ -171,19 +171,17 @@ function DataControls() {
   );
 }
 
-function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+function Toggle({ checked, onChange, label, disabled = false }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
   return (
-    <motion.button onClick={() => onChange(!checked)}
-      style={{
-        width: 42, height: 24, borderRadius: 12, position: "relative", cursor: "pointer", flexShrink: 0,
-        background: checked ? "var(--bm-accent)" : "var(--bm-bg4)",
-        border: `1px solid ${checked ? "var(--bm-accent-bd)" : "var(--bm-border2)"}`,
-        transition: "background 0.2s, border-color 0.2s",
-        boxShadow: checked ? "var(--shadow-accent)" : "none",
-      }}>
-      <motion.div animate={{ x: checked ? 20 : 2 }} transition={{ type: "spring", stiffness: 400, damping: 25 }}
-        style={{ width: 18, height: 18, borderRadius: "50%", background: "#fff", position: "absolute", top: 2 }} />
-    </motion.button>
+    <button type="button" role="switch" aria-checked={checked} aria-label={label} disabled={disabled} onClick={() => onChange(!checked)}
+      className="bm-readable-control" style={{ display: "inline-flex", alignItems: "center", justifyContent: "flex-end", gap: 8, padding: "4px", border: 0, background: "transparent", color: "var(--bm-text2)", cursor: disabled ? "not-allowed" : "pointer", flexShrink: 0 }}>
+      <span style={{ fontSize: "var(--text-xs)", fontWeight: 600 }}>{checked ? "On" : "Off"}</span>
+      <span aria-hidden style={{ width: 42, height: 24, borderRadius: 12, position: "relative", flexShrink: 0,
+        background: checked ? "var(--bm-accent)" : "var(--bm-bg4)", border: `1px solid ${checked ? "var(--bm-accent-bd)" : "var(--bm-border2)"}` }}>
+        <motion.span animate={{ x: checked ? 20 : 2 }} transition={{ type: "spring", stiffness: 400, damping: 25 }}
+          style={{ width: 18, height: 18, borderRadius: "50%", background: checked ? "var(--bm-on-accent)" : "var(--bm-text3)", position: "absolute", top: 2, left: 0 }} />
+      </span>
+    </button>
   );
 }
 
@@ -201,7 +199,7 @@ function useIsMobile() {
 
 function FieldLabel({ children }: { children: React.ReactNode }) {
   return (
-    <label style={{ display: "block", fontSize: 10, color: "var(--bm-text3)", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 8 }}>
+    <label style={{ display: "block", fontSize: "var(--text-xs)", color: "var(--bm-text3)", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 8 }}>
       {children}
     </label>
   );
@@ -227,7 +225,7 @@ function SaveButton({ loading, onClick }: { loading: boolean; onClick: () => voi
   const isMobile = useIsMobile();
   return (
     <motion.button whileHover={{ scale: 1.01 }} whileTap={{ scale: 0.97 }} onClick={onClick} disabled={loading}
-      style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, padding: isMobile ? "13px 20px" : "10px 20px", borderRadius: 10, border: "none", background: "var(--grad-primary)", color: "#fff", fontWeight: 600, fontSize: isMobile ? 14 : 13, cursor: loading ? "not-allowed" : "pointer", fontFamily: "inherit", opacity: loading ? 0.7 : 1, transition: "opacity 0.15s", width: isMobile ? "100%" : "auto" }}>
+      style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, padding: isMobile ? "13px 20px" : "10px 20px", borderRadius: 10, border: "none", background: "var(--grad-primary)", color: "var(--bm-on-accent)", fontWeight: 600, fontSize: isMobile ? 14 : 13, cursor: loading ? "not-allowed" : "pointer", fontFamily: "inherit", opacity: loading ? 0.7 : 1, transition: "opacity 0.15s", width: isMobile ? "100%" : "auto" }}>
       {loading ? "Saving…" : <><Check size={14} /> Save changes</>}
     </motion.button>
   );
@@ -649,20 +647,32 @@ function SettingsContent() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [notifs, setNotifs] = useState<NotificationPrefs>(DEFAULT_NOTIFICATION_PREFS);
-  // Saved switches: load once, and save every change so the senders (cron jobs) honour them.
+  const [notifState, setNotifState] = useState<"loading" | "ready" | "error" | "saving" | "saved" | "saveFailed">("loading");
+  const [notifRetry, setNotifRetry] = useState(0);
+  const notifBusy = useRef(false);
+  // Only a successful server read establishes the default or saved switches.
   useEffect(() => {
+    if (!FEATURES.notifications) return;
     let alive = true;
-    fetchBehaviorState<Record<string, unknown>>([NOTIFICATION_PREFS_KEY]).then((v) => {
-      if (alive && v[NOTIFICATION_PREFS_KEY]) setNotifs(parseNotificationPrefs(v[NOTIFICATION_PREFS_KEY]));
-    });
+    setNotifState("loading");
+    fetch(`/api/user/behavior-state?keys=${encodeURIComponent(NOTIFICATION_PREFS_KEY)}`, { cache: "no-store" })
+      .then(async r => { const body = await r.json(); if (!r.ok || body?.ok !== true) throw new Error("Preferences unavailable"); return body.values; })
+      .then(values => { if (alive) { setNotifs(parseNotificationPrefs(values?.[NOTIFICATION_PREFS_KEY])); setNotifState("ready"); } })
+      .catch(() => { if (alive) setNotifState("error"); });
     return () => { alive = false; };
-  }, []);
-  const updateNotif = (key: keyof NotificationPrefs, value: boolean) => {
-    setNotifs((n) => {
-      const next = { ...n, [key]: value };
-      void persistBehaviorState({ [NOTIFICATION_PREFS_KEY]: next });
-      return next;
-    });
+  }, [notifRetry]);
+  // Serialize preference writes; only display a changed switch after confirmation.
+  const updateNotif = async (key: keyof NotificationPrefs, value: boolean) => {
+    if (notifState === "loading" || notifState === "error" || notifBusy.current) return;
+    notifBusy.current = true; setNotifState("saving");
+    const next = { ...notifs, [key]: value };
+    try {
+      const r = await fetch("/api/user/behavior-state", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ values: { [NOTIFICATION_PREFS_KEY]: next } }) });
+      const body = await r.json();
+      if (!r.ok || body?.ok !== true) throw new Error("Save not confirmed");
+      setNotifs(next); setNotifState("saved");
+    } catch { setNotifState("saveFailed"); }
+    finally { notifBusy.current = false; }
   };
   const [clearingMemory, setClearingMemory] = useState(false);
   const [memoryCleared, setMemoryCleared] = useState(false);
@@ -866,7 +876,9 @@ function SettingsContent() {
               {tab === "notifications" && FEATURES.notifications && (
                 <div style={{ background: "var(--bm-bg2)", border: "1px solid var(--bm-border)", borderRadius: 16, padding: isMobile ? "18px" : "22px 24px" }}>
                   <div style={{ fontSize: isMobile ? 15 : 13, fontWeight: 700, color: "var(--bm-text)", marginBottom: 20 }}>Notifications</div>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 0 }}>
+                  <p role="status" style={{ fontSize: "var(--text-sm)", color: "var(--bm-text3)", marginBottom: 8 }}>{notifState === "loading" ? "Loading preferences…" : notifState === "error" ? "Could not load preferences. No changes made." : notifState === "saving" ? "Saving preference…" : notifState === "saved" ? "Preference saved." : notifState === "saveFailed" ? "Save not confirmed. Reload preferences before trying again." : "Each change saves immediately."}</p>
+                  {(notifState === "error" || notifState === "saveFailed") && <button type="button" className="bm-readable-control" onClick={() => setNotifRetry(v => v + 1)} style={{ padding: "8px 14px", color: "var(--bm-text2)", background: "transparent", border: "1px solid var(--bm-border2)", borderRadius: 8 }}>Reload preferences</button>}
+                  {notifState !== "loading" && notifState !== "error" && <div style={{ display: "flex", flexDirection: "column", gap: 0 }}>
                     {[
                       { key: "streakReminder", label: "Streak Reminder", desc: "Daily reminder to complete your action" },
                       { key: "weeklyReport", label: "Weekly Report", desc: "Report-ready alert on Fridays and your Sunday recap email" },
@@ -877,10 +889,10 @@ function SettingsContent() {
                           <div style={{ fontSize: isMobile ? 14 : 13, fontWeight: 500, color: "var(--bm-text2)", marginBottom: 2 }}>{label}</div>
                           <div style={{ fontSize: isMobile ? 12 : 11, color: "var(--bm-text3)", lineHeight: 1.45 }}>{desc}</div>
                         </div>
-                        <Toggle checked={notifs[key as keyof typeof notifs]} onChange={v => updateNotif(key as keyof NotificationPrefs, v)} />
+                        <Toggle label={label} checked={notifs[key as keyof typeof notifs]} disabled={notifState === "saving" || notifState === "saveFailed"} onChange={v => void updateNotif(key as keyof NotificationPrefs, v)} />
                       </div>
                     ))}
-                  </div>
+                  </div>}
                   {userId ? <div style={{ marginTop: 20 }}><PushNotificationToggle userId={userId} /></div> : null}
                 </div>
               )}
@@ -897,7 +909,7 @@ function SettingsContent() {
                         { id: "supportive" as const, label: "Supportive", desc: "Encouraging tone with actionable feedback." },
                         { id: "challenger" as const, label: "Challenger", desc: "Pushes your thinking hard. High intensity." },
                       ] satisfies { id: "direct" | "supportive" | "challenger"; label: string; desc: string }[]).map(opt => (
-                        <button key={opt.id} onClick={() => setAiPersonality(opt.id)}
+                        <button key={opt.id} aria-pressed={aiPersonality === opt.id} onClick={() => setAiPersonality(opt.id)}
                           style={{ padding: isMobile ? "15px" : "13px 16px", borderRadius: 12, border: `1px solid ${aiPersonality === opt.id ? "var(--bm-accent-bd)" : "var(--bm-border)"}`, background: aiPersonality === opt.id ? "var(--bm-accent-dim)" : "var(--bm-bg3)", cursor: "pointer", fontFamily: "inherit", textAlign: "left", transition: "all 0.15s" }}>
                           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                             <div>
@@ -987,7 +999,7 @@ function SettingsContent() {
                             : "Currently gated — activate via FEATURES.publicFounderScore when ready."}
                         </div>
                       </div>
-                      <Toggle checked={publicProfile} onChange={setPublicProfile} />
+                      <Toggle label="Show my Momentum Score publicly" checked={publicProfile} onChange={setPublicProfile} />
                     </div>
 
                     {!FEATURES.publicFounderScore && (

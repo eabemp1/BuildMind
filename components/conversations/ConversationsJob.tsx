@@ -10,16 +10,20 @@ interface Data { setup?: boolean; people: P[]; summary: Summary; next: string }
 
 export default function ConversationsJob() {
   const projectId = useActiveProjectId();
+  return <ProjectConversations key={projectId??"unscoped"} projectId={projectId}/>;
+}
+function ProjectConversations({projectId}:{projectId:string|null}){
   const [d, setD] = React.useState<Data | null>(null);
   const [name, setName] = React.useState("");
   const [where, setWhere] = React.useState("");
   const [err, setErr] = React.useState("");
+  const [scopeNote,setScopeNote]=React.useState("");
   const [open, setOpen] = React.useState<string | null>(null);
 
   const load = React.useCallback(async () => {
-    const r = await api<Data>("/api/conversations");
+    const r = await api<Data>(projectId?`/api/conversations?projectId=${encodeURIComponent(projectId)}`:"/api/conversations");
     if (r.ok && r.data) setD(r.data); else setErr(r.error ?? "Could not load your list.");
-  }, []);
+  }, [projectId]);
   React.useEffect(() => { void load(); }, [load]);
 
   async function add() {
@@ -30,7 +34,10 @@ export default function ConversationsJob() {
     setName(""); setWhere(""); void load();
   }
   async function setStatus(id: string, status: PersonStatus) {
-    await api("/api/conversations", { method: "PATCH", body: JSON.stringify({ id, status }) }); void load();
+    const r=await api<{evidenceState?:string;synthetic?:boolean|null}>("/api/conversations", { method: "PATCH", body: JSON.stringify({ id, status, projectId }) });
+    if(!r.ok)setErr(r.error??"Could not save your status.");
+    else {setErr("");setScopeNote(r.data?.evidenceState==="unlinked"?"Status saved, but not linked to an experiment. Evidence counts include only linked records.":r.data?.evidenceState==="reviewed"?"Status saved; an earlier experiment entry was corrected. Review that evidence.":r.data?.synthetic?"Status saved as test evidence, not a real result.":"");}
+    void load();
   }
   async function remove(id: string) {
     if (!window.confirm("Remove this person from your list?")) return;
@@ -70,6 +77,7 @@ export default function ConversationsJob() {
           <button type="button" onClick={() => void add()} disabled={!name.trim()} style={{ ...btn(true), opacity: name.trim() ? 1 : 0.55 }}>Add</button>
           <span style={muted}>Need places to look? <Link href="/work?kind=prospects" style={{ color: "inherit" }}>Where to find people</Link> lists real communities and threads.</span>
         </div>
+        {scopeNote && <p role="status" style={muted}>{scopeNote}</p>}
         {err && <p role="alert" style={{ ...muted, color: "var(--bm-red)" }}>{err}</p>}
       </div>
 
@@ -94,12 +102,16 @@ function PersonCard({ p, due, open, onToggle, onStatus, onRemove, onChanged, pro
 
   async function draft(kind: "first" | "followup") {
     setBusy("draft"); setNote("");
-    const r = await api<{ text: string; check: string | null }>("/api/conversations/message", { method: "POST", body: JSON.stringify({ id: p.id, kind, projectId }) });
+    const r = await api<{ text: string; check: string | null; evidenceState?:string;synthetic?:boolean|null }>("/api/conversations/message", { method: "POST", body: JSON.stringify({ id: p.id, kind, projectId }) });
     setBusy("");
     if (!r.ok || !r.data) { setNote(r.error ?? "Could not write this."); return; }
-    setMsg(r.data.text); setNote(r.data.check ?? "");
+    setMsg(r.data.text); setNote([r.data.check,r.data.evidenceState==="unlinked"?"Draft saved, but not linked to an experiment.":r.data.evidenceState==="reviewed"?"Draft saved; earlier evidence was corrected. Review that experiment entry.":r.data.synthetic?"Test draft saved, not sent.":"Draft saved, not sent."].filter(Boolean).join(" "));
   }
-  async function saveMsg() { await api("/api/conversations", { method: "PATCH", body: JSON.stringify({ id: p.id, message: msg }) }); }
+  async function saveMsg() {
+    const r=await api<{evidenceState?:string;synthetic?:boolean|null}>("/api/conversations",{method:"PATCH",body:JSON.stringify({id:p.id,message:msg,projectId})});
+    if(!r.ok){setNote(r.error??"Draft not saved. Try again.");return;}
+    setNote(r.data?.evidenceState==="unlinked"?"Draft saved, but not linked to an experiment.":r.data?.evidenceState==="reviewed"?"Draft saved; earlier experiment evidence was corrected.":r.data?.synthetic?"Test draft saved, not sent.":msg.trim()?"Draft saved, not sent.":"Draft cleared.");
+  }
   async function copy() { try { await navigator.clipboard.writeText(msg); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { setNote("Could not copy. Select the text and copy it by hand."); } }
   async function learn() {
     setBusy("learn"); setLearnNote("");

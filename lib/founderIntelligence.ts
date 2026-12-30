@@ -9,6 +9,7 @@ import { isExternalWork, showsUserEvidence, isRevenueWork, focusAreaOf } from "@
 import { splitMilestones, tasksInPlay, milestonePhase } from "@/lib/milestoneScope";
 import { resolveStrengthsAndAvoidance } from "@/lib/founderPatterns";
 import { deriveLearnedPatterns, type LearnedPatterns, type LearningLogRow } from "@/lib/learning";
+import { classifyArchetypeObservation, type ArchetypeObservation } from "@/lib/learningLoop";
 import { logError } from "@/lib/server/logger";
 import { buildTemporalComparison } from "@/lib/temporalCoherence";
 import { agentCandidateTemplates, agentRankingBoost, loadAgentEvidence, type AgentEvidenceItem, type AgentTodayEvidence } from "@/lib/agentToToday";
@@ -194,7 +195,15 @@ export interface DecisionCandidate {
   evidence?: AgentEvidenceItem;
 }
 
+type DecisionCacheScope = { user_id: string; project_id: string };
+
+function sameDecisionCacheScope(a: DecisionCacheScope | undefined, b: DecisionCacheScope | undefined): boolean {
+  return Boolean(a && b && a.user_id === b.user_id && a.project_id === b.project_id);
+}
+
 export interface DecisionState {
+  /** Cached rankings are safe to reuse only for this verified project. */
+  cache_scope?: DecisionCacheScope;
   candidates: DecisionCandidate[];
   top_candidate: DecisionCandidate | null;
   decision_basis: string[];
@@ -996,7 +1005,11 @@ export function buildFounderIntelligenceState(rawInput: FounderIntelligenceInput
   const levelKey = (l?: string | null) => (l === "steady" || !l ? "fresh" : l);
   const sameCapacity = levelKey(input.cachedDecision?.decision?.state_level) === levelKey(input.founderState?.level);
   const sameAgentEvidence = (input.cachedDecision?.decision?.agent_key ?? "") === (input.agentEvidence?.key ?? "");
-  const hasFreshCache = !input.excludeAction && sameAgentEvidence && input.cachedDecision?.date === todayDateStr && cacheIsCurrentVersion && sameCapacity;
+  const cacheScope = input.userId && input.projectId && project.id === input.projectId && project.user_id === input.userId
+    ? { user_id: input.userId, project_id: input.projectId }
+    : undefined;
+  const sameScope = sameDecisionCacheScope(cacheScope, input.cachedDecision?.decision?.cache_scope);
+  const hasFreshCache = !input.excludeAction && sameAgentEvidence && input.cachedDecision?.date === todayDateStr && cacheIsCurrentVersion && sameCapacity && sameScope;
   // A cached decision keeps its ranked candidates, but its basis lines quote the
   // signals as they were when it was cached. Rebuild them from the live signals
   // so the report never shows 63 days beside 64, or 30 rejections beside 14.
@@ -1004,24 +1017,20 @@ export function buildFounderIntelligenceState(rawInput: FounderIntelligenceInput
     ? refreshDecisionBasis(input.cachedDecision!.decision, stateWithoutDecision.signals, now)
     : buildDecisionState({ ...stateWithoutDecision, decision: { candidates: [], top_candidate: null, decision_basis: [] } }, input.excludeAction);
 
-  return { ...stateWithoutDecision, decision: { ...decision, state_level: input.founderState?.level ?? "fresh", agent_key: input.agentEvidence?.key ?? "" } };
+  return { ...stateWithoutDecision, decision: { ...decision, state_level: input.founderState?.level ?? "fresh", agent_key: input.agentEvidence?.key ?? "", ...(cacheScope ? { cache_scope: cacheScope } : {}) } };
 }
 
-// Same success/failure definition as getCandidateArchetypeStats() in
-// lib/learningLoop.ts, kept independent (not imported) since that function
-// hits the DB and this one works off rows FounderIntelligenceInput already
-// fetched — but the two must never quietly disagree about what counts as a
-// win, so: outcome === "completed" AND evidence_match_score >= 0.5.
+// Uses the same evidence policy as the direct learning reader. Keep Today’s
+// existing recency window and only change what contributes an observation.
 function computeArchetypeStats(learningLogs: LearningLogRow[]): Record<string, { successes: number; failures: number; recent_successes: number; recent_failures: number }> {
   const byId: Record<string, Array<{ success: boolean; at: number }>> = {};
-  for (const row of learningLogs as Array<LearningLogRow & { candidate_id?: string | null; prediction_source?: string | null; evidence_match_score?: number | null }>) {
+  for (const row of learningLogs as Array<LearningLogRow & Partial<ArchetypeObservation> & { candidate_id?: string | null; prediction_source?: string | null }>) {
     if (row.prediction_source !== "founder_intelligence") continue;
     const id = row.candidate_id;
-    // Resolved = compared against evidence. A row can be "completed" (task-complete) and still unscored.
-    if (!id || row.outcome === "pending" || row.evidence_match_score == null) continue;
-    // An unbacked claim of a real signal is not evidence either way (see lib/outcomeSignal.ts).
-    if ((row as { signal_kind?: string | null }).signal_kind && (row as { signal_kind?: string | null }).signal_kind !== "none" && (row as { signal_trust?: string | null }).signal_trust === "self") continue;
-    const success = row.outcome === "completed" && (row.evidence_match_score ?? 0) >= 0.5;
+    // A row can be completed operationally and still lack an evidence comparison.
+    if (!id || row.evidence_match_score == null) continue;
+    const success = classifyArchetypeObservation({ ...row, evidence_match_score: row.evidence_match_score });
+    if (success === null) continue;
     const rawAt = row.outcome_recorded_at ?? row.created_at;
     const at = rawAt ? new Date(rawAt).getTime() : 0;
     (byId[id] ??= []).push({ success, at: Number.isFinite(at) ? at : 0 });
@@ -1511,8 +1520,10 @@ export async function loadFounderIntelligence(
     // today (Today's own retry, Coach, any other surface) reads this same
     // committed decision instead of drawing its own sample. Fire-and-forget:
     // never adds latency to the response this decision is already part of.
-    const wasFreshCompute = preloaded.excludeAction || cachedDecision?.date !== todayDateStr || result.decision.state_level !== cachedDecision?.decision?.state_level;
-    if (wasFreshCompute) {
+    const wasFreshCompute = preloaded.excludeAction || cachedDecision?.date !== todayDateStr ||
+      result.decision.state_level !== cachedDecision?.decision?.state_level ||
+      !sameDecisionCacheScope(result.decision.cache_scope, cachedDecision?.decision?.cache_scope);
+    if (wasFreshCompute && result.decision.cache_scope) {
       Promise.resolve(
         supabase.from("founder_context").update({
           decision_cache: result.decision,

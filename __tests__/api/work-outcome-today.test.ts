@@ -6,14 +6,14 @@ const h=vi.hoisted(()=>{
  const user='d43972ac-e6aa-4e3a-b0cd-4f66dd8b6549';
  const ordinary='2e856a6c-449a-4591-8fd4-1006767ad949';
  const p1='d4154706-0254-4ced-b2e6-f151c40266bf',p2='345b59f5-89ea-4bbf-8a0a-49004002002b';
- const s={activeUser:user,activeProject:p1, outcome:'' as string, contexts:[] as string[], rpcs:[] as Record<string,unknown>[], history:true,experiment:false,mode:false};
+ const s={activeUser:user,activeProject:p1, outcome:'' as string, contexts:[] as string[], rpcs:[] as Record<string,unknown>[], history:true,experiment:false,mode:false,identity:false};
  const project={name:"Harbor Order Intake",title:"Harbor Order Intake",description:"A shared form for independent bakers taking custom orders",problem:"Bakery order details get lost across messages",target_users:"independent bakers",startup_stage:"MVP",created_at:"2026-10-03T10:00:00Z",current_mrr:0};
  const history=[
   {action_shown:"Write down two places where custom order questions arrive.",outcome:"completed",created_at:"2026-12-13T17:00:00Z",session_id:"today_action:history:1",stage:"MVP"},
   {action_shown:"List common cake order details in a notebook.",outcome:"completed",created_at:"2026-12-12T17:00:00Z",session_id:"today_action:history:2",stage:"MVP"},
  ];
  const make=(table:string)=>{
-  let cols='', filter:Record<string,unknown>={}, mode='all';
+  let cols='', filter:Record<string,unknown>={}, mode='all', insert: Record<string,unknown> | undefined, update=false;
   const out=()=>{
    let data:unknown=mode==='all'?[]:null;
    if(table==='projects') {
@@ -24,6 +24,10 @@ const h=vi.hoisted(()=>{
    if(s.experiment && filter.user_id===user && filter.project_id===p1 && table==='milestones') data=[{id:'m',status:'in_progress'}];
    if(s.experiment && filter.user_id===user && filter.project_id===p1 && table==='customer_experiments') data=[{id:'e',project_id:p1,milestone_id:'m',status:'decided',decision:'stop',goal:'PRIVATE EXPERIMENT EMAIL',updated_at:new Date(Date.now()-60_000).toISOString()}];
    if(table==='reflexion_learning_log'&&mode==='all'&&s.history)data=history;
+   if(s.identity&&table==='reflexion_learning_log'&&mode==='one'&&insert) {
+    data={id:insert.prediction_source==='founder_intelligence'?'predicted-identity':'shown-identity'};
+   }
+   if(s.identity&&table==='reflexion_learning_log'&&update&&filter.id==='predicted-identity'&&cols==='id')data=[];
    return {data,error:null,count:0};
   };
   let proxy:any;
@@ -32,6 +36,8 @@ const h=vi.hoisted(()=>{
    if(prop==='maybeSingle'||prop==='single')return ()=>{mode='one';return Promise.resolve(out());};
    if(prop==='select')return (a:string)=>{cols=a;return proxy;};
    if(prop==='eq')return (k:string,v:unknown)=>{filter[k]=v;return proxy;};
+   if(prop==='insert')return (v:Record<string,unknown>)=>{insert=v;return proxy;};
+   if(prop==='update')return ()=>{update=true;return proxy;};
    return ()=>proxy;
   }});
   return proxy;
@@ -87,6 +93,21 @@ async function run(project:string,user:string, toggle="1") {
  return {events, occurrences,output:done?.payload?.data,context:h.s.contexts[0]??""};
 }
 describe("Work-to-Today, actual generation routes with simulated providers",()=>{
+ it("returns the shown action ID in both response fields on JSON and stream", async () => {
+  h.s.identity=true;h.s.history=true;h.s.outcome="no_reply";
+  try {
+    const streamed=await run(h.p1,h.user);
+    expect(streamed.output?.log_row_id).toBe("shown-identity");
+    expect(streamed.output?.intelligence?.recommendation_id).toBe("shown-identity");
+    const res=await json(new Request("http://localhost/api/ai/today-action",{
+      method:"POST",body:JSON.stringify({userId:h.user,projectId:h.p1,stage:"MVP",acknowledgeDebt:true,dayKey:"2026-12-15",clientHour:9}),
+    }));
+    expect(res.status).toBe(200);
+    const {data}=await res.json();
+    expect(data?.log_row_id).toBe("shown-identity");
+    expect(data?.intelligence?.recommendation_id).toBe("shown-identity");
+  } finally { h.s.identity=false; }
+ },20000);
  it("the JSON fallback reaches its model boundary once with first-run Work context", async () => {
   h.s.history=false;
   h.s.outcome="no_reply";
