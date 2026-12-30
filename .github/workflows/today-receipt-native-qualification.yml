@@ -5,6 +5,8 @@ on:
     paths:
       - 'scripts/test_today_checkin_binding_native.py'
       - 'scripts/test_recovery_receipts_native.py'
+      - 'scripts/test_recovery_skip_pilot_native.py'
+      - 'supabase/migrations/20261230111500_recovery_skip_pilot.sql'
       - 'scripts/test_experiment_contact_funnel_native.py'
       - 'supabase/migrations/20261230103000_experiment_contact_funnel.sql'
       - 'supabase/migrations/20261230105000_tracker_contact_receipt.sql'
@@ -40,4 +42,7 @@ jobs:
           fi
           if [ -f scripts/test_experiment_contact_funnel_native.py ]; then
             python3 scripts/test_experiment_contact_funnel_native.py
+          fi
+          if [ -f scripts/test_recovery_skip_pilot_native.py ]; then
+            python3 scripts/test_recovery_skip_pilot_native.py
           fi

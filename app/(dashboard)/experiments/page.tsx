@@ -210,7 +210,7 @@ function ExperimentCard({ exp, activeProjectId, onChange }: { exp: LoopExperimen
           <summary style={{ minHeight: 32, cursor: "pointer" }}>Why this next step</summary>
           <ul className="m-0 mt-1 list-disc pl-5">{move.because.map((x) => <li key={x}>{x}</li>)}</ul>
         </details>
-        <p className="mt-2 text-[12px] text-[var(--bm-text3)]">{t.people} contact {t.people === 1 ? "label" : "labels"} · {t.sent} awaiting an outcome · {t.replied + t.conversations} replied or talked · {t.wouldPay + t.pilotAgreed} interested · {t.paid} reported paid · {t.delivered} delivered · {t.noReply} no reply · {t.declined} said no</p>
+        <p className="mt-2 text-[12px] text-[var(--bm-text3)]">Latest recorded states: {t.people} contact {t.people === 1 ? "label" : "labels"} · {t.sent} awaiting an outcome · {t.replied + t.conversations} replied or talked · {t.booked} booked · {t.interviewCompleted} interviews completed · {t.wouldPay + t.pilotAgreed} interested · {t.paid} reported paid · {t.delivered} delivered · {t.noReply} no reply · {t.declined} said no</p>
       </div>
 
       <div className="rounded-[10px] border border-[var(--bm-border)] p-3">

@@ -106,6 +106,8 @@ export function knowledge(stage: LoopStage, evidence: Evidence[], offer: Offer |
     }
   }
   const t = tally(events);
+  if(t.booked>0)known.push(`${t.booked} call${t.booked===1?"":"s"} booked (not completed)`);
+  if(t.interviewCompleted>0)known.push(`${t.interviewCompleted} interview${t.interviewCompleted===1?"":"s"} explicitly completed`);
   if (t.paid > 0) known.push(`${t.paid} ${t.paid === 1 ? "person has" : "people have"} reported paying (not independently verified)`);
   if (t.refunded > 0) known.push(`${t.refunded} contact refund reports; no net revenue is inferred`);
   if (t.replied + t.conversations > 0) known.push(`${t.replied + t.conversations} replied or talked with you (you confirmed it)`);

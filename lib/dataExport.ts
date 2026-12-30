@@ -64,6 +64,8 @@ export const EXPORT_CATEGORIES: ReadonlyArray<ExportCategory> = [
   { table: "voice_reflection_pilot_attempts", ownerCol: "user_id", group: "history", label: "Voice transcription usage (date and duration only)", orderBy: "charged_day" },
   { table: "action_logs", ownerCol: "user_id", group: "history", label: "Action log", orderBy: "created_at" },
   { table: "activity_log", ownerCol: "user_id", group: "history", label: "Activity log", orderBy: "created_at" },
+  { table: "recovery_skip_pilot_enrollments", ownerCol: "user_id", group: "history", label: "Optional recovery pilot consent, allocation and choices", orderBy: "consent_at" },
+  { table: "recovery_skip_pilot_receipts", ownerCol: "user_id", group: "history", label: "Explicit recovery pilot skip receipts", orderBy: "created_at" },
   { table: "recovery_mission_receipts", ownerCol: "user_id", group: "history", label: "Recovery missions and founder-confirmed outcomes", orderBy: "created_at", thirdParty: true, aiGenerated: true },
   { table: "today_feedback", ownerCol: "user_id", group: "history", label: "Feedback on Today tasks", orderBy: "created_at" },
   { table: "today_swaps", ownerCol: "user_id", group: "history", label: "Task swaps", orderBy: "created_at" },

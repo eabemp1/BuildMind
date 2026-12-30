@@ -76,6 +76,7 @@ import { ContextAlignmentCard } from "./components/ContextAlignmentCard";
 import { IntelligenceUnavailableCard } from "./components/IntelligenceUnavailableCard";
 import { useUIMode } from "@/lib/uiMode";
 import Fold from "@/components/today/Fold";
+import RecoverySkipPilot from "@/components/today/RecoverySkipPilot";
 import { buildWhyThis, whyThisMarkdown } from "@/lib/whyThis";
 import { UIModeToggle } from "@/components/ui/UIModeToggle";
 import { RadialGauge } from "@/components/charts/RadialGauge";
@@ -2957,6 +2958,13 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
           </div>
         )}
 
+      {project?.id && <RecoverySkipPilot projectId={project.id} action={
+        !done && !actionLoading && !replacingTask && swapStatus===null && !pendingTodayCheckIn && aiAction?.action &&
+        !aiAction.radarItemId && !aiAction.pinId && aiAction.log_row_id &&
+        aiAction.intelligence?.recommendation_id===aiAction.log_row_id && actionData?.action===aiAction.action
+        ? {taskTitle:aiAction.action,stage:(process.env.NEXT_PUBLIC_RECOVERY_SKIP_PILOT==="1"?storage.getJSON<CachedTodayAction|null>(`bm_today_action_cache_${userId}`,null)?.stage:undefined)??project.startup_stage??"Idea",dayKey:localDayKey(),
+           logRowId:aiAction.log_row_id,recommendationId:aiAction.log_row_id} : null
+      }/>}
       {firstRun ? null : (
         <EnergyCheck
           inferredNote={actionData?.intelligence?.capacity?.note ?? null}
