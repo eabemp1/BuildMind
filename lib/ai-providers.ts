@@ -104,6 +104,7 @@
  */
 
 import { noteModelCall } from "@/lib/jobCost";
+import { monthlyBudgetCents, reserveOpenAIChat } from "@/lib/server/openaiBudget";
 import { quickBreakSignal, quickBudgetFetch, type QuickBreakScope } from "@/lib/server/breakQuickBudget";
 import Cerebras from "@cerebras/cerebras_cloud_sdk";
 import type { ChatCompletionCreateParams } from "@cerebras/cerebras_cloud_sdk/resources/chat/completions";
@@ -209,13 +210,13 @@ const MISTRAL_MODEL        = process.env.MISTRAL_MODEL || "mistral-small-latest"
 // gets cut off before it can succeed.
 const PROVIDER_TIMEOUT_MS = 8000;
 
-// OPENAI — paid. When OPENAI_API_KEY is set it goes FIRST in every chain (fast, reasoning, fallback, Gemini-first
-// pages too); the free providers stay behind it as fallbacks. OPENAI_FIRST=off turns it off without removing the key.
+// OPENAI — paid. When explicitly enabled with a positive monthly budget it goes FIRST in every chain (fast, reasoning, fallback, Gemini-first
+// pages too); free providers remain fallbacks. Missing budget or reservation failure fails closed.
 // OPENAI_MODEL / OPENAI_REASONING_MODEL pick the model (the reasoning role falls back to OPENAI_MODEL).
 const OPENAI_API_KEY       = readApiKey("OPENAI_API_KEY");
 const OPENAI_MODEL         = process.env.OPENAI_MODEL?.trim() || "gpt-4.1-mini";
 const OPENAI_REASONING_MODEL = process.env.OPENAI_REASONING_MODEL?.trim() || OPENAI_MODEL;
-const OPENAI_ENABLED       = Boolean(OPENAI_API_KEY) && (process.env.OPENAI_FIRST ?? "on").toLowerCase() !== "off";
+const OPENAI_ENABLED       = Boolean(OPENAI_API_KEY) && monthlyBudgetCents() > 0 && (process.env.OPENAI_FIRST ?? "off").toLowerCase() === "on";
 // Short enough that a slow OpenAI call still leaves the free providers time inside a 30s function.
 const OPENAI_TIMEOUT_MS    = Math.max(3000, Math.min(20_000, Number(process.env.OPENAI_TIMEOUT_MS) || 12_000));
 
@@ -266,7 +267,7 @@ export function getAIProviderDiagnostics() {
     mistral: Boolean(MISTRAL_API_KEY),
   };
   const missingEnv = [
-    configured.openai ? null : "OPENAI_API_KEY",
+    configured.openai ? null : !OPENAI_API_KEY ? "OPENAI_API_KEY" : monthlyBudgetCents() <= 0 ? "OPENAI_MONTHLY_BUDGET_CENTS" : "OPENAI_FIRST",
     configured.groq ? null : "GROQ_API_KEY",
     configured.cerebras ? null : "CEREBRAS_API_KEY",
     configured.openrouter ? null : "OPENROUTER_API_KEY",
@@ -666,19 +667,29 @@ async function openAICall(messages: ChatMessage[], model: string, temperature: n
   if (!OPENAI_API_KEY) throw new Error("OPENAI_API_KEY not set");
   // Only the older families are known to accept `temperature`; newer ones (gpt-5, gpt-6, o-series) may reject it.
   const fixedTemp = !/^(gpt-4|gpt-3)/i.test(model);
+  const requestBody = JSON.stringify({
+    model,
+    ...(fixedTemp ? {} : { temperature }),
+    max_completion_tokens: maxTokens,
+    ...(extra.schema
+      ? { response_format: { type: "json_schema", json_schema: { name: extra.schema.name, strict: true, schema: extra.schema.schema } } }
+      : jsonMode ? { response_format: { type: "json_object" } } : {}),
+    messages,
+  });
+  // An atomic durable reservation MUST succeed before the paid transport.
+  // Keep timeouts and failed requests reserved: the provider may still bill.
+  const signal = AbortSignal.timeout(extra.timeoutMs ?? OPENAI_TIMEOUT_MS);
+  const scopeSignal = quickBreakSignal(scope);
+  const budgetSignal = scopeSignal ? AbortSignal.any([signal, scopeSignal]) : signal;
+  if (!(await reserveOpenAIChat(model, requestBody, maxTokens, budgetSignal))) {
+    throw new Error("OpenAI budget unavailable or exhausted");
+  }
+  budgetSignal.throwIfAborted();
   const res = await quickBudgetFetch("https://api.openai.com/v1/chat/completions", {
     method: "POST",
-    signal: AbortSignal.timeout(extra.timeoutMs ?? OPENAI_TIMEOUT_MS),
+    signal,
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${OPENAI_API_KEY}` },
-    body: JSON.stringify({
-      model,
-      ...(fixedTemp ? {} : { temperature }),
-      max_completion_tokens: maxTokens,
-      ...(extra.schema
-        ? { response_format: { type: "json_schema", json_schema: { name: extra.schema.name, strict: true, schema: extra.schema.schema } } }
-        : jsonMode ? { response_format: { type: "json_object" } } : {}),
-      messages,
-    }),
+    body: requestBody,
   }, scope);
   if (!res.ok) {
     const text = await res.text();
@@ -1204,7 +1215,7 @@ export async function geminiVisionJSON<T>(
 // ── One strict OpenAI call: no fallback chain ────────────────────────────────
 /** The model used to review a finished Break My Startup report. OPENAI_REVIEW_MODEL changes it; OPENAI_REVIEW=off disables it. */
 export const REVIEW_MODEL = process.env.OPENAI_REVIEW_MODEL?.trim() || "gpt-6.2-astra";
-export const reviewEnabled = () => Boolean(OPENAI_API_KEY) && (process.env.OPENAI_REVIEW ?? process.env.OPENAI_FIRST ?? "on").toLowerCase() !== "off";
+export const reviewEnabled = () => Boolean(OPENAI_API_KEY) && monthlyBudgetCents() > 0 && (process.env.OPENAI_REVIEW ?? process.env.OPENAI_FIRST ?? "off").toLowerCase() === "on";
 
 export interface StrictResult<T> { ok: boolean; value?: T; requested: string; actual: string | null; ms: number; reason?: string }
 
