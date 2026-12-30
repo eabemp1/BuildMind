@@ -243,6 +243,7 @@ type SubscriptionSnapshot = {
   periodStart: string | null;
   periodEnd: string | null;
   canceledAt: string | null;
+  updatedAt: string | null;
   amountMinor: number | null;
   currency: string | null;
 };
@@ -251,7 +252,7 @@ export async function getSubscriptionSnapshot(userId: string): Promise<Subscript
   const supabase = createAdminClient();
   const { data, error } = await supabase
     .from("subscriptions")
-    .select("plan, status, provider, provider_subscription_id, provider_customer_id, provider_reference, current_period_start, current_period_end, canceled_at, amount_minor, currency")
+    .select("plan, status, provider, provider_subscription_id, provider_customer_id, provider_reference, current_period_start, current_period_end, canceled_at, updated_at, amount_minor, currency")
     .eq("user_id", userId)
     .maybeSingle();
   if (error) throw new Error(`[billing/getSubscriptionSnapshot] ${error.message}`);
@@ -269,6 +270,7 @@ export async function getSubscriptionSnapshot(userId: string): Promise<Subscript
     periodStart: str(row.current_period_start),
     periodEnd: str(row.current_period_end),
     canceledAt: str(row.canceled_at),
+    updatedAt: str(row.updated_at),
     amountMinor: typeof row.amount_minor === "number" ? row.amount_minor : null,
     currency: str(row.currency),
   };

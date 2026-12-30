@@ -42,7 +42,9 @@ SELECT pg_temp.check_value('one customer and one first-paid owner notice after c
 SELECT pg_temp.check_value('wrong lifecycle customer denied',public.apply_paystack_lifecycle('live','SUB_1','CUS_other','PLN_fixture','nonrenew','wrong',now(),NULL),'ownership_mismatch');
 SELECT pg_temp.check_value('wrong lifecycle subscription denied',public.apply_paystack_lifecycle('live','SUB_other','CUS_1','PLN_fixture','nonrenew','wrong2',now(),NULL),'unverified');
 SELECT pg_temp.check_value('no premature grace',public.apply_paystack_lifecycle('live','SUB_1','CUS_1','PLN_fixture','failure','early',now(),now()),'stale');
-SELECT pg_temp.check_value('nonrenew keeps paid period',public.apply_paystack_lifecycle('live','SUB_1','CUS_1','PLN_fixture','nonrenew','cancel',now(),NULL),'applied');
+SELECT pg_temp.check_value('account cancellation canonical CAS rejects changed snapshot',public.apply_paystack_lifecycle('live','SUB_1','CUS_1','PLN_fixture','nonrenew','stale-account',now(),NULL,'2000-01-01'::timestamptz),'canonical_changed');
+SELECT pg_temp.check_value('account cancellation CAS failure leaves marker unchanged',(SELECT (canceled_at IS NULL)::text FROM public.subscriptions WHERE user_id=pg_temp.uid(1)),'true');
+SELECT pg_temp.check_value('nonrenew keeps paid period',public.apply_paystack_lifecycle('live','SUB_1','CUS_1','PLN_fixture','nonrenew','cancel',now(),NULL,(SELECT updated_at FROM public.subscriptions WHERE user_id=pg_temp.uid(1))),'applied');
 SELECT pg_temp.check_value('nonrenew does not downgrade',(SELECT plan FROM public.subscriptions WHERE user_id=pg_temp.uid(1)),'builder');
 SELECT pg_temp.check_value('nonrenew keeps end',(SELECT (s.current_period_end=b.period_end)::text FROM public.subscriptions s JOIN public.paystack_entitlement_bindings b USING(user_id) WHERE s.user_id=pg_temp.uid(1)),'true');
 SELECT pg_temp.check_value('partial refund stored',public.apply_paystack_adjustment('live','refund','R1',pg_temp.ref(1),'1','GHS',15000,44500,now()),'partial');

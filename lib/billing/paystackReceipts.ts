@@ -355,13 +355,13 @@ export async function reconcilePending(ctx:ProviderConfig):Promise<{processed:nu
 /** Customer-initiated cancellation remains available during an app-level pause.
  * No auth metadata token, no new grant, and no "cancelled" claim before provider confirmation.
  */
-export async function cancelPaystackAccount(args:{userId:string;email:string;subscriptionCode:string;customerCode:string|null;periodEnd:string|null;existingCanceledAt?:string|null}) {
+export async function cancelPaystackAccount(args:{userId:string;email:string;subscriptionCode:string;customerCode:string|null;periodEnd:string|null;existingCanceledAt?:string|null;canonicalUpdatedAt:string;assertUnchanged:()=>Promise<void>}) {
   const ctx=providerConfig({cancelOnly:true});
   if(!ctx||ctx.mode!=="live"||!code(args.subscriptionCode,"SUB")||!code(args.customerCode,"CUS")) return hold("cancellation_identity_unverified");
   const read=async()=>{
     const s=await get(ctx,"/subscription/"+encodeURIComponent(args.subscriptionCode));
     const cust=obj(s.customer),customer=code(cust.customer_code,"CUS"),plan=code(obj(s.plan).plan_code,"PLN");
-    if(s.domain!=="live"||s.subscription_code!==args.subscriptionCode||!customer||email(cust.email)!==args.email
+    if(s.domain!=="live"||s.subscription_code!==args.subscriptionCode||!customer||email(cust.email)!==args.email||(cust.domain&&cust.domain!=="live")
       || (args.customerCode&&args.customerCode!==customer)||!plan) return hold("cancellation_identity_unverified");
     return {customer,plan,status:text(s.status),token:text(s.email_token),updated:same(date(s.updatedAt),date(s.updated_at))};
   };
@@ -371,25 +371,27 @@ export async function cancelPaystackAccount(args:{userId:string;email:string;sub
     return hold("cancellation_binding_mismatch");
   const stopped=(status:string|null)=>!!status&&["non-renewing","cancelled","canceled","complete","completed","disabled"].includes(status);
   if(!stopped(s.status)) {
-    if(!s.token) return hold("cancellation_identity_unverified");
+    if(!s.token||s.token.length>512||!["active","attention","pending"].includes(s.status??"")) return hold("cancellation_identity_unverified");
+    await args.assertUnchanged();
     // One explicitly user-requested change; on ambiguity, do not retry in this handler.
     await provider(ctx,"/subscription/disable",{code:args.subscriptionCode,token:s.token});
     s=await read();
     if(!stopped(s.status)) return hold("cancellation_not_confirmed");
   }
+  await args.assertUnchanged();
   if(binding.user_id) {
     if(!s.updated) return hold("cancellation_not_confirmed");
     const kind=s.status==="non-renewing"?"nonrenew":"disable";
     const result=await rpc("apply_paystack_lifecycle",{
       p_mode:"live",p_subscription_code:args.subscriptionCode,p_customer_code:s.customer,p_plan_code:s.plan,p_kind:kind,
-      p_event_id:kind+":"+args.subscriptionCode+":"+s.updated,p_occurred_at:s.updated,p_due_at:null,
+      p_event_id:kind+":"+args.subscriptionCode+":"+s.updated,p_occurred_at:s.updated,p_due_at:null,p_expected_updated_at:args.canonicalUpdatedAt,
     });
     if(!["applied","duplicate"].includes(result)) return hold("cancellation_local_reconciliation");
   } else if(!args.existingCanceledAt) {
     // Legacy access is preserved, including a previously unknown paid end.
     // Only a matching canonical Paystack record is marked non-renewing.
     let update=createAdminClient().from("subscriptions").update({canceled_at:s.updated??new Date().toISOString()})
-      .eq("user_id",args.userId).eq("provider","paystack").eq("provider_subscription_id",args.subscriptionCode).is("canceled_at",null);
+      .eq("user_id",args.userId).eq("provider","paystack").eq("provider_subscription_id",args.subscriptionCode).eq("updated_at",args.canonicalUpdatedAt).is("canceled_at",null);
     if(args.customerCode) update=update.eq("provider_customer_id",args.customerCode);
     const result=await update.select("user_id").maybeSingle();
     if(result.error||!result.data) return hold("cancellation_local_reconciliation");

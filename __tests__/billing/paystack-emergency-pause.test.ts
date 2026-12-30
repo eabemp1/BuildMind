@@ -32,7 +32,7 @@ import { POST as cancellation } from "@/app/api/billing/cancel/route";
 import { paystackPaymentsPaused } from "@/lib/billing/paystackPause";
 
 const SECRET = "offline-test-key";
-const USER = { id: "synthetic-user", email: "founder@example.invalid" };
+const USER = { id: "00000000-0000-4000-8000-000000000001", email_confirmed_at:"2026-01-01T00:00:00Z", email: "founder@example.invalid" };
 const PAID_END = "2099-01-01T00:00:00.000Z";
 const priorEnv = process.env.PAYSTACK_PAYMENT_PAUSED;
 
@@ -57,7 +57,7 @@ beforeEach(() => {
   vi.stubEnv("CRON_SECRET","fixture-cron");
   m.getUser.mockResolvedValue({data:{user:USER},error:null});
   m.getUserById.mockResolvedValue({data:{user:{user_metadata:{billing_subscription_token:"fake-token"}}},error:null});
-  m.snapshot.mockResolvedValue({provider:"paystack",providerSubscriptionId:"SUB_fixture",providerCustomerId:"CUS_fixture",periodEnd:PAID_END});
+  m.snapshot.mockResolvedValue({provider:"paystack",providerSubscriptionId:"SUB_fixture",providerCustomerId:"CUS_fixture",periodEnd:PAID_END,updatedAt:"2026-01-01T00:00:00Z",canceledAt:null});
   m.rateLimit.mockResolvedValue({ok:true});
   m.admin.mockReturnValue({auth:{admin:{getUserById:m.getUserById}},from:m.from});
   m.from.mockImplementation((table)=>table==="subscriptions"?{select:()=>({eq:()=>({maybeSingle:async()=>({data:{is_founding_member:false}})})})}:{upsert:async()=>({error:null})});
@@ -133,12 +133,14 @@ describe("emergency Paystack payment pause", () => {
   it("leaves independently verified Polar cancellation available while reactivation remains unqualified",async()=>{
     const id="00000000-0000-4000-8000-000000000099",customer="00000000-0000-4000-8000-000000000098";
     vi.stubEnv("POLAR_SERVER","production");vi.stubEnv("POLAR_BUILDER_PRODUCT_ID","product_fixture");
-    m.snapshot.mockResolvedValue({provider:"polar",providerSubscriptionId:id,providerCustomerId:customer,periodEnd:PAID_END});
+    m.snapshot.mockResolvedValue({provider:"polar",providerSubscriptionId:id,providerCustomerId:customer,periodEnd:PAID_END,updatedAt:"2026-01-01T00:00:00Z",canceledAt:null});
     const owned={id,customerId:customer,customer:{id:customer,externalId:USER.id},productId:"product_fixture",metadata:{user_id:USER.id},status:"active",cancelAtPeriodEnd:false};
-    m.polarGet.mockResolvedValue(owned);m.polarUpdate.mockResolvedValue({...owned,cancelAtPeriodEnd:true});
+    m.polarGet.mockResolvedValue(owned);m.polarUpdate.mockImplementation(async()=>{const s={...owned,cancelAtPeriodEnd:true};m.polarGet.mockResolvedValue(s);return s;});
+    const q:any={eq:()=>q,select:()=>q,maybeSingle:async()=>({data:{user_id:USER.id},error:null})};
+    m.from.mockReturnValue({update:()=>q});
     expect((await cancellation(req("/api/billing/cancel",{mode:"resume"}))).status).toBe(409);
-    expect(m.polarGet).not.toHaveBeenCalled();expect(m.polarUpdate).not.toHaveBeenCalled();expect(m.resume).not.toHaveBeenCalled();
-    expect((await cancellation(req("/api/billing/cancel",{mode:"cancel"}))).status).toBe(202);
+    expect(m.polarUpdate).not.toHaveBeenCalled();expect(m.resume).not.toHaveBeenCalled();
+    expect((await cancellation(req("/api/billing/cancel",{mode:"cancel"}))).status).toBe(200);
     expect(m.polarGet).toHaveBeenCalledWith({id});
     expect(m.polarUpdate).toHaveBeenCalledWith({id,subscriptionUpdate:{cancelAtPeriodEnd:true}});
     expect(m.fetch).not.toHaveBeenCalled();expect(m.cancel).not.toHaveBeenCalled();

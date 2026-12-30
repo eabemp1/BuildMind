@@ -65,7 +65,7 @@ export function reset() {
   vi.stubEnv("PAYSTACK_SECRET_KEY",KEY);vi.stubEnv("PAYSTACK_WEBHOOK_SECRET",KEY);vi.stubEnv("PAYSTACK_WEBHOOK_SIGNING_SECRET",SIGN);
   vi.stubEnv("PAYSTACK_BUILDER_PLAN_CODE","PLN_fixture");vi.stubEnv("PAYSTACK_AMOUNT_BUILDER","44500");vi.stubEnv("APP_URL","https://buildmind.live");
   vi.stubEnv("BUILDMIND_TRUSTED_VERCEL_GEO","false");vi.stubEnv("VERCEL","0");vi.stubEnv("CRON_SECRET","fixture-cron");
-  getUser.mockResolvedValue({data:{user:{id:USER,email:EMAIL}},error:null});
+  getUser.mockResolvedValue({data:{user:{id:USER,email:EMAIL,email_confirmed_at:NOW}},error:null});
   let scan=0;
   rpc.mockImplementation(async(name:string,args:Row)=>{
     if(name==="claim_paystack_reconcile_batch"){
@@ -86,7 +86,7 @@ export function reset() {
     return {data:"applied",error:null};
   });
   admin.mockImplementation(()=>({from:query,rpc,auth:{admin:{getUserById:async()=>({data:{user:{user_metadata:{billing_provider:"paystack",billing_subscription_token:"never-use"}}}})}}}));
-  getSnapshot.mockResolvedValue({provider:"paystack",providerSubscriptionId:"SUB_fixture",providerCustomerId:"CUS_fixture",periodEnd:END});
+  getSnapshot.mockResolvedValue({provider:"paystack",providerSubscriptionId:"SUB_fixture",providerCustomerId:"CUS_fixture",periodEnd:END,updatedAt:NOW,canceledAt:null,plan:"builder",status:"active"});
   persist.mockResolvedValue({plan:"builder"});cancel.mockResolvedValue({decision:{mode:"until_period_end",accessUntil:END},alreadyScheduled:false});resume.mockResolvedValue(true);
   notify.mockResolvedValue(true);emailMock.mockResolvedValue(true);
   fetchMock.mockImplementation(async(url:string,init?:RequestInit)=>{

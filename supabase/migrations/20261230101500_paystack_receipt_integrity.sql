@@ -287,27 +287,29 @@ END $$;
 
 CREATE FUNCTION public.apply_paystack_lifecycle(
   p_mode text,p_subscription_code text,p_customer_code text,p_plan_code text,p_kind text,p_event_id text,
-  p_occurred_at timestamptz,p_due_at timestamptz DEFAULT NULL
+  p_occurred_at timestamptz,p_due_at timestamptz DEFAULT NULL,p_expected_updated_at timestamptz DEFAULT NULL
 ) RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE b public.paystack_entitlement_bindings%ROWTYPE; s public.subscriptions%ROWTYPE; ends timestamptz;
 BEGIN
   IF p_mode IS NULL OR p_mode NOT IN ('live','test') OR p_kind IS NULL OR p_kind NOT IN ('failure','nonrenew','disable')
     OR p_event_id IS NULL OR length(p_event_id) NOT BETWEEN 1 AND 180 OR p_occurred_at IS NULL OR p_occurred_at>now()+interval '5 minutes'
-    OR p_subscription_code IS NULL OR p_customer_code IS NULL OR p_plan_code IS NULL THEN RETURN 'invalid'; END IF;
+    OR p_subscription_code IS NULL OR p_customer_code IS NULL OR p_plan_code IS NULL
+    OR (p_expected_updated_at IS NOT NULL AND (p_mode<>'live' OR p_kind='failure')) THEN RETURN 'invalid'; END IF;
   SELECT * INTO b FROM public.paystack_entitlement_bindings WHERE mode=p_mode AND subscription_code=p_subscription_code;
   IF b.user_id IS NULL THEN RETURN 'unverified'; END IF;
   PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('paystack-user:'||b.user_id::text,0));
   SELECT * INTO b FROM public.paystack_entitlement_bindings WHERE mode=p_mode AND subscription_code=p_subscription_code FOR UPDATE;
   IF b.customer_code IS DISTINCT FROM p_customer_code OR b.plan_code IS DISTINCT FROM p_plan_code THEN RETURN 'ownership_mismatch'; END IF;
-  IF EXISTS(SELECT 1 FROM public.paystack_lifecycle_receipts WHERE mode=p_mode AND event_id=p_event_id AND user_id=b.user_id
-    AND subscription_code=p_subscription_code AND kind=p_kind AND occurred_at=p_occurred_at) THEN RETURN 'duplicate'; END IF;
-  IF p_occurred_at<b.lifecycle_at THEN RETURN 'stale'; END IF;
   IF p_mode='live' THEN
     SELECT * INTO s FROM public.subscriptions WHERE user_id=b.user_id FOR UPDATE;
     IF s.user_id IS NULL OR s.provider IS DISTINCT FROM 'paystack' OR s.provider_subscription_id IS DISTINCT FROM b.subscription_code
       OR s.provider_customer_id IS DISTINCT FROM b.customer_code OR s.provider_reference IS DISTINCT FROM b.current_reference
     THEN RETURN 'ownership_mismatch'; END IF;
+    IF p_expected_updated_at IS NOT NULL AND s.updated_at IS DISTINCT FROM p_expected_updated_at THEN RETURN 'canonical_changed'; END IF;
   END IF;
+  IF EXISTS(SELECT 1 FROM public.paystack_lifecycle_receipts WHERE mode=p_mode AND event_id=p_event_id AND user_id=b.user_id
+    AND subscription_code=p_subscription_code AND kind=p_kind AND occurred_at=p_occurred_at) THEN RETURN 'duplicate'; END IF;
+  IF p_occurred_at<b.lifecycle_at THEN RETURN 'stale'; END IF;
   IF p_kind='failure' THEN
     -- Grace derives from the already-paid end, not callback/processing time.
     IF b.receipt_revoked_at IS NOT NULL OR b.canceled_at IS NOT NULL OR p_due_at IS NULL OR p_due_at<b.period_end OR p_due_at>b.period_end+interval '1 day'
@@ -326,9 +328,15 @@ BEGIN
     UPDATE public.paystack_entitlement_bindings SET canceled_at=coalesce(canceled_at,p_occurred_at),lifecycle_at=p_occurred_at,
       grace_end=NULL WHERE mode=p_mode AND user_id=b.user_id;
     IF p_mode='live' THEN
-      UPDATE public.subscriptions SET canceled_at=coalesce(canceled_at,p_occurred_at),grace_period_ends_at=NULL,
-        status=CASE WHEN status='grace' THEN 'active' ELSE status END
-        WHERE user_id=b.user_id AND provider='paystack';
+      IF p_expected_updated_at IS NOT NULL THEN
+        -- Authenticated account action: marker-only CAS while the canonical row is locked.
+        UPDATE public.subscriptions SET canceled_at=coalesce(canceled_at,p_occurred_at)
+          WHERE user_id=b.user_id AND provider='paystack' AND updated_at=p_expected_updated_at;
+      ELSE
+        UPDATE public.subscriptions SET canceled_at=coalesce(canceled_at,p_occurred_at),grace_period_ends_at=NULL,
+          status=CASE WHEN status='grace' THEN 'active' ELSE status END
+          WHERE user_id=b.user_id AND provider='paystack';
+      END IF;
     END IF;
   END IF;
   INSERT INTO public.paystack_lifecycle_receipts(mode,event_id,user_id,subscription_code,kind,occurred_at)
@@ -455,9 +463,9 @@ GRANT EXECUTE ON FUNCTION public.claim_paystack_reconcile_batch(text,uuid) TO se
 REVOKE ALL ON FUNCTION public.reserve_paystack_checkout(uuid,text,text,text,text,integer,text) FROM PUBLIC,anon,authenticated;
 REVOKE ALL ON FUNCTION public.paystack_terminal_adjusted(text,text,text,integer,text) FROM PUBLIC,anon,authenticated;
 REVOKE ALL ON FUNCTION public.apply_paystack_paid(text,text,text,text,text,text,text,integer,text,timestamptz,timestamptz,timestamptz,uuid,uuid) FROM PUBLIC,anon,authenticated;
-REVOKE ALL ON FUNCTION public.apply_paystack_lifecycle(text,text,text,text,text,text,timestamptz,timestamptz) FROM PUBLIC,anon,authenticated;
+REVOKE ALL ON FUNCTION public.apply_paystack_lifecycle(text,text,text,text,text,text,timestamptz,timestamptz,timestamptz) FROM PUBLIC,anon,authenticated;
 REVOKE ALL ON FUNCTION public.apply_paystack_adjustment(text,text,text,text,text,text,integer,integer,timestamptz,text,text,text,text,uuid) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reserve_paystack_checkout(uuid,text,text,text,text,integer,text) TO service_role;
 GRANT EXECUTE ON FUNCTION public.apply_paystack_paid(text,text,text,text,text,text,text,integer,text,timestamptz,timestamptz,timestamptz,uuid,uuid) TO service_role;
-GRANT EXECUTE ON FUNCTION public.apply_paystack_lifecycle(text,text,text,text,text,text,timestamptz,timestamptz) TO service_role;
+GRANT EXECUTE ON FUNCTION public.apply_paystack_lifecycle(text,text,text,text,text,text,timestamptz,timestamptz,timestamptz) TO service_role;
 GRANT EXECUTE ON FUNCTION public.apply_paystack_adjustment(text,text,text,text,text,text,integer,integer,timestamptz,text,text,text,text,uuid) TO service_role;

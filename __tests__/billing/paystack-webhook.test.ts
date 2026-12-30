@@ -153,9 +153,10 @@ describe("provider mutation authorization — canonical identity only",()=>{
   const sub="00000000-0000-4000-8000-000000000100",cust="00000000-0000-4000-8000-000000000101";
   function polar(overrides:Record<string,unknown>={}) {
     vi.stubEnv("POLAR_SERVER","production");vi.stubEnv("POLAR_BUILDER_PRODUCT_ID","product_fixture");
-    F.getSnapshot.mockResolvedValue({provider:"polar",providerSubscriptionId:sub,providerCustomerId:cust,periodEnd:F.END});
-    const owned={id:sub,customerId:cust,customer:{id:cust,externalId:F.USER},productId:"product_fixture",metadata:{user_id:F.USER},status:"active",cancelAtPeriodEnd:false,...overrides};
-    F.polarGet.mockResolvedValue(owned);F.polarUpdate.mockResolvedValue({...owned,cancelAtPeriodEnd:true});
+    F.getSnapshot.mockResolvedValue({provider:"polar",providerSubscriptionId:sub,providerCustomerId:cust,periodEnd:F.END,updatedAt:F.NOW,canceledAt:null,plan:"builder",status:"active"});
+    F.rows.subscriptions=[{user_id:F.USER,provider:"polar",provider_subscription_id:sub,provider_customer_id:cust,current_period_end:F.END,updated_at:F.NOW,canceled_at:null,plan:"builder",status:"active"}];
+    const owned={id:sub,customerId:cust,customer:{id:cust,externalId:F.USER},productId:"product_fixture",metadata:{user_id:F.USER},status:"active",cancelAtPeriodEnd:false,currentPeriodEnd:new Date(F.END),...overrides};
+    F.polarGet.mockResolvedValue(owned);F.polarUpdate.mockImplementation(async()=>{const changed={...owned,cancelAtPeriodEnd:true};F.polarGet.mockResolvedValue(changed);return changed;});
     return owned;
   }
   it("forged editable metadata cannot select foreign Polar or Paystack ID",async()=>{
@@ -183,18 +184,51 @@ describe("provider mutation authorization — canonical identity only",()=>{
     expect((await cancel(F.req("/api/billing/cancel",{mode:"cancel"}))).status).toBe(409);expect(F.polarGet).not.toHaveBeenCalled();noGrant();
   });
   it("verified existing Polar owner can stop renewal; no local entitlement write",async()=>{
-    polar();const r=await cancel(F.req("/api/billing/cancel",{mode:"cancel"}));expect(r.status).toBe(202);expect(await r.json()).toMatchObject({ok:true,pending:true,accessUntil:F.END});
+    polar();const r=await cancel(F.req("/api/billing/cancel",{mode:"cancel"}));expect(r.status).toBe(200);expect(await r.json()).toMatchObject({ok:true,accessUntil:F.END});
+    expect(F.rows.subscriptions[0]).toMatchObject({plan:"builder",status:"active",current_period_end:F.END,canceled_at:expect.any(String)});
     expect(F.polarUpdate).toHaveBeenCalledWith({id:sub,subscriptionUpdate:{cancelAtPeriodEnd:true}});noGrant();
   });
   it("Polar update that doesn't confirm cancellation reports uncertainty",async()=>{
     const owned=polar();F.polarUpdate.mockResolvedValue(owned);
-    expect((await cancel(F.req("/api/billing/cancel",{mode:"cancel"}))).status).toBe(502);noGrant();
+    expect((await cancel(F.req("/api/billing/cancel",{mode:"cancel"}))).status).toBe(503);noGrant();
   });
   it("already nonrenewing verified Polar owner does not send second update",async()=>{
-    polar({cancelAtPeriodEnd:true});expect((await cancel(F.req("/api/billing/cancel",{mode:"cancel"}))).status).toBe(202);expect(F.polarUpdate).not.toHaveBeenCalled();noGrant();
+    polar({cancelAtPeriodEnd:true});expect((await cancel(F.req("/api/billing/cancel",{mode:"cancel"}))).status).toBe(200);expect(F.polarUpdate).not.toHaveBeenCalled();noGrant();
   });
-  it("resume never enables unqualified Polar collections",async()=>{
-    polar();expect((await cancel(F.req("/api/billing/cancel",{mode:"resume"}))).status).toBe(409);expect(F.polarGet).not.toHaveBeenCalled();expect(F.polarUpdate).not.toHaveBeenCalled();noGrant();
+  it("resume only schedules an independently verified still-active paid period; marker only",async()=>{
+    const end="2099-01-01T00:00:00.000Z",owned=polar({cancelAtPeriodEnd:true,currentPeriodEnd:new Date(end)});
+    F.getSnapshot.mockResolvedValue({provider:"polar",providerSubscriptionId:sub,providerCustomerId:cust,periodEnd:end,updatedAt:F.NOW,canceledAt:F.NOW,plan:"builder",status:"active"});
+    Object.assign(F.rows.subscriptions[0],{canceled_at:F.NOW,current_period_end:end});
+    F.polarUpdate.mockImplementation(async()=>{F.polarGet.mockResolvedValue({...owned,cancelAtPeriodEnd:false});return {...owned,cancelAtPeriodEnd:false};});
+    expect((await cancel(F.req("/api/billing/cancel",{mode:"resume"}))).status).toBe(200);
+    expect(F.polarUpdate).toHaveBeenCalledWith({id:sub,subscriptionUpdate:{cancelAtPeriodEnd:false}});
+    expect(F.rows.subscriptions[0]).toMatchObject({plan:"builder",status:"active",current_period_end:end,canceled_at:null});noGrant();
+  });
+  it("does not resume a subscription without protected active paid evidence",async()=>{
+    polar();expect((await cancel(F.req("/api/billing/cancel",{mode:"resume"}))).status).toBe(409);expect(F.polarUpdate).not.toHaveBeenCalled();noGrant();
+  });
+  it("canonical link changes during provider read prevent mutation",async()=>{
+    polar();F.getSnapshot.mockResolvedValueOnce({provider:"polar",providerSubscriptionId:sub,providerCustomerId:cust,updatedAt:F.NOW,canceledAt:null});
+    F.getSnapshot.mockResolvedValue({provider:"polar",providerSubscriptionId:sub,providerCustomerId:cust,updatedAt:F.END});
+    expect((await cancel(F.req("/api/billing/cancel",{mode:"cancel"}))).status).toBe(503);expect(F.polarUpdate).not.toHaveBeenCalled();noGrant();
+  });
+  it("provider confirmation plus concurrent canonical change reports held, without rewriting marker",async()=>{
+    const owned=polar();F.polarUpdate.mockImplementation(async()=>{F.polarGet.mockResolvedValue({...owned,cancelAtPeriodEnd:true});F.rows.subscriptions[0].updated_at=F.END;return owned;});
+    expect((await cancel(F.req("/api/billing/cancel",{mode:"cancel"}))).status).toBe(503);
+    expect(F.rows.subscriptions[0].canceled_at).toBeNull();noGrant();
+  });
+  it("no explicit cancel action cannot trigger provider mutation",async()=>{
+    polar();expect((await cancel(F.req("/api/billing/cancel",{}))).status).toBe(400);
+    expect(F.polarGet).not.toHaveBeenCalled();noGrant();
+  });
+  it("unconfirmed Paystack email cannot trigger provider mutation",async()=>{
+    F.getUser.mockResolvedValue({data:{user:{id:F.USER,email:F.EMAIL}},error:null});
+    expect((await cancel(F.req("/api/billing/cancel",{mode:"cancel"}))).status).toBe(409);expect(F.fetchMock).not.toHaveBeenCalled();noGrant();
+  });
+  it("Paystack changed canonical link during read blocks disable",async()=>{
+    F.seedPaid();F.getSnapshot.mockResolvedValueOnce({provider:"paystack",providerSubscriptionId:"SUB_fixture",providerCustomerId:"CUS_fixture",periodEnd:F.END,updatedAt:F.NOW,canceledAt:null});
+    F.getSnapshot.mockResolvedValue({provider:"paystack",providerSubscriptionId:"SUB_fixture",providerCustomerId:"CUS_fixture",updatedAt:F.END});
+    expect((await cancel(F.req("/api/billing/cancel",{mode:"cancel"}))).status).toBe(503);expect(F.fetchMock).toHaveBeenCalledTimes(1);noGrant();
   });
 });
 
