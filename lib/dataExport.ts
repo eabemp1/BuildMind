@@ -50,6 +50,7 @@ export const EXPORT_CATEGORIES: ReadonlyArray<ExportCategory> = [
   { table: "customer_experiments", ownerCol: "user_id", group: "work", label: "Customer experiments", orderBy: "created_at" },
   { table: "experiment_events", ownerCol: "user_id", group: "work", label: "Experiment entries", orderBy: "created_at" },
   { table: "experiment_evidence", ownerCol: "user_id", group: "work", label: "Experiment evidence", orderBy: "created_at" },
+  { table: "survey_observation_receipts", ownerCol: "user_id", group: "work", label: "Private survey observation receipts", orderBy: "created_at" },
   { table: "experiment_offers", ownerCol: "user_id", group: "work", label: "Experiment offers", orderBy: "created_at" },
   { table: "lead_runs", ownerCol: "user_id", group: "work", label: "Customer searches you ran", orderBy: "created_at" },
   { table: "lead_results", ownerCol: "user_id", group: "work", label: "Customers you found and what happened", orderBy: "created_at" },

@@ -17,8 +17,8 @@ export interface WorkItem {
 
 function slug(s: string) { return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "work"; }
 
-export default function ResultView({ item, spec, regenerating, onRegenerate, onEditBrief, onBack, onDeleted }: {
-  item: WorkItem; spec: WorkSpec; regenerating: boolean;
+export default function ResultView({ item, spec, regenerating, onRegenerate, onEditBrief, onBack, onDeleted, surveyEvidenceEnabled = false }: {
+  item: WorkItem; spec: WorkSpec; regenerating: boolean; surveyEvidenceEnabled?: boolean;
   onRegenerate: () => void; onEditBrief: () => void; onBack: () => void; onDeleted: () => void;
 }) {
   const { payload } = item;
@@ -164,7 +164,7 @@ export default function ResultView({ item, spec, regenerating, onRegenerate, onE
         </div>
       )}
 
-      {guide && <SurveyWorkspace key={JSON.stringify([item.id, item.project_id, payload.title, guide])} title={payload.title} guide={guide} />}
+      {guide && <SurveyWorkspace key={JSON.stringify([item.id, item.project_id, payload.title, guide])} title={payload.title} guide={guide} workId={item.id} projectId={item.project_id ?? null} payload={payload} evidenceEnabled={surveyEvidenceEnabled} />}
 
       {/* The same designed-page editor Today uses: choose the look, preview on phone and desktop, then publish. */}
       {item.kind === "landing" && wholeDoc.trim() && <PublishPage draft={wholeDoc} task={payload.title} projectId={item.project_id ?? projectId} draftKey={item.id ? `work:${item.id}` : undefined} />}

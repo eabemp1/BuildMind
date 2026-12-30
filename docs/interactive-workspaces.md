@@ -27,3 +27,20 @@ This pilot has no new API, persistence, generated executable code, sharing, host
 Start with the existing artifact catalogue and a small, typed set of trusted UI templates. When the survey pilot proves useful, add storage only via the existing project-scoped Work/outcome APIs and explicit confirmation: give each session immutable Work/project identity, version the underlying draft, verify ownership server-side, and retain the distinction between founder reports and verified evidence. Do not permit arbitrary generated HTML/JavaScript, a public form, a new hosting or sharing surface, or automatic data ingestion without a separate product/security review. Avoid any deployment while production availability is unresolved.
 
 Success criteria: a founder can move from a survey draft to a usable, legible conversation tool and obtain a reviewable log for their existing reflection flow. Measure pilot completion, export use and whether founders choose to record meaningful evidence (with privacy-respecting aggregate instrumentation only after review), rather than count checkboxes or exports as validated customer traction.
+
+## Optional saved observation link (default off)
+
+The session-only answers are unchanged. The separate observation-link pilot
+lets the founder explicitly save one fixed, anonymized observation category
+per real saved survey draft to a selected same-project running experiment.
+It validates the owner, live project, exact saved Work payload revision and
+both explicit confirmation and permission. No quotes, participant labels,
+raw responses or contact details enter the API. An observation is a
+founder report, not independently verified demand, completed interviews,
+signups, payment or task completion. The atomic receipt retains provenance,
+deduplicates retry operations, permits correction and withdrawal, and does
+not revive evidence removed from the ordinary experiment evidence list.
+Receipt metadata is included in owner export. This feature is off by default:
+the Work page renders the link only after server-side eligibility, and it needs WORK_SURVEY_EVIDENCE=1 and the existing Work outcome allowlist,
+plus the reviewed migration. No public survey, sharing surface, actual
+outbound action, AI call, hosting, or payment change is added.

@@ -15,5 +15,5 @@ export default async function WorkPage() {
       outcomePilotEnabled = !error && workOutcomePilotEnabledFor(user?.id);
     } catch { /* unavailable identity is not admitted */ }
   }
-  return <Suspense fallback={null}><WorkApp outcomePilotEnabled={outcomePilotEnabled} /></Suspense>;
+  return <Suspense fallback={null}><WorkApp outcomePilotEnabled={outcomePilotEnabled} surveyEvidenceEnabled={outcomePilotEnabled && process.env.WORK_SURVEY_EVIDENCE === "1"} /></Suspense>;
 }

@@ -2,12 +2,16 @@
 import React from "react";
 import { MAX_SURVEY_ANSWER, surveySessionReport, type SurveyGuide } from "@/lib/work/surveyWorkspace";
 import { btn, input, muted } from "./ui";
+import SurveyEvidenceLink from "./SurveyEvidenceLink";
+import { SurveyScope, canonicalSurveyPayload } from "@/lib/work/surveyEvidence";
 
-export default function SurveyWorkspace({ title, guide }: { title: string; guide: SurveyGuide }) {
+export default function SurveyWorkspace({ title, guide, workId, projectId, payload, evidenceEnabled = false }: { title: string; guide: SurveyGuide; workId?: string|null; projectId?: string|null; payload?: unknown; evidenceEnabled?: boolean }) {
   const [open, setOpen] = React.useState(false);
   const [answers, setAnswers] = React.useState<Record<string, string>>({});
   const [message, setMessage] = React.useState("");
+  const [sessionRevision,setSessionRevision]=React.useState(0);
   const report = surveySessionReport(title, guide, answers);
+  const scope=SurveyScope.safeParse({workId,projectId});
   async function copyNotes() {
     try {
       await navigator.clipboard.writeText(report.text);
@@ -35,13 +39,13 @@ export default function SurveyWorkspace({ title, guide }: { title: string; guide
         {open ? "Hide workspace" : "Open survey workspace"}
       </button>
       {open && <>
-        <p style={{ ...muted, margin: 0 }}><strong>Session only.</strong> Answers stay on this screen only. Leaving, refreshing or changing the questions clears them. Copy or download before leaving. No survey is published or sent. Avoid recording names or contact details.</p>
+        <p style={{ ...muted, margin: 0 }}><strong>Session only.</strong> Raw answers stay on this screen only. Leaving, refreshing or changing the questions clears them. Copy or download before leaving. No survey is published or sent. Avoid recording names or contact details.</p>
         {guide.instructions && <p style={{ ...muted, whiteSpace: "pre-wrap" }}>{guide.instructions}</p>}
         <p role="status" style={{ ...muted, margin: 0 }}>{report.answered} of {guide.prompts.length} prompts answered</p>
         {guide.prompts.map(({ id, text }, index) => (
           <label key={id} style={{ display: "grid", gap: 6, color: "var(--bm-text2)", fontSize: 14, overflowWrap: "anywhere" }}>
             <span style={{ whiteSpace: "pre-wrap" }}><strong>{index + 1}.</strong> {text}</span>
-            <textarea aria-label={`Response to prompt ${index + 1}`} value={answers[id] ?? ""} onChange={(event) => { setAnswers({ ...answers, [id]: event.target.value.slice(0, MAX_SURVEY_ANSWER) }); setMessage(""); }}
+            <textarea aria-label={`Response to prompt ${index + 1}`} value={answers[id] ?? ""} onChange={(event) => { setAnswers({ ...answers, [id]: event.target.value.slice(0, MAX_SURVEY_ANSWER) }); setSessionRevision(v=>v+1); setMessage(""); }}
               placeholder="What the person actually said or did…" rows={3} maxLength={MAX_SURVEY_ANSWER} style={{ ...input, padding: 10, resize: "vertical", lineHeight: 1.5 }} />
           </label>
         ))}
@@ -50,10 +54,11 @@ export default function SurveyWorkspace({ title, guide }: { title: string; guide
           <button type="button" className="wk-btn" disabled={!report.answered} onClick={downloadNotes} style={{ ...btn(), minHeight: 40, opacity: report.answered ? 1 : 0.5 }}>Download notes</button>
           <button type="button" className="wk-btn" disabled={!report.answered} onClick={() => {
             if (window.confirm("Clear these answers? Copy or download them first if you want to keep them.")) {
-              setAnswers({}); setMessage("");
+              setAnswers({}); setSessionRevision(v=>v+1); setMessage("");
             }
           }} style={{ ...btn(), minHeight: 40, opacity: report.answered ? 1 : 0.5 }}>Start another conversation</button>
         </div>
+        {evidenceEnabled && scope.success && <SurveyEvidenceLink key={canonicalSurveyPayload([scope.data,payload])} {...scope.data} payload={payload} answered={report.answered} sessionRevision={sessionRevision} />}
         {message && <p role="status" style={{ ...muted, margin: 0 }}>{message}</p>}
       </>}
     </section>

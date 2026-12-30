@@ -30,7 +30,7 @@ type View =
 
 const localDay = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
-export default function WorkApp({ outcomePilotEnabled = false }: { outcomePilotEnabled?: boolean } = {}) {
+export default function WorkApp({ outcomePilotEnabled = false, surveyEvidenceEnabled = false }: { outcomePilotEnabled?: boolean; surveyEvidenceEnabled?: boolean } = {}) {
   const projectId = useActiveProjectId();
   const [tab, setTab] = React.useState<"new" | "library">("new");
   const [view, setView] = React.useState<View>({ name: "catalog" });
@@ -236,6 +236,7 @@ export default function WorkApp({ outcomePilotEnabled = false }: { outcomePilotE
       )}
       {view.name === "result" && SPEC_BY_ID[view.item.kind] && (
         <ResultView item={view.item} spec={SPEC_BY_ID[view.item.kind]} regenerating={busy}
+          surveyEvidenceEnabled={surveyEvidenceEnabled && !!projectId && view.item.project_id === projectId && !!view.item.id}
           onRegenerate={() => void generate(view.item.kind, view.item.inputs, view.item.id)}
           onEditBrief={() => setView({ name: "brief", specId: view.item.kind, given: view.item.inputs, regenerateId: view.item.id })}
           onBack={back} onDeleted={back} />

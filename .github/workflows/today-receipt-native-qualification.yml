@@ -6,6 +6,8 @@ on:
       - 'scripts/test_today_checkin_binding_native.py'
       - 'scripts/test_recovery_receipts_native.py'
       - 'scripts/test_recovery_skip_pilot_native.py'
+      - 'scripts/test_survey_observation_native.py'
+      - 'supabase/migrations/20261230110000_survey_observation_receipts.sql'
       - 'supabase/migrations/20261230111500_recovery_skip_pilot.sql'
       - 'scripts/test_experiment_contact_funnel_native.py'
       - 'supabase/migrations/20261230103000_experiment_contact_funnel.sql'
@@ -45,4 +47,7 @@ jobs:
           fi
           if [ -f scripts/test_recovery_skip_pilot_native.py ]; then
             python3 scripts/test_recovery_skip_pilot_native.py
+          fi
+          if [ -f scripts/test_survey_observation_native.py ]; then
+            python3 scripts/test_survey_observation_native.py
           fi
