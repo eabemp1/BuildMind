@@ -84,7 +84,7 @@ with tempfile.TemporaryDirectory(prefix="bm-today-binding-") as path:
           create table founder_context(user_id uuid primary key,last_task_date date,momentum_score numeric,streak int,xp int,tasks_completed_total int,tasks_accepted_this_week int);
           create table weekly_goals(user_id uuid,project_id uuid,week_start date,updated_at timestamptz,tasks_done int,current_score numeric,target_score numeric,target_tasks int,status text);
           create table user_behavior_state(user_id uuid,key text,value jsonb,updated_at timestamptz,primary key(user_id,key));
-          create table reflexion_learning_log(id uuid primary key,user_id uuid,project_id uuid,action_shown text,recommendation_shown_at timestamptz,evidence_match_score numeric);
+          create table reflexion_learning_log(id uuid primary key,user_id uuid,project_id uuid,action_shown text,evidence_match_score numeric);
           grant usage on schema auth to service_role;
           grant select,insert,update on projects,founder_context,weekly_goals,user_behavior_state,reflexion_learning_log to service_role;
           create function complete_task_atomic(p_user uuid,p_project uuid,p_signal numeric,p_days int,p_today date,p_stage text)
@@ -102,9 +102,12 @@ with tempfile.TemporaryDirectory(prefix="bm-today-binding-") as path:
           insert into weekly_goals values ('{A}','{P}','{DAY}',now(),0,20,70,5,'active');
           insert into user_behavior_state values ('{A}','today_action_cache','{cache_value(R)}',now());
           insert into reflexion_learning_log values
-            ('{R}','{A}','{P}','{TITLE}',now(),null),('{T}','{A}','{P}','{TITLE}',now(),null),
-            ('{S}','{B}','{Q}','{TITLE}',now(),null);
+            ('{R}','{A}','{P}','{TITLE}',null),('{T}','{A}','{P}','{TITLE}',null),
+            ('{S}','{B}','{Q}','{TITLE}',null);
         """)
+        cmd(*base,"-f",str(ROOT/"supabase/migrations/20261228233000_founder_receipt_prerequisites.sql"),capture_output=True)
+        same("legacy recommendations never marked shown",sql("select count(*) from reflexion_learning_log where recommendation_shown_at is not null"),"0")
+        sql("update reflexion_learning_log set recommendation_shown_at=now()")
         for f in MIGRATIONS:
             cmd(*base,input=(ROOT/"supabase"/"migrations"/f).read_text(),capture_output=True)
         print(sql("select version()"),flush=True)

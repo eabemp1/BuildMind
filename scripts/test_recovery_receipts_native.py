@@ -56,12 +56,29 @@ with tempfile.TemporaryDirectory(prefix="bm-recovery-native-") as tmp:
   create table public.projects(id uuid primary key,user_id uuid references auth.users(id),momentum_score int not null default 50);
   create table public.founder_context(user_id uuid primary key references auth.users(id),momentum_score int not null default 50,
     momentum_updated_at timestamptz not null default now(),days_inactive int not null default 4,last_active date not null default '2026-12-20',
-    recovery_mode_active boolean default false,reset_mission_complete boolean default false,recovery_trigger text,recovery_mission jsonb,updated_at timestamptz default now());
+    updated_at timestamptz default now());
+  create table public.reflexion_learning_log(id uuid primary key,recommendation_shown_at text);
   grant usage on schema public to service_role;grant select,update on public.founder_context,public.projects to service_role;
   insert into auth.users values('{A}'),('{B}');
   insert into projects(id,user_id,momentum_score) values('{P}','{A}',40),('{Q}','{A}',40),('{R}','{B}',60);
   insert into founder_context(user_id,momentum_score) values('{A}',40),('{B}',60);
   """)
+  prerequisite=ROOT/"supabase/migrations/20261228233000_founder_receipt_prerequisites.sql"
+  failed=subprocess.run(base+["-f",str(prerequisite)],text=True,env=ENV,capture_output=True,timeout=20)
+  check("wrong legacy type causes atomic migration failure",failed.returncode!=0 and "column type mismatch" in failed.stderr,True)
+  check("failed type check rolled back all new recovery fields",sql("select count(*) from information_schema.columns where table_name='founder_context' and column_name='recovery_mode_active'"),"0")
+  sql("alter table public.reflexion_learning_log drop column recommendation_shown_at")
+  sql(f"insert into reflexion_learning_log(id) values('{A}'),('{B}')")
+  cmd(*base,"-f",str(prerequisite),stdout=subprocess.DEVNULL)
+  check("old founder score and safe default preserved",sql(f"select momentum_score||':'||recovery_mode_active||':'||reset_mission_complete from founder_context where user_id='{A}'"),"40:false:false")
+  check("new booleans are nonnull with false defaults",sql("select count(*) from information_schema.columns where table_name='founder_context' and column_name in ('recovery_mode_active','reset_mission_complete') and is_nullable='NO' and column_default='false'"),"2")
+  check("legacy recommendation provenance remains unknown",sql("select count(*) from reflexion_learning_log where recommendation_shown_at is not null"),"0")
+  sql(f"update founder_context set recovery_mode_active=true,reset_mission_complete=true,recovery_trigger='risk',recovery_mission=jsonb_build_object('title','Synthetic existing') where user_id='{B}'")
+  sql(f"update reflexion_learning_log set recommendation_shown_at='2026-12-28T10:00:00Z' where id='{B}'")
+  cmd(*base,"-f",str(prerequisite),stdout=subprocess.DEVNULL)
+  check("rerun preserves existing recovery and JSON",sql(f"select recovery_mode_active||':'||reset_mission_complete||':'||recovery_trigger||':'||(recovery_mission->>'title') from founder_context where user_id='{B}'"),"true:true:risk:Synthetic existing")
+  check("rerun preserves existing displayed timestamp",sql(f"select recommendation_shown_at='2026-12-28T10:00:00Z'::timestamptz from reflexion_learning_log where id='{B}'"),"t")
+  sql(f"update founder_context set recovery_mode_active=false,reset_mission_complete=false,recovery_trigger=null,recovery_mission=null where user_id='{B}'")
   cmd(*base,"-f",str(MIGRATION),stdout=subprocess.DEVNULL)
   deny("foreign activation",ROLE+begin(A,R),"Unknown recovery project")
   first=unpack(begin())

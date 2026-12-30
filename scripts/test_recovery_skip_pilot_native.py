@@ -33,11 +33,13 @@ with tempfile.TemporaryDirectory(prefix="bm-skip-pilot-") as tmp:
         create table projects(id uuid primary key,user_id uuid,momentum_score int default 50);
         insert into projects(id,user_id) values('{P}','{A}'),('{Q}','{B}');
         create table user_behavior_state(user_id uuid,key text,value jsonb,primary key(user_id,key));
-        create table reflexion_learning_log(id uuid primary key,user_id uuid,project_id uuid,action_shown text,recommendation_shown_at timestamptz,evidence_match_score numeric);
+        create table reflexion_learning_log(id uuid primary key,user_id uuid,project_id uuid,action_shown text,evidence_match_score numeric);
+        create table founder_context(user_id uuid primary key);
         create table today_checkin_receipts(user_id uuid,project_id uuid,day_key date,outcome text);
         grant select,update on projects,user_behavior_state,reflexion_learning_log to service_role;
         grant select on today_checkin_receipts to service_role;
         """)
+        run(*base,"-f",str(ROOT/"supabase/migrations/20261228233000_founder_receipt_prerequisites.sql"),stdout=subprocess.DEVNULL)
         run(*base,"-f",str(ROOT/"supabase/migrations/20261230111500_recovery_skip_pilot.sql"),stdout=subprocess.DEVNULL)
         today=date.fromisoformat(sql("select current_date"))
         days=[(today-timedelta(days=1)).isoformat(),today.isoformat()]
@@ -47,7 +49,7 @@ with tempfile.TemporaryDirectory(prefix="bm-skip-pilot-") as tmp:
             payload=json.dumps({"projectId":project,"date":day,"stage":"Idea","data":{"action":title,"log_row_id":rec,"intelligence":{"recommendation_id":rec}}})
             sql(f"insert into user_behavior_state values('{user}','today_action_cache','{payload}'::jsonb) on conflict(user_id,key) do update set value=excluded.value")
         def seed(user,project,day,rec):
-            sql(f"insert into reflexion_learning_log values('{rec}','{user}','{project}','Exact action',now(),null)")
+            sql(f"insert into reflexion_learning_log(id,user_id,project_id,action_shown,recommendation_shown_at,evidence_match_score) values('{rec}','{user}','{project}','Exact action',now(),null)")
             cache(user,project,day,rec)
         def enroll(user=A,project=P,consent="true"):return f"select enroll_recovery_skip_pilot('{user}','{project}',{consent})"
         def skip(user,project,day,rec,operation,reason="time",title="Exact action"):
