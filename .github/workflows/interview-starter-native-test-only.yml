@@ -1,0 +1,20 @@
+name: Interview starter native test-only qualification
+on:
+  push:
+    branches: ['test/interview-starter-native-20261230']
+permissions:
+  contents: read
+jobs:
+  disposable-postgres:
+    if: github.ref == 'refs/heads/test/interview-starter-native-20261230'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify deterministic starter primary-key concurrency
+        run: |
+          set -euo pipefail
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          python3 scripts/test_interview_starter_native.py
