@@ -9,11 +9,9 @@ const KEY = (id: string) => `bm_work_last_${id}`;
 
 function initial(spec: WorkSpec, project: Project, given?: Record<string, string>): Record<string, string> {
   if (given && Object.keys(given).length) return given;
-  let saved: Record<string, string> = {};
-  try { saved = JSON.parse(localStorage.getItem(KEY(spec.id)) ?? "{}"); } catch { /* storage unavailable */ }
   const v: Record<string, string> = {};
   for (const f of spec.fields) {
-    v[f.key] = saved[f.key] ?? ((f.key === "audience" || f.key === "user") && project?.targetUsers ? project.targetUsers : "");
+    v[f.key] = ((f.key === "audience" || f.key === "user") && project?.targetUsers ? project.targetUsers : "");
   }
   return v;
 }
@@ -23,11 +21,11 @@ export default function BriefForm({ spec, project, given, busy, error, onSubmit,
   onSubmit: (values: Record<string, string>) => void; onBack: () => void;
 }) {
   const [values, setValues] = React.useState<Record<string, string>>(() => initial(spec, project, given));
+  React.useEffect(() => { try { localStorage.removeItem(KEY(spec.id)); } catch { /* legacy cache never read */ } }, [spec.id]);
   const ready = spec.fields.every((f) => f.optional || (values[f.key] ?? "").trim().length > 0);
 
   function submit() {
     if (!ready || busy) return;
-    try { localStorage.setItem(KEY(spec.id), JSON.stringify(values)); } catch { /* ignore */ }
     onSubmit(values);
   }
 

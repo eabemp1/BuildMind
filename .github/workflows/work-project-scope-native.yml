@@ -1,0 +1,23 @@
+name: Work project scope native qualification
+on:
+  pull_request:
+    paths:
+      - 'app/api/work/generate/route.ts'
+      - 'scripts/test_work_project_scope_native.py'
+      - '.github/workflows/work-project-scope-native.yml'
+permissions:
+  contents: read
+jobs:
+  disposable-postgres:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'fix/work-project-scope-20261230'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify conditional exact Work revision against disposable PostgreSQL
+        run: |
+          set -euo pipefail
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          python3 scripts/test_work_project_scope_native.py

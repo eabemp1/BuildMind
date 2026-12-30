@@ -4,8 +4,7 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { callModelJSON } from "@/lib/ai-providers";
-import { unsupportedNumbers } from "@/lib/distribution/engine";
-import { loadProject } from "@/lib/prep/engine";
+import { unsupportedNumbers, type ProjectCtx } from "@/lib/distribution/engine";
 import type { WorkSpec } from "@/lib/work/registry";
 import { inventedExperience, inventedTerms, scrubPrivacyPromises } from "@/lib/prep/experienceGuard";
 import { buildPrompt, draftProblems, normalizeWork, readRefined, refinePrompt, revisePrompt, type WorkResult } from "@/lib/work/shape";
@@ -29,9 +28,10 @@ export function scrubWork(w: WorkResult | null, allowed: string, limits: Constra
 export async function generateWork(
   admin: SupabaseClient,
   userId: string,
-  input: { spec: WorkSpec; values: Record<string, string>; projectId?: string | null; voice?: string; founderName?: string },
+  input: { spec: WorkSpec; values: Record<string, string>; projectId: string; project: ProjectCtx; voice?: string; founderName?: string },
 ): Promise<WorkResult | null> {
-  const [project, context, limits] = await Promise.all([loadProject(admin, userId, input.projectId), loadWorkContext(admin, userId, input.projectId), loadConstraints(admin, userId)]);
+  const project = input.project; // Authorized, exact scope from the caller; never fall back to another project.
+  const [context, limits] = await Promise.all([loadWorkContext(admin, userId, input.projectId), loadConstraints(admin, userId)]);
   const prompt = buildPrompt(input.spec, input.values, project, input.voice ?? "", input.founderName ?? "", context);
   const deadlineMs = Date.now() + 45_000;
   const opts = { maxTokens: input.spec.shape === "sections" ? 2600 : 1800, role: "reasoning" as const, deadlineMs, feature: "work" };

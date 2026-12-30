@@ -24,7 +24,8 @@ export async function GET(request: Request) {
   if (!user) return NextResponse.json({ ok: false }, { status: 401 });
   if (!hasAdminEnv()) return NextResponse.json({ ok: true, items: [], project: null, setup: true });
   const admin = createAdminClient();
-  const id = new URL(request.url).searchParams.get("id");
+  const params = new URL(request.url).searchParams;
+  const id = params.get("id");
   if (id) {
     if (!UUID.test(id)) return NextResponse.json({ ok: false }, { status: 400 });
     const { data } = await admin.from("work_items").select("*").eq("id", id).eq("user_id", user.userId).maybeSingle();
@@ -43,9 +44,10 @@ export async function GET(request: Request) {
     }
     return NextResponse.json({ ok: true, item: data, projectName }, { headers });
   }
+  const selected = params.get("projectId");
   const [{ data, error }, project, prepRes] = await Promise.all([
     admin.from("work_items").select("id, kind, title, status, updated_at, project_id").eq("user_id", user.userId).order("updated_at", { ascending: false }).limit(300),
-    loadProject(admin, user.userId, null),
+    selected && UUID.test(selected) ? loadProject(admin, user.userId, selected) : Promise.resolve(null),
     // Drafts prepared from a task (a post draft from Today, say) live in prepared_work. Listed here so the Library is the whole list.
     admin.from("prepared_work").select("id, kind, task_text, status, updated_at, project_id, outcome, title:payload->>title").eq("user_id", user.userId).order("updated_at", { ascending: false }).limit(100),
   ]);
@@ -57,7 +59,7 @@ export async function GET(request: Request) {
   const names = new Map((projs ?? []).map((p: { id: string; name: string | null }) => [p.id, p.name ?? ""]));
   const tag = <T extends { project_id?: string | null }>(r: T) => ({ ...r, project: r.project_id ? names.get(r.project_id) || null : null });
   const merged = [...(error ? [] : data ?? []), ...prepRows].map(tag).sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
-  return NextResponse.json({ ok: true, setup: Boolean(error), items: merged, projects: names.size, project: { name: project.name, targetUsers: project.targetUsers, problem: project.problem, description: project.description, stage: project.stage } });
+  return NextResponse.json({ ok: true, setup: Boolean(error), items: merged, projects: names.size, project: project ? { name: project.name, targetUsers: project.targetUsers, problem: project.problem, description: project.description, stage: project.stage } : null });
 }
 
 export async function PATCH(request: Request) {

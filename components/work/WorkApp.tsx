@@ -22,7 +22,7 @@ import { api, btn, muted, WORK_CSS } from "./ui";
 type Project = { name: string; targetUsers: string; problem: string; description: string; stage?: string } | null;
 type View =
   | { name: "catalog" }
-  | { name: "brief"; specId: string; given?: Record<string, string>; regenerateId?: string | null }
+  | { name: "brief"; specId: string; given?: Record<string, string>; regenerateId?: string | null; regenerateProjectId?: string | null }
   | { name: "existing"; kind: string; task: string; missionKind?: string | null; firstStep?: string; fromToday?: boolean; prepId?: string; projectId?: string; channel?: string; todayLink?: boolean; instance?: string }
   | { name: "visual"; kind: "stress" | "pmf" | "market" | "investor" }
   | { name: "tool"; kind: "screenshot" }
@@ -37,6 +37,8 @@ export default function WorkApp({ outcomePilotEnabled = false }: { outcomePilotE
   const [rows, setRows] = React.useState<LibraryRow[]>([]);
   const [setup, setSetup] = React.useState(false);
   const [project, setProject] = React.useState<Project>(null);
+  const [projectScope, setProjectScope] = React.useState<string | null>(null);
+  const scopedProject = projectScope === projectId ? project : null;
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState("");
   const [upgrade, setUpgrade] = React.useState(false);
@@ -56,14 +58,25 @@ export default function WorkApp({ outcomePilotEnabled = false }: { outcomePilotE
       })
       .catch(() => setTodayTask(null));
   }, [projectId]);
-  const recommended = React.useMemo(() => recommendedForTask(todayTask ?? null, project?.stage, rows.map((r) => r.kind)).flatMap((r) => {
+  const recommended = React.useMemo(() => recommendedForTask(todayTask ?? null, scopedProject?.stage, rows.map((r) => r.kind)).flatMap((r) => {
     const entry = entries.find((e) => e.id === r.id);
     return entry ? [{ entry, reason: r.reason }] : [];
-  }), [todayTask, project?.stage, rows, entries]);
+  }), [todayTask, scopedProject?.stage, rows, entries]);
 
   // Saved Work is not the active project. Invalidate an in-flight receipt when newer
   // navigation supersedes it, including A → B → A before the response arrives.
   const openVersion = React.useRef(0);
+  const generateVersion = React.useRef(0);
+  React.useEffect(() => {
+    try {
+      // Old account-global raw brief fields were never an authorized saved artifact.
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const key = localStorage.key(i);
+        if (key?.startsWith("bm_work_last_")) localStorage.removeItem(key);
+      }
+    } catch { /* storage may be unavailable; never read these keys */ }
+  }, []);
+
   React.useEffect(() => {
     let selected = getActiveProjectId();
     const invalidateOnProjectChange = () => {
@@ -71,6 +84,7 @@ export default function WorkApp({ outcomePilotEnabled = false }: { outcomePilotE
       if (next === selected) return;
       selected = next;
       openVersion.current++;
+      setView(v => v.name === "brief" ? { name: "catalog" } : v);
     };
     window.addEventListener(ACTIVE_PROJECT_CHANGED_EVENT, invalidateOnProjectChange);
     window.addEventListener("storage", invalidateOnProjectChange);
@@ -108,12 +122,16 @@ export default function WorkApp({ outcomePilotEnabled = false }: { outcomePilotE
     } catch { /* no query string */ }
   }, [query]);
 
+  const libraryRequest = React.useRef(0);
   const load = React.useCallback(async () => {
+    const generation = ++libraryRequest.current;
+    setProject(null);
     const q = projectId ? `?projectId=${projectId}` : "";
     const r = await api<{ setup?: boolean; items?: LibraryRow[]; project?: Project }>(`/api/work/items${q}`);
-    if (r.ok && r.data) { setRows(r.data.items ?? []); setSetup(!!r.data.setup); setProject(r.data.project ?? null); }
+    if (generation !== libraryRequest.current || getActiveProjectId() !== projectId) return;
+    if (r.ok && r.data) { setRows(r.data.items ?? []); setSetup(!!r.data.setup); setProject(r.data.project ?? null); setProjectScope(projectId); }
   }, [projectId]);
-  React.useEffect(() => { void load(); }, [load]);
+  React.useEffect(() => { void load(); return () => { libraryRequest.current++; }; }, [load]);
 
   const pickRef = React.useRef<(e: CatalogEntry) => void>(() => {});
   const openRef = React.useRef<(id: string) => Promise<void>>(async () => {});
@@ -151,12 +169,22 @@ export default function WorkApp({ outcomePilotEnabled = false }: { outcomePilotE
     if (item.kind !== "evidence_test" && row && item.project_id && item.project_id !== selected) setActiveProjectId(item.project_id);
     setTab("new"); setView({ name: "result", item, projectName });
   }
-  async function generate(specId: string, values: Record<string, string>, regenerateId?: string | null) {
+  async function generate(specId: string, values: Record<string, string>, regenerateId?: string | null, regenerateProjectId?: string | null) {
+    const selected = getActiveProjectId();
+    if (!selected || selected !== projectId) { setError("Choose the project to prepare work for."); return false; }
+    if (regenerateId && regenerateProjectId !== selected) { setError("Switch to the saved draft's project before regenerating."); return false; }
+    const version = ++openVersion.current;
+    const generation = ++generateVersion.current;
     setBusy(true); setError(""); setUpgrade(false);
-    const r = await api<{ item: WorkItem }>("/api/work/generate", { method: "POST", body: JSON.stringify({ kind: specId, inputs: values, projectId, regenerateId: regenerateId ?? undefined }) });
-    setBusy(false);
+    const r = await api<{ item: WorkItem }>("/api/work/generate", { method: "POST", body: JSON.stringify({ kind: specId, inputs: values, projectId: selected, regenerateId: regenerateId ?? undefined }) });
+    if (generation === generateVersion.current) setBusy(false);
+    if (version !== openVersion.current || getActiveProjectId() !== selected) return false;
     if (!r.ok || !r.data?.item) { setError(r.error ?? "Could not prepare this. Please try again."); setUpgrade(Boolean(r.upgrade)); return false; }
     const it = r.data.item;
+    if (it.project_id !== selected || it.kind !== specId || (regenerateId && it.id !== regenerateId)) {
+      setError("The returned draft did not match this project. Reopen your library before trying again.");
+      return false;
+    }
     setView({ name: "result", item: { ...it, edits: it.edits ?? {}, status: it.status ?? "draft", note: it.note ?? null } });
     void load();
     return true;
@@ -184,7 +212,7 @@ export default function WorkApp({ outcomePilotEnabled = false }: { outcomePilotE
           </div>
         </header>
       )}
-      {error && home && <p role="alert" style={{ ...muted, color: "var(--bm-red)" }}>{error}</p>}
+      {error && (home || view.name === "result") && <p role="alert" style={{ ...muted, color: "var(--bm-red)" }}>{error}</p>}
 
       {home && tab === "new" && (
         <Link href="/work/conversations" className="wk-hero">
@@ -199,8 +227,8 @@ export default function WorkApp({ outcomePilotEnabled = false }: { outcomePilotE
       {home && tab === "library" && <Library rows={rows} setup={setup} onOpen={(id, row) => void openItem(id, row)} />}
 
       {view.name === "brief" && SPEC_BY_ID[view.specId] && (
-        <BriefForm spec={SPEC_BY_ID[view.specId]} project={project} given={view.given} busy={busy} error={error}
-          onSubmit={(v) => void generate(view.specId, v, view.regenerateId)} onBack={back} />
+        <BriefForm key={JSON.stringify([projectId,view.specId,view.regenerateId])} spec={SPEC_BY_ID[view.specId]} project={scopedProject} given={view.given} busy={busy} error={error}
+          onSubmit={(v) => void generate(view.specId, v, view.regenerateId, view.regenerateProjectId)} onBack={back} />
       )}
       {view.name === "brief" && upgrade && <Link href="/upgrade" style={{ ...btn(true), textDecoration: "none", display: "inline-flex", alignItems: "center", width: "fit-content" }}>See Builder</Link>}
       {view.name === "existing" && (
@@ -230,8 +258,8 @@ export default function WorkApp({ outcomePilotEnabled = false }: { outcomePilotE
       )}
       {view.name === "result" && SPEC_BY_ID[view.item.kind] && (
         <ResultView item={view.item} spec={SPEC_BY_ID[view.item.kind]} regenerating={busy}
-          onRegenerate={() => void generate(view.item.kind, view.item.inputs, view.item.id)}
-          onEditBrief={() => setView({ name: "brief", specId: view.item.kind, given: view.item.inputs, regenerateId: view.item.id })}
+          onRegenerate={() => void generate(view.item.kind, view.item.inputs, view.item.id, view.item.project_id)}
+          onEditBrief={() => setView({ name: "brief", specId: view.item.kind, given: view.item.inputs, regenerateId: view.item.id, regenerateProjectId: view.item.project_id })}
           onBack={back} onDeleted={back} />
       )}
     </div>
