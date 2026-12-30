@@ -288,7 +288,7 @@ let openaiDay = ""; let openaiCalls = 0;
 export function openaiSearchAllowed(env: Record<string, string | undefined> = process.env, now = new Date()): boolean {
   // Paid search has separate tool-call pricing and must not outspend the text ledger.
   // A configured text budget keeps paid search off; free research providers remain.
-  if (monthlyBudgetCents(env) > 0 || !env.OPENAI_API_KEY || (env.OPENAI_SEARCH ?? "off").toLowerCase() !== "on") return false;
+  if (monthlyBudgetCents(env) > 0 || !env.OPENAI_SEARCH_API_KEY || env.OPENAI_SEARCH_API_KEY === env.OPENAI_API_KEY || (env.OPENAI_SEARCH ?? "off").toLowerCase() !== "on") return false;
   const cap = Number(env.OPENAI_SEARCH_DAILY ?? 300);
   if (!(cap > 0)) return false;
   const day = now.toISOString().slice(0, 10);
@@ -325,7 +325,7 @@ async function searchOpenAI(query: string, maxResults = 8): Promise<SearchRespon
   if (!openaiSearchAllowed()) return null;
   const res = await fetch("https://api.openai.com/v1/responses", {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.OPENAI_SEARCH_API_KEY}` },
     body: JSON.stringify({
       model: process.env.OPENAI_SEARCH_MODEL || "gpt-4o-mini",
       tools: [{ type: "web_search" }],

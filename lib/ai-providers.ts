@@ -105,6 +105,7 @@
 
 import { noteModelCall } from "@/lib/jobCost";
 import { monthlyBudgetCents, reserveOpenAIChat } from "@/lib/server/openaiBudget";
+import { canUsePaidOpenAI } from "@/lib/server/openaiEntitlement";
 import { quickBreakSignal, quickBudgetFetch, type QuickBreakScope } from "@/lib/server/breakQuickBudget";
 import Cerebras from "@cerebras/cerebras_cloud_sdk";
 import type { ChatCompletionCreateParams } from "@cerebras/cerebras_cloud_sdk/resources/chat/completions";
@@ -350,8 +351,9 @@ export async function checkAllProviders(): Promise<ProviderHealth[]> {
   }
 
   const openaiModels = [...new Set([OPENAI_MODEL, OPENAI_REASONING_MODEL])];
+  const paidOpenAI = OPENAI_ENABLED && await canUsePaidOpenAI();
   const results = await Promise.all([
-    ...openaiModels.map((m) => probe("openai", m, OPENAI_ENABLED, () => openAICall(ping, m, 0, 120, false))),
+    ...openaiModels.map((m) => probe("openai", m, OPENAI_ENABLED, () => openAICall(ping, m, 0, 120, false, paidOpenAI))),
     probe("groq", GROQ_MODEL, Boolean(GROQ_API_KEY), () => groqCall(ping, GROQ_MODEL, 0, 120, false)),
     probe("groq", "qwen/qwen3.8-27b", Boolean(GROQ_API_KEY), () => groqCall(ping, "qwen/qwen3.8-27b", 0, 120, false)),
     probe("openrouter", OPENROUTER_MODEL, Boolean(OPENROUTER_API_KEY), () => openRouterCall(ping, OPENROUTER_MODEL, 0, 120, false)),
@@ -661,10 +663,11 @@ async function openRouterCall(
 }
 
 /** OpenAI Chat Completions. Newer model families (gpt-5, o-series) reject `temperature`, so it is left out for them. */
-async function openAICall(messages: ChatMessage[], model: string, temperature: number, maxTokens: number, jsonMode: boolean, extra: { timeoutMs?: number; schema?: { name: string; schema: Record<string, unknown> } } = {},
+async function openAICall(messages: ChatMessage[], model: string, temperature: number, maxTokens: number, jsonMode: boolean, paidOpenAI: boolean, extra: { timeoutMs?: number; schema?: { name: string; schema: Record<string, unknown> } } = {},
   scope?: QuickBreakScope,
 ): Promise<string> {
   if (!OPENAI_API_KEY) throw new Error("OPENAI_API_KEY not set");
+  if (!paidOpenAI) throw new Error("Current paid Builder subscription required for OpenAI");
   // Only the older families are known to accept `temperature`; newer ones (gpt-5, gpt-6, o-series) may reject it.
   const fixedTemp = !/^(gpt-4|gpt-3)/i.test(model);
   const requestBody = JSON.stringify({
@@ -1016,10 +1019,11 @@ export async function callModel(
     ];
   }
 
-  // OpenAI leads every chain when it is configured, whatever the role or the Gemini preference.
-  if (OPENAI_ENABLED) {
+  // Only authenticated paying Builder subscribers get the OpenAI chain.
+  const paidOpenAI = OPENAI_ENABLED && await canUsePaidOpenAI();
+  if (paidOpenAI) {
     const model = role === "reasoning" ? OPENAI_REASONING_MODEL : OPENAI_MODEL;
-    chain = [{ label: `openai:${model}`, call: (m, t, mt, j, scope) => openAICall(m, model, t, mt, j, undefined, scope) }, ...chain];
+    chain = [{ label: `openai:${model}`, call: (m, t, mt, j, scope) => openAICall(m, model, t, mt, j, paidOpenAI, undefined, scope) }, ...chain];
   }
 
   if (chain.length === 0) {
@@ -1060,7 +1064,7 @@ export async function callModel(
   // fallback providers need.
   // An OpenAI first attempt gets its own allowance on top (like Gemini), so a slow OpenAI call cannot use up the whole
   // default budget and leave no time for the fallback providers.
-  const effectiveDeadline = deadlineMs ?? (Date.now() + 9000 + (geminiFirst ? geminiTimeoutMs : 0) + (OPENAI_ENABLED ? OPENAI_TIMEOUT_MS : 0));
+  const effectiveDeadline = deadlineMs ?? (Date.now() + 9000 + (geminiFirst ? geminiTimeoutMs : 0) + (paidOpenAI ? OPENAI_TIMEOUT_MS : 0));
 
   for (const provider of chain) {
     quickBreakSignal(quickScope);
@@ -1228,7 +1232,9 @@ export async function callOpenAIStrict<T>(messages: ChatMessage[], o: { model: s
   if (!OPENAI_API_KEY) return { ok: false, requested: o.model, actual: null, ms: 0, reason: "OPENAI_API_KEY not set" };
   if (!reviewEnabled()) return { ok: false, requested: o.model, actual: null, ms: 0, reason: "OpenAI review disabled" };
   try {
-    const text = await openAICall(messages, o.model, 0, o.maxTokens, true, { timeoutMs: o.timeoutMs, schema: o.schema });
+    const paidOpenAI = await canUsePaidOpenAI();
+    if (!paidOpenAI) return { ok: false, requested: o.model, actual: null, ms: 0, reason: "Current paid Builder subscription required for OpenAI" };
+    const text = await openAICall(messages, o.model, 0, o.maxTokens, true, paidOpenAI, { timeoutMs: o.timeoutMs, schema: o.schema });
     const value = JSON.parse(extractJSONText(sanitizeModelOutput(text))) as T;
     return { ok: true, value, requested: o.model, actual: o.model, ms: Date.now() - t0 };
   } catch (err) {

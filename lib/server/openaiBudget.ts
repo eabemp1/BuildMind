@@ -8,7 +8,7 @@ export function monthlyBudgetCents(env: Record<string,string|undefined> = proces
   const raw = env[BUDGET_ENV]?.trim() ?? "";
   if (!/^[1-9][0-9]{0,6}$/.test(raw)) return 0;
   const n=Number(raw);
-  return Number.isSafeInteger(n) && n <= 1_000_000 ? n : 0;
+  return Number.isSafeInteger(n) && n <= 20_000 ? n : 0;
 }
 
 // Conservative micro-USD per token: intentionally ABOVE published Standard

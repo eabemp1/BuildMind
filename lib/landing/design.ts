@@ -6,7 +6,7 @@
  */
 import { looksPhishy, stripContactBits } from "@/lib/offers/page";
 import { inventedExperience, inventedTerms } from "@/lib/prep/experienceGuard";
-import { unsupportedNumbers } from "@/lib/distribution/engine";
+import { unsupportedNumbers } from "@/lib/distribution/numberGuard";
 
 export interface Item { title: string; text: string }
 export interface PageDesign {

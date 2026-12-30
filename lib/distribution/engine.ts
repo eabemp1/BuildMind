@@ -14,6 +14,8 @@
  * here publishes or sends anything.
  */
 import { callModelJSON } from "@/lib/ai-providers";
+import { unsupportedNumbers } from "@/lib/distribution/numberGuard";
+export { unsupportedNumbers } from "@/lib/distribution/numberGuard";
 import { analyseText, type Platform } from "@/lib/distribution/textSignals";
 import { runDiagnosis, type Diagnosis } from "@/lib/distribution/diagnose";
 import { learningPromptBlock } from "@/lib/prep/learning";
@@ -72,16 +74,6 @@ export function variantProblems(kind: PrepKind, text: string, platform: Platform
   return p;
 }
 
-/** Numbers that carry a claim (2+ digits, %, $) and are not in the allowed text. */
-export function unsupportedNumbers(text: string, allowed: string): string[] {
-  const ok = allowed.toLowerCase();
-  const found = text.match(/[$€£]?\d[\d,]*(?:\.\d+)?%?/g) ?? [];
-  return found.filter((n) => {
-    const bare = n.replace(/[$€£,]/g, "");
-    if (!/%/.test(n) && !/^[$€£]/.test(n) && bare.replace(/\.\d+/, "").length < 2) return false;
-    return !ok.includes(n.toLowerCase()) && !ok.includes(bare);
-  });
-}
 
 export function filterVariants(kind: PrepKind, platform: Platform, variants: PrepVariant[], allowedNumbers?: string, founderText?: string): PrepVariant[] {
   const seen = new Set<string>();

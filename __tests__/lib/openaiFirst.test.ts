@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const paid = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("@/lib/server/openaiEntitlement", () => ({ canUsePaidOpenAI: paid }));
 const reservation = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("@/lib/server/openaiBudget", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/server/openaiBudget")>()),
@@ -8,7 +10,7 @@ vi.mock("@/lib/server/openaiBudget", async (importOriginal) => ({
 
 const KEYS = ["OPENAI_MONTHLY_BUDGET_CENTS", "OPENAI_REASONING_MODEL", "OPENAI_API_KEY", "OPENAI_FIRST", "OPENAI_MODEL", "GROQ_API_KEY", "CEREBRAS_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "MISTRAL_API_KEY"] as const;
 const saved: Record<string, string | undefined> = {};
-beforeEach(() => { for (const k of KEYS) saved[k] = process.env[k]; process.env.OPENAI_MONTHLY_BUDGET_CENTS = "500"; reservation.mockReset().mockResolvedValue(true); vi.resetModules(); });
+beforeEach(() => { for (const k of KEYS) saved[k] = process.env[k]; process.env.OPENAI_MONTHLY_BUDGET_CENTS = "500"; reservation.mockReset().mockResolvedValue(true); paid.mockReset().mockResolvedValue(true); vi.resetModules(); });
 afterEach(() => { for (const k of KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } vi.unstubAllGlobals(); });
 
 const reply = (text: string) => ({ ok: true, status: 200, json: async () => ({ choices: [{ message: { content: text } }] }), text: async () => text });
@@ -35,6 +37,21 @@ describe("OpenAI goes first only with explicit opt-in and a monthly budget (fetc
     expect(await callModel([{ role: "user", content: "hi" }], { role: "fast" })).toBe("from groq");
     expect(urls[0]).toContain("api.openai.com");
     expect(urls.some((u) => u.includes("groq.com"))).toBe(true);
+  });
+
+  it("free, trial, anonymous or unverified sessions only use free providers; no reservation", async () => {
+    process.env.OPENAI_API_KEY = "sk-test"; process.env.OPENAI_FIRST = "on"; process.env.GROQ_API_KEY = "gsk-test";
+    paid.mockResolvedValue(false);
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (u: string) => { urls.push(u); return reply("free fallback"); }));
+    const { callModel, callOpenAIStrict, checkAllProviders } = await import("../../lib/ai-providers");
+    for (const role of ["fast", "reasoning", "fallback"] as const)
+      expect(await callModel([{role:"user",content:"hello"}],{role})).toBe("free fallback");
+    const strict = await callOpenAIStrict([{role:"user",content:"{}"}], {model:"gpt-6-luna",maxTokens:100,timeoutMs:1000,schema:{name:"x",schema:{}}});
+    expect(strict.ok).toBe(false);
+    await checkAllProviders();
+    expect(reservation).not.toHaveBeenCalled();
+    expect(urls.every(u=>!u.includes("api.openai.com"))).toBe(true);
   });
 
   it("never calls paid transport when the durable reservation denies", async () => {
