@@ -26,6 +26,8 @@ export interface ExportCategory {
   label: string;
   /** Newest-first ordering column, when the table has one. */
   orderBy?: string;
+  /** Explicit minimal projection for server-side connection records. */
+  columns?: string;
   /** True when the rows contain other people's data (for example emails typed into a signup page). */
   thirdParty?: boolean;
   /** True when the content is model-generated interpretation rather than something the founder recorded. */
@@ -95,6 +97,9 @@ export const EXPORT_CATEGORIES: ReadonlyArray<ExportCategory> = [
   { table: "venture_tracks", ownerCol: "user_id", group: "growth", label: "Venture tracks", orderBy: "created_at" },
   { table: "break_shares", ownerCol: "user_id", group: "growth", label: "Shared Break My Startup results", orderBy: "created_at" },
   { table: "testimonials", ownerCol: "user_id", group: "growth", label: "Testimonials you submitted", orderBy: "created_at" },
+  // Only human-relevant connection metadata. The internal issuer subject binding
+  // and account ID are not required (the export already identifies its owner).
+  { table: "chatgpt_mcp_grants", ownerCol: "user_id", group: "account", label: "ChatGPT connection grants (issuer, client, grant/revocation dates)", orderBy: "granted_at", columns: "issuer,client_id,granted_at,revoked_at" },
   { table: "subscriptions", ownerCol: "user_id", group: "account", label: "Subscription status" },
   { table: "ai_usage", ownerCol: "user_id", group: "account", label: "AI usage counters" },
   { table: "ai_usage_daily", ownerCol: "user_id", group: "account", label: "Daily AI usage" },
@@ -103,6 +108,10 @@ export const EXPORT_CATEGORIES: ReadonlyArray<ExportCategory> = [
 
 /** Tables that hold a user id but are deliberately not exported, with the reason shown to the user. */
 export const EXCLUDED_TABLES: ReadonlyArray<{ table: string; reason: string }> = [
+  { table: "chatgpt_mcp_issuer_accounts", reason: "Internal pseudonymous issuer account binding; connection metadata is exported separately." },
+  { table: "chatgpt_mcp_issuer_families", reason: "Internal OAuth grant-family state and revocation tombstones; account connection metadata is exported separately." },
+  { table: "chatgpt_mcp_issuer_objects", reason: "Encrypted OAuth credential and interaction state; credentials and transient protocol records are not exported." },
+  { table: "chatgpt_mcp_link_attempts", reason: "Temporary, single-use connection verification state; active grant and revocation metadata are exported separately." },
   { table: "integrations", reason: "Holds the access keys for apps you connected. Keys are never exported." },
   { table: "push_subscriptions", reason: "Holds your browser or phone's push-notification keys. Not useful as data and sensitive." },
   { table: "radar_feeds", reason: "Holds the private link to your Radar calendar feed." },
@@ -194,7 +203,7 @@ async function readAll(admin: SupabaseClient, cat: ExportCategory, userId: strin
   let order = cat.orderBy;
   for (let from = 0; from < MAX_ROWS_PER_TABLE; from += PAGE_SIZE) {
     const run = (ord?: string) => {
-      let q = admin.from(cat.table).select("*", { count: "exact" }).eq(cat.ownerCol, userId);
+      let q = admin.from(cat.table).select(cat.columns ?? "*", { count: "exact" }).eq(cat.ownerCol, userId);
       if (ord) q = q.order(ord, { ascending: false });
       return q.range(from, from + PAGE_SIZE - 1);
     };

@@ -8,13 +8,14 @@ type Behaviour = { rows?: unknown[]; error?: { code?: string; message?: string }
 /** In-memory database that records every filter so tests can prove each query is scoped to one user. */
 function fakeAdmin(by: Record<string, Behaviour> = {}) {
   const calls: Array<{ table: string; col: string | null; val: unknown }> = [];
+  const selections: Array<{ table: string; columns: string }> = [];
   return {
-    calls,
+    calls, selections,
     from(table: string) {
       const b = by[table] ?? {};
-      const state: { col: string | null; val: unknown; order: string | null } = { col: null, val: undefined, order: null };
+      const state: { col: string | null; val: unknown; order: string | null; columns: string } = { col: null, val: undefined, order: null, columns: "*" };
       const chain: any = {
-        select: () => chain,
+        select: (columns: string) => { state.columns = columns; selections.push({ table, columns }); return chain; },
         eq: (c: string, v: unknown) => { state.col = c; state.val = v; calls.push({ table, col: c, val: v }); return chain; },
         order: (o: string) => { state.order = o; return chain; },
         range: async (from: number, to: number) => {
@@ -22,7 +23,9 @@ function fakeAdmin(by: Record<string, Behaviour> = {}) {
           if (b.badOrder && state.order) return { data: null, error: { code: "42703", message: "column does not exist" }, count: null };
           if (b.error) return { data: null, error: b.error, count: null };
           const all = b.rows ?? [];
-          return { data: all.slice(from, to + 1), error: null, count: b.total ?? all.length };
+          const page = all.slice(from, to + 1);
+          const data = state.columns === "*" ? page : page.map(row => Object.fromEntries(state.columns.split(",").map(key => [key, (row as Record<string, unknown>)[key]])));
+          return { data, error: null, count: b.total ?? all.length };
         },
       };
       return chain;
@@ -53,6 +56,16 @@ describe("buildDataExport: user isolation", () => {
       expect(c.col).toBe(cat.ownerCol);
       expect(c.val).toBe("u-123");
     }
+  });
+  it("includes the founder's own ChatGPT grant metadata but not credential fields", async () => {
+    const grant = { issuer: "https://issuer.example", subject: "subject-1", client_id: "client-1", user_id: "u", granted_at: "2026-12-29T10:00:00Z", revoked_at: null, access_token: "forbidden-fixture" };
+    const admin = fakeAdmin({ chatgpt_mcp_grants: { rows: [grant] } });
+    const out = await buildDataExport(admin, { id: "u" });
+    expect(admin.calls).toContainEqual({ table: "chatgpt_mcp_grants", col: "user_id", val: "u" });
+    expect(admin.selections).toContainEqual({ table: "chatgpt_mcp_grants", columns: "issuer,client_id,granted_at,revoked_at" });
+    expect(out.tables.chatgpt_mcp_grants).toEqual([{ issuer: grant.issuer, client_id: grant.client_id, granted_at: grant.granted_at, revoked_at: null }]);
+    expect(out.manifest.find(m => m.table === "chatgpt_mcp_grants")).toMatchObject({ status: "exported", group: "account" });
+    expect(JSON.stringify(out)).not.toMatch(/forbidden-fixture|subject-1/);
   });
   it("never reads credential tables", async () => {
     const admin = fakeAdmin();

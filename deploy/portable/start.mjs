@@ -10,7 +10,7 @@ if (!/^\S{32,}$/.test(process.env.CRON_SECRET)) throw Error('Use a strong, rando
 process.env.APP_URL ||= process.env.NEXT_PUBLIC_APP_URL;
 if (process.env.APP_URL!==process.env.NEXT_PUBLIC_APP_URL) throw Error('App origins disagree');
 const tick = scheduler(process.env);
-const child = spawn(process.execPath,['node_modules/next/dist/bin/next','start','-H','0.0.0.0','-p',process.env.PORT||'3000'],{stdio:'inherit'});
+const child = spawn(process.execPath,['node_modules/next/dist/bin/next','start','-H',process.env.BM_QUALIFICATION_LOOPBACK_ONLY==='1'?'127.0.0.1':'0.0.0.0','-p',process.env.PORT||'3000'],{stdio:'inherit'});
 let timer;
 for (const signal of ['SIGTERM','SIGINT']) process.on(signal,()=>{
   clearInterval(timer);

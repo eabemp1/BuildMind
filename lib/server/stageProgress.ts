@@ -123,22 +123,38 @@ export function computeStageProgress(
   tasks: StageProgressTaskInput[] = [],
 ): StageProgress {
   const stageMilestones = milestones.filter(m => resolveMilestoneStage(m) === currentStage);
-  const completed = stageMilestones.filter(m => isMilestoneDone(m, tasks));
-  const total = stageMilestones.length;
-
   const stageMilestoneIds = new Set(stageMilestones.map(m => m.id));
-  const stageTasks = tasks.filter(t => t.milestone_id && stageMilestoneIds.has(t.milestone_id));
-  const completedTasks = stageTasks.filter(t => t.is_completed);
+  // One scan of stage tasks. Previously each milestone scanned all tasks
+  // multiple times, multiplying work on an already resource-limited server.
+  const counts = new Map<string, { total: number; done: number }>();
+  let totalTasks = 0, completedTasks = 0;
+  for (const task of tasks) {
+    if (task.milestone_id === null || !stageMilestoneIds.has(task.milestone_id)) continue;
+    const entry = counts.get(task.milestone_id) ?? { total: 0, done: 0 };
+    entry.total++;
+    if (task.milestone_id) totalTasks++;
+    if (task.is_completed) { entry.done++; if (task.milestone_id) completedTasks++; }
+    counts.set(task.milestone_id, entry);
+  }
+  const remainingTitles: string[] = [];
+  let completedMilestones = 0;
+  for (const milestone of stageMilestones) {
+    const entry = counts.get(milestone.id);
+    const done = entry && entry.total > 0 ? entry.done === entry.total : milestone.status === "completed";
+    if (done) completedMilestones++;
+    else remainingTitles.push(milestone.title);
+  }
+  const total = stageMilestones.length;
 
   return {
     stage: currentStage,
     totalMilestones: total,
-    completedMilestones: completed.length,
-    percent: total > 0 ? Math.round((completed.length / total) * 100) : 0,
-    isComplete: total > 0 && completed.length === total,
-    remainingTitles: stageMilestones.filter(m => !isMilestoneDone(m, tasks)).map(m => m.title),
-    totalTasks: stageTasks.length,
-    completedTasks: completedTasks.length,
-    taskPercent: stageTasks.length > 0 ? Math.round((completedTasks.length / stageTasks.length) * 100) : 0,
+    completedMilestones,
+    percent: total > 0 ? Math.round((completedMilestones / total) * 100) : 0,
+    isComplete: total > 0 && completedMilestones === total,
+    remainingTitles,
+    totalTasks,
+    completedTasks,
+    taskPercent: totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0,
   };
 }
