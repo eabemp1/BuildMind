@@ -1,0 +1,46 @@
+# OpenAI priority with a monthly budget (rollout gate)
+
+The code does not enable paid inference by default. The operator must apply and
+qualify the reservation ledger on an isolated database before applying the
+migration to the live Supabase database, then set an approved limit in integer
+US cents and explicitly enable `OPENAI_FIRST=on`.
+
+The existing free Groq and OpenRouter provider chains are unchanged. Every
+Chat Completions request (including strict review and on-demand provider ping)
+must reserve a conservative estimated maximum from a single shared calendar-month
+ledger before contacting OpenAI. Missing/invalid limit, unpriced model,
+oversized payload, pending timeout, database failure, denied reservation or
+exhausted balance causes fallback; the strict review keeps its existing truthful
+partial-result behavior. Reservations are monotonic, not refunded (even if the
+request times out), and can therefore under-use the authorized monthly budget.
+No user prompts, model outputs, or API keys are stored in the ledger.
+
+This is an application admission budget, not a guarantee of the provider's
+actual bill: other use of the same key/project, processing price changes, taxes,
+currency conversion, previous charges and the provider's billing rules are not
+controlled by it. Review published pricing and verify the model before enabling.
+Keep a dedicated OpenAI project and separate project-level billing alerts.
+The rate table intentionally reserves above published Standard rates and rejects
+very large model payloads. Monitor reservation and provider invoice usage.
+
+OpenAI search and embeddings have separate pricing and are not admitted under
+this text budget. They require independent opt-in (which must remain off in
+production); free research providers and non-embedding tag heuristics remain.
+The separate voice pilot/key remains disabled. Avoid activating these paths until
+their own cost admission is qualified.
+
+Production rollout order:
+1. Verify native CI and application CI for the exact merged code.
+2. Keep `OPENAI_FIRST=off` and separate paid feature flags off. Confirm no paid
+   request in staging. Apply the approved ledger migration; verify permissions
+   and exact schema.
+3. Set `OPENAI_MONTHLY_BUDGET_CENTS` to the owner's approved currency-converted
+   upper limit, `OPENAI_MODEL` and `OPENAI_REASONING_MODEL` to verified models.
+   Leave separately priced paths off. Check actual month-to-date provider usage
+   and reserve only the remaining approved spending capacity.
+4. Set `OPENAI_FIRST=on`, verify a deliberately authorized minimal request and
+   its reservation, then verify free fallback for budget exhaustion in isolated
+   staging. Keep `OPENAI_FIRST=off` as rollback; never disable the guard to
+   recover from a fault. No provider calls or live schema changes from this PR.
+
+Price references: https://developers.openai.com/api/docs/pricing

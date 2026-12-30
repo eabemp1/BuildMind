@@ -5,7 +5,13 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const KEYS = ["OPENAI_API_KEY", "OPENAI_REVIEW", "OPENAI_REVIEW_MODEL", "OPENAI_FIRST"] as const;
+const reservation = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("@/lib/server/openaiBudget", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/server/openaiBudget")>()),
+  reserveOpenAIChat: reservation,
+}));
+
+const KEYS = ["OPENAI_MONTHLY_BUDGET_CENTS", "OPENAI_API_KEY", "OPENAI_REVIEW", "OPENAI_REVIEW_MODEL", "OPENAI_FIRST"] as const;
 const saved: Record<string, string | undefined> = {};
 let user: { userId: string; plan: string } | null = { userId: "u1", plan: "builder" };
 vi.mock("@/app/api/ai/_planCheck", () => ({ getRouteUser: vi.fn(async () => user) }));
@@ -26,7 +32,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from }) }))
 const RUN = "33333333-3333-4333-8333-333333333333";
 
 
-beforeEach(() => { for (const k of KEYS) saved[k] = process.env[k]; process.env.OPENAI_API_KEY = "sk-test"; delete process.env.OPENAI_REVIEW; delete process.env.OPENAI_REVIEW_MODEL; delete process.env.OPENAI_FIRST; vi.resetModules(); user = { userId: "u1", plan: "builder" }; db.break_runs = [{ id: RUN, user_id: "u1", idea: "Quests that keep new runners consistent", payload: JSON.parse(JSON.stringify(REPORT)) }]; });
+beforeEach(() => { for (const k of KEYS) saved[k] = process.env[k]; process.env.OPENAI_API_KEY = "sk-test"; delete process.env.OPENAI_REVIEW; delete process.env.OPENAI_REVIEW_MODEL; process.env.OPENAI_FIRST = "on"; process.env.OPENAI_MONTHLY_BUDGET_CENTS = "500"; reservation.mockReset().mockResolvedValue(true); vi.resetModules(); user = { userId: "u1", plan: "builder" }; db.break_runs = [{ id: RUN, user_id: "u1", idea: "Quests that keep new runners consistent", payload: JSON.parse(JSON.stringify(REPORT)) }]; });
 afterEach(() => { for (const k of KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 const REPORT = {

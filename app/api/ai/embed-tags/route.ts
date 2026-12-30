@@ -27,6 +27,7 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
+import { monthlyBudgetCents } from "@/lib/server/openaiBudget";
 import { createClient as createAdminClient } from "@supabase/supabase-js";
 
 export const runtime = "nodejs";
@@ -151,7 +152,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // No actionable embedding provider: do not read founder memory, mutate
   // existing vectors or update timestamps. Explicit on overrides inherited off,
   // but cannot make up for a missing key.
-  const embeddingsEnabled = (process.env.OPENAI_EMBEDDINGS ?? process.env.OPENAI_FIRST ?? "on").toLowerCase() !== "off";
+  // Embedding requests are not yet metered by the text admission ledger.
+  // Require explicit opt-in and do not enable them under a text budget.
+  const embeddingsEnabled = monthlyBudgetCents() === 0 && (process.env.OPENAI_EMBEDDINGS ?? "off").toLowerCase() === "on";
   if (!embeddingsEnabled || !process.env.OPENAI_API_KEY?.trim()) {
     return NextResponse.json({
       skipped: true,
