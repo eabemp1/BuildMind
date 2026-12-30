@@ -3,7 +3,7 @@
 name: Protected founder HTTP staging qualification
 on:
   push:
-    branches: ['test/founder-hosted-http-retry-20261230']
+    branches: ['test/founder-hosted-http-final-20261231']
 permissions:
   contents: read
 concurrency:
@@ -11,13 +11,14 @@ concurrency:
   cancel-in-progress: false
 jobs:
   founder-hosted:
-    if: github.repository == 'eabemp1/BuildMind' && github.ref == 'refs/heads/test/founder-hosted-http-retry-20261230' && github.run_attempt == 1
+    if: github.repository == 'eabemp1/BuildMind' && github.ref == 'refs/heads/test/founder-hosted-http-final-20261231' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 18
     environment: founder-stage-http-20261230
     env:
       BM_APPROVED_BASE: '945db376ad40b1ad7f004fc581eabed0e1bef094'
       BM_APPROVED_TEST_SHA: ${{ vars.BM_APPROVED_TEST_SHA }}
+      BM_FOUNDER_ENVIRONMENT: founder-stage-http-20261230
       BM_FOUNDER_STAGE_APPROVED: 'aivqbmgecuwrhwqstnbz'
       BM_FOUNDER_PREFLIGHT_CONFIRMED: 'yes'
       NEXT_PUBLIC_SUPABASE_URL: https://aivqbmgecuwrhwqstnbz.supabase.co
@@ -36,7 +37,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$GITHUB_SHA" = "$BM_APPROVED_TEST_SHA"
+          node scripts/founder-http-private/approved-sha.mjs
           test "$BM_FOUNDER_STAGE_APPROVED" = aivqbmgecuwrhwqstnbz
           test "$BM_FOUNDER_PREFLIGHT_CONFIRMED" = yes
           [[ "$NEXT_PUBLIC_SUPABASE_ANON_KEY" =~ ^sb_publishable_[A-Za-z0-9_-]+$ ]]

@@ -2,12 +2,13 @@
 import assert from 'node:assert/strict';import {randomBytes} from 'node:crypto';import {pathToFileURL} from 'node:url';
 import {createClient} from '@supabase/supabase-js';import {createServerClient} from '@supabase/ssr';
 import {actors,action,cache,day,STAGE,SHA,runJourney} from './journey.mjs';import {appTransport,inspectionTransport,loginFixture} from './transport.mjs';import {startApp} from './server.mjs';import {cleanupTables,checkTables,absent,exactOwnerCount,runReadOnlyPreflight,redactPreflightFailure} from './preflight.mjs';
-const BRANCH='refs/heads/test/founder-hosted-http-retry-20261230';const MARKER='bm-founder-http-f1dc2026-1230';
+import {approvedShaMatches} from './approved-sha.mjs';
+const BRANCH='refs/heads/test/founder-hosted-http-final-20261231';const MARKER='bm-founder-http-f1dc2026-1230';
 const email=who=>`founder-qa-${actors[who].user.slice(-12)}@fixture.invalid`;
 const want=(ok,label)=>{if(!ok)throw Error(label);};
 export function validateHosted(e){
- want(e.GITHUB_ACTIONS==='true'&&e.GITHUB_REPOSITORY==='eabemp1/BuildMind'&&e.GITHUB_REF===BRANCH&&e.GITHUB_EVENT_NAME==='push'&&e.GITHUB_RUN_ATTEMPT==='1','CONTEXT');
- want(e.BM_APPROVED_BASE===SHA&&e.BM_APPROVED_TEST_SHA===e.GITHUB_SHA&&/^[a-f0-9]{40}$/.test(e.GITHUB_SHA??''),'SHA');
+ want(e.GITHUB_ACTIONS==='true'&&e.GITHUB_REPOSITORY==='eabemp1/BuildMind'&&e.GITHUB_REF===BRANCH&&e.GITHUB_EVENT_NAME==='push'&&e.GITHUB_RUN_ATTEMPT==='1'&&e.BM_FOUNDER_ENVIRONMENT==='founder-stage-http-20261230','CONTEXT');
+ want(e.BM_APPROVED_BASE===SHA&&approvedShaMatches(e.BM_APPROVED_TEST_SHA,e.GITHUB_SHA),'SHA');
  want(e.BM_FOUNDER_STAGE_APPROVED==='aivqbmgecuwrhwqstnbz'&&e.BM_FOUNDER_FIXTURE_EGRESS==='staging'&&e.NEXT_PUBLIC_SUPABASE_URL===STAGE,'STAGE');
  want(/^sb_publishable_[A-Za-z0-9_-]+$/.test(e.NEXT_PUBLIC_SUPABASE_ANON_KEY??'')&&/^sb_secret_[A-Za-z0-9_-]+$/.test(e.BM_STAGING_TEMP_SECRET??''),'KEY_FORMAT');
  const forbidden=/^(?:SUPABASE_SERVICE_ROLE_KEY|GITHUB_TOKEN|GROQ_API_KEY|OPENAI_API_KEY|CEREBRAS_API_KEY|GEMINI_API_KEY|OPENROUTER_API_KEY|MISTRAL_API_KEY|PAYSTACK_SECRET_KEY|POLAR_ACCESS_TOKEN|RESEND_API_KEY|TAVILY_API_KEY|BRAVE_API_KEY|SERPER_API_KEY|SENTRY_DSN|DATABASE_URL|CRON_SECRET|INTEGRATIONS_KEY|NEXT_PUBLIC_POSTHOG_KEY)$/;
