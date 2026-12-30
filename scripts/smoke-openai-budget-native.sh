@@ -10,7 +10,7 @@ export PGHOST="$root/sock" PGDATABASE=postgres
 psql -v ON_ERROR_STOP=1 -q <<'SQL'
 CREATE ROLE anon NOLOGIN;
 CREATE ROLE authenticated NOLOGIN;
-CREATE ROLE service_role NOLOGIN;
+CREATE ROLE service_role NOLOGIN BYPASSRLS;
 SQL
 psql -v ON_ERROR_STOP=1 -q -f supabase/migrations/20261230140000_openai_budget_reservations.sql
 psql -v ON_ERROR_STOP=1 -q <<'SQL'
