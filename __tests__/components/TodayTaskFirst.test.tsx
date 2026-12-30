@@ -22,3 +22,15 @@ describe("Today task hierarchy and scope invariants", () => {
     expect(page).toContain("recommendation_id: actionData?.intelligence?.recommendation_id");
   });
 });
+describe("confirmed action and check-in scope", () => {
+  it("does not adopt a late confirmed swap after the keyed Today view unmounts", () => {
+    expect(page).toContain("return () => { scopeMounted.current = false; }");
+    expect(page).toContain("return scopeMounted.current && current.aiAction === aiAction");
+    expect(page).toContain("commitAlternativeSwap(");
+  });
+  it("blocks check-in while the alternative is unconfirmed, and drops late acknowledgement UI writes after scope switch", () => {
+    expect(page).toContain("checkInFired.current || swapInFlight.current || swapStatus !== null");
+    expect(page).toContain("disabled={submitting || swapStatus !== null || !actionData?.action");
+    expect(page.indexOf("if (!scopeMounted.current) return;")).toBeLessThan(page.indexOf('storage.setJSON("bm_today_action", todayActionState)'));
+  });
+});
