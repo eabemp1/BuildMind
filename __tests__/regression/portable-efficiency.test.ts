@@ -66,23 +66,35 @@ describe("request work", () => {
     await readPages([urls[0]]);
     expect(fetcher).toHaveBeenCalledTimes(4);
   });
-  it("delivers to each device, loads context once and keeps weekly summaries founder-specific", async () => {
+  it.each([false, true])("delivers to each device, scopes expired cleanup and writes one summary (expiry %s)", async (expired) => {
     vi.stubEnv("CRON_SECRET", "test-only");
     vi.stubEnv("NEXT_PUBLIC_VAPID_PUBLIC_KEY", "fixture");
     vi.stubEnv("VAPID_PRIVATE_KEY", "fixture");
     const writes: string[] = [];
     const counts: string[] = [];
+    const deleted: Array<{ user: string; subscription: string }> = [];
+    const subscriptions = [0, 1, 2].map(i => ({ endpoint: `${origin}/push/${i}`, keys: { auth: `auth-${i}`, p256dh: `key-${i}` } }));
     let contextBatches = 0;
+    db.push.mockResolvedValue(undefined);
+    if (expired) db.push.mockRejectedValueOnce({ statusCode: 410 });
     db.from.mockImplementation((table: string) => {
-      let selected = "", user = "", head = false;
+      let selected = "", user = "", subscription = "", deleting = false, head = false;
       const q = {
         select(fields: string, opts?: {head: boolean}) { selected = fields; head = !!opts?.head; return q; },
-        eq(field: string, value: string) { if (field === "user_id") user = value; return q; },
+        eq(field: string, value: string) {
+          if (field === "user_id") user = value;
+          if (field === "subscription") subscription = value;
+          return q;
+        },
+        delete() { deleting = true; return q; },
         in: () => q, gt: () => q, gte: () => q, lte: () => q, neq: () => q, order: () => q,
         limit: () => q, insert: () => q, update: () => q,
         then(resolve: (r: unknown) => void) {
           let data: unknown[] = [];
-          if (table === "push_subscriptions") data = ["a","a","b"].map((id, i) => ({ user_id: id, subscription: i }));
+          if (table === "push_subscriptions") {
+            if (deleting) deleted.push({ user, subscription });
+            else data = ["a","a","b"].map((id, i) => ({ user_id: id, subscription: subscriptions[i] }));
+          }
           if (table === "founder_context" && selected.includes("momentum_score")) {
             contextBatches++;
             data = ["a","b"].map(user_id => ({ user_id, momentum_score: 65, streak: 0 }));
@@ -97,11 +109,12 @@ describe("request work", () => {
     });
     const req = new Request(origin + "/api/cron/weekly-report", { headers: { authorization: "Bearer test-only" } });
     const res = await GET(req);
-    expect((await res.json()).push_sent).toBe(3);
+    expect((await res.json()).push_sent).toBe(expired ? 2 : 3);
+    expect(deleted).toEqual(expired ? [{ user: "a", subscription: JSON.stringify(subscriptions[0]) }] : []);
     expect(db.push).toHaveBeenCalledTimes(3);
     expect(contextBatches).toBe(1);
     expect(counts.sort()).toEqual(["a", "b"]);
     expect(writes.sort()).toEqual(["a", "b"]);
-    expect(JSON.parse(db.push.mock.calls.find(([i]) => i === 2)![1]).body).toContain("3 tasks");
+    expect(JSON.parse(db.push.mock.calls.find(([sub]) => sub === subscriptions[2])![1]).body).toContain("3 tasks");
   });
 });

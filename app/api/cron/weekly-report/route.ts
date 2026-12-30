@@ -297,7 +297,10 @@ export async function GET(request: Request) {
                   await supabase
                     .from("push_subscriptions")
                     .delete()
-                    .eq("user_id", row.user_id);
+                    .eq("user_id", row.user_id)
+                    // The subscription may have been replaced since the send;
+                    // remove only the exact failed value, never every device.
+                    .eq("subscription", JSON.stringify(row.subscription));
                 }
               }
               pushErrors.push(`${row.user_id}: ${String(err).slice(0, 60)}`);
