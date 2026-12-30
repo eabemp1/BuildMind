@@ -1,0 +1,91 @@
+\set ON_ERROR_STOP on
+-- Verify on disposable native PostgreSQL. IDs and references are fictional.
+CREATE FUNCTION pg_temp.check_value(label text, actual text, expected text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN IF actual IS DISTINCT FROM expected THEN RAISE EXCEPTION '% expected %, got %',label,expected,actual; END IF;
+RAISE NOTICE 'PASS %',label; END $$;
+INSERT INTO auth.users(id,email) SELECT ('00000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,'u'||n||'@example.invalid' FROM generate_series(1,20) n;
+-- The real Polar migration adds this existing constraint value separately.
+ALTER TABLE public.subscriptions DROP CONSTRAINT subscriptions_provider_check;
+ALTER TABLE public.subscriptions ADD CONSTRAINT subscriptions_provider_check CHECK(provider IN ('paystack','stripe','polar'));
+CREATE FUNCTION pg_temp.uid(n int) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$
+ SELECT ('00000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid $$;
+CREATE FUNCTION pg_temp.ref(n int) RETURNS text LANGUAGE sql IMMUTABLE AS $$
+ SELECT 'bm-00000000-0000-4000-8000-'||lpad(n::text,12,'0') $$;
+CREATE FUNCTION pg_temp.reserve(n int, mode text DEFAULT 'live', refn int DEFAULT NULL) RETURNS text LANGUAGE sql AS $$
+ SELECT public.reserve_paystack_checkout(pg_temp.uid(n),pg_temp.ref(coalesce(refn,n)),'u'||n||'@example.invalid',mode,'PLN_fixture',44500,'GHS') $$;
+CREATE FUNCTION pg_temp.pay(n int, refn int DEFAULT NULL, tx text DEFAULT NULL, mode text DEFAULT 'live',
+  amount int DEFAULT 44500, meta uuid DEFAULT NULL, expected uuid DEFAULT NULL, start_at timestamptz DEFAULT now(),
+  paid timestamptz DEFAULT now(), end_at timestamptz DEFAULT now()+interval '30 days', sub text DEFAULT NULL, customer text DEFAULT NULL
+) RETURNS text LANGUAGE sql AS $$
+ SELECT public.apply_paystack_paid(mode,pg_temp.ref(coalesce(refn,n)),coalesce(tx,n::text),coalesce(customer,'CUS_'||n),'u'||n||'@example.invalid',
+   coalesce(sub,'SUB_'||n),'PLN_fixture',amount,'GHS',paid,start_at,end_at,coalesce(meta,pg_temp.uid(n)),expected) $$;
+
+SELECT pg_temp.check_value('authenticated cannot execute reserve',has_function_privilege('authenticated','public.reserve_paystack_checkout(uuid,text,text,text,text,integer,text)','EXECUTE')::text,'false');
+SELECT pg_temp.check_value('anonymous cannot read paid receipts',has_table_privilege('anon','public.paystack_paid_receipts','SELECT')::text,'false');
+SELECT pg_temp.check_value('service role cannot bypass receipt function',has_table_privilege('service_role','public.paystack_paid_receipts','INSERT')::text,'false');
+SELECT pg_temp.check_value('initial failure no grace',public.apply_paystack_lifecycle('live','SUB_1','CUS_1','PLN_fixture','failure','first',now(),now()),'unverified');
+SELECT pg_temp.check_value('unreserved payment denied',pg_temp.pay(1),'unverified');
+SELECT pg_temp.check_value('first attempt reserved',pg_temp.reserve(1),'reserved');
+SELECT pg_temp.check_value('second attempt held',pg_temp.reserve(1,'live',101),'existing_attempt');
+SELECT pg_temp.check_value('underprice denied',pg_temp.pay(1,amount=>15000),'ownership_mismatch');
+SELECT pg_temp.check_value('foreign callback denied',pg_temp.pay(1,expected=>pg_temp.uid(2)),'ownership_mismatch');
+SELECT pg_temp.check_value('provider metadata owner mismatch',pg_temp.pay(1,meta=>pg_temp.uid(2)),'ownership_mismatch');
+SELECT pg_temp.check_value('wrong provider plan denied',public.apply_paystack_paid('live',pg_temp.ref(1),'1','CUS_1','u1@example.invalid','SUB_1','PLN_other',44500,'GHS',now(),now(),now()+interval '30 days',pg_temp.uid(1),NULL),'ownership_mismatch');
+BEGIN;
+SELECT pg_temp.check_value('successful exact payment',pg_temp.pay(1),'applied');
+SELECT pg_temp.check_value('exact duplicate idempotent',pg_temp.pay(1),'duplicate_active');
+SELECT pg_temp.check_value('mismatching transaction on same reference denied',pg_temp.pay(1,tx=>'991'),'ownership_mismatch');
+COMMIT;
+SELECT pg_temp.check_value('amount persisted',(SELECT amount_minor::text FROM public.subscriptions WHERE user_id=pg_temp.uid(1)),'44500');
+SELECT pg_temp.check_value('receipt unique',(SELECT count(*)::text FROM public.paystack_paid_receipts WHERE user_id=pg_temp.uid(1)),'1');
+SELECT pg_temp.check_value('wrong lifecycle customer denied',public.apply_paystack_lifecycle('live','SUB_1','CUS_other','PLN_fixture','nonrenew','wrong',now(),NULL),'ownership_mismatch');
+SELECT pg_temp.check_value('wrong lifecycle subscription denied',public.apply_paystack_lifecycle('live','SUB_other','CUS_1','PLN_fixture','nonrenew','wrong2',now(),NULL),'unverified');
+SELECT pg_temp.check_value('no premature grace',public.apply_paystack_lifecycle('live','SUB_1','CUS_1','PLN_fixture','failure','early',now(),now()),'stale');
+SELECT pg_temp.check_value('nonrenew keeps paid period',public.apply_paystack_lifecycle('live','SUB_1','CUS_1','PLN_fixture','nonrenew','cancel',now(),NULL),'applied');
+SELECT pg_temp.check_value('nonrenew does not downgrade',(SELECT plan FROM public.subscriptions WHERE user_id=pg_temp.uid(1)),'builder');
+SELECT pg_temp.check_value('nonrenew keeps end',(SELECT (s.current_period_end=b.period_end)::text FROM public.subscriptions s JOIN public.paystack_entitlement_bindings b USING(user_id) WHERE s.user_id=pg_temp.uid(1)),'true');
+SELECT pg_temp.check_value('partial refund stored',public.apply_paystack_adjustment('live','refund','R1',pg_temp.ref(1),'1','GHS',15000,44500,now()),'partial');
+SELECT pg_temp.check_value('partial refund replay idempotent',public.apply_paystack_adjustment('live','refund','R1',pg_temp.ref(1),'1','GHS',15000,44500,now()),'duplicate');
+SELECT pg_temp.check_value('partial does not evict',(SELECT plan FROM public.subscriptions WHERE user_id=pg_temp.uid(1)),'builder');
+SELECT pg_temp.check_value('cumulative full processed refund terminal',public.apply_paystack_adjustment('live','refund','R2',pg_temp.ref(1),'1','GHS',29500,44500,now()),'terminal');
+SELECT pg_temp.check_value('full refund revokes exact period',(SELECT plan FROM public.subscriptions WHERE user_id=pg_temp.uid(1)),'free');
+SELECT pg_temp.check_value('receipt replay cannot resurrect',pg_temp.pay(1,start_at=>(SELECT period_start FROM public.paystack_paid_receipts WHERE mode='live' AND reference=pg_temp.ref(1)), paid=>(SELECT paid_at FROM public.paystack_paid_receipts WHERE mode='live' AND reference=pg_temp.ref(1)),end_at=>(SELECT period_end FROM public.paystack_paid_receipts WHERE mode='live' AND reference=pg_temp.ref(1))),'duplicate');
+SELECT pg_temp.check_value('test reservation allowed separately',pg_temp.reserve(2,'test'),'reserved');
+SELECT pg_temp.check_value('test receipt stored only',pg_temp.pay(2,mode=>'test'),'test_recorded');
+SELECT pg_temp.check_value('test receipt never projects Builder',(SELECT count(*)::text FROM public.subscriptions WHERE user_id=pg_temp.uid(2)),'0');
+INSERT INTO public.subscriptions(user_id,plan,status,provider,current_period_end) VALUES(pg_temp.uid(3),'builder','active','polar',now()+interval '30 days'),(pg_temp.uid(4),'builder','active','paystack',NULL);
+SELECT pg_temp.check_value('foreign provider existing access held',pg_temp.reserve(3),'legacy_or_other_provider');
+SELECT pg_temp.check_value('legacy paid access preserved',pg_temp.reserve(4),'legacy_or_other_provider');
+SELECT pg_temp.check_value('legacy remains active',(SELECT plan FROM public.subscriptions WHERE user_id=pg_temp.uid(4)),'builder');
+SELECT pg_temp.check_value('refund-before-payment reservation',pg_temp.reserve(5),'reserved');
+SELECT pg_temp.check_value('prepayment terminal tombstone',public.apply_paystack_adjustment('live','refund','R5',pg_temp.ref(5),'5','GHS',44500,44500,now()+interval '1 second'),'terminal');
+SELECT pg_temp.check_value('late success cannot grant after reverse',pg_temp.pay(5),'revoked');
+SELECT pg_temp.check_value('pre-refund remains free',(SELECT plan FROM public.subscriptions WHERE user_id=pg_temp.uid(5)),'free');
+SELECT pg_temp.check_value('historical reservation',pg_temp.reserve(6),'reserved');
+UPDATE public.paystack_checkout_commitments SET reserved_at=now()-interval '32 days' WHERE reference=pg_temp.ref(6);
+SELECT pg_temp.check_value('old paid receipt stored without current access',pg_temp.pay(6,start_at=>now()-interval '32 days',paid=>now()-interval '32 days',end_at=>now()-interval '2 days'),'historical');
+SELECT pg_temp.check_value('no old date extension',(SELECT plan FROM public.subscriptions WHERE user_id=pg_temp.uid(6)),'free');
+SELECT pg_temp.check_value('matched renewal advances exact window',pg_temp.pay(6,refn=>106,tx=>'106',start_at=>now()-interval '1 day',paid=>now()-interval '1 day',end_at=>now()+interval '29 days'),'applied');
+SELECT pg_temp.check_value('late old refund does not revoke newer cycle',public.apply_paystack_adjustment('live','refund','R6',pg_temp.ref(6),'6','GHS',44500,44500,now()),'terminal');
+SELECT pg_temp.check_value('later paid access remains',(SELECT plan FROM public.subscriptions WHERE user_id=pg_temp.uid(6)),'builder');
+SELECT pg_temp.check_value('full merchant-accepted chargeback revokes current receipt',public.apply_paystack_adjustment('live','dispute','D6',pg_temp.ref(106),'106','GHS',44500,44500,now()),'terminal');
+SELECT pg_temp.check_value('chargeback free',(SELECT plan FROM public.subscriptions WHERE user_id=pg_temp.uid(6)),'free');
+SELECT pg_temp.check_value('new checkout stays held with bound identity',pg_temp.reserve(6,'live',206),'existing_subscription');
+SELECT pg_temp.check_value('rollback attempt reservation',pg_temp.reserve(7),'reserved');
+CREATE FUNCTION public.fixture_fail_projection() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN IF NEW.user_id='00000000-0000-4000-8000-000000000007' THEN RAISE EXCEPTION 'fixture projection failure'; END IF; RETURN NEW; END; $$;
+CREATE TRIGGER fixture_fail_projection BEFORE INSERT OR UPDATE ON public.subscriptions FOR EACH ROW EXECUTE FUNCTION public.fixture_fail_projection();
+DO $$ BEGIN
+  BEGIN PERFORM pg_temp.pay(7); RAISE EXCEPTION 'projection did not fail'; EXCEPTION WHEN OTHERS THEN IF SQLERRM <> 'fixture projection failure' THEN RAISE; END IF; END;
+END $$;
+SELECT pg_temp.check_value('failed projection leaves no paid claim',(SELECT count(*)::text FROM public.paystack_paid_receipts WHERE user_id=pg_temp.uid(7)),'0');
+SELECT pg_temp.check_value('failed projection leaves no binding',(SELECT count(*)::text FROM public.paystack_entitlement_bindings WHERE user_id=pg_temp.uid(7)),'0');
+SELECT pg_temp.check_value('failed projection leaves reservation open',(SELECT (consumed_at IS NULL)::text FROM public.paystack_checkout_commitments WHERE user_id=pg_temp.uid(7)),'true');
+DROP TRIGGER fixture_fail_projection ON public.subscriptions;
+DROP FUNCTION public.fixture_fail_projection();
+SELECT pg_temp.check_value('retry after rollback grants once',pg_temp.pay(7),'applied');
+SELECT pg_temp.check_value('foreign provider race reservation',pg_temp.reserve(8),'reserved');
+INSERT INTO public.subscriptions(user_id,plan,status,provider,current_period_end) VALUES(pg_temp.uid(8),'builder','active','polar',now()+interval '30 days');
+SELECT pg_temp.check_value('late Paystack cannot overwrite Polar',pg_temp.pay(8),'legacy_or_other_provider');
+SELECT pg_temp.check_value('Polar unchanged',(SELECT provider FROM public.subscriptions WHERE user_id=pg_temp.uid(8)),'polar');
+SELECT pg_temp.check_value('foreign provider receipt not synthesized',(SELECT count(*)::text FROM public.paystack_paid_receipts WHERE user_id=pg_temp.uid(8)),'0');
