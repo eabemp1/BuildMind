@@ -45,6 +45,21 @@ describe("corrections keep history and stop counting the old entry", () => {
 });
 
 describe("test data never counts", () => {
+  it("does not let a historical test correction erase real evidence", () => {
+    const history = [ev("live", "Ama", "pilot_agreed", "1"), ev("test", "Ama", "declined", "2", { synthetic: true, corrects_id: "live" })];
+    expect(effectiveEvents(history).map(e => e.id)).toEqual(["live"]);
+    expect(tally(history)).toMatchObject({ pilotAgreed: 1, declined: 0 });
+  });
+  it("does not count a live-labelled descendant of simulated correction history", () => {
+    const history = [
+      ev("live", "Ama", "pilot_agreed", "1"),
+      ev("test", "Ama", "declined", "2", { synthetic: true, corrects_id: "live" }),
+      ev("mixed", "Ama", "replied", "3", { corrects_id: "test" }),
+      ev("mixed-child", "Ama", "paid", "4", { corrects_id: "mixed" }),
+    ];
+    expect(effectiveEvents(history).map(e => e.id)).toEqual(["live"]);
+    expect(tally(history)).toMatchObject({ pilotAgreed: 1, paid: 0 });
+  });
   it("synthetic entries are ignored by tally, receipts and the plan", () => {
     const events = [ev("1", "Fake", "paid", "2026-11-02", { synthetic: true }), ev("2", "Fake", "replied", "2026-11-02", { synthetic: true })];
     expect(tally(events)).toMatchObject({ people: 0, paid: 0, replied: 0 });
@@ -127,7 +142,7 @@ describe("known, assumed, unknown", () => {
     expect(isStale({ ...old, last_checked: "2026-11-10T00:00:00Z" }, Date.parse("2026-11-16"))).toBe(false);
   });
   it("a payment you confirmed is known, one you did not is not", () => {
-    expect(knowledge("first_revenue", [evd()], off(), [ev("1", "A", "paid", "1")]).known.join(" ")).toMatch(/paid \(you confirmed/);
+    expect(knowledge("first_revenue", [evd()], off(), [ev("1", "A", "paid", "1")]).known.join(" ")).toMatch(/reported paying \(not independently verified/);
     expect(knowledge("first_revenue", [evd()], off(), [ev("1", "A", "would_pay", "1")]).known.join(" ")).not.toMatch(/paid/);
   });
 });
@@ -160,7 +175,7 @@ describe("what Coach sees", () => {
   });
   it("experiment block counts only effective outcomes", () => {
     const e = { id: "x", goal: "g", hypothesis: "", audience: "", plan: "", status: "running", decision: null, decision_note: "", created_at: "1", updated_at: "1", events: [ev("1", "A", "paid", "1", { synthetic: true })] } as Experiment;
-    expect(experimentBlock(e)).toMatch(/Paid: 0/);
+    expect(experimentBlock(e)).toMatch(/Reported paid: 0/);
   });
 });
 

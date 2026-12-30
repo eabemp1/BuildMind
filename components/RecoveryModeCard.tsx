@@ -5,7 +5,6 @@
  * Pure UI wrapper — all logic lives in lib/recoveryMode.ts + /api/recovery-mode
  */
 import { motion } from "framer-motion";
-import { useRouter } from "next/navigation";
 import { useState, useEffect } from "react";
 import { AIErrorBoundary } from "./AIErrorBoundary";
 import { sanitizeOutput } from "@/lib/sanitizeOutput";
@@ -26,76 +25,87 @@ export interface RiskRecoveryMission {
 }
 
 interface Props {
+  projectId: string;
+  offerInactivityRecovery?: boolean;
   onComplete?: (newScore: number) => void;
   onDismiss?: () => void;
 }
 
-function RecoveryModeCardInner({ onComplete, onDismiss }: Props) {
-  const router = useRouter();
+function RecoveryModeCardInner({ projectId, offerInactivityRecovery=false, onComplete, onDismiss }: Props) {
   const [mission, setMission] = useState<ResetMission | null>(null);
   const [riskMission, setRiskMission] = useState<RiskRecoveryMission | null>(null);
   const [trigger, setTrigger] = useState<"inactivity" | "risk" | null>(null);
+  const [missionId,setMissionId]=useState<string|null>(null);
   const [loading, setLoading] = useState(true);
-  const [completing, setCompleting] = useState(false);
-  const [dismissing, setDismissing] = useState(false);
-  const [done, setDone] = useState(false);
+  const [saving,setSaving]=useState(false);
+  const [error,setError]=useState("");
+  const [evidence,setEvidence]=useState("");
+  const [done,setDone]=useState(false);
+  const [delta,setDelta]=useState(0);
   const [daysInactive, setDaysInactive] = useState(3);
-
+  const [retry,setRetry]=useState(0);
+  const acceptReceipt=(data:any)=>{
+    if(data?.projectId!==projectId || typeof data?.missionId!=="string") return false;
+    setTrigger(data.recoveryTrigger);
+    setMissionId(data.missionId);
+    setMission(data.resetMission??null);
+    setRiskMission(data.recoveryMission??null);
+    setDaysInactive(data.daysInactive??3);
+    return true;
+  };
   useEffect(() => {
-    (async () => {
+    let current=true;
+    setLoading(true);setError("");
+    (async()=>{
       try {
-        // Check what's already active first — a risk-triggered recovery
-        // already has its mission persisted (see /api/risk-signals +
-        // /api/recovery-mode POST with trigger:"risk"). POSTing blind here
-        // would always take the inactivity branch and silently overwrite
-        // that churn mission with a freshly generated, unrelated one.
-        const statusRes = await fetch("/api/recovery-mode", { cache: "no-store" });
-        const status = statusRes.ok ? await statusRes.json() : null;
-
-        if (status?.recoveryTrigger === "risk" && status?.recoveryMission) {
-          setTrigger("risk");
-          setRiskMission(status.recoveryMission);
-          setLoading(false);
-          return;
-        }
-
-        // Inactivity path (or first activation): the Reset Mission text
-        // isn't persisted, so this POST both activates Recovery Mode and
-        // generates the mission in one call — matches original behavior.
-        setTrigger("inactivity");
-        const res = await fetch("/api/recovery-mode", { method: "POST", body: JSON.stringify({}) });
-        if (res.ok) {
-          const data = await res.json();
-          setMission(data.resetMission);
-          setDaysInactive(data.daysInactive ?? 3);
-        }
-      } catch {}
-      setLoading(false);
+        const res=await fetch(`/api/recovery-mode?projectId=${encodeURIComponent(projectId)}`,{cache:"no-store"});
+        if(!res.ok) throw new Error();
+        const data=await res.json();
+        if(current && data.recoveryActive && !acceptReceipt(data)) throw new Error();
+      }catch{if(current)setError("Couldn't load this recovery. Please retry.");}
+      finally{if(current)setLoading(false);}
     })();
-  }, []);
-
-  const handleComplete = async () => {
-    setCompleting(true);
-    try {
-      const res = await fetch("/api/recovery-mode", { method: "PATCH", body: JSON.stringify({ action: "complete" }) });
-      if (res.ok) {
-        const { momentumScore } = await res.json();
-        setDone(true);
-        onComplete?.(momentumScore);
-      }
-    } catch {}
-    setCompleting(false);
+    return()=>{current=false;};
+  },[projectId,retry]);
+  const start=async()=>{
+    if(saving)return;
+    setSaving(true);setError("");
+    try{
+      const res=await fetch("/api/recovery-mode",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({projectId,trigger:"inactivity"})});
+      if(!res.ok||!acceptReceipt(await res.json())) throw new Error();
+    }catch{setError("Couldn't start this recovery. Try again or return to Today.");}
+    finally{setSaving(false);}
   };
-
-  const handleDismiss = async () => {
-    setDismissing(true);
-    try {
-      const res = await fetch("/api/recovery-mode", { method: "PATCH", body: JSON.stringify({ action: "dismiss" }) });
-      if (res.ok) onDismiss?.();
-    } catch {}
-    setDismissing(false);
+  const finish=async(outcome:"completed"|"partial"|"blocked"|"dismissed")=>{
+    if(!missionId||saving||(outcome==="completed"&&!evidence.trim()))return;
+    setSaving(true);setError("");
+    try{
+      const res=await fetch("/api/recovery-mode",{method:"PATCH",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({projectId,missionId,outcome,evidence:evidence.trim()})});
+      if(!res.ok)throw new Error();
+      const result=await res.json();
+      if(result.missionId!==missionId||result.outcome!==outcome)throw new Error();
+      if(outcome==="completed"){
+        setDelta(result.momentumDelta);setDone(true);onComplete?.(result.momentumScore);
+      }else onDismiss?.();
+    }catch{setError("Outcome not confirmed. Keep this evidence and retry.");}
+    finally{setSaving(false);}
   };
-
+  const evidenceControls=(
+    <div style={{marginBottom:14}}>
+      <label htmlFor="recovery-evidence" style={{display:"block",fontSize:13,color:"var(--bm-text2)",marginBottom:6}}>What did you actually do? (required to mark completed)</label>
+      <textarea id="recovery-evidence" value={evidence} onChange={e=>setEvidence(e.target.value)} maxLength={500}
+        rows={3} placeholder="One short note, without customer names or contact details" style={{width:"100%",padding:10,borderRadius:8,border:"1px solid var(--bm-border2)",background:"var(--bm-bg)",color:"var(--bm-text)",font:"inherit"}} />
+      {error&&<p role="alert" style={{color:"var(--bm-red)",fontSize:13}}>{error}</p>}
+    </div>
+  );
+  const otherOutcomes=(
+    <div style={{display:"flex",flexWrap:"wrap",gap:8,marginTop:10}}>
+      {([{outcome:"partial",label:"Partly done"},{outcome:"blocked",label:"Blocked"},{outcome:"dismissed",label:"Dismiss"}] as const).map(({outcome,label})=>
+        <button key={outcome} type="button" disabled={saving||!missionId} onClick={()=>finish(outcome)}
+          style={{minHeight:44,padding:"10px 12px",borderRadius:8,border:"1px solid var(--bm-border2)",background:"transparent",color:"var(--bm-text2)",font:"inherit"}}>{label}</button>)}
+    </div>
+  );
   // ── Completion state — the product's most important emotional moment ─────────
   if (done) {
     return (
@@ -125,7 +135,7 @@ function RecoveryModeCardInner({ onComplete, onDismiss }: Props) {
         </div>
         <div style={{ fontSize: 13, color: "var(--bm-text3)", lineHeight: 1.6, maxWidth: 280, margin: "0 auto" }}>
           That&apos;s the hardest part — starting again. Full mode resumes tomorrow.
-          Momentum +4.
+          {delta > 0 ? `Momentum +${delta}.` : "No additional momentum credit."}
         </div>
       </motion.div>
     );
@@ -194,44 +204,12 @@ function RecoveryModeCardInner({ onComplete, onDismiss }: Props) {
             </div>
           )}
 
-          <div style={{ display: "flex", gap: 8 }}>
-            <motion.button
-              whileHover={{ scale: 1.01 }}
-              whileTap={{ scale: 0.97 }}
-              onClick={handleComplete}
-              disabled={completing}
-              style={{
-                flex: 1,
-                padding: "15px 0",
-                borderRadius: 12,
-                border: "none",
-                background: completing ? "rgba(240,180,41,0.3)" : "var(--bm-accent)",
-                color: "#000",
-                fontWeight: 700,
-                fontSize: 15,
-                cursor: completing ? "wait" : "pointer",
-                fontFamily: "inherit",
-              }}
-            >
-              {completing ? "Saving…" : "Mark resolved"}
-            </motion.button>
-            <button
-              onClick={handleDismiss}
-              disabled={dismissing}
-              style={{
-                padding: "15px 18px",
-                borderRadius: 12,
-                border: "1px solid var(--bm-border2)",
-                background: "none",
-                color: "var(--bm-text3)",
-                fontSize: 14,
-                cursor: dismissing ? "wait" : "pointer",
-                fontFamily: "inherit",
-              }}
-            >
-              Dismiss
-            </button>
-          </div>
+          {evidenceControls}
+          <button type="button" disabled={saving||!missionId||!evidence.trim()} onClick={()=>finish("completed")}
+            style={{width:"100%",minHeight:48,borderRadius:12,border:"none",background:"var(--bm-accent)",color:"#000",fontWeight:700}}>
+            {saving?"Saving…":"Confirm intervention steps completed"}
+          </button>
+          {otherOutcomes}
         </div>
       </motion.div>
     );
@@ -263,11 +241,10 @@ function RecoveryModeCardInner({ onComplete, onDismiss }: Props) {
           Recovery Mode · {inactiveLabel}
         </div>
         <div style={{ fontSize: 15, color: "var(--bm-text)", fontWeight: 600, lineHeight: 1.4, marginBottom: 6 }}>
-          You haven&apos;t disappeared. You just stopped moving.
+          One small action can restart your work.
         </div>
         <div style={{ fontSize: 13, color: "var(--bm-text3)", lineHeight: 1.6 }}>
-          The gap between where you were and where you need to be closes with one task.
-          Not a plan. Not a reflection. One concrete action you can finish right now.
+          Choose one concrete step. Record what actually happened, or dismiss recovery if it is not useful.
         </div>
       </div>
 
@@ -300,39 +277,21 @@ function RecoveryModeCardInner({ onComplete, onDismiss }: Props) {
             <div style={{ fontSize: 12, color: "var(--bm-text3)", marginBottom: 20, lineHeight: 1.6, fontStyle: "italic", borderLeft: "2px solid rgba(240,180,41,0.3)", paddingLeft: 10 }}>
               {sanitizeOutput(mission.rationale)}
             </div>
-            <motion.button
-              whileHover={{ scale: 1.01 }}
-              whileTap={{ scale: 0.97 }}
-              onClick={handleComplete}
-              disabled={completing}
-              style={{
-                width: "100%",
-                padding: "15px 0",
-                borderRadius: 12,
-                border: "none",
-                background: completing
-                  ? "rgba(240,180,41,0.3)"
-                  : "var(--bm-accent)",
-                color: "#000",
-                fontWeight: 700,
-                fontSize: 15,
-                cursor: completing ? "wait" : "pointer",
-                fontFamily: "inherit",
-                letterSpacing: "0.01em",
-                boxShadow: completing ? "none" : "0 4px 20px rgba(240,180,41,0.2)",
-                transition: "all 0.2s",
-              }}
-            >
-              {completing ? "Saving…" : "Done — I finished it →"}
-            </motion.button>
+            {evidenceControls}
+            <button type="button" disabled={saving||!missionId||!evidence.trim()} onClick={()=>finish("completed")}
+              style={{width:"100%",minHeight:48,borderRadius:12,border:"none",background:"var(--bm-accent)",color:"#000",fontWeight:700}}>
+              {saving?"Saving…":"Done — I finished it"}
+            </button>
+            {otherOutcomes}
           </>
         ) : (
           <div style={{ textAlign: "center", padding: "12px 0" }}>
             <div style={{ fontSize: 13, color: "var(--bm-text3)", marginBottom: 12 }}>
-              Couldn&apos;t load your reset mission.
+              {error || (offerInactivityRecovery ? "Start a small recovery task when you’re ready." : "No active recovery mission for this project.")}
             </div>
             <button
-              onClick={() => router.refresh()}
+              onClick={offerInactivityRecovery ? start : () => setRetry(n=>n+1)}
+              disabled={saving}
               style={{
                 background: "none",
                 border: "1px solid var(--bm-border2)",
@@ -344,8 +303,9 @@ function RecoveryModeCardInner({ onComplete, onDismiss }: Props) {
                 borderRadius: 8,
               }}
             >
-              Try again
+              {saving ? "Starting…" : offerInactivityRecovery ? "Start recovery" : "Try again"}
             </button>
+            <button type="button" onClick={onDismiss} style={{display:"block",margin:"10px auto",minHeight:44}}>Return to Today</button>
           </div>
         )}
       </div>
@@ -353,10 +313,10 @@ function RecoveryModeCardInner({ onComplete, onDismiss }: Props) {
   );
 }
 
-export default function RecoveryModeCard({ onComplete, onDismiss }: Props) {
+export default function RecoveryModeCard({ projectId, offerInactivityRecovery, onComplete, onDismiss }: Props) {
   return (
     <AIErrorBoundary feature="Recovery Mode">
-      <RecoveryModeCardInner onComplete={onComplete} onDismiss={onDismiss} />
+      <RecoveryModeCardInner key={projectId} projectId={projectId} offerInactivityRecovery={offerInactivityRecovery} onComplete={onComplete} onDismiss={onDismiss} />
     </AIErrorBoundary>
   );
 }

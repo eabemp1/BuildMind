@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   compareFounderIntelligenceOutcome,
+  getCandidateArchetypeStats,
   recordFounderIntelligencePrediction,
   updateIntelligenceAccuracy,
 } from "../../lib/learningLoop";
@@ -330,6 +331,49 @@ describe("learningLoop: structured outcomes", () => {
     });
     expect(r).toMatchObject({ matched: false, score: 0.4 });
     expect(payloads[0]).toMatchObject({ signal_trust: "self", outcome_quality: "useful" });
+  });
+
+  it("does not learn a hit from a verified visit that the comparison did not match", async () => {
+    const { isArchetypeSuccess } = await import("../../lib/learningLoop");
+    const { builder, payloads } = makeCapturing();
+    const result = await compareFounderIntelligenceOutcome(builder, {
+      userId: "u1", recommendationId: "log-1", taskTitle: "Share a tracked link",
+      outcome: "completed", signal: { kind: "visit", count: 1, trust: "verified" },
+    });
+    expect(result).toMatchObject({ matched: false, score: 0.4 });
+    expect(isArchetypeSuccess({
+      outcome: String(payloads[0].outcome),
+      evidence_match_score: Number(payloads[0].evidence_match_score),
+      signal_kind: String(payloads[0].signal_kind),
+    })).toBe(false);
+  });
+
+  it("does not train on pending results, insufficient visits, or unexecuted work", async () => {
+    const rows = [
+      { candidate_id: "evidence_probe", outcome: "completed", signal_kind: "none", signal_trust: "self", evidence_match_score: 0.25 },
+      { candidate_id: "evidence_probe", outcome: "completed", signal_kind: "visit", signal_trust: "verified", evidence_match_score: 0.4 },
+      { candidate_id: "evidence_probe", outcome: "partial", signal_kind: "reply", signal_trust: "proof", evidence_match_score: 0.45 },
+      { candidate_id: "evidence_probe", outcome: "completed", signal_kind: "reply", signal_trust: "self", evidence_match_score: 0.4 },
+      { candidate_id: "evidence_probe", outcome: "completed", signal_kind: "reply", signal_trust: "proof", evidence_match_score: 0.75 },
+    ];
+    const query = {
+      eq: () => query, neq: () => query, not: () => query, order: () => query,
+      limit: async () => ({ data: rows, error: null }),
+    };
+    const builder = { from: () => ({ select: () => query }) };
+    expect(await getCandidateArchetypeStats(builder, "u1")).toEqual({
+      evidence_probe: { successes: 1, failures: 0 },
+    });
+  });
+
+  it("does not include nothing-yet and insufficient visits in rolling evidence accuracy", async () => {
+    const { builder } = makeSupabase({ selectAccuracyRowsResult: { data: [
+      { signal_kind: "none", signal_trust: "self", evidence_match_score: 0.25 },
+      { signal_kind: "visit", signal_trust: "verified", evidence_match_score: 0.4 },
+      { signal_kind: "reply", signal_trust: "proof", evidence_match_score: 0.75 },
+    ], error: null } });
+    const accuracy = await updateIntelligenceAccuracy(builder, "u1");
+    expect(accuracy).toMatchObject({ sample_size: 1, average_match_score: 0.75 });
   });
 
   it("accuracy reports how many scores were structured", async () => {

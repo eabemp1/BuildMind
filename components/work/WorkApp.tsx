@@ -14,6 +14,8 @@ import ScreenshotReview from "./ScreenshotReview";
 import { isChannel } from "@/lib/prep/channels";
 import { currentTodayTask, workItemLabel } from "@/lib/work/todayMatch";
 import BriefForm from "./BriefForm";
+import InterviewStarter from "./InterviewStarter";
+import { kindOfTask } from "@/lib/todayMission";
 import ResultView, { type WorkItem } from "./ResultView";
 import EvidenceDraftView from "./EvidenceDraftView";
 import Library, { type LibraryRow } from "./Library";
@@ -23,6 +25,7 @@ import { api, btn, muted, WORK_CSS } from "./ui";
 type Project = { name: string; targetUsers: string; problem: string; description: string; stage?: string } | null;
 type View =
   | { name: "catalog" }
+  | { name: "interview"; requestedProjectId?: string | null; fromToday?: boolean }
   | { name: "brief"; specId: string; given?: Record<string, string>; regenerateId?: string | null; regenerateProjectId?: string | null; expectedUpdatedAt?: string | null }
   | { name: "existing"; kind: string; task: string; missionKind?: string | null; firstStep?: string; fromToday?: boolean; prepId?: string; projectId?: string; channel?: string; todayLink?: boolean; instance?: string }
   | { name: "visual"; kind: "stress" | "pmf" | "market" | "investor" }
@@ -31,12 +34,13 @@ type View =
 
 const localDay = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
-export default function WorkApp({ outcomePilotEnabled = false, ownerId }: { outcomePilotEnabled?: boolean; ownerId?: string | null } = {}) {
+export default function WorkApp({ outcomePilotEnabled = false, surveyEvidenceEnabled = false, interviewSaveEnabled = false, ownerId }: { outcomePilotEnabled?: boolean; surveyEvidenceEnabled?: boolean; interviewSaveEnabled?: boolean; ownerId?: string | null } = {}) {
   const projectId = useActiveProjectId();
   const [tab, setTab] = React.useState<"new" | "library">("new");
   const [view, setView] = React.useState<View>({ name: "catalog" });
   const [rows, setRows] = React.useState<LibraryRow[]>([]);
   const [setup, setSetup] = React.useState(false);
+  const [libraryState, setLibraryState] = React.useState<"loading" | "ready" | "error">("loading");
   const [project, setProject] = React.useState<Project>(null);
   const [projectScope, setProjectScope] = React.useState<string | null>(null);
   const scopedProject = projectScope === projectId ? project : null;
@@ -56,12 +60,14 @@ export default function WorkApp({ outcomePilotEnabled = false, ownerId }: { outc
   React.useEffect(() => {
     setTodayTask(undefined);
     if (accountBlocked || accountInvalidated.current) return;
+    let live = true;
     fetch("/api/user/behavior-state?keys=today_action_cache", { cache: "no-store" })
       .then((r) => r.json())
       .then((j) => {
-        setTodayTask(currentTodayTask(j?.values?.today_action_cache, projectId, localDay()));
+        if (live) setTodayTask(currentTodayTask(j?.values?.today_action_cache, projectId, localDay()));
       })
-      .catch(() => setTodayTask(null));
+      .catch(() => { if (live) setTodayTask(null); });
+    return () => { live = false; };
   }, [projectId, accountBlocked]);
   const recommended = React.useMemo(() => recommendedForTask(todayTask ?? null, scopedProject?.stage, rows.map((r) => r.kind)).flatMap((r) => {
     const entry = entries.find((e) => e.id === r.id);
@@ -89,7 +95,7 @@ export default function WorkApp({ outcomePilotEnabled = false, ownerId }: { outc
       if (next === selected) return;
       selected = next;
       openVersion.current++;
-      setView(v => v.name === "brief" ? { name: "catalog" } : v);
+      setView(v => v.name === "brief" || v.name === "interview" ? { name: "catalog" } : v);
     };
     window.addEventListener(ACTIVE_PROJECT_CHANGED_EVENT, invalidateOnProjectChange);
     window.addEventListener("storage", invalidateOnProjectChange);
@@ -107,6 +113,10 @@ export default function WorkApp({ outcomePilotEnabled = false, ownerId }: { outc
     openVersion.current++;
     try {
       const p = new URLSearchParams(query);
+      if (p.get("start") === "interview") {
+        setView({ name: "interview", requestedProjectId: p.get("project"), fromToday: true });
+        return;
+      }
       const task = (p.get("task") ?? "").slice(0, 400);
       const prepId = /^[0-9a-f-]{36}$/i.test(p.get("prep") ?? "") ? (p.get("prep") as string) : undefined;
       const uuid = (v: string | null) => (/^[0-9a-f-]{36}$/i.test(v ?? "") ? (v as string) : undefined);
@@ -146,11 +156,13 @@ export default function WorkApp({ outcomePilotEnabled = false, ownerId }: { outc
   const load = React.useCallback(async () => {
     const generation = ++libraryRequest.current;
     setProject(null);
+    setLibraryState("loading");
     if (accountBlocked || accountInvalidated.current) return;
     const q = projectId ? `?projectId=${projectId}` : "";
     const r = await api<{ setup?: boolean; items?: LibraryRow[]; project?: Project }>(`/api/work/items${q}`);
     if (generation !== libraryRequest.current || getActiveProjectId() !== projectId) return;
-    if (r.ok && r.data) { setRows(r.data.items ?? []); setSetup(!!r.data.setup); setProject(r.data.project ?? null); setProjectScope(projectId); }
+    if (r.ok && r.data) { setRows(r.data.items ?? []); setSetup(!!r.data.setup); setProject(r.data.project ?? null); setProjectScope(projectId); setLibraryState("ready"); }
+    else setLibraryState("error");
   }, [projectId, accountBlocked]);
   React.useEffect(() => { void load(); return () => { libraryRequest.current++; }; }, [load]);
 
@@ -216,7 +228,7 @@ export default function WorkApp({ outcomePilotEnabled = false, ownerId }: { outc
 
   const back = () => {
     openVersion.current++;
-    if (view.name === "existing" && view.fromToday) { try { window.history.replaceState(null, "", "/work"); } catch { /* ignore */ } }
+    if ((view.name === "existing" || view.name === "interview") && view.fromToday) { try { window.history.replaceState(null, "", "/work"); } catch { /* ignore */ } }
     setView({ name: "catalog" }); setError(""); void load();
   };
 
@@ -246,11 +258,25 @@ export default function WorkApp({ outcomePilotEnabled = false, ownerId }: { outc
         </Link>
       )}
       {home && tab === "new" && (
+        <button type="button" className="wk-row wk-list" onClick={()=>{openVersion.current++;setError("");setView({name:"interview"});}}>
+          <span><strong style={{display:"block"}}>Start a customer interview</strong><span style={muted}>A ready-to-use private question guide. No AI generation.</span></span>
+          <span aria-hidden="true" className="wk-go">›</span>
+        </button>
+      )}
+      {home && tab === "new" && (
         <Catalog entries={entries} recommended={recommended} recent={rows.slice(0, 3).map((r) => ({ id: r.id, title: r.title, kind: r.kind }))} onPick={pick} onOpenItem={(id) => void openItem(id)} />
       )}
       {home && tab === "new" && <VoiceSample />}
-      {home && tab === "library" && <Library rows={rows} setup={setup} onOpen={(id, row) => void openItem(id, row)} />}
+      {home && tab === "library" && <Library rows={rows} setup={setup} state={libraryState} onRetry={() => void load()} onOpen={(id, row) => void openItem(id, row)} />}
 
+      {view.name === "interview" && (
+        projectId && (!view.requestedProjectId || view.requestedProjectId === projectId) && scopedProject?.name
+          ? <InterviewStarter key={projectId} projectId={projectId} project={scopedProject} taskHint={todayTask && kindOfTask(todayTask)==="interview" ? todayTask : null} evidenceEnabled={surveyEvidenceEnabled} saveEnabled={interviewSaveEnabled} onBack={back}/>
+          : <div className="wk-card"><button type="button" className="wk-btn" style={{...btn(),width:"fit-content"}} onClick={back}>Back to Work</button>
+            <p role="status" style={muted}>{!projectId || (view.requestedProjectId && view.requestedProjectId !== projectId) ? "Select the intended project before starting this interview." : libraryState === "loading" ? "Checking your selected project…" : "Could not read the selected project's details. Retry before opening the guide."}</p>
+            {projectId && (!view.requestedProjectId || view.requestedProjectId === projectId) && libraryState !== "loading" && <button type="button" className="wk-btn" style={btn()} onClick={()=>void load()}>Retry</button>}
+          </div>
+      )}
       {view.name === "brief" && SPEC_BY_ID[view.specId] && (
         <BriefForm key={JSON.stringify([projectId,view.specId,view.regenerateId])} spec={SPEC_BY_ID[view.specId]} project={scopedProject} given={view.given} busy={busy} error={error}
           onSubmit={(v) => void generate(view.specId, v, view.regenerateId, view.regenerateProjectId, view.expectedUpdatedAt)} onBack={back} />
@@ -283,6 +309,7 @@ export default function WorkApp({ outcomePilotEnabled = false, ownerId }: { outc
       )}
       {view.name === "result" && SPEC_BY_ID[view.item.kind] && (
         <ResultView item={view.item} spec={SPEC_BY_ID[view.item.kind]} regenerating={busy}
+          surveyEvidenceEnabled={surveyEvidenceEnabled && !!projectId && view.item.project_id === projectId && !!view.item.id}
           onRegenerate={() => void generate(view.item.kind, view.item.inputs, view.item.id, view.item.project_id, view.item.updated_at)}
           onEditBrief={() => { openVersion.current++; setError(""); setView({ name: "brief", specId: view.item.kind, given: view.item.inputs, regenerateId: view.item.id, regenerateProjectId: view.item.project_id, expectedUpdatedAt: view.item.updated_at }); }}
           onBack={back} onDeleted={back} />

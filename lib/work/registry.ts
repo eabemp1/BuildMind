@@ -85,9 +85,9 @@ export const WORK_SPECS: WorkSpec[] = [
     id: "survey", group: "validate", label: "Short survey", blurb: "Questions that reveal what people actually do",
     fields: [short("learn", "What do you need to find out?", "e.g. how students currently find part-time work"), short("audience", "Who will answer it?", "e.g. university students")],
     shape: "sections",
-    instruction: "Write a short survey as sections: 'Questions' (at most 8, each about what the person did or does today, never about what they would do in future; mix 2 multiple-choice with options written out and the rest open), 'How to run it' (where to share it and how many answers are enough to learn something), and 'What the answers mean' (how to read answers that support the idea and answers that do not). Do not ask leading questions.",
+    instruction: "Write a short survey as sections: 'Questions' (at most 8, exactly one question per bullet; each about what the person did or does today, never about what they would do in future; mix 2 multiple-choice with options written out in that same bullet and the rest open), 'How to run it' (where to share it and how many answers are enough to learn something), and 'What the answers mean' (how to read answers that support the idea and answers that do not). Do not ask leading questions.",
     craft: "Ask about the last time it happened, not about intentions: when did you last, what did you do, what did it cost. One question, one idea, no leading words like great or easy. Put the multiple-choice options in the order a person would think of them, with an other. Say how many answers make a pattern (about 15 from a narrow group beats 100 from anyone) and name the answer that would change the plan, so the founder knows in advance what would count as a no.",
-    you: "Build the form in your own tool and share it.",
+    you: "Run a real conversation in the survey workspace, or copy the questions into a form you choose and share it yourself.",
   },
   {
     id: "moat_canvas", group: "validate", label: "Competitive edge check", blurb: "Grade each claimed edge, and see where you sit among competitors",

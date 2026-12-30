@@ -1,0 +1,53 @@
+name: Today receipt native qualification
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/test_today_checkin_binding_native.py'
+      - 'scripts/test_recovery_receipts_native.py'
+      - 'scripts/test_recovery_skip_pilot_native.py'
+      - 'scripts/test_survey_observation_native.py'
+      - 'supabase/migrations/20261230110000_survey_observation_receipts.sql'
+      - 'supabase/migrations/20261230111500_recovery_skip_pilot.sql'
+      - 'scripts/test_experiment_contact_funnel_native.py'
+      - 'supabase/migrations/20261230103000_experiment_contact_funnel.sql'
+      - 'supabase/migrations/20261230105000_tracker_contact_receipt.sql'
+      - 'supabase/migrations/20261230104500_recovery_mission_receipts.sql'
+      - 'supabase/migrations/20261210000000_today_checkin_receipts.sql'
+      - 'supabase/migrations/20261211160000_today_reflection_handoff.sql'
+      - 'supabase/migrations/20261229000100_today_checkin_binding.sql'
+      - '.github/workflows/today-receipt-native-qualification.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  disposable-postgres:
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'reconcile/205-current-main-20261219' || github.head_ref == 'qualify/functional-task-loop-20261230' || github.head_ref == 'qualify/functional-founder-flow-20261230')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Qualify native PostgreSQL receipt and binding concurrency
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          command -v initdb
+          command -v pg_ctl
+          command -v psql
+          python3 scripts/test_today_checkin_binding_native.py
+          if [ -f scripts/test_recovery_receipts_native.py ]; then
+            python3 scripts/test_recovery_receipts_native.py
+          fi
+          if [ -f scripts/test_experiment_contact_funnel_native.py ]; then
+            python3 scripts/test_experiment_contact_funnel_native.py
+          fi
+          if [ -f scripts/test_recovery_skip_pilot_native.py ]; then
+            python3 scripts/test_recovery_skip_pilot_native.py
+          fi
+          if [ -f scripts/test_survey_observation_native.py ]; then
+            python3 scripts/test_survey_observation_native.py
+          fi

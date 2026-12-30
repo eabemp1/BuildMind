@@ -8,9 +8,9 @@ describe("isArchetypeSuccess", () => {
   it("needs completion", () => {
     expect(isArchetypeSuccess({ outcome: "skipped", evidence_match_score: 0.9, outcome_quality: "strong" })).toBe(false);
   });
-  it("counts structured evidence even with zero word overlap", () => {
-    expect(isArchetypeSuccess({ outcome: "completed", evidence_match_score: 0.2, evidence_references: [{ id: "x" }] })).toBe(true);
-    expect(isArchetypeSuccess({ outcome: "completed", evidence_match_score: 0.2, outcome_quality: "strong" })).toBe(true);
+  it("does not promote a saved reference or strong stamp over an evidence non-match", () => {
+    expect(isArchetypeSuccess({ outcome: "completed", evidence_match_score: 0.2, evidence_references: [{ id: "x" }] })).toBe(false);
+    expect(isArchetypeSuccess({ outcome: "completed", evidence_match_score: 0.2, outcome_quality: "strong" })).toBe(false);
   });
   it("does not count the default 'useful' stamp or a bare completion", () => {
     expect(isArchetypeSuccess({ outcome: "completed", evidence_match_score: 0.2, outcome_quality: "useful", evidence_references: [] })).toBe(false);

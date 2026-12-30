@@ -20,6 +20,7 @@ interface Props {
  */
 export function ChurnRiskInterrupt({ assessment, onBeginRecovery, onDismiss }: Props) {
   const [starting, setStarting] = useState(false);
+  const [error,setError]=useState<string|null>(null);
   const who = assessment.topAccount ?? "An account";
 
   return (
@@ -73,11 +74,12 @@ export function ChurnRiskInterrupt({ assessment, onBeginRecovery, onDismiss }: P
             ))}
           </div>
 
+          {error && <p role="alert" style={{color:"var(--bm-red)",fontSize:13}}>{error}</p>}
           <div style={{ display: "flex", gap: 8 }}>
             <button
               onClick={async () => {
-                setStarting(true);
-                try { await onBeginRecovery(); } finally { setStarting(false); }
+                setStarting(true);setError(null);
+                try { await onBeginRecovery(); } catch(e) { setError(e instanceof Error?e.message:"Recovery could not start. Please retry."); } finally { setStarting(false); }
               }}
               disabled={starting}
               style={{

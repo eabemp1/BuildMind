@@ -9,8 +9,9 @@ import { gateAIUsage } from "@/app/api/ai/_usageGate";
 import { hasAdminEnv } from "@/app/api/ai/_utils";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { generateWork } from "@/lib/work/engine";
-import { SPEC_BY_ID, WORK_SPECS } from "@/lib/work/registry";
+import { SPEC_BY_ID } from "@/lib/work/registry";
 import { getEffectivePlan } from "@/lib/server/plan";
+import { documentReservation,reserveDocument,finishDocument,releaseDocument } from "@/lib/work/documentReservation";
 import { docAccess } from "@/lib/work/access";
 import { cleanInputs } from "@/lib/work/shape";
 import { loadVoice, loadFounderName } from "@/lib/server/voice";
@@ -62,17 +63,16 @@ async function postInner(request: Request) {
     existing = r.data;
   }
   const isRegeneration = Boolean(isDoc && existing);
-  if (isDoc && !isRegeneration) {
+  const reservation = isDoc && !isRegeneration ? documentReservation(user.userId,projectId,spec.id) : null;
+  if (reservation) {
     const plan = await getEffectivePlan(user.userId);
-    if (plan !== "builder") {
-      const monthStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1)).toISOString();
-      const docKinds = WORK_SPECS.filter((x) => x.shape === "sections").map((x) => x.id);
-      const { count, error: countError } = await admin.from("work_items").select("id", { count: "exact", head: true }).eq("user_id", user.userId).in("kind", docKinds).gte("created_at", monthStart);
-      if (countError) return NextResponse.json({ ok: false, error: "Could not check your document allowance. Please try again." }, { status: 503 });
-      const access = docAccess(plan, count ?? 0);
-      if (!access.allowed) return NextResponse.json({ ok: false, error: access.message, upgradeUrl: "/upgrade" }, { status: 402 });
+    const reserved = await reserveDocument(admin,reservation,plan).catch(()=>"unavailable");
+    if(reserved !== "reserved") {
+      if(reserved === "limit") return NextResponse.json({ok:false,error:docAccess("free",2).message,upgradeUrl:"/upgrade"},{status:402});
+      return NextResponse.json({ok:false,error:"Could not reserve a document slot. Please try again."},{status:503});
     }
   }
+  try {
   // Short messages are part of the daily loop, so they use the daily-loop allowance, not the general one.
   const blocked = await gateAIUsage(user.userId, isDoc ? "general" : "core");
   if (blocked) return blocked;
@@ -91,6 +91,12 @@ async function postInner(request: Request) {
       if (!data) return NextResponse.json({ ok: false, error: "The saved draft changed while preparing. Reopen it before retrying." }, { status: 409 });
       return NextResponse.json({ ok: true, saved: true, item: data });
     }
+    if(reservation){
+      const finished=await finishDocument(admin,reservation,row.title,row.inputs,row.payload).catch(()=>({status:"unavailable",item:undefined}));
+      if((finished.status==="saved"||finished.status==="replayed")&&finished.item) return NextResponse.json({ok:true,saved:true,item:finished.item});
+      if(finished.status==="unavailable")return NextResponse.json({ok:false,error:"Could not confirm the document save. Check your Library before retrying."},{status:503});
+      return NextResponse.json({ok:true,saved:false,item:{id:null,...row}});
+    }
     const { data, error: insErr } = await admin.from("work_items").insert(row).select("*").single();
     if (insErr || !data) return NextResponse.json({ ok: true, saved: false, item: { id: null, ...row } });
     return NextResponse.json({ ok: true, saved: true, item: data });
@@ -98,6 +104,7 @@ async function postInner(request: Request) {
     if (regenerateId) return NextResponse.json({ ok: false, error: "Could not save the regenerated draft. Check the library before retrying." }, { status: 503 });
     return NextResponse.json({ ok: true, saved: false, item: { id: null, ...row } });
   }
+  } finally { if(reservation) await releaseDocument(admin,reservation); }
 }
 
 export async function POST(request: Request) {

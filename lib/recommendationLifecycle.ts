@@ -24,6 +24,7 @@ export type RecommendationLifecycleEventType =
   | "delayed"
   | "replaced"
   | "blocked"
+  | "abandoned"
   | "evidence_recorded";
 
 export type OutcomeQuality = "none" | "weak" | "useful" | "strong";
@@ -41,17 +42,20 @@ function appendEventExpression(event: RecommendationLifecycleEvent) {
   };
 }
 
-function mapOutcomeToLifecycle(outcome: string): {
+export function mapOutcomeToLifecycle(outcome: unknown): {
   outcome: ActionOutcome;
   event: RecommendationLifecycleEventType;
   quality: OutcomeQuality;
 } {
-  const normalized = outcome.toLowerCase();
+  const normalized = typeof outcome === "string" ? outcome.toLowerCase() : "";
   if (normalized === "completed" || normalized === "done") {
     return { outcome: "completed", event: "completed", quality: "useful" };
   }
   if (normalized === "blocked") {
     return { outcome: "partial", event: "blocked", quality: "weak" };
+  }
+  if (normalized === "abandoned") {
+    return { outcome: "partial", event: "abandoned", quality: "none" };
   }
   if (normalized === "skipped") {
     return { outcome: "overridden", event: "skipped", quality: "none" };
@@ -178,6 +182,7 @@ export async function markRecommendationObserved(
     outcome: string;
     founderExplanation?: string;
     evidenceProduced?: string;
+    blockedReason?: string;
   },
 ): Promise<string | null> {
   const mapped = mapOutcomeToLifecycle(params.outcome);
@@ -185,7 +190,7 @@ export async function markRecommendationObserved(
     userId: params.userId,
     recommendationId: params.recommendationId,
     event: mapped.event,
-    note: params.taskTitle,
+    note: mapped.event === "blocked" ? params.blockedReason : params.taskTitle,
     outcome: params.outcome,
     founderExplanation: params.founderExplanation,
     evidenceProduced: params.evidenceProduced,

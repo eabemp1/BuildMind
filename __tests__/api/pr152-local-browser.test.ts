@@ -62,7 +62,7 @@ function adapter(db:any) {
     }
     return q;
   },rpc:(name:string,args:any)=>{
-    if(!["complete_task_atomic","complete_today_checkin_once","complete_today_checkin_with_handoff","update_streak_atomic","update_momentum_atomic"].includes(name))throw Error("Unexpected fixture RPC");
+    if(!["complete_task_atomic","complete_today_checkin_once","complete_today_checkin_with_handoff","complete_today_checkin_with_binding","update_streak_atomic","update_momentum_atomic"].includes(name))throw Error("Unexpected fixture RPC");
     const go=async()=>{try {const p=Object.values(args);const {rows}=await db.query("SELECT * FROM public."+ident(name)+"("+p.map((_,i)=>"$"+(i+1)).join(",")+")",p);
       return {data:name.startsWith("complete_")?rows[0]:rows[0][name],error:null};} catch(e:any) {return {data:null,error:{code:e.code,message:e.message}}}};
     return {single:go,then:(a:any,b:any)=>go().then(a,b)};
@@ -85,7 +85,7 @@ it.runIf(Boolean(process.env.PGLITE_PATH && process.env.PARITY_SQL && process.en
     outcome text,note text,what_tried text,what_happened text,what_learned text,blocker text,blocker_category text,confidence integer,today_action text,created_at timestamptz);
     CREATE TABLE user_behavior_state(user_id uuid,key text,value jsonb,updated_at timestamptz,PRIMARY KEY(user_id,key));
     CREATE TABLE action_logs(user_id uuid,project_id uuid,stage text,action_shown text,outcome text,created_at timestamptz);
-    CREATE TABLE reflexion_learning_log(user_id uuid,project_id uuid,stage text,action_shown text,action_type text,outcome text,
+    CREATE TABLE reflexion_learning_log(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), recommendation_shown_at timestamptz, evidence_match_score numeric,user_id uuid,project_id uuid,stage text,action_shown text,action_type text,outcome text,
       outcome_recorded_at timestamptz,session_id text,evidence_produced text,outcome_quality text,lifecycle_events jsonb);
     GRANT SELECT,INSERT ON action_logs,reflexion_learning_log TO service_role;
     ALTER TABLE founder_context ENABLE ROW LEVEL SECURITY; ALTER TABLE projects ENABLE ROW LEVEL SECURITY;
@@ -101,6 +101,7 @@ it.runIf(Boolean(process.env.PGLITE_PATH && process.env.PARITY_SQL && process.en
   await db.exec(await readFile("supabase/migrations/20261207000000_reflection_day_key.sql","utf8"));
   await db.exec(await readFile("supabase/migrations/20261210000000_today_checkin_receipts.sql","utf8"));
   await db.exec(await readFile("supabase/migrations/20261211160000_today_reflection_handoff.sql","utf8"));
+  await db.exec(await readFile("supabase/migrations/20261229000100_today_checkin_binding.sql","utf8"));
   await db.exec("SET ROLE service_role");h.db=adapter(db);
   const s=createServer(async(req,res)=>{
     if(req.method==="GET"){

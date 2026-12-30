@@ -48,16 +48,16 @@ describe("main flow", () => {
     expect(isArchetypeSuccess({ outcome: "completed", evidence_match_score: 0.25, signal_kind: "none", evidence_references: [{}] })).toBe(false);
   });
 
-  it("Learning: repeated 'nothing' outcomes pull an approach out of first place", () => {
-    const failing = Array.from({ length: 4 }, () => resolvedRow("agent_finding", "none"));
+  it("Learning: repeated nothing-yet observations do not count as failures", () => {
+    const pending = Array.from({ length: 4 }, () => resolvedRow("agent_finding", "none"));
     const evidence = selectAgentEvidence([{
       id: "f1", title: "Freelancers chase invoices on WhatsApp", action_hint: "Message 3 freelancers on WhatsApp and ask how they chase unpaid invoices",
       confidence: 0.8, evidence_tier: "supported", source_count: 2, verification_status: "founder_verified", founder_confirmed: true,
       confirmed_at: "2026-10-21T00:00:00.000Z",
     }], NOW);
-    const state = buildFounderIntelligenceState({ ...base(), agentEvidence: evidence, learningLogs: failing as any });
-    expect(state.archetype_stats.agent_finding.failures).toBe(4);
-    expect(state.decision.top_candidate?.id).not.toBe("agent_finding");
+    const state = buildFounderIntelligenceState({ ...base(), agentEvidence: evidence, learningLogs: pending as any });
+    expect(state.archetype_stats.agent_finding).toBeUndefined();
+    expect(state.decision.top_candidate?.id).toBe("agent_finding");
   });
 
   it("Mirror: reports how outcomes were scored, honestly", () => {
@@ -73,8 +73,8 @@ describe("main flow: fake numbers do not train the ranking", () => {
     const fake = Array.from({ length: 6 }, () => ({ ...resolvedRow("evidence_probe", "payment"), signal_trust: "self" }));
     const real = [{ ...resolvedRow("evidence_probe", "none"), signal_trust: "self" }];
     const state = buildFounderIntelligenceState({ ...base(), learningLogs: [...fake, ...real] as any });
-    // six typed "payments" add nothing; the one honest "nothing" is the only evidence.
-    expect(state.archetype_stats.evidence_probe).toMatchObject({ successes: 0, failures: 1 });
+    // Neither unsupported payment claims nor an unclosed observation is actionable evidence.
+    expect(state.archetype_stats.evidence_probe).toBeUndefined();
   });
   it("verified and proven rows still count", () => {
     const rows = [{ ...resolvedRow("evidence_probe", "signup", true, "verified"), signal_trust: "verified" }, { ...resolvedRow("evidence_probe", "reply", true, "proof"), signal_trust: "proof" }];

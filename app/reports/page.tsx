@@ -20,6 +20,7 @@ import { getScoreHistory, syncScoreHistory, syncXP } from "@/lib/scoring";
 import { syncStreakFromServer } from "@/lib/plan";
 import { useFounderScorecardQuery } from "@/lib/queries";
 import PaywallGate from "@/components/PaywallGate";
+import WeeklyContactFunnel from "@/components/reports/WeeklyContactFunnel";
 import { usePlan } from "@/lib/usePlan";
 import {
   Download, FileText, Image as ImageIcon, Table2,
@@ -679,6 +680,7 @@ export default function ReportsPage() {
         <div className="bm-report-tabpanel" style={{ display: reportTab === "week" ? undefined : "none" }}>
         {/* WINS & FOCUS */}
         <SectionHead>This Week</SectionHead>
+        {reportTab === "week" && project && (!activeProjectId || activeProjectId === project.id) && <WeeklyContactFunnel key={project.id} projectId={project.id} />}
         <div style={{ display:"grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap:12, marginBottom:16 }}>
           <motion.div initial={{ opacity:0, x:-8 }} animate={{ opacity:1, x:0 }} transition={{ delay:0.3 }}
             style={{ background:"var(--bm-bg2)", border:"1px solid var(--bm-border)",
