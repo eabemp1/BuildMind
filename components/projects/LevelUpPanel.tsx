@@ -32,7 +32,7 @@ type Readiness = {
   nextStage: string | null;
   stageProgress: { completedMilestones: number; totalMilestones: number; isComplete: boolean };
   evidence: { filledSlots: number; totalSlots: number; meetsBar: boolean } | null;
-  reflection: { count: number; avgConfidence: number | null; meetsBar: boolean };
+  reflection: { count: number; confidenceCount?: number; avgConfidence: number | null; meetsBar: boolean };
   headline: string;
 };
 
@@ -219,9 +219,9 @@ export default function LevelUpPanel({
         )}
         <div>
           <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "var(--bm-text2)", marginBottom: 5 }}>
-            <span>Check in on 3 days this week, feeling confident</span><span className="bm-data">{Math.min(readiness.reflection.count, 3)}/3</span>
+            <span>Score confidence in 3 recent check-ins</span><span className="bm-data">{Math.min(readiness.reflection.confidenceCount ?? readiness.reflection.count, 3)}/3</span>
           </div>
-          <Bar value={Math.min(readiness.reflection.count, 3)} total={3} color="var(--bm-intel, #9B87F5)" />
+          <Bar value={Math.min(readiness.reflection.confidenceCount ?? readiness.reflection.count, 3)} total={3} color="var(--bm-intel, #9B87F5)" />
         </div>
       </div>
 

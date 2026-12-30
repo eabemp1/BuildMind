@@ -1,0 +1,63 @@
+name: MCP and live provider safety isolated qualification
+on:
+  push:
+    branches: ['test/mcp-live60b43-reconciliation-20261230']
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install fixture dependencies
+        run: npm ci
+      - name: Verify merged test-only source and scheduler
+        run: |
+          npm run lint
+          npm test
+          node --test deploy/portable/*.test.mjs
+      - name: Native PostgreSQL fixture binaries
+        run: |
+          bin="$(pg_config --bindir || true)"
+          if [ ! -x "$bin/initdb" ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y postgresql
+            bin="$(pg_config --bindir)"
+          fi
+          test -x "$bin/initdb"
+          echo "PGBIN=$bin" >> "$GITHUB_ENV"
+          "$bin/postgres" --version
+      - name: Native SQL ownership, revocation, concurrency and Work revision
+        run: |
+          node scripts/smoke-chatgpt-mcp-native-db.mjs
+          PATH="$PGBIN:$PATH" python3 scripts/test_work_project_scope_native.py
+          PATH="$PGBIN:$PATH" bash scripts/smoke-openai-budget-native.sh
+      - name: Build the portable container with only synthetic values
+        id: image
+        env:
+          NEXT_PUBLIC_APP_URL: https://localhost:38445
+          NEXT_PUBLIC_SUPABASE_URL: https://localhost:38443
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: fixture-public
+        run: |
+          docker build -t buildmind-mcp-qualification:fixture -f deploy/portable/Dockerfile \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --build-arg NEXT_PUBLIC_APP_URL --build-arg NEXT_PUBLIC_SUPABASE_URL \
+            --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY .
+      - name: True cgroup default-off and main-compatible public workload
+        if: steps.image.outcome == 'success'
+        run: node scripts/smoke-chatgpt-mcp-issuer-next.mjs --native --founder --profile=cgroup --phase=off
+      - name: True cgroup enabled native OAuth and six founder journeys
+        if: always() && steps.image.outcome == 'success'
+        run: node scripts/smoke-chatgpt-mcp-issuer-next.mjs --native --founder --profile=cgroup --phase=enabled
+      - name: Tear down synthetic containers
+        if: always()
+        run: |
+          for name in bm-mcp-fixture-default_off bm-mcp-fixture-issuer_and_mcp_enabled; do
+            docker rm -f "$name" >/dev/null 2>&1 || true
+          done

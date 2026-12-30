@@ -29,7 +29,7 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { STAGE_ORDER, normalizeStage } from "@/lib/stages";
 import { computeStageProgress } from "@/lib/server/stageProgress";
-import { computeStageReadiness } from "@/lib/server/stageReadiness";
+import { computeStageReadiness, summarizeStageReflectionConfidence } from "@/lib/server/stageReadiness";
 import { daysSinceActive } from "@/lib/streak";
 import type { StageReadiness } from "@/lib/server/stageReadiness";
 import type { StageEvidenceType } from "@/lib/server/stageEvidence";
@@ -117,17 +117,13 @@ export async function getProjectReadiness(
     ]);
 
   const stageProgress = computeStageProgress(milestones ?? [], currentStage, (projectTasks ?? []) as { milestone_id: string | null; is_completed?: boolean | null }[]);
-  const reflectionCount = (reflections ?? []).length;
-  const avgConfidence = reflectionCount > 0
-    ? Math.round(((reflections ?? []).reduce((s, r) => s + (r.confidence ?? 3), 0) / reflectionCount) * 10) / 10
-    : null;
+  const scoredReflections = summarizeStageReflectionConfidence(reflections ?? []);
 
   const readiness = computeStageReadiness({
     stageProgress,
     nextStage,
     evidenceRows: (evidenceRows ?? []) as { evidence_type: StageEvidenceType }[],
-    reflectionCount,
-    avgConfidence,
+    ...scoredReflections,
     overrides: overrideCount ?? 0,
     // A recorded MRR above zero is revenue the founder has already entered, so
     // the 'someone actually paid' slot should not read as empty.

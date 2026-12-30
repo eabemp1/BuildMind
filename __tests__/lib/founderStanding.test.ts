@@ -43,7 +43,7 @@ function makeReadiness(tier: ReadinessTier): StageReadiness {
       meetsBar: tier === "ready",
       missingLabels: tier === "ready" ? [] : ["a metric", "an artifact"],
     },
-    reflection: { count: 5, avgConfidence: 3.5, overrides: 0, meetsBar: true },
+    reflection: { count: 5, confidenceCount: 5, avgConfidence: 3.5, overrides: 0, meetsBar: true },
     headline: `test headline for ${tier}`,
     detail: `test detail for ${tier}`,
   };

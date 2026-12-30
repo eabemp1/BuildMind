@@ -60,6 +60,8 @@ export interface StageReadinessEvidence {
 
 export interface StageReadinessReflection {
   count: number;
+  /** Number of actual 1–5 scores, not a neutral score imputed for legacy rows. */
+  confidenceCount: number;
   avgConfidence: number | null;
   overrides: number;
   meetsBar: boolean;
@@ -77,11 +79,29 @@ export interface StageReadiness {
   detail: string;
 }
 
+/**
+ * The confidence column was added nullable to existing reflection rows
+ * (20260502000000_agentic_upgrades.sql); newer reflect-action submissions
+ * require a real integer 1–5. A legacy NULL is unknown, not a score of 3.
+ * Keep total check-ins separate from the count of measured confidence.
+ */
+export function summarizeStageReflectionConfidence(rows: readonly { confidence?: number | null }[]) {
+  const scores = rows.map(row => row.confidence).filter((score): score is number =>
+    typeof score === "number" && Number.isInteger(score) && score >= 1 && score <= 5);
+  return {
+    reflectionCount: rows.length,
+    confidenceCount: scores.length,
+    avgConfidence: scores.length ? Math.round(scores.reduce((sum, score) => sum + score, 0) / scores.length * 10) / 10 : null,
+  };
+}
+
 export function computeStageReadiness(input: {
   stageProgress: StageProgress;
   nextStage: string | null;
   evidenceRows: { evidence_type: StageEvidenceType }[];
   reflectionCount: number;
+  /** Optional for legacy callers that already supplied an average of scored rows. */
+  confidenceCount?: number;
   avgConfidence: number | null;
   overrides: number;
   derivedSlotKeys?: readonly string[];
@@ -89,12 +109,14 @@ export function computeStageReadiness(input: {
   const { stageProgress, nextStage, evidenceRows, reflectionCount, avgConfidence, overrides } = input;
   const currentStage = stageProgress.stage;
 
+  const confidenceCount = avgConfidence === null ? 0 : Math.max(0, Math.min(reflectionCount, input.confidenceCount ?? reflectionCount));
   const reflection: StageReadinessReflection = {
     count: reflectionCount,
+    confidenceCount,
     avgConfidence,
     overrides,
     meetsBar:
-      reflectionCount >= REFLECTION_MIN_COUNT &&
+      confidenceCount >= REFLECTION_MIN_COUNT &&
       avgConfidence !== null &&
       avgConfidence > REFLECTION_MIN_AVG_CONFIDENCE &&
       overrides < REFLECTION_MAX_OVERRIDES,
@@ -122,8 +144,18 @@ export function computeStageReadiness(input: {
     }
   }
 
+  // A terminal stage has no forward transition. Keep the historical internal
+  // tier (not_ready means no eligible forward move), but never tell a founder
+  // to finish work for a nonexistent next stage.
+  if (!nextStage) {
+    return {
+      tier: "not_ready", currentStage, nextStage, stageProgress, evidence, reflection,
+      headline: currentStage + " is the final stage — no forward transition to assess.",
+      detail: "The stage label alone does not prove revenue or profitability. Review actual business outcomes and choose your next execution priority in BuildMind.",
+    };
+  }
   // --- Tier decision ---
-  if (!stageProgress.isComplete || !nextStage) {
+  if (!stageProgress.isComplete) {
     return {
       tier: "not_ready",
       currentStage, nextStage, stageProgress, evidence, reflection,
@@ -143,8 +175,8 @@ export function computeStageReadiness(input: {
       currentStage, nextStage, stageProgress, evidence, reflection,
       headline: `Ready for ${nextStage} — milestones done, evidence captured, and your reflections back it up.`,
       detail: evidence
-        ? `${evidence.filledSlots}/${evidence.totalSlots} evidence items · avg confidence ${avgConfidence}/5 over ${reflectionCount} reflections.`
-        : `Avg confidence ${avgConfidence}/5 over ${reflectionCount} reflections.`,
+        ? `${evidence.filledSlots}/${evidence.totalSlots} evidence items · avg confidence ${avgConfidence}/5 over ${confidenceCount} scored reflections.`
+        : `Avg confidence ${avgConfidence}/5 over ${confidenceCount} scored reflections.`,
     };
   }
 
@@ -159,8 +191,8 @@ export function computeStageReadiness(input: {
     );
   }
   if (!reflection.meetsBar) {
-    if (reflection.count < REFLECTION_MIN_COUNT) {
-      gaps.push(`Reflections: only ${reflection.count} in the last 7 days (need ${REFLECTION_MIN_COUNT}).`);
+    if (reflection.confidenceCount < REFLECTION_MIN_COUNT) {
+      gaps.push(`Reflections: ${reflection.confidenceCount} of ${reflection.count} recent check-ins have actual confidence scores (need ${REFLECTION_MIN_COUNT} scored reflections in the last 7 days).`);
     } else if (reflection.avgConfidence !== null && reflection.avgConfidence <= REFLECTION_MIN_AVG_CONFIDENCE) {
       gaps.push(`Reflections: averaging ${reflection.avgConfidence}/5 confidence — a bit low to call this solid yet.`);
     } else if (reflection.overrides >= REFLECTION_MAX_OVERRIDES) {
