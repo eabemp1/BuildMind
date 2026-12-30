@@ -37,6 +37,7 @@ at=psql("SELECT now()")
 race(paid(9,at),paid(9,at),"applied","duplicate_active","payment_race")
 assert psql(f"SELECT count(*) FROM public.paystack_paid_receipts WHERE user_id='{uid(9)}'")=="1"
 assert psql(f"SELECT amount_minor FROM public.subscriptions WHERE user_id='{uid(9)}'")=="44500"
+assert psql(f"SELECT count(*) FROM public.paystack_payment_notice_outbox WHERE user_id='{uid(9)}'")=="2"
 assert psql(reserve(10))=="reserved"
 at=psql("SELECT now()")
 refund=f"SELECT public.apply_paystack_adjustment('live','refund','R10','{ref(10)}','10','GHS',44500,44500,'{at}');"
@@ -48,3 +49,22 @@ refund=f"SELECT public.apply_paystack_adjustment('live','refund','R11','{ref(11)
 race(paid(11,at),refund,"applied","terminal","success_before_refund_race")
 assert psql(f"SELECT plan FROM public.subscriptions WHERE user_id='{uid(11)}'")=="free"
 print("PASS concurrent checkout, receipt, reversal both orderings")
+
+# Independent foreign-provider insertion after an open commitment; concurrent
+# Paystack transaction must either detect it or atomically abort its receipt.
+assert psql(reserve(14))=="reserved"
+at=psql("SELECT now()")
+a=process(f"BEGIN;INSERT INTO public.subscriptions(user_id,plan,status,provider,provider_reference) VALUES('{uid(14)}','builder','active','polar','polar-race');SELECT pg_sleep(2);COMMIT;","foreign_race_a")
+for _ in range(80):
+    if psql("SELECT count(*) FROM pg_stat_activity WHERE application_name='foreign_race_a' AND wait_event='PgSleep'")=="1": break
+    time.sleep(.025)
+else: raise AssertionError("foreign insert not in flight")
+b=process(paid(14,at),"foreign_race_b")
+wait_lock("foreign_race_b")
+ao,ae=a.communicate(timeout=10);bo,be=b.communicate(timeout=10)
+assert a.returncode==0,(ao,ae)
+assert (b.returncode==0 and "legacy_or_other_provider" in bo) or (b.returncode!=0 and "conflicting entitlement projection" in be),(bo,be)
+assert psql(f"SELECT provider||':'||plan||':'||provider_reference FROM public.subscriptions WHERE user_id='{uid(14)}'")=="polar:builder:polar-race"
+assert psql(f"SELECT count(*) FROM public.paystack_paid_receipts WHERE user_id='{uid(14)}'")=="0"
+assert psql(f"SELECT count(*) FROM public.paystack_entitlement_bindings WHERE user_id='{uid(14)}'")=="0"
+print("PASS native foreign provider insertion race; receipt rollback")

@@ -126,6 +126,7 @@ function setupSupabaseMocks(opts: {
   };
 
   mockFrom.mockImplementation((table: string) => {
+    if (table === "subscriptions") return makeChainable({result:{data:subs.map(s=>({user_id:s.user_id,plan:"builder",status:"active",current_period_end:"2099-01-01T00:00:00Z"}))}});
     if (table === "push_subscriptions") {
       return makeChainable({
         result: { data: subs, count: subs.length },

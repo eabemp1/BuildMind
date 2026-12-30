@@ -11,6 +11,7 @@ import { formatAccessDate } from "@/lib/billing/cancellation";
 import { getPolarClient } from "@/lib/billing/polar";
 import { sendEmail } from "@/lib/email";
 import { paystackPaymentsPaused } from "@/lib/billing/paystackPause";
+import { cancelPaystackAccount } from "@/lib/billing/paystackReceipts";
 
 /**
  * app/api/billing/cancel/route.ts — v3 (fair cancellation)
@@ -28,30 +29,6 @@ type CancelBody = {
   mode?: "cancel" | "pause" | "resume";
   reason?: string;
 };
-
-async function paystackSubscriptionCall(
-  action: "disable" | "enable",
-  code: unknown,
-  token: unknown,
-): Promise<{ attempted: boolean; error: string | null }> {
-  const subscriptionCode = typeof code === "string" ? code.trim() : "";
-  const emailToken = typeof token === "string" ? token.trim() : "";
-  const secret = process.env.PAYSTACK_SECRET_KEY ?? "";
-  if (!subscriptionCode || !emailToken || !secret) return { attempted: false, error: null };
-
-  try {
-    const res = await fetch(`https://api.paystack.co/subscription/${action}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${secret}` },
-      body: JSON.stringify({ code: subscriptionCode, token: emailToken }),
-    });
-    const payload = (await res.json().catch(() => null)) as { message?: string } | null;
-    if (!res.ok) return { attempted: true, error: payload?.message ?? `Paystack ${action} failed` };
-    return { attempted: true, error: null };
-  } catch (err) {
-    return { attempted: true, error: err instanceof Error ? err.message : `Paystack ${action} failed` };
-  }
-}
 
 async function polarCancelAtPeriodEnd(subscriptionId: string, cancel: boolean): Promise<string | null> {
   try {
@@ -86,7 +63,31 @@ export async function POST(request: Request) {
   const snap = await getSubscriptionSnapshot(user.id);
   const provider = snap?.provider ?? (typeof metadata.billing_provider === "string" ? metadata.billing_provider : null);
   const subscriptionCode = snap?.providerSubscriptionId ?? metadata.billing_subscription_id;
-  const emailToken = metadata.billing_subscription_token;
+
+  // A Paystack cancellation is account-specific and provider-confirmed, even
+  // during the emergency checkout pause. Never use editable auth metadata as
+  // proof of the account or a cancellation token.
+  if (provider === "paystack") {
+    if (mode === "resume") {
+      return NextResponse.json({ ok: false, error: paystackPaymentsPaused()
+        ? "Paystack subscription renewal is temporarily paused."
+        : "Paystack renewal reactivation requires verified payment reconciliation. Contact support." },
+        { status: paystackPaymentsPaused() ? 503 : 409, headers: { "Cache-Control": "no-store" } });
+    }
+    if (mode !== "cancel" || snap?.provider !== "paystack" || !snap.providerSubscriptionId || !user.email) {
+      return NextResponse.json({ ok: false, error: "No verified Paystack cancellation record. Contact support; recurring charges have not been confirmed stopped." }, { status: 409 });
+    }
+    try {
+      const result = await cancelPaystackAccount({ userId:user.id,email:user.email.trim().toLowerCase(),
+        subscriptionCode:snap.providerSubscriptionId,customerCode:snap.providerCustomerId,periodEnd:snap.periodEnd,existingCanceledAt:snap.canceledAt });
+      return NextResponse.json({ ok:true,mode:"cancel",accessUntil:result.accessUntil,
+        message:result.periodKnown
+          ? "Paystack confirmed renewal stopped. Your existing recorded paid period is unchanged."
+          : "Paystack confirmed renewal stopped. Contact support to verify your remaining paid period." });
+    } catch {
+      return NextResponse.json({ ok:false,error:"Paystack cancellation could not be confirmed in BuildMind. Do not retry or assume renewal stopped; contact support." },{status:503});
+    }
+  }
 
   if (mode === "pause") {
     const pauseUntil = new Date(Date.now() + 30 * 86400000).toISOString();
@@ -111,17 +112,7 @@ export async function POST(request: Request) {
         );
       }
     } else {
-      if (paystackPaymentsPaused()) {
-        return NextResponse.json({ ok: false, error: "Paystack subscription renewal is temporarily paused." },
-          { status: 503, headers: { "Cache-Control": "no-store" } });
-      }
-      const res = await paystackSubscriptionCall("enable", subscriptionCode, emailToken);
-      if (res.error) {
-        return NextResponse.json(
-          { ok: false, error: "We couldn't restart your subscription with the payment provider. Nothing was changed. Please try again." },
-          { status: 502 },
-        );
-      }
+      return NextResponse.json({ ok:false,error:"No verified recurring provider to restart. Contact support." },{status:409});
     }
     const resumed = await clearScheduledCancellation(user.id);
     if (!resumed) {
@@ -135,7 +126,7 @@ export async function POST(request: Request) {
 
   // ── Cancel ────────────────────────────────────────────────────────────────
   // Stop billing at the provider first; if that fails, change nothing.
-  let providerNote: string | null = null;
+  const providerNote: string | null = null;
   if (provider === "polar" && typeof subscriptionCode === "string" && subscriptionCode) {
     const err = await polarCancelAtPeriodEnd(subscriptionCode, true);
     if (err) {
@@ -145,16 +136,7 @@ export async function POST(request: Request) {
       );
     }
   } else {
-    const res = await paystackSubscriptionCall("disable", subscriptionCode, emailToken);
-    if (res.error) {
-      return NextResponse.json(
-        { ok: false, error: "We couldn't stop your billing with the payment provider, so nothing was cancelled and you won't lose access. Please try again in a moment." },
-        { status: 502 },
-      );
-    }
-    if (!res.attempted) {
-      providerNote = "We have no recurring-billing record to stop automatically. If you were charged again, contact support and we'll refund it.";
-    }
+    return NextResponse.json({ ok:false,error:"No verified recurring provider to cancel. Contact support; renewal has not been confirmed stopped." },{status:409});
   }
 
   const { decision } = await scheduleCancellation(user.id, {

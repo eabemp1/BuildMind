@@ -6,7 +6,7 @@ const m = vi.hoisted(() => ({
   getUser: vi.fn(), admin: vi.fn(), from: vi.fn(), getUserById: vi.fn(),
   snapshot: vi.fn(), persist: vi.fn(), resolve: vi.fn(), grace: vi.fn(),
   cancel: vi.fn(), resume: vi.fn(), email: vi.fn(), owner: vi.fn(),
-  rateLimit: vi.fn(), fx: vi.fn(), polarUpdate: vi.fn(), fetch: vi.fn(),
+  rateLimit: vi.fn(), fx: vi.fn(), polarUpdate: vi.fn(), fetch: vi.fn(), cancelPaystackAccount: vi.fn(),
 }));
 
 vi.mock("next/server", () => ({ NextResponse: { json: (body: unknown, init?: ResponseInit) => Response.json(body, init) } }));
@@ -16,6 +16,7 @@ vi.mock("@/lib/billing/server", () => ({
   persistUserPlan: m.persist, resolveUserIdByEmail: m.resolve, scheduleCancellation: m.cancel,
   startPaymentGrace: m.grace, clearScheduledCancellation: m.resume, getSubscriptionSnapshot: m.snapshot,
 }));
+vi.mock("@/lib/billing/paystackReceipts", async(importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/billing/paystackReceipts")>()), cancelPaystackAccount: m.cancelPaystackAccount }));
 vi.mock("@/lib/server/rateLimit", () => ({ getClientIp: () => "fixture", rateLimitAsync: m.rateLimit }));
 vi.mock("@/lib/fx", () => ({ usdToPesewas: m.fx }));
 vi.mock("@/lib/email", () => ({ sendEmail: m.email }));
@@ -60,6 +61,7 @@ beforeEach(() => {
   m.rateLimit.mockResolvedValue({ok:true});
   m.admin.mockReturnValue({auth:{admin:{getUserById:m.getUserById}},from:m.from});
   m.from.mockImplementation((table)=>table==="subscriptions"?{select:()=>({eq:()=>({maybeSingle:async()=>({data:{is_founding_member:false}})})})}:{upsert:async()=>({error:null})});
+  m.cancelPaystackAccount.mockResolvedValue({accessUntil:PAID_END,periodKnown:true});
   m.cancel.mockResolvedValue({decision:{mode:"until_period_end",accessUntil:PAID_END},alreadyScheduled:false});
   m.resume.mockResolvedValue(true); m.email.mockResolvedValue(true);
   m.fetch.mockResolvedValue(Response.json({status:true}));
@@ -125,8 +127,8 @@ describe("emergency Paystack payment pause", () => {
   it("lets paid customers cancel Paystack renewals through the normal provider-backed route",async()=>{
     const r=await cancellation(req("/api/billing/cancel",{mode:"cancel"}));expect(r.status).toBe(200);
     expect(await r.json()).toMatchObject({ok:true,accessUntil:PAID_END});
-    expect(m.fetch).toHaveBeenCalledOnce();expect(m.fetch.mock.calls[0][0]).toBe("https://api.paystack.co/subscription/disable");
-    expect(m.cancel).toHaveBeenCalledOnce();expect(m.persist).not.toHaveBeenCalled();
+    expect(m.cancelPaystackAccount).toHaveBeenCalledWith(expect.objectContaining({userId:USER.id,email:USER.email,subscriptionCode:"SUB_fixture",periodEnd:PAID_END}));
+    expect(m.cancel).not.toHaveBeenCalled();expect(m.persist).not.toHaveBeenCalled();
   });
   it("leaves established Polar cancellation and resume controls unchanged",async()=>{
     m.snapshot.mockResolvedValue({provider:"polar",providerSubscriptionId:"POLAR_fixture",periodEnd:PAID_END});

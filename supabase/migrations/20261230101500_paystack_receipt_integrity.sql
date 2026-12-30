@@ -73,6 +73,10 @@ CREATE TABLE public.paystack_payment_adjustments (
   PRIMARY KEY(mode,kind,event_id)
 );
 CREATE INDEX paystack_adjustment_tx ON public.paystack_payment_adjustments(mode,transaction_id);
+CREATE INDEX paystack_commitments_owner ON public.paystack_checkout_commitments(user_id);
+CREATE INDEX paystack_receipts_owner ON public.paystack_paid_receipts(user_id,paid_at DESC);
+CREATE INDEX paystack_bindings_owner ON public.paystack_entitlement_bindings(user_id);
+CREATE INDEX paystack_adjustment_owner ON public.paystack_payment_adjustments(user_id,occurred_at DESC);
 CREATE TABLE public.paystack_lifecycle_receipts (
   mode text NOT NULL CHECK(mode IN ('live','test')),
   event_id text NOT NULL CHECK(length(event_id) BETWEEN 1 AND 180),
@@ -82,10 +86,27 @@ CREATE TABLE public.paystack_lifecycle_receipts (
   occurred_at timestamptz NOT NULL,
   PRIMARY KEY(mode,event_id)
 );
+CREATE INDEX paystack_lifecycle_owner ON public.paystack_lifecycle_receipts(user_id,occurred_at DESC);
+-- Durable notification intent, not a sender. No new scheduler/provider calls.
+-- Only verified current live receipt commits create rows; pending terminal
+-- reversals suppress the exact receipt notice before any future delivery.
+CREATE TABLE public.paystack_payment_notice_outbox (
+  mode text NOT NULL CHECK(mode='live'),
+  reference text NOT NULL,
+  kind text NOT NULL CHECK(kind IN ('customer_confirmation','owner_first_paid')),
+  user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  suppressed_at timestamptz,
+  delivered_at timestamptz,
+  PRIMARY KEY(mode,reference,kind),
+  FOREIGN KEY(mode,reference) REFERENCES public.paystack_paid_receipts(mode,reference) ON DELETE CASCADE
+);
+CREATE INDEX paystack_notice_owner ON public.paystack_payment_notice_outbox(user_id);
+
 DO $$
 DECLARE t text;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['paystack_checkout_commitments','paystack_paid_receipts','paystack_entitlement_bindings','paystack_payment_adjustments','paystack_lifecycle_receipts'] LOOP
+  FOREACH t IN ARRAY ARRAY['paystack_checkout_commitments','paystack_paid_receipts','paystack_entitlement_bindings','paystack_payment_adjustments','paystack_lifecycle_receipts','paystack_payment_notice_outbox'] LOOP
     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY',t);
     EXECUTE format('REVOKE ALL ON TABLE public.%I FROM PUBLIC, anon, authenticated, service_role',t);
     EXECUTE format('GRANT SELECT ON TABLE public.%I TO service_role',t);
@@ -248,6 +269,14 @@ BEGIN
            AND subscriptions.canceled_at IS NULL);
   GET DIAGNOSTICS affected=ROW_COUNT;
   IF affected<>1 THEN RAISE EXCEPTION 'Paystack conflicting entitlement projection' USING ERRCODE='40001'; END IF;
+  IF decision='applied' THEN
+    INSERT INTO public.paystack_payment_notice_outbox(mode,reference,kind,user_id)
+      VALUES('live',p_reference,'customer_confirmation',target);
+    IF initial THEN
+      INSERT INTO public.paystack_payment_notice_outbox(mode,reference,kind,user_id)
+        VALUES('live',p_reference,'owner_first_paid',target);
+    END IF;
+  END IF;
   RETURN decision;
 END $$;
 
@@ -343,6 +372,8 @@ BEGIN
     original_amount_minor,currency,occurred_at)
     VALUES(p_mode,p_kind,p_event_id,target,p_reference,p_transaction_id,p_amount_minor,p_original_amount_minor,p_currency,p_occurred_at);
   IF NOT public.paystack_terminal_adjusted(p_mode,p_transaction_id,p_reference,p_original_amount_minor,p_currency) THEN RETURN 'partial'; END IF;
+  UPDATE public.paystack_payment_notice_outbox SET suppressed_at=coalesce(suppressed_at,p_occurred_at)
+    WHERE mode=p_mode AND reference=p_reference AND user_id=target AND delivered_at IS NULL;
   SELECT * INTO b FROM public.paystack_entitlement_bindings WHERE mode=p_mode AND user_id=target FOR UPDATE;
   IF b.current_reference=p_reference AND r.user_id=target THEN
     UPDATE public.paystack_entitlement_bindings SET terminal_at=coalesce(terminal_at,p_occurred_at),grace_end=NULL
