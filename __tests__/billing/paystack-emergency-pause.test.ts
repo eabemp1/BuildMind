@@ -31,7 +31,7 @@ import { POST as cancellation } from "@/app/api/billing/cancel/route";
 import { paystackPaymentsPaused } from "@/lib/billing/paystackPause";
 
 const SECRET = "offline-test-key";
-const USER = { id: "synthetic-user", email: "founder@example.invalid" };
+const USER = { id: "00000000-0000-4000-8000-000000000006", email: "founder@example.invalid" };
 const PAID_END = "2099-01-01T00:00:00.000Z";
 const priorEnv = process.env.PAYSTACK_PAYMENT_PAUSED;
 
@@ -122,19 +122,13 @@ describe("emergency Paystack payment pause", () => {
   it("does not re-enable Paystack renewal through the resume endpoint",async()=>{
     const r=await cancellation(req("/api/billing/cancel",{mode:"resume"}));expect(r.status).toBe(503);noBillingEffects();
   });
-  it("lets paid customers cancel Paystack renewals through the normal provider-backed route",async()=>{
-    const r=await cancellation(req("/api/billing/cancel",{mode:"cancel"}));expect(r.status).toBe(200);
-    expect(await r.json()).toMatchObject({ok:true,accessUntil:PAID_END});
-    expect(m.fetch).toHaveBeenCalledOnce();expect(m.fetch.mock.calls[0][0]).toBe("https://api.paystack.co/subscription/disable");
-    expect(m.cancel).toHaveBeenCalledOnce();expect(m.persist).not.toHaveBeenCalled();
+  it("does not accept a legacy snapshot/metadata token without a verified canonical row",async()=>{
+    const r=await cancellation(req("/api/billing/cancel",{mode:"cancel"}));expect(r.status).toBe(503);noBillingEffects();
   });
-  it("leaves established Polar cancellation and resume controls unchanged",async()=>{
+  it("does not accept legacy Polar snapshot IDs without a verified canonical row",async()=>{
     m.snapshot.mockResolvedValue({provider:"polar",providerSubscriptionId:"POLAR_fixture",periodEnd:PAID_END});
-    expect((await cancellation(req("/api/billing/cancel",{mode:"resume"}))).status).toBe(200);
-    expect(m.polarUpdate).toHaveBeenCalledWith({id:"POLAR_fixture",subscriptionUpdate:{cancelAtPeriodEnd:false}});
-    expect(m.resume).toHaveBeenCalledOnce();
-    expect((await cancellation(req("/api/billing/cancel",{mode:"cancel"}))).status).toBe(200);
-    expect(m.polarUpdate).toHaveBeenCalledWith({id:"POLAR_fixture",subscriptionUpdate:{cancelAtPeriodEnd:true}});
-    expect(m.fetch).not.toHaveBeenCalled();
+    expect((await cancellation(req("/api/billing/cancel",{mode:"resume"}))).status).toBe(503);
+    expect((await cancellation(req("/api/billing/cancel",{mode:"cancel"}))).status).toBe(503);
+    noBillingEffects();
   });
 });
