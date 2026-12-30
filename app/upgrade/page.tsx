@@ -194,7 +194,7 @@ export default function UpgradePage() {
             gap: 6, marginTop: 10 }}>
             <Shield size={11} color="var(--bm-text4)" />
             <span style={{ fontSize: 11, color: "var(--bm-text4)" }}>
-              Secure checkout: Paystack in Ghana, Polar elsewhere. You are charged when you complete checkout.
+              Checkout availability is confirmed before redirect. If you already paid, do not start another payment; contact support.
             </span>
           </div>
           {trialActive && (

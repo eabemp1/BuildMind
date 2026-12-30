@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { persistUserPlan } from "@/lib/billing/server";
+import { paystackPaymentsPaused } from "@/lib/billing/paystackPause";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -76,6 +77,11 @@ export async function POST(req: NextRequest) {
 
   if (!isAuthorized(req)) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+  }
+
+  if (paystackPaymentsPaused()) {
+    return NextResponse.json({ ok: false, error: "Paystack reconciliation temporarily paused." },
+      { status: 503, headers: { "Cache-Control": "no-store" } });
   }
 
   const supabase = createAdminClient();

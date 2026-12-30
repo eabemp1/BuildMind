@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { persistUserPlan } from "@/lib/billing/server";
+import { paystackPaymentsPaused, PAYSTACK_VERIFICATION_PAUSED_MESSAGE } from "@/lib/billing/paystackPause";
 import { getClientIp, rateLimitAsync } from "@/lib/server/rateLimit";
 import { TIER_PRICE_USD, lowestTierCents } from "@/lib/billing/regionalPricing";
 import { usdToPesewas } from "@/lib/fx";
@@ -31,6 +32,10 @@ type PaystackVerifyResponse = {
 };
 
 export async function POST(req: NextRequest) {
+  if (paystackPaymentsPaused()) {
+    return NextResponse.json({ ok: false, error: PAYSTACK_VERIFICATION_PAUSED_MESSAGE },
+      { status: 503, headers: { "Cache-Control": "no-store" } });
+  }
   try {
     // F2 FIX: For authenticated routes, use user ID as the rate-limit key,
     // not IP. IP can be trivially spoofed via X-Forwarded-For. We also keep

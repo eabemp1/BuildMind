@@ -8,7 +8,7 @@
  * resolution) without hitting Supabase or Paystack.
  */
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import crypto from "node:crypto";
 
 // ── Mocks — must be declared before importing the module under test ────────
@@ -75,7 +75,10 @@ const CHARGE_SUCCESS = {
 // ── Tests ──────────────────────────────────────────────────────────────────
 
 describe("POST /api/billing/paystack/webhook", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
   beforeEach(() => {
+    vi.stubEnv("PAYSTACK_PAYMENT_PAUSED", "false");
     process.env.PAYSTACK_SECRET_KEY = TEST_SECRET;
     process.env.PAYSTACK_AMOUNT_BUILDER = "44500";
     vi.clearAllMocks();

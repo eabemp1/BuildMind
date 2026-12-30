@@ -8,7 +8,7 @@
  * discount lookup are mocked so only the route's own logic is exercised.
  */
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const { mockGetUser, mockCreatePolar, mockFounding } = vi.hoisted(() => ({
   mockGetUser: vi.fn(),
@@ -70,7 +70,10 @@ function paystackOk() {
 
 let fetchMock: ReturnType<typeof vi.fn>;
 
+afterEach(() => vi.unstubAllEnvs());
+
 beforeEach(() => {
+  vi.stubEnv("PAYSTACK_PAYMENT_PAUSED", "false");
   process.env.PAYSTACK_SECRET_KEY = "sk_test_key";
   process.env.PAYSTACK_BUILDER_PLAN_CODE = "PLN_builder_monthly";
   mockGetUser.mockReset().mockResolvedValue({ data: { user: USER }, error: null });

@@ -10,6 +10,7 @@ import {
 import { formatAccessDate } from "@/lib/billing/cancellation";
 import { getPolarClient } from "@/lib/billing/polar";
 import { sendEmail } from "@/lib/email";
+import { paystackPaymentsPaused } from "@/lib/billing/paystackPause";
 
 /**
  * app/api/billing/cancel/route.ts — v3 (fair cancellation)
@@ -110,6 +111,10 @@ export async function POST(request: Request) {
         );
       }
     } else {
+      if (paystackPaymentsPaused()) {
+        return NextResponse.json({ ok: false, error: "Paystack subscription renewal is temporarily paused." },
+          { status: 503, headers: { "Cache-Control": "no-store" } });
+      }
       const res = await paystackSubscriptionCall("enable", subscriptionCode, emailToken);
       if (res.error) {
         return NextResponse.json(

@@ -4,6 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { normalizePlan, type Plan } from "@/lib/plan";
 import { getClientIp, rateLimitAsync } from "@/lib/server/rateLimit";
 import { usdToPesewas } from "@/lib/fx";
+import { paystackPaymentsPaused, PAYSTACK_CHECKOUT_PAUSED_MESSAGE } from "@/lib/billing/paystackPause";
 import { effectiveTier, normalizeCountryCode, pickGhsPlanCode, tierPriceUsd } from "@/lib/billing/regionalPricing";
 
 /**
@@ -68,6 +69,15 @@ export async function POST(req: Request) {
   const requestedPlan = normalizePlan(body?.plan as string | undefined);
   const plan: Plan = PURCHASABLE_PLANS.includes(requestedPlan) ? requestedPlan : "builder";
 
+  // Pause the Paystack path before price lookup, FX conversion or provider initialization.
+  // Non-Paystack/Polar routing and its existing release hold are unchanged.
+  const country = resolveCountry(req, body);
+  const isGhs = GHS_COUNTRIES.has(country);
+  if (isGhs && paystackPaymentsPaused()) {
+    return NextResponse.json({ error: PAYSTACK_CHECKOUT_PAUSED_MESSAGE },
+      { status: 503, headers: { "Cache-Control": "no-store" } });
+  }
+
   // ── Founding-member discount ────────────────────────────────────────────
   // Look up whether this user was flagged eligible in app/auth/callback/route.ts
   // (via markFoundingEligible). This is a read of their OWN status only —
@@ -89,8 +99,6 @@ export async function POST(req: Request) {
   }
 
   // ── Currency routing ────────────────────────────────────────────────────────
-  const country = resolveCountry(req, body);
-  const isGhs = GHS_COUNTRIES.has(country);
   const baseUrl = appUrl(req);
 
   // Keep checkout and the webhook on the same hold; do not create a

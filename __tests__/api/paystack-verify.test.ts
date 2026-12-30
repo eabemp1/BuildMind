@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NextRequest } from "next/server";
 
 const { mockGetUser, mockPersistUserPlan } = vi.hoisted(() => ({
@@ -70,7 +70,10 @@ async function json(res: Response) {
 }
 
 describe("POST /api/billing/paystack/verify", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
   beforeEach(() => {
+    vi.stubEnv("PAYSTACK_PAYMENT_PAUSED", "false");
     vi.clearAllMocks();
     process.env.PAYSTACK_SECRET_KEY = "sk_test";
     process.env.PAYSTACK_AMOUNT_BUILDER = "44500";

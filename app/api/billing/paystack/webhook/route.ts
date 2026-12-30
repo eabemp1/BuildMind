@@ -8,6 +8,7 @@ import { recordOwnerEvent, maskEmail } from "@/lib/ownerNotify";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { FOUNDING_DISCOUNT_MULTIPLIER } from "@/lib/billing/pricing";
 import { lowestTierCents, lowestTierRatio } from "@/lib/billing/regionalPricing";
+import { paystackPaymentsPaused, holdPaystackEvent } from "@/lib/billing/paystackPause";
 
 type PaystackEvent = {
   event?: string;
@@ -133,7 +134,19 @@ export async function POST(request: Request) {
     console.error("[paystack-webhook] Failed to parse body as JSON");
     return NextResponse.json({ ok: false, error: "Invalid JSON body" }, { status: 400 });
   }
-  const eventName = event.event?.toLowerCase() ?? "";
+  const eventName = typeof event?.event === "string" ? event.event.toLowerCase() : "";
+
+  // Verify the provider signature before the hold; never claim an event or
+  // acknowledge payment processing for an unsafe/unqualified lifecycle update.
+  // Provider retries are finite, so delivery recovery/replay is an explicit release gate.
+  if (paystackPaymentsPaused()) {
+    if (holdPaystackEvent(eventName)) {
+      return NextResponse.json({ ok: false, error: "Paystack payment processing temporarily paused; retry later." },
+        { status: 503, headers: { "Cache-Control": "no-store" } });
+    }
+    // Ping and unrelated signed events have no entitlement effect and need no DB claim.
+    return NextResponse.json({ ok: true, ignored: eventName || "unknown_event" });
+  }
 
   // Idempotency guard. The key is CLAIMED before processing (so two concurrent
   // deliveries cannot both upgrade) and RELEASED if processing fails.
