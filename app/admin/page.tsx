@@ -54,8 +54,7 @@ interface AIUsageRow { user_id: string; email: string; month: string; count: num
 interface FunnelStep { step: string; label: string; count: number; drop_pct: number | null; }
 interface ActivityPoint { date: string; dau: number; wau: number; }
 interface QualitySummary { total: number; totalPass: number; totalFail: number; overallPassRate: number | null; recentPassRate: number | null; qualityAlert: string | null; dailyTrend: { date: string; pass: number; fail: number; total: number; passRate: number | null }[]; contextBreakdown: { context: string; pass: number; fail: number; total: number; passRate: number | null }[]; topRejectReasons: { reason: string; count: number }[]; }
-interface GrowthMetric { key: string; label: string; value: number | null; target: number; unit: "percent" | "count"; status: MetricStatus; detail: string; }
-interface GrowthData { generatedAt: string; summary: GrowthMetric[]; weeklyActive: { founders: number; since: string }; conversion: { activatedUsers: number; paidActivatedUsers: number }; executionBehavior: { foundersWithThreeCompletedActions: number; averageCompletedActionsPerActivatedFounder: number | null; }; }
+type GrowthData = import("@/lib/server/growthMetrics").GrowthMetricsPayload;
 interface Testimonial { id: string; user_id: string | null; display_name: string; avatar_url: string | null; streak: number; stage: string; quote: string; rating: number; is_public: boolean; source: string; created_at: string; approved_at: string | null; }
 interface DashboardPayload { users: AdminUser[]; mrr: MRRData; webhooks: WebhookEvent[]; streaks: StreakBucket[]; ai_usage: AIUsageRow[]; funnel: FunnelStep[]; activity: ActivityPoint[]; quality: QualitySummary; operator_gate: { briefing_open_rate: number; task_completion_rate: number; day: number }; last_updated: string; }
 
@@ -958,13 +957,13 @@ function GrowthTab() {
   const [error, setError] = useState("");
 
   const load = useCallback(async () => {
-    setLoading(true); setError("");
+    setLoading(true); setError(""); setData(null);
     try {
       const res = await fetch("/api/system/growth-metrics", { cache: "no-store" });
       const j = await res.json().catch(() => ({}));
-      if (!res.ok || !j?.ok) throw new Error(j?.error ?? "Failed");
+      if (!res.ok || !j?.ok || !j.data?.acquisition) throw new Error("Growth metrics unavailable. The source data could not be verified completely.");
       setData(j.data);
-    } catch (e: unknown) { setError(e instanceof Error ? e.message : "Failed"); }
+    } catch (e: unknown) { setData(null); setError(e instanceof Error ? e.message : "Growth metrics unavailable."); }
     finally { setLoading(false); }
   }, []);
 
@@ -979,7 +978,7 @@ function GrowthTab() {
         </button>
       </div>
 
-      {error && <div style={{ padding: "12px 16px", borderRadius: C.rMd, background: "rgba(224,85,85,0.07)", border: "1px solid rgba(224,85,85,0.2)", color: C.red, fontSize: 13 }}>{error}</div>}
+      {error && <div role="alert" style={{ padding: "12px 16px", borderRadius: C.rMd, background: "rgba(224,85,85,0.07)", border: "1px solid rgba(224,85,85,0.2)", color: C.red, fontSize: 13 }}>{error} No counts are shown until the source is available.</div>}
       {loading && !data && <div style={{ padding: 48, textAlign: "center", color: C.t3, fontSize: 13 }}>Loading growth metrics…</div>}
 
       {data && (
@@ -987,15 +986,15 @@ function GrowthTab() {
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 12 }}>
             {data.summary.map(m => {
               const col = statusColor(m.status);
-              const val = m.value === null ? "—" : m.unit === "percent" ? `${m.value}%` : n(m.value);
+              const val = m.value === null ? "Unavailable" : m.unit === "percent" ? `${m.value}%` : n(m.value);
               return (
                 <Card key={m.key} style={{ padding: "18px 20px" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 12 }}>
                     <span style={{ fontSize: 11, fontWeight: 700, color: C.t3, textTransform: "uppercase", letterSpacing: "0.08em", lineHeight: 1.3 }}>{m.label}</span>
-                    <Badge label={statusLabel(m.status)} color={col} bg={`${col}14`} border={`${col}33`} />
+                    <Badge label={m.status === "no_data" ? (m.value === null ? "Unknown" : "Diagnostic") : statusLabel(m.status)} color={col} bg={`${col}14`} border={`${col}33`} />
                   </div>
-                  <div style={{ fontSize: 30, fontWeight: 800, color: col, letterSpacing: "-0.04em", marginBottom: 2 }}>{val}</div>
-                  <div style={{ fontSize: 10, color: C.t4, marginBottom: 10 }}>target {m.unit === "percent" ? `${m.target}%` : n(m.target)}</div>
+                  <div style={{ fontSize: m.value === null ? 21 : 30, fontWeight: 800, color: col, letterSpacing: "-0.04em", marginBottom: 2 }}>{val}</div>
+                  <div style={{ fontSize: 10, color: C.t4, marginBottom: 10 }}>{m.status === "no_data" && m.value !== null ? "Diagnostic only; not a verified target" : `target ${m.unit === "percent" ? `${m.target}%` : n(m.target)}`}</div>
                   <p style={{ fontSize: 12, lineHeight: 1.55, color: C.t3, margin: 0 }}>{m.detail}</p>
                 </Card>
               );
@@ -1003,10 +1002,10 @@ function GrowthTab() {
           </div>
 
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12 }}>
-            <Stat label="Weekly active founders" value={`${data.weeklyActive.founders}`} sub={`since ${new Date(data.weeklyActive.since).toLocaleDateString()}`} icon={Activity} />
-            <Stat label="Paid activation" value={`${data.conversion.paidActivatedUsers} / ${data.conversion.activatedUsers}`} sub="paid / activated" icon={DollarSign} color={C.teal} />
-            <Stat label="Execution proof" value={`${data.executionBehavior.foundersWithThreeCompletedActions}`} sub="founders with 3+ completions" icon={CheckCircle2} color={C.a} />
-            <Stat label="Avg completed actions" value={data.executionBehavior.averageCompletedActionsPerActivatedFounder ?? "—"} sub="per activated founder" icon={Target} color={C.blue} />
+            <Stat label="New auth accounts today (all types)" value={data.acquisition.registeredAccountsToday} sub="Includes possible owner, test or duplicate accounts" icon={Activity} />
+            <Stat label="Builder subscription markers" value={data.acquisition.builderSubscriptionAccounts} sub="Canonical plan records; not verified access or payments" icon={DollarSign} color={C.teal} />
+            <Stat label="Completed roadmap rows" value={data.executionBehavior.completedTasks} sub="Rows marked complete, not verified unique actions" icon={CheckCircle2} color={C.a} />
+            <Stat label="Recorded full / partial learning outcomes" value={`${data.executionBehavior.completedReflexionActions} / ${data.executionBehavior.partialReflexionActions}`} sub="Separate row counts, not combined completion totals" icon={Target} color={C.blue} />
           </div>
 
           <Card style={{ padding: "18px 22px" }}>
@@ -1015,7 +1014,7 @@ function GrowthTab() {
               <span style={{ fontSize: 12, fontWeight: 700, color: C.t2, textTransform: "uppercase", letterSpacing: "0.08em" }}>Venture signal</span>
             </div>
             <p style={{ fontSize: 13, lineHeight: 1.7, color: C.t3, margin: 0 }}>
-              BuildMind looks venture-scalable when D30 retention &gt; 25%, weekly active founders &gt; 100, activated-to-paid conversion &gt; 10%, and execution data proves the product changes founder behaviour.
+              The daily target is 2 genuine new users and the weekly target is 2 first verified live payers (Ghana time). Neither is available from the current sources. Recorded activity and plan markers are diagnostic indicators, not verified growth. Unique completed actions and activation remain unavailable until reliable action identity spans the historical records.
             </p>
             <p style={{ fontSize: 11, color: C.t4, margin: "10px 0 0" }}>Generated {new Date(data.generatedAt).toLocaleString()}</p>
           </Card>

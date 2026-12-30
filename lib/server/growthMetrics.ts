@@ -1,7 +1,11 @@
-import { planFromUserMetadata } from "@/lib/plan";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 type Row = Record<string, unknown>;
+type KnownCount = number | null;
+const DAY = 86400000;
+const PAGE_SIZE = 1000;
+const MAX_PAGES = 10;
+export const GROWTH_METRICS_UNAVAILABLE = "Growth metrics unavailable: source data could not be read completely.";
 
 export type GrowthMetricStatus = "on_track" | "watch" | "below_target" | "no_data";
 
@@ -19,13 +23,24 @@ export interface GrowthMetricsPayload {
   generatedAt: string;
   summary: GrowthMetric[];
   weeklyActive: { founders: number; since: string };
-  conversion: { activatedUsers: number; paidActivatedUsers: number };
+  /** Legacy fields are retained but intentionally unknown: the historical
+   * cross-source activation and payment definitions were not provable. */
+  conversion: { activatedUsers: KnownCount; paidActivatedUsers: KnownCount };
+  acquisition: {
+    dayStart: string;
+    weekStart: string;
+    registeredAccountsToday: number;
+    genuineNewUsersToday: KnownCount;
+    firstVerifiedLivePayersThisWeek: KnownCount;
+    builderSubscriptionAccounts: number;
+  };
   executionBehavior: {
     totalTasks: number;
     completedTasks: number;
     completedReflexionActions: number;
+    partialReflexionActions: number;
     resolvedReflexionActions: number;
-    foundersWithThreeCompletedActions: number;
+    foundersWithThreeCompletedActions: KnownCount;
     averageCompletedActionsPerActivatedFounder: number | null;
   };
   cohorts: {
@@ -44,256 +59,223 @@ function date(value: unknown): Date | null {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
-function daysAgo(days: number): string {
-  return new Date(Date.now() - days * 86400000).toISOString();
-}
-
 function percent(numerator: number, denominator: number): number | null {
-  if (denominator <= 0) return null;
-  return Math.round((numerator / denominator) * 1000) / 10;
+  return denominator > 0 ? Math.round((numerator / denominator) * 1000) / 10 : null;
 }
 
-function status(value: number | null, target: number): GrowthMetricStatus {
-  if (value === null) return "no_data";
-  if (value >= target) return "on_track";
-  if (value >= target * 0.75) return "watch";
-  return "below_target";
+function incomplete(): never {
+  // No row data, backend error text or personal information crosses the API.
+  throw new Error(GROWTH_METRICS_UNAVAILABLE);
 }
 
+function appendUnique(out: Row[], seen: Set<string>, batch: Row[]) {
+  for (const row of batch) {
+    const id = text(row.id);
+    if (!id || seen.has(id)) incomplete();
+    seen.add(id);
+    out.push(row);
+  }
+}
+
+/** Count and page explicitly. A restricted server page size, error, changing
+ * count, duplicate or intentional scan bound must never become a false zero. */
 async function rows(table: string, select: string): Promise<Row[]> {
-  try {
-    const admin = createAdminClient();
-    const { data, error } = await admin.from(table).select(select);
-    if (error) return [];
-    return ((data ?? []) as unknown) as Row[];
-  } catch {
-    return [];
+  const admin = createAdminClient();
+  const out: Row[] = [];
+  const seen = new Set<string>();
+  let total: number | null = null;
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const { data, error, count } = await admin.from(table)
+      .select(select, { count: "exact" })
+      .order("id", { ascending: true })
+      .range(out.length, out.length + PAGE_SIZE - 1);
+    if (error || !Array.isArray(data) || count == null || !Number.isSafeInteger(count) || count < 0) incomplete();
+    if (total !== null && count !== total) incomplete();
+    total = count;
+    if (total > PAGE_SIZE * MAX_PAGES) incomplete();
+    appendUnique(out, seen, data as unknown as Row[]);
+    if (out.length === total) return out;
+    if (data.length === 0 || out.length > total) incomplete();
   }
+  return incomplete();
 }
 
+/** Auth listUsers may omit pagination headers for a single page. Continue
+ * through an explicit terminal empty page when no usable total is provided.
+ * Never trust a short page alone or the SDK's default zero total. */
 async function authUsers(): Promise<Row[]> {
-  try {
-    const admin = createAdminClient();
-    const out: Row[] = [];
-    for (let page = 1; page <= 10; page += 1) {
-      const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 1000 });
-      if (error) throw error;
-      const batch = (data.users ?? []) as unknown as Row[];
-      out.push(...batch);
-      if (batch.length < 1000) break;
+  const admin = createAdminClient();
+  const out: Row[] = [];
+  const seen = new Set<string>();
+  let total: number | null = null;
+  for (let page = 1; page <= MAX_PAGES + 1; page += 1) {
+    const { data, error } = await admin.auth.admin.listUsers({ page, perPage: PAGE_SIZE });
+    if (error || !Array.isArray(data.users)) incomplete();
+    const reported = data.total;
+    if (typeof reported === "number" && reported > 0) {
+      if (!Number.isSafeInteger(reported) || reported > PAGE_SIZE * MAX_PAGES || (total !== null && total !== reported)) incomplete();
+      total = reported;
     }
-    return out;
-  } catch {
-    return [];
+    const batch = data.users as unknown as Row[];
+    // Only use the account identity and creation timestamp; no metadata flags.
+    appendUnique(out, seen, batch.map(row => {
+      if (!date(row.created_at)) incomplete();
+      return { id: row.id, created_at: row.created_at };
+    }));
+    if (out.length > PAGE_SIZE * MAX_PAGES || (total !== null && out.length > total)) incomplete();
+    if (total !== null && out.length === total) return out;
+    if (batch.length === 0) {
+      if (total !== null && out.length !== total) incomplete();
+      return out;
+    }
   }
+  return incomplete();
 }
 
-function record(map: Map<string, Date[]>, userId: string | null, rawDate: unknown) {
-  if (!userId) return;
+function record(map: Map<string, Date[]>, userId: string | null, rawDate: unknown, knownUsers: Set<string>, now: Date) {
+  if (!userId || !knownUsers.has(userId)) return;
   const d = date(rawDate);
-  if (!d) return;
+  if (!d || d > now) return;
   const existing = map.get(userId) ?? [];
   existing.push(d);
   map.set(userId, existing);
 }
 
-function increment(map: Map<string, number>, userId: string | null) {
-  if (!userId) return;
-  map.set(userId, (map.get(userId) ?? 0) + 1);
+/** Ghana currently uses UTC; explicitly derive the calendar day in
+ * Africa/Accra and Monday week boundary rather than a rolling 24h/7d window. */
+function growthWindows(now: Date) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Africa/Accra", year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(now);
+  const value = (kind: Intl.DateTimeFormatPartTypes) => parts.find(p => p.type === kind)!.value;
+  const day = new Date(`${value("year")}-${value("month")}-${value("day")}T00:00:00.000Z`);
+  const week = new Date(day.getTime() - ((day.getUTCDay() + 6) % 7) * DAY);
+  return { day, week };
 }
 
-export async function getGrowthMetrics(): Promise<GrowthMetricsPayload> {
-  const [
-    users,
-    profiles,
-    contexts,
-    projects,
-    milestones,
-    tasks,
-    reflections,
-    learning,
-  ] = await Promise.all([
+export async function getGrowthMetrics(now = new Date()): Promise<GrowthMetricsPayload> {
+  const [users, contexts, projects, milestones, tasks, reflections, learning, subscriptions] = await Promise.all([
     authUsers(),
-    rows("profiles", "id,created_at,plan"),
-    rows("founder_context", "user_id,last_active,updated_at"),
+    rows("founder_context", "id,user_id,last_active"),
     rows("projects", "id,user_id,created_at"),
-    rows("milestones", "id,project_id,created_at,updated_at"),
+    rows("milestones", "id,project_id"),
     rows("tasks", "id,milestone_id,is_completed,created_at,updated_at"),
-    rows("reflections", "user_id,outcome,created_at"),
-    rows("reflexion_learning_log", "user_id,outcome,created_at,outcome_recorded_at"),
+    rows("reflections", "id,user_id,outcome,created_at"),
+    rows("reflexion_learning_log", "id,user_id,outcome,outcome_recorded_at"),
+    rows("subscriptions", "id,user_id,plan"),
   ]);
 
-  const profilesById = new Map(profiles.map((p) => [text(p.id), p]).filter(([id]) => Boolean(id)) as [string, Row][]);
-  const knownUsers = new Map<string, { createdAt: Date | null; paid: boolean }>();
-
-  for (const user of users) {
-    const id = text(user.id);
-    if (!id) continue;
-    const profile = profilesById.get(id);
-    const profilePlan = text(profile?.plan)?.toLowerCase();
-    const plan = planFromUserMetadata({ user_metadata: (user.user_metadata as Record<string, unknown> | null) ?? null });
-    knownUsers.set(id, {
-      createdAt: date(user.created_at) ?? date(profile?.created_at),
-      paid: plan === "builder" || profilePlan === "builder",
-    });
-  }
-
-  for (const profile of profiles) {
-    const id = text(profile.id);
-    if (!id || knownUsers.has(id)) continue;
-    knownUsers.set(id, {
-      createdAt: date(profile.created_at),
-      paid: text(profile.plan)?.toLowerCase() === "builder",
-    });
-  }
-
+  const knownUsers = new Set(users.map(user => text(user.id)!));
   const projectUser = new Map<string, string>();
   for (const project of projects) {
     const id = text(project.id);
     const userId = text(project.user_id);
     if (id && userId) projectUser.set(id, userId);
   }
-
   const milestoneUser = new Map<string, string>();
   for (const milestone of milestones) {
-    const id = text(milestone.id);
-    const projectId = text(milestone.project_id);
-    const userId = projectId ? projectUser.get(projectId) : null;
-    if (id && userId) milestoneUser.set(id, userId);
+    const userId = projectUser.get(text(milestone.project_id) ?? "");
+    if (userId) milestoneUser.set(text(milestone.id)!, userId);
   }
 
+  // Recorded activity is only a proxy. Avoid autogenerated context updates
+  // and unacted-on AI generations; neither is proof a person used the app.
   const activity = new Map<string, Date[]>();
-  const completedActions = new Map<string, number>();
-
-  for (const project of projects) record(activity, text(project.user_id), project.created_at);
-  for (const ctx of contexts) {
-    record(activity, text(ctx.user_id), ctx.updated_at);
-    record(activity, text(ctx.user_id), ctx.last_active);
-  }
-  for (const reflection of reflections) {
-    const userId = text(reflection.user_id);
-    record(activity, userId, reflection.created_at);
-    if (["completed", "partial", "learned"].includes(text(reflection.outcome) ?? "")) increment(completedActions, userId);
-  }
+  for (const project of projects) record(activity, text(project.user_id), project.created_at, knownUsers, now);
+  for (const ctx of contexts) record(activity, text(ctx.user_id), ctx.last_active, knownUsers, now);
+  for (const reflection of reflections) record(activity, text(reflection.user_id), reflection.created_at, knownUsers, now);
   for (const row of learning) {
-    const userId = text(row.user_id);
-    record(activity, userId, row.outcome_recorded_at ?? row.created_at);
-    if (["completed", "partial"].includes(text(row.outcome) ?? "")) increment(completedActions, userId);
-  }
-
-  let totalTasks = 0;
-  let completedTasks = 0;
-  for (const task of tasks) {
-    const userId = milestoneUser.get(text(task.milestone_id) ?? "");
-    record(activity, userId ?? null, task.updated_at ?? task.created_at);
-    totalTasks += 1;
-    if (task.is_completed === true) {
-      completedTasks += 1;
-      increment(completedActions, userId ?? null);
+    if (["completed", "partial", "overridden"].includes(text(row.outcome) ?? "")) {
+      record(activity, text(row.user_id), row.outcome_recorded_at, knownUsers, now);
     }
   }
+  for (const task of tasks) {
+    if (task.is_completed === true) {
+      record(activity, milestoneUser.get(text(task.milestone_id) ?? "") ?? null, task.updated_at ?? task.created_at, knownUsers, now);
+    }
+  }
+  const weeklySince = new Date(now.getTime() - 7 * DAY);
+  const weeklyActive = [...activity.values()].filter(dates => dates.some(d => d >= weeklySince)).length;
 
-  const weeklySince = new Date(daysAgo(7));
-  const weeklyActive = [...activity.entries()].filter(([, dates]) => dates.some((d) => d >= weeklySince)).length;
-
-  const d30Start = new Date(daysAgo(60));
-  const d30End = new Date(daysAgo(30));
-  const d30Cohort = [...knownUsers.entries()].filter(([, user]) =>
-    user.createdAt && user.createdAt >= d30Start && user.createdAt <= d30End
-  );
-  const d30Retained = d30Cohort.filter(([userId, user]) => {
-    if (!user.createdAt) return false;
-    const day30 = new Date(user.createdAt.getTime() + 30 * 86400000);
-    const day37 = new Date(user.createdAt.getTime() + 37 * 86400000);
-    return (activity.get(userId) ?? []).some((d) => d >= day30 && d <= day37);
+  // Only fully matured D30-37 windows enter the denominator.
+  const d30Start = new Date(now.getTime() - 60 * DAY);
+  const d30End = new Date(now.getTime() - 37 * DAY);
+  const d30Cohort = users.filter(user => {
+    const created = date(user.created_at);
+    return created && created >= d30Start && created <= d30End;
+  });
+  const d30Retained = d30Cohort.filter(user => {
+    const created = date(user.created_at)!;
+    const day30 = new Date(created.getTime() + 30 * DAY);
+    const day37 = new Date(created.getTime() + 37 * DAY);
+    return (activity.get(text(user.id)!) ?? []).some(d => d >= day30 && d <= day37);
   }).length;
 
-  const projectCounts = new Map<string, number>();
-  for (const project of projects) {
-    const userId = text(project.user_id);
-    if (userId) projectCounts.set(userId, (projectCounts.get(userId) ?? 0) + 1);
-  }
-
-  const activated = [...knownUsers.keys()].filter((userId) =>
-    (projectCounts.get(userId) ?? 0) > 0 && (completedActions.get(userId) ?? 0) >= 3
-  );
-  const paidActivated = activated.filter((userId) => knownUsers.get(userId)?.paid).length;
-
-  const resolvedReflexion = learning.filter((row) =>
+  // These are independent source-row indicators, not a count of unique
+  // completed founder actions. No reliable identity spans legacy reflection,
+  // roadmap and learning rows. Never sum them or promote partial/learned.
+  const totalTasks = tasks.length;
+  const completedTasks = tasks.filter(task => task.is_completed === true).length;
+  const resolvedReflexion = learning.filter(row =>
     ["completed", "partial", "overridden", "ignored"].includes(text(row.outcome) ?? "")
   ).length;
-  const completedReflexion = learning.filter((row) =>
-    ["completed", "partial"].includes(text(row.outcome) ?? "")
-  ).length;
+  const completedReflexion = learning.filter(row => text(row.outcome) === "completed").length;
+  const partialReflexion = learning.filter(row => text(row.outcome) === "partial").length;
+
+  // Subscription records indicate a canonical plan marker, not payment proof
+  // or even effective entitlement (which also depends on period and trial).
+  const builderSubscriptionAccounts = new Set(subscriptions.filter(row =>
+    row.plan === "builder" && knownUsers.has(text(row.user_id) ?? "")
+  ).map(row => text(row.user_id))).size;
+  const { day, week } = growthWindows(now);
+  const registeredAccountsToday = users.filter(user => {
+    const created = date(user.created_at);
+    return created && created >= day && created <= now;
+  }).length;
 
   const d30 = percent(d30Retained, d30Cohort.length);
-  const conversion = percent(paidActivated, activated.length);
   const taskCompletion = percent(completedTasks, totalTasks);
-  const reflexionCompletion = percent(completedReflexion, resolvedReflexion);
-  const behavior = reflexionCompletion ?? taskCompletion;
-  const averageCompleted = activated.length
-    ? Math.round((activated.reduce((sum, userId) => sum + (completedActions.get(userId) ?? 0), 0) / activated.length) * 10) / 10
-    : null;
-
   return {
-    generatedAt: new Date().toISOString(),
+    generatedAt: now.toISOString(),
     summary: [
       {
-        key: "d30_retention",
-        label: "D30 retention",
-        value: d30,
-        target: 25,
-        unit: "percent",
-        status: status(d30, 25),
-        detail: `${d30Retained}/${d30Cohort.length} founders were active again 30-37 days after signup.`,
+        key: "d30_retention", label: "D30 recorded activity proxy", value: d30, target: 25, unit: "percent", status: "no_data",
+        detail: `${d30Retained}/${d30Cohort.length} accounts had recorded activity 30–37 days after creation (fully aged cohorts only; not verified retention).`,
       },
       {
-        key: "weekly_active_founders",
-        label: "Weekly active founders",
-        value: weeklyActive,
-        target: 100,
-        unit: "count",
-        status: status(weeklyActive, 100),
-        detail: `Unique founders active since ${weeklySince.toISOString().slice(0, 10)}.`,
+        key: "weekly_active_founders", label: "7-day recorded activity proxy", value: weeklyActive, target: 100, unit: "count", status: "no_data",
+        detail: `Unique auth accounts with recorded activity since ${weeklySince.toISOString().slice(0, 10)}; activity records are not proof of human usage.`,
       },
       {
-        key: "activated_to_paid",
-        label: "Activated to paid",
-        value: conversion,
-        target: 10,
-        unit: "percent",
-        status: status(conversion, 10),
-        detail: `${paidActivated}/${activated.length} activated founders are on Builder.`,
+        key: "activated_to_paid", label: "Activated-to-paid conversion", value: null, target: 10, unit: "percent", status: "no_data",
+        detail: "Unavailable: no stable cross-source action identity and no verified first-live-payment ledger. Builder plan records and webhook claims do not prove payment.",
       },
       {
-        key: "execution_behavior",
-        label: "Execution behavior",
-        value: behavior,
-        target: 55,
-        unit: "percent",
-        status: status(behavior, 55),
-        detail: reflexionCompletion !== null
-          ? `${completedReflexion}/${resolvedReflexion} Reflexion actions completed or partially completed.`
-          : `${completedTasks}/${totalTasks} roadmap tasks completed.`,
+        key: "execution_behavior", label: "Roadmap task completion (row status)", value: taskCompletion, target: 55, unit: "percent", status: "no_data",
+        detail: `${completedTasks}/${totalTasks} roadmap task rows marked completed. Does not prove unique real actions, and is not combined with reflection or learning rows.`,
+      },
+      {
+        key: "genuine_new_users_today", label: "Genuine new users today", value: null, target: 2, unit: "count", status: "no_data",
+        detail: "Unavailable: auth account creation alone cannot exclude owner, test, duplicate or non-human accounts.",
+      },
+      {
+        key: "first_live_payers_this_week", label: "First verified live payers this week", value: null, target: 2, unit: "count", status: "no_data",
+        detail: "Unavailable: requires successful live provider charges, matched users and complete historical payment evidence (Monday–now, Ghana time).",
       },
     ],
     weeklyActive: { founders: weeklyActive, since: weeklySince.toISOString() },
-    conversion: { activatedUsers: activated.length, paidActivatedUsers: paidActivated },
+    conversion: { activatedUsers: null, paidActivatedUsers: null },
+    acquisition: {
+      dayStart: day.toISOString(), weekStart: week.toISOString(), registeredAccountsToday,
+      genuineNewUsersToday: null, firstVerifiedLivePayersThisWeek: null, builderSubscriptionAccounts,
+    },
     executionBehavior: {
-      totalTasks,
-      completedTasks,
-      completedReflexionActions: completedReflexion,
-      resolvedReflexionActions: resolvedReflexion,
-      foundersWithThreeCompletedActions: [...completedActions.values()].filter((count) => count >= 3).length,
-      averageCompletedActionsPerActivatedFounder: averageCompleted,
+      totalTasks, completedTasks, completedReflexionActions: completedReflexion, partialReflexionActions: partialReflexion,
+      resolvedReflexionActions: resolvedReflexion, foundersWithThreeCompletedActions: null,
+      averageCompletedActionsPerActivatedFounder: null,
     },
     cohorts: {
-      d30: {
-        cohortSize: d30Cohort.length,
-        retained: d30Retained,
-        windowStart: d30Start.toISOString(),
-        windowEnd: d30End.toISOString(),
-      },
+      d30: { cohortSize: d30Cohort.length, retained: d30Retained, windowStart: d30Start.toISOString(), windowEnd: d30End.toISOString() },
     },
   };
 }
