@@ -3,6 +3,8 @@
 import json,os,pathlib,shutil,subprocess,tempfile,time
 from datetime import date,timedelta
 ROOT=pathlib.Path(__file__).resolve().parents[1]
+project_type=os.environ.get("BM_RLL_PROJECT_TYPE","uuid")
+assert project_type in ("uuid","text")
 A="aaaaaaaa-0000-4000-8000-000000000000"
 P="aaaaaaaa-1111-4111-8111-111111111111"
 Q="bbbbbbbb-1111-4111-8111-111111111111"
@@ -33,14 +35,13 @@ with tempfile.TemporaryDirectory(prefix="bm-skip-pilot-") as tmp:
         create table projects(id uuid primary key,user_id uuid,momentum_score int default 50);
         insert into projects(id,user_id) values('{P}','{A}'),('{Q}','{B}');
         create table user_behavior_state(user_id uuid,key text,value jsonb,primary key(user_id,key));
-        create table reflexion_learning_log(id uuid primary key,user_id uuid,project_id uuid,action_shown text,evidence_match_score numeric);
+        create table reflexion_learning_log(id uuid primary key,user_id uuid,project_id {project_type},action_shown text,evidence_match_score numeric);
         create table founder_context(user_id uuid primary key);
-        create table today_checkin_receipts(user_id uuid,project_id uuid,day_key date,outcome text);
         grant select,update on projects,user_behavior_state,reflexion_learning_log to service_role;
-        grant select on today_checkin_receipts to service_role;
         """)
         run(*base,"-f",str(ROOT/"supabase/migrations/20261228233000_founder_receipt_prerequisites.sql"),stdout=subprocess.DEVNULL)
-        run(*base,"-f",str(ROOT/"supabase/migrations/20261230111500_recovery_skip_pilot.sql"),stdout=subprocess.DEVNULL)
+        for f in ("20261210000000_today_checkin_receipts.sql","20261211160000_today_reflection_handoff.sql","20261229000100_today_checkin_binding.sql","20261230111500_recovery_skip_pilot.sql"):
+            run(*base,"-f",str(ROOT/"supabase/migrations"/f),stdout=subprocess.DEVNULL)
         today=date.fromisoformat(sql("select current_date"))
         days=[(today-timedelta(days=1)).isoformat(),today.isoformat()]
         def r(n):return f"aaaaaaaa-7777-4777-8777-{n:012d}"
@@ -55,6 +56,13 @@ with tempfile.TemporaryDirectory(prefix="bm-skip-pilot-") as tmp:
         def skip(user,project,day,rec,operation,reason="time",title="Exact action"):
             return f"select record_recovery_pilot_skip('{user}','{project}','{operation}','{day}','{title}','Idea','{rec}','{'a'*64}','{reason}')"
         def choice(user,project,v):return f"select set_recovery_skip_pilot_choice('{user}','{project}','{v}')"
+        if project_type=="text":
+            actual(enroll());seed(A,P,days[0],r(90))
+            denied("legacy TEXT pilot mismatch reproduced",role+skip(A,P,days[0],r(90),op(90)),"operator does not exist: text = uuid")
+            equal("legacy pilot failure persisted no receipt",sql("select count(*) from recovery_skip_pilot_receipts"),"0")
+            sql(f"delete from recovery_skip_pilot_enrollments where user_id='{A}';delete from reflexion_learning_log where id='{r(90)}'")
+        run(*base,"-f",str(ROOT/"supabase/migrations/20261230131000_founder_receipt_project_id_compat.sql"),stdout=subprocess.DEVNULL)
+        equal("recommendation column type unchanged",sql("select data_type from information_schema.columns where table_name='reflexion_learning_log' and column_name='project_id'"),project_type)
         denied("consent required",role+enroll(consent="false"),"Explicit consent")
         denied("foreign project enrollment",role+enroll(project=Q),"Unknown project")
         equal("consent makes no assignment",actual(enroll())["arm"],None)
@@ -62,6 +70,12 @@ with tempfile.TemporaryDirectory(prefix="bm-skip-pilot-") as tmp:
         seed(A,P,days[0],r(1))
         denied("forged display",role+skip(A,P,days[0],r(1),op(1),title="Unshown action"),"Displayed action")
         equal("no receipt after forged display",sql("select count(*) from recovery_skip_pilot_receipts"),"0")
+        sql(f"update reflexion_learning_log set project_id='{Q}' where id='{r(1)}'")
+        denied("same owner recommendation from wrong project",role+skip(A,P,days[0],r(1),op(1)),"Recommendation is not current")
+        if project_type=="text":
+            sql(f"update reflexion_learning_log set project_id='legacy-non-uuid' where id='{r(1)}'")
+            denied("malformed legacy project text fails closed",role+skip(A,P,days[0],r(1),op(1)),"Recommendation is not current")
+        sql(f"update reflexion_learning_log set project_id='{P}' where id='{r(1)}'")
         # Independent sessions must serialize exact skip save/replay.
         first=skip(A,P,days[0],r(1),op(1))
         writer=subprocess.Popen(base+["-c","begin;"+role+first+";select pg_sleep(2);commit;"],text=True,env={**env,"PGAPPNAME":"skip-first"},stdout=subprocess.PIPE,stderr=subprocess.PIPE);children.append(writer)
@@ -82,7 +96,7 @@ with tempfile.TemporaryDirectory(prefix="bm-skip-pilot-") as tmp:
         cache(A,P,days[1],r(1))
         denied("same recommendation is never repeated across days",role+skip(A,P,days[1],r(1),op(9)),"already has a skip")
         seed(A,P,days[1],r(2))
-        sql(f"insert into today_checkin_receipts values('{A}','{P}','{days[1]}','completed')")
+        sql(f"insert into today_checkin_receipts(user_id,project_id,day_key,outcome,operation_id,action_identity) values('{A}','{P}','{days[1]}','completed','{op(99)}','fixture')")
         denied("no skip after confirmed work",role+skip(A,P,days[1],r(2),op(2)),"already confirmed today")
         sql("delete from today_checkin_receipts")
         armA=actual(skip(A,P,days[1],r(2),op(2),reason="contacts"))["enrollment"]

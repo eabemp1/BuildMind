@@ -21,6 +21,8 @@ jobs:
           set -euo pipefail
           export PATH="/usr/lib/postgresql/16/bin:$PATH"
           for f in test_today_checkin_binding_native.py test_recovery_receipts_native.py test_experiment_contact_funnel_native.py test_recovery_skip_pilot_native.py test_survey_observation_native.py test_work_project_scope_native.py test_interview_starter_native.py; do python3 scripts/$f; done
+          BM_RLL_PROJECT_TYPE=text python3 scripts/test_today_checkin_binding_native.py
+          BM_RLL_PROJECT_TYPE=text python3 scripts/test_recovery_skip_pilot_native.py
           bash scripts/smoke-openai-budget-native.sh
           tmp="$(mktemp -d)"
           trap 'pg_ctl -D "$tmp/data" -m immediate stop >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT

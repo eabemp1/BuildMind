@@ -7,6 +7,8 @@ fixture; does not test the full score formula or hosted Supabase.
 import hashlib, json, os, pathlib, selectors, shutil, subprocess, tempfile, time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+project_type=os.environ.get("BM_RLL_PROJECT_TYPE","uuid")
+assert project_type in ("uuid","text")
 MIGRATIONS = [
     "20261210000000_today_checkin_receipts.sql",
     "20261211160000_today_reflection_handoff.sql",
@@ -84,7 +86,7 @@ with tempfile.TemporaryDirectory(prefix="bm-today-binding-") as path:
           create table founder_context(user_id uuid primary key,last_task_date date,momentum_score numeric,streak int,xp int,tasks_completed_total int,tasks_accepted_this_week int);
           create table weekly_goals(user_id uuid,project_id uuid,week_start date,updated_at timestamptz,tasks_done int,current_score numeric,target_score numeric,target_tasks int,status text);
           create table user_behavior_state(user_id uuid,key text,value jsonb,updated_at timestamptz,primary key(user_id,key));
-          create table reflexion_learning_log(id uuid primary key,user_id uuid,project_id uuid,action_shown text,evidence_match_score numeric);
+          create table reflexion_learning_log(id uuid primary key,user_id uuid,project_id RLL_PROJECT_TYPE,action_shown text,evidence_match_score numeric);
           grant usage on schema auth to service_role;
           grant select,insert,update on projects,founder_context,weekly_goals,user_behavior_state,reflexion_learning_log to service_role;
           create function complete_task_atomic(p_user uuid,p_project uuid,p_signal numeric,p_days int,p_today date,p_stage text)
@@ -94,7 +96,7 @@ with tempfile.TemporaryDirectory(prefix="bm-today-binding-") as path:
             where user_id=p_user returning f.momentum_score,f.streak,f.xp,0,0
           $$;
           grant execute on function complete_task_atomic(uuid,uuid,numeric,int,date,text) to service_role;
-        """)
+        """.replace("RLL_PROJECT_TYPE",project_type))
         sql(f"""
           insert into auth.users values ('{A}'),('{B}');
           insert into projects values ('{P}','{A}',20),('{Q}','{B}',60);
@@ -110,6 +112,20 @@ with tempfile.TemporaryDirectory(prefix="bm-today-binding-") as path:
         sql("update reflexion_learning_log set recommendation_shown_at=now()")
         for f in MIGRATIONS:
             cmd(*base,input=(ROOT/"supabase"/"migrations"/f).read_text(),capture_output=True)
+        cmd(*base,"-f",str(ROOT/"supabase/migrations/20261230111500_recovery_skip_pilot.sql"),capture_output=True)
+        if project_type=="text":
+            denied("legacy TEXT original RPC mismatch reproduced",ROLE+call(49),"operator does not exist: text = uuid")
+            same("legacy failure rolled back original receipt",sql("select count(*) from today_checkin_receipts"),"0")
+        cmd(*base,"-f",str(ROOT/"supabase/migrations/20261230131000_founder_receipt_project_id_compat.sql"),capture_output=True)
+        same("recommendation column type unchanged",sql("select data_type from information_schema.columns where table_name='reflexion_learning_log' and column_name='project_id'"),project_type)
+        plan=sql(f"set enable_seqscan=off; explain select id from reflexion_learning_log where id='{R}' and user_id='{A}' and project_id::text='{P}'::uuid::text")
+        same("exact lookup retains recommendation primary-key index", "reflexion_learning_log_pkey" in plan, True)
+        sql(f"update reflexion_learning_log set project_id='{Q}' where id='{R}'")
+        same("same-owner wrong recommendation project fails closed",sql("begin;"+ROLE+call(48)+";rollback;"),"false:null")
+        if project_type=="text":
+            sql(f"update reflexion_learning_log set project_id='legacy-non-uuid' where id='{R}'")
+            same("malformed legacy project text is unbound not cast error",sql("begin;"+ROLE+call(47)+";rollback;"),"false:null")
+        sql(f"update reflexion_learning_log set project_id='{P}' where id='{R}'")
         print(sql("select version()"),flush=True)
         for role in ("anon","authenticated"):
             denied(role+" RPC denial",f"set role {role}; "+call(50),"permission denied for function")
