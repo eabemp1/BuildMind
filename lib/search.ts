@@ -28,6 +28,7 @@
  */
 
 import { mergeResults, cacheGet, cacheSet } from "@/lib/searchRank";
+import { monthlyBudgetCents } from "@/lib/server/openaiBudget";
 import { quickBreakSignal, quickBudgetFetch, type QuickBreakScope } from "@/lib/server/breakQuickBudget";
 
 export interface SearchResult {
@@ -285,7 +286,9 @@ async function synthesiseWithAI(query: string): Promise<SearchResponse> {
 let openaiDay = ""; let openaiCalls = 0;
 /** Daily cap on paid OpenAI searches (OPENAI_SEARCH_DAILY, default 300; 0 or OPENAI_SEARCH=off disables). Counted per server instance, so it is a guard, not an exact meter. */
 export function openaiSearchAllowed(env: Record<string, string | undefined> = process.env, now = new Date()): boolean {
-  if (!env.OPENAI_API_KEY || (env.OPENAI_SEARCH ?? env.OPENAI_FIRST ?? "on").toLowerCase() === "off") return false;
+  // Paid search has separate tool-call pricing and must not outspend the text ledger.
+  // A configured text budget keeps paid search off; free research providers remain.
+  if (monthlyBudgetCents(env) > 0 || !env.OPENAI_API_KEY || (env.OPENAI_SEARCH ?? "off").toLowerCase() !== "on") return false;
   const cap = Number(env.OPENAI_SEARCH_DAILY ?? 300);
   if (!(cap > 0)) return false;
   const day = now.toISOString().slice(0, 10);
