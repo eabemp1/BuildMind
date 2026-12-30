@@ -16,12 +16,14 @@
   --bm-border2: rgba(255,255,255,0.10);
   --bm-border3: rgba(255,255,255,0.16);
   --bm-text:     #F0F0EE;
-  --bm-text2:    #9B9B96;
-  --bm-text3:    #5E5E5A;
-  --bm-text4:    #383835;
+  --bm-text2:    #B2B2AD;
+  --bm-text3:    #999993;
+  --bm-text4:    #93938D;
   --bm-text-inv: #09090A;
   --bm-accent:     #E8C547;
   --bm-accent2:    #C9A82E;
+  --bm-on-accent: #09090A;
+  --bm-accent-text: #E8C547;
   --bm-accent-dim: rgba(232,197,71,0.08);
   --bm-accent-bd:  rgba(232,197,71,0.22);
   --bm-green:      #4CAF7D;
@@ -61,16 +63,16 @@
      "11.5px," that's a signal to round to the nearest step below, not to
      invent a new number — the whole point is a small, memorizable set of
      choices instead of every component picking its own value. --text-base
-     matches the existing global body font-size (13px) so nothing shifts
-     for unmigrated components. */
-  --text-xs:   11px;  /* timestamps, mono labels, fine print */
-  --text-sm:   12px;  /* secondary body, captions, metadata */
-  --text-base: 13px;  /* default body copy */
-  --text-md:   14px;  /* emphasized body, form inputs, list titles */
-  --text-lg:   16px;  /* card/section titles */
-  --text-xl:   20px;  /* page subheadings */
-  --text-2xl:  26px;  /* page titles (matches existing h1) */
-  --text-3xl:  34px;  /* hero/landing only */
+     sets the default body reading size; headings and brand typography
+     retain their existing scale. Use rem so text follows browser preferences. */
+  --text-xs:   0.75rem;  /* timestamps, mono labels, fine print */
+  --text-sm:   0.8125rem;  /* secondary body, captions, metadata */
+  --text-base: 0.875rem;  /* default body copy */
+  --text-md:   0.9375rem;  /* emphasized body, form inputs, list titles */
+  --text-lg:   1rem;  /* card/section titles */
+  --text-xl:   1.25rem;  /* page subheadings */
+  --text-2xl:  1.625rem;  /* page titles (matches existing h1) */
+  --text-3xl:  2.125rem;  /* hero/landing only */
   --leading-tight:   1.25;
   --leading-normal:  1.5;
   --leading-relaxed: 1.65;
@@ -113,11 +115,12 @@
   --bm-border3: rgba(0,0,0,0.20);
   --bm-text:     #0D0D0C;
   --bm-text2:    #4A4A47;
-  --bm-text3:    #7A7A76;
-  --bm-text4:    #ABABAB;
+  --bm-text3:    #555550;
+  --bm-text4:    #5C5C56;
   --bm-text-inv: #F5F5F3;
   --bm-accent:     #B5920A;
   --bm-accent2:    #8F7008;
+  --bm-accent-text: #6D5408;
   --bm-accent-dim: rgba(181,146,10,0.08);
   --bm-accent-bd:  rgba(181,146,10,0.22);
   --bm-green:     #1A7A4A;
@@ -154,8 +157,8 @@ body {
   background: var(--bm-bg);
   color: var(--bm-text);
   font-family: 'Inter', sans-serif;
-  font-size: 13px;
-  line-height: 1.5;
+  font-size: var(--text-base);
+  line-height: var(--leading-normal);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   font-feature-settings: "lnum" 1; /* Syne's default digits are lowercase-height, so 0 reads as the letter o */
@@ -173,7 +176,7 @@ body {
 
 .eyebrow {
   font-family: 'DM Mono', monospace;
-  font-size: 9px;
+  font-size: var(--text-xs);
   text-transform: uppercase;
   letter-spacing: 0.10em;
   color: var(--bm-text3);
@@ -455,7 +458,7 @@ body {
    3. A skip link lets keyboard and screen-reader users jump past the sidebar.
    Uses the accent token so it follows light and dark themes. */
 :where(a, button, input, select, textarea, summary, [role="button"], [tabindex]):focus-visible {
-  outline: 2px solid var(--bm-accent);
+  outline: 2px solid var(--bm-accent-text);
   outline-offset: 2px;
   border-radius: var(--r-md, 4px);
 }
@@ -547,3 +550,10 @@ body {
 }
 .today-mood { --mood-on-accent: #15130a; }
 .light-mode .today-mood { --mood-on-accent: #FFFFFF; }
+
+/* Opt-in reading controls: keep the existing layout, permit text to reflow. */
+.bm-readable-control { min-height: 44px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.bm-readable-copy { min-width: 0; overflow-wrap: anywhere; }
+
+.bm-reason-option { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
+@media (max-width: 480px) { .bm-reason-option { grid-template-columns: auto minmax(0, 1fr); } .bm-reason-time { grid-column: 2; justify-self: start; } }

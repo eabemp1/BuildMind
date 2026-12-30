@@ -262,7 +262,7 @@ export default function TodayCommandCenter({ action, kicker, accent, rationale, 
       </div>
       <DayLine nowMin={clockMin(now)} color={ink} done={done} blockStart={running ? blockStart : null} blockEnd={running ? blockEnd : null} />
 
-      <div style={{ marginTop: narrow ? 26 : 38, display: "flex", alignItems: "baseline", gap: 14, flexWrap: "wrap" }}>
+      <div style={{ marginTop: narrow ? 14 : 20, display: "flex", alignItems: "baseline", gap: 14, flexWrap: "wrap" }}>
         <span style={{ ...mono, fontSize: 12, color: ink }}>{done ? "Done" : lowConfidence ? "Finding out first" : kicker ?? "Today"}</span>
         {timeText ? <span style={{ ...mono, fontSize: 12, color: "var(--bm-text3)" }}>Your time today: {timeText}</span> : null}
       </div>
@@ -301,7 +301,7 @@ export default function TodayCommandCenter({ action, kicker, accent, rationale, 
       {expectedEvidence ? <p style={{ margin: "12px 0 0", maxWidth: "60ch", fontSize: 13, lineHeight: 1.55, color: "var(--bm-text3)" }}>You will know it worked when: {expectedEvidence}</p> : null}
 
       {/* Start / running / finished: one control, in the sentence's own colour */}
-      <div style={{ marginTop: narrow ? 24 : 30, minWidth: 0 }}>
+      <div style={{ marginTop: narrow ? 16 : 22, minWidth: 0 }}>
         {focus.mode === "idle" && !done && (
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: narrow ? 10 : 18 }}>
             <button type="button" data-tour="today-start" className="bm-ink-btn" onClick={start} disabled={!actionTitle}

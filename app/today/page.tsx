@@ -2370,40 +2370,6 @@ function TodayContent() {
           recommendation is tucked behind the evening pill. */}
       {uiMode === "pro" && criticalSignal ? <RiskInterrupt signal={criticalSignal} /> : null}
 
-      {firstRun ? null : (
-        <EnergyCheck
-          inferredNote={actionData?.intelligence?.capacity?.note ?? null}
-          onLighten={() => handlePreTaskReplace({ reason: "no_motivation", mode: "shrink" })}
-        />
-      )}
-      {firstRun ? null : <StatusTicker projectId={project?.id} cogLoad={cogLoad} recoveryActive={recoveryActive} radar={radarQuiet} />}
-      {/* Last night's own first move stays visible in both modes. */}
-      {uiMode === "pro" || firstRun ? null : <div className="mood-dim"><TomorrowCarry /></div>}
-      {/* Lite (the default) keeps the task first: the other daily cards sit behind one quiet row. Pro shows them in place.
-          A first run shows none of them. */}
-      {firstRun ? null : uiMode === "pro" ? (
-        <>
-      <div className="mood-secondary"><CompanionBrief /></div>
-      {radarNeedsBar ? <div style={{ marginBottom: 12 }}>
-        <RadarBar signal={radar.signal} setup={radar.setup} auto={radar.auto} onAutoChange={radar.reload} tookOver={Boolean(aiAction?.radarItemId)} onUndo={undoRadarTakeover} onCantAttend={cantAttendRadar} />
-      </div> : null}
-      <div className="mood-dim"><TomorrowCarry /></div>
-      <div className="mood-dim"><FollowUpCard /><WeeklyNote /><PathCard projectId={project?.id ?? null} /></div>
-        </>
-      ) : (
-        <>
-        {/* A due follow-up or reminder must never sit behind a closed row. */}
-        <div className="mood-dim"><FollowUpCard /><WeeklyNote /></div>
-        <Fold label="Also today" storageKey="bm_today_also_open">
-      <PathCard projectId={project?.id ?? null} />
-      <div className="mood-secondary"><CompanionBrief /></div>
-      {radarNeedsBar ? <div style={{ marginBottom: 12 }}>
-        <RadarBar signal={radar.signal} setup={radar.setup} auto={radar.auto} onAutoChange={radar.reload} tookOver={Boolean(aiAction?.radarItemId)} onUndo={undoRadarTakeover} onCantAttend={cantAttendRadar} />
-      </div> : null}
-        </Fold>
-        </>
-      )}
-
       {/* ══════════════════════════════════════════════════════════════════════
           ACTION CARD — first real content block (task-first layout)
           Collapsed behind the "Show task" pill above during evening mode,
@@ -2513,48 +2479,6 @@ function TodayContent() {
       >
         <div style={{ padding: isMobile ? "4px 2px 0" : "8px 0 0" }}>
 
-          {/* Meta row — simplified */}
-          <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "4px 10px", marginBottom: 12 }}>
-            {project?.startup_stage && (
-              <span className="bm-badge bm-badge-accent" style={{ textTransform: "uppercase", letterSpacing: "0.06em" }}>
-                {plainStage(project.startup_stage)}
-              </span>
-            )}
-            {/teardown/i.test(`${actionData?.action ?? ""} ${actionData?.why ?? ""}`) && (
-              <span style={{ fontSize: "var(--text-xs)", color: "var(--bm-text2)" }}>From your teardown</span>
-            )}
-            {actionData.isAI && !actionLoading && (
-              <span style={{ fontSize: "var(--text-xs)", color: "var(--bm-text2)" }}>Uses your project history</span>
-            )}
-            {actionLoading && (
-              <span style={{ fontSize: "var(--text-xs)", color: "var(--bm-text3)", display: "flex", alignItems: "center", gap: "var(--space-2)" }}>
-                <span style={{ display: "inline-block", width: 6, height: 6, borderRadius: "50%", background: "var(--bm-accent)", opacity: 0.6, animation: "bm-pulse 1.2s ease-in-out infinite" }} />
-                {sanitizeOutput(streamLabel ?? "Calibrating...")}
-              </span>
-            )}
-            {!actionData.isAI && !actionLoading && (
-              <span style={{ fontSize: "var(--text-xs)", color: "var(--bm-text3)", fontStyle: "italic" }}>
-                Baseline objective
-              </span>
-            )}
-            <span style={{ fontSize: "var(--text-xs)", color: "var(--bm-text3)", display: "flex", alignItems: "center", gap: "var(--space-1)", marginLeft: "auto" }}>
-              {actionData.difficulty && (
-                <span className="bm-badge" style={{
-                  fontWeight: 700,
-                  textTransform: "capitalize",
-                  color: actionData.difficulty === "deep" ? "var(--bm-red)" : actionData.difficulty === "light" ? "var(--bm-green)" : "var(--bm-text3)",
-                  background: actionData.difficulty === "deep" ? "rgba(224,85,85,0.12)" : actionData.difficulty === "light" ? "rgba(74,184,176,0.12)" : "var(--bm-bg3)",
-                  border: `1px solid ${actionData.difficulty === "deep" ? "rgba(224,85,85,0.3)" : actionData.difficulty === "light" ? "rgba(74,184,176,0.3)" : "var(--bm-border)"}`,
-                }}>
-                  {actionData.difficulty}
-                </span>
-              )}
-            </span>
-          </div>
-
-          {project?.id && (
-            <TaskAudience projectId={project.id} projectName={productName || "your project"} targetUsers={targetUsers} onChanged={() => { storage.remove(`bm_today_action_cache_${userId}`); setForceActionRefresh((n) => n + 1); }} />
-          )}
           <div
             id="today-action"
             style={{
@@ -2607,6 +2531,48 @@ function TodayContent() {
 
 
 
+          {/* Meta row — simplified */}
+          <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "4px 10px", marginBottom: 12 }}>
+            {project?.startup_stage && (
+              <span className="bm-badge bm-badge-accent" style={{ textTransform: "uppercase", letterSpacing: "0.06em" }}>
+                {plainStage(project.startup_stage)}
+              </span>
+            )}
+            {/teardown/i.test(`${actionData?.action ?? ""} ${actionData?.why ?? ""}`) && (
+              <span style={{ fontSize: "var(--text-xs)", color: "var(--bm-text2)" }}>From your teardown</span>
+            )}
+            {actionData.isAI && !actionLoading && (
+              <span style={{ fontSize: "var(--text-xs)", color: "var(--bm-text2)" }}>Uses your project history</span>
+            )}
+            {actionLoading && (
+              <span style={{ fontSize: "var(--text-xs)", color: "var(--bm-text3)", display: "flex", alignItems: "center", gap: "var(--space-2)" }}>
+                <span style={{ display: "inline-block", width: 6, height: 6, borderRadius: "50%", background: "var(--bm-accent)", opacity: 0.6, animation: "bm-pulse 1.2s ease-in-out infinite" }} />
+                {sanitizeOutput(streamLabel ?? "Calibrating...")}
+              </span>
+            )}
+            {!actionData.isAI && !actionLoading && (
+              <span style={{ fontSize: "var(--text-xs)", color: "var(--bm-text3)", fontStyle: "italic" }}>
+                Baseline objective
+              </span>
+            )}
+            <span style={{ fontSize: "var(--text-xs)", color: "var(--bm-text3)", display: "flex", alignItems: "center", gap: "var(--space-1)", marginLeft: "auto" }}>
+              {actionData.difficulty && (
+                <span className="bm-badge" style={{
+                  fontWeight: 700,
+                  textTransform: "capitalize",
+                  color: actionData.difficulty === "deep" ? "var(--bm-red)" : actionData.difficulty === "light" ? "var(--bm-green)" : "var(--bm-text3)",
+                  background: actionData.difficulty === "deep" ? "rgba(224,85,85,0.12)" : actionData.difficulty === "light" ? "rgba(74,184,176,0.12)" : "var(--bm-bg3)",
+                  border: `1px solid ${actionData.difficulty === "deep" ? "rgba(224,85,85,0.3)" : actionData.difficulty === "light" ? "rgba(74,184,176,0.3)" : "var(--bm-border)"}`,
+                }}>
+                  {actionData.difficulty}
+                </span>
+              )}
+            </span>
+          </div>
+
+          {project?.id && (
+            <TaskAudience projectId={project.id} projectName={productName || "your project"} targetUsers={targetUsers} onChanged={() => { storage.remove(`bm_today_action_cache_${userId}`); setForceActionRefresh((n) => n + 1); }} />
+          )}
           {!done && !actionLoading && (
             <div className="mood-dim">
             <ReplaceWithReason
@@ -2940,10 +2906,10 @@ function TodayContent() {
               onMouseLeave={e => { e.currentTarget.style.background = "transparent"; }}
             >
               <span>
-                <span style={{ display: "block", fontSize: isMobile ? 14 : 12.5, fontWeight: 600, color: "var(--bm-text)" }}>
+                <span style={{ display: "block", fontSize: "var(--text-base)", fontWeight: 600, color: "var(--bm-text)" }}>
                   {submitting ? "Recording..." : chip.label}
                 </span>
-                <span style={{ display: "block", fontSize: 10.5, color: "var(--bm-text4)", marginTop: 2 }}>
+                <span style={{ display: "block", fontSize: "var(--text-xs)", color: "var(--bm-text3)", marginTop: 2 }}>
                   {chip.description}
                 </span>
               </span>
@@ -2963,6 +2929,43 @@ function TodayContent() {
         </button>
       )}
       </>)}
+      {/* Daily context follows the main task and its existing check-in. */}
+      <section aria-label="Daily context" style={{ marginTop: 16, minWidth: 0 }}>
+      {firstRun ? null : (
+        <EnergyCheck
+          inferredNote={actionData?.intelligence?.capacity?.note ?? null}
+          onLighten={() => handlePreTaskReplace({ reason: "no_motivation", mode: "shrink" })}
+        />
+      )}
+      {firstRun ? null : <StatusTicker projectId={project?.id} cogLoad={cogLoad} recoveryActive={recoveryActive} radar={radarQuiet} />}
+      {/* Last night's own first move stays visible in both modes. */}
+      {uiMode === "pro" || firstRun ? null : <div className="mood-dim"><TomorrowCarry /></div>}
+      {/* Lite (the default) keeps the task first: the other daily cards sit behind one quiet row. Pro shows them in place.
+          A first run shows none of them. */}
+      {firstRun ? null : uiMode === "pro" ? (
+        <>
+      <div className="mood-secondary"><CompanionBrief /></div>
+      {radarNeedsBar ? <div style={{ marginBottom: 12 }}>
+        <RadarBar signal={radar.signal} setup={radar.setup} auto={radar.auto} onAutoChange={radar.reload} tookOver={Boolean(aiAction?.radarItemId)} onUndo={undoRadarTakeover} onCantAttend={cantAttendRadar} />
+      </div> : null}
+      <div className="mood-dim"><TomorrowCarry /></div>
+      <div className="mood-dim"><FollowUpCard /><WeeklyNote /><PathCard projectId={project?.id ?? null} /></div>
+        </>
+      ) : (
+        <>
+        {/* A due follow-up or reminder must never sit behind a closed row. */}
+        <div className="mood-dim"><FollowUpCard /><WeeklyNote /></div>
+        <Fold label="Also today" storageKey="bm_today_also_open">
+      <PathCard projectId={project?.id ?? null} />
+      <div className="mood-secondary"><CompanionBrief /></div>
+      {radarNeedsBar ? <div style={{ marginBottom: 12 }}>
+        <RadarBar signal={radar.signal} setup={radar.setup} auto={radar.auto} onAutoChange={radar.reload} tookOver={Boolean(aiAction?.radarItemId)} onUndo={undoRadarTakeover} onCantAttend={cantAttendRadar} />
+      </div> : null}
+        </Fold>
+        </>
+      )}
+
+      </section>
       {/* Context — deliberately BELOW the task. Archetype, stage readiness and the
           project/ghost-goal chips are useful but they are not the decision, so they
           no longer sit between the founder and today's action. */}

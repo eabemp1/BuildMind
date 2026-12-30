@@ -178,7 +178,7 @@ export default function ProjectsPage() {
       <PageHeader
         title="Your projects"
         subtitle={summaries.length > 0
-          ? `${summaries.length} ${summaries.length === 1 ? "project" : "projects"}${hasUnlimitedProjects ? "" : ` of ${limits.maxProjects} on your plan`}. Open one to see what to do next.`
+          ? `${summaries.length} ${summaries.length === 1 ? "project" : "projects"}${hasUnlimitedProjects ? "" : ` · ${limits.maxProjects} allowed on your plan`}. Open one to see what to do next.`
           : "Each project holds one startup idea and the steps to test it."}
         action={
           <Link href={createHref ?? "#"} onClick={handleCreateClick} className="block w-full sm:w-auto">
@@ -193,9 +193,9 @@ export default function ProjectsPage() {
       {!isLoading && !hasUnlimitedProjects && !canCreateProject && (
         <div className="mt-5 rounded-[var(--r-lg)] p-4" style={{ background: "var(--bm-accent-dim)", border: "1px solid var(--bm-accent-bd)" }}>
           <p className="text-[13px] font-semibold text-[var(--bm-text)]">
-            You have used all {limits.maxProjects} projects on your plan
+            {summaries.length > limits.maxProjects ? `You have ${summaries.length} existing projects; your current plan allows ${limits.maxProjects}.` : `You have reached your plan limit of ${limits.maxProjects} ${limits.maxProjects === 1 ? "project" : "projects"}.`}
           </p>
-          <p className="mt-1 text-[12px] leading-relaxed text-[var(--bm-text3)]">Upgrade to add more projects.</p>
+          <p className="mt-1 text-[12px] leading-relaxed text-[var(--bm-text3)]">New project is unavailable at this limit. You can still open your existing projects. Upgrade to add more.</p>
           <Button size="sm" className="mt-3" onClick={() => showLimitModal("projects")}>Upgrade plan</Button>
         </div>
       )}
