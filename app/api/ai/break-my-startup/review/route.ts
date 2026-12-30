@@ -11,6 +11,7 @@ import { NextResponse } from "next/server";
 import { getRouteUser } from "@/app/api/ai/_planCheck";
 import { hasAdminEnv } from "@/app/api/ai/_utils";
 import { callOpenAIStrict, REVIEW_MODEL, reviewEnabled } from "@/lib/ai-providers";
+import { canUsePaidOpenAI } from "@/lib/server/openaiEntitlement";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { agentCounts, applyReview, claimsOf, dossierOf, labelFor, REVIEW_SCHEMA, reviewPrompt, type Judgement, type ReviewBlock, type ReviewStatus } from "@/lib/break/review";
 
@@ -50,10 +51,10 @@ export async function POST(request: Request) {
   const dossier = dossierOf(data, idea);
   const claims = claimsOf(data);
   const agents = agentCounts(data);
-  const enabled = reviewEnabled();
+  const enabled = reviewEnabled() && await canUsePaidOpenAI();
   let status: ReviewStatus = enabled ? "partial" : "unavailable";
   let judgement: Judgement | null = null;
-  let ms: number | null = null, actual: string | null = null, reason: string | null = enabled ? null : "review model not configured";
+  let ms: number | null = null, actual: string | null = null, reason: string | null = enabled ? null : "review model not configured or current paid Builder subscription required";
   let called = 0;
 
   if (enabled && claims.length > 0) {
