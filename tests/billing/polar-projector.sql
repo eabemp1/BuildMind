@@ -82,3 +82,25 @@ WITH updated AS (
     WHERE user_id='00000000-0000-4000-8000-000000000005' RETURNING 1
 ) SELECT public.scratch_assert((SELECT count(*)=1 FROM updated),'existing Paystack writer is unchanged');
 RESET ROLE;
+
+-- A revocation is terminal for the exact Polar subscription, not an ordinary
+-- cancellation/resume watermark. A delayed terminal event can arrive after a
+-- contradictory later paid-period delivery and must still revoke that same ID.
+INSERT INTO auth.users(id) VALUES
+ ('00000000-0000-4000-8000-000000000007'),
+ ('00000000-0000-4000-8000-000000000008');
+SET ROLE service_role;
+SELECT public.scratch_assert(public.apply_polar_entitlement('late-revoke-create','late-revoke-order-1','order.paid','subscription_create','2030-01-01','00000000-0000-4000-8000-000000000007','sub-7','cust-7','sku-builder','2030-01-01','2030-02-01',100,'USD',false)='applied','late-revocation fixture first paid');
+SELECT public.scratch_assert(public.apply_polar_entitlement('late-revoke-cycle','late-revoke-order-2','order.paid','subscription_cycle','2030-02-01','00000000-0000-4000-8000-000000000007','sub-7','cust-7','sku-builder','2030-02-01','2030-03-01',100,'USD',false)='applied','later paid period delivered first');
+SELECT public.scratch_assert(public.apply_polar_entitlement('late-revoke-ordinary-cancel',NULL,'subscription.canceled',NULL,'2030-01-20','00000000-0000-4000-8000-000000000007','sub-7','cust-7','sku-builder',NULL,NULL,NULL,NULL,false)='stale','ordinary stale cancellation remains rejected');
+SELECT public.scratch_assert(public.apply_polar_entitlement('late-revoke-wrong-owner',NULL,'subscription.revoked',NULL,'2030-01-20','00000000-0000-4000-8000-000000000008','sub-7','cust-7','sku-builder',NULL,NULL,NULL,NULL,false)='ownership_mismatch','terminal revocation cannot target another owner');
+SELECT public.scratch_assert(public.apply_polar_entitlement('late-revoke-wrong-product',NULL,'subscription.revoked',NULL,'2030-01-20','00000000-0000-4000-8000-000000000007','sub-7','cust-7','other-sku',NULL,NULL,NULL,NULL,false)='ownership_mismatch','terminal revocation requires matching product');
+SELECT public.scratch_assert(public.apply_polar_entitlement('late-revoke-newer-resume',NULL,'subscription.uncanceled',NULL,'2030-02-10','00000000-0000-4000-8000-000000000007','sub-7','cust-7','sku-builder',NULL,NULL,NULL,NULL,false)='applied','newer ordinary lifecycle watermark');
+SELECT public.scratch_assert(public.apply_polar_entitlement('late-revoke-terminal',NULL,'subscription.revoked',NULL,'2030-01-25','00000000-0000-4000-8000-000000000007','sub-7','cust-7','sku-builder',NULL,NULL,NULL,NULL,false)='applied','delayed exact terminal revocation defeats later paid period and lifecycle watermark');
+SELECT public.scratch_assert(public.apply_polar_entitlement('late-revoke-terminal',NULL,'subscription.revoked',NULL,'2030-01-25','00000000-0000-4000-8000-000000000007','sub-7','cust-7','sku-builder',NULL,NULL,NULL,NULL,false)='duplicate','terminal delivery replay idempotent');
+SELECT public.scratch_assert(public.apply_polar_entitlement('late-revoke-post-pay','late-revoke-order-3','order.paid','subscription_cycle','2030-03-01','00000000-0000-4000-8000-000000000007','sub-7','cust-7','sku-builder','2030-03-01','2030-04-01',100,'USD',false)='ownership_mismatch','later paid order cannot resurrect terminal entitlement');
+SELECT public.scratch_assert(public.apply_polar_entitlement('late-revoke-post-resume',NULL,'subscription.uncanceled',NULL,'2030-02-20','00000000-0000-4000-8000-000000000007','sub-7','cust-7','sku-builder',NULL,NULL,NULL,NULL,false)='ownership_mismatch','later resume cannot resurrect terminal entitlement');
+RESET ROLE;
+SELECT public.scratch_assert((SELECT plan='free' AND status='canceled' AND canceled_at='2030-01-25'::timestamptz AND polar_lifecycle_at='2030-02-10'::timestamptz AND current_period_end='2030-03-01'::timestamptz FROM public.subscriptions WHERE provider_subscription_id='sub-7'),'terminal removal preserves paid bounds and monotonic lifecycle watermark');
+SELECT public.scratch_assert((SELECT count(*)=1 FROM public.polar_entitlement_receipts WHERE event_id='late-revoke-terminal' AND event_kind='subscription.revoked'),'one durable terminal receipt');
+SELECT public.scratch_assert(NOT EXISTS (SELECT FROM public.subscriptions WHERE user_id='00000000-0000-4000-8000-000000000008'),'wrong-owner terminal event created no entitlement');
