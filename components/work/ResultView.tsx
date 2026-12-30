@@ -9,7 +9,7 @@ import { useActiveProjectId } from "@/lib/queries";
 
 export interface WorkItem {
   id: string | null; kind: string; title: string; inputs: Record<string, string>;
-  project_id?: string | null;
+  project_id?: string | null; updated_at?: string;
   payload: WorkResult; edits: Record<string, string>; status: "draft" | "used" | "sent"; note: string | null;
 }
 
@@ -35,17 +35,20 @@ export default function ResultView({ item, spec, regenerating, onRegenerate, onE
   const [instruction, setInstruction] = React.useState("");
   const [refining, setRefining] = React.useState(false);
   const [msg, setMsg] = React.useState("");
+  const [revisionTouched, setRevisionTouched] = React.useState(false);
+  const mustReopen = Boolean(item.id && (revisionTouched || !item.updated_at));
   const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // A regenerated item brings new text.
   React.useEffect(() => {
     const t: Record<string, string> = {};
     for (const v of payload.variants) t[v.id] = item.edits?.[v.id] ?? v.text;
-    setTexts(t); setActive(payload.variants[0]?.id ?? ""); setStatus(item.status); setNote(item.note ?? ""); setUndo({}); setMsg("");
-  }, [item.id, payload]); // eslint-disable-line react-hooks/exhaustive-deps
+    setTexts(t); setActive(payload.variants[0]?.id ?? ""); setStatus(item.status); setNote(item.note ?? ""); setUndo({}); setMsg(""); setRevisionTouched(false);
+  }, [item.id, payload, item.updated_at]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function persist(next: Record<string, string>) {
     if (!item.id) return;
+    setRevisionTouched(true);
     setSaved("saving");
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(async () => {
@@ -66,7 +69,7 @@ export default function ResultView({ item, spec, regenerating, onRegenerate, onE
 
   async function refine(how: string) {
     const text = texts[active];
-    if (!text || refining) return;
+    if (!text || refining || regenerating) return;
     setRefining(true); setMsg("");
     const r = await api<{ text: string }>("/api/work/refine", { method: "POST", body: JSON.stringify({ text, instruction: how }) });
     setRefining(false);
@@ -76,9 +79,10 @@ export default function ResultView({ item, spec, regenerating, onRegenerate, onE
   }
   async function mark(next: "draft" | "used" | "sent") {
     setStatus(next);
+    if (item.id) setRevisionTouched(true);
     if (item.id) await api("/api/work/items", { method: "PATCH", body: JSON.stringify({ id: item.id, status: next }) });
   }
-  async function saveNote() { if (item.id) await api("/api/work/items", { method: "PATCH", body: JSON.stringify({ id: item.id, note }) }); }
+  async function saveNote() { if (item.id) { setRevisionTouched(true); await api("/api/work/items", { method: "PATCH", body: JSON.stringify({ id: item.id, note }) }); } }
   async function remove() {
     if (!item.id) return onDeleted();
     if (!window.confirm("Delete this from your library?")) return;
@@ -94,10 +98,11 @@ export default function ResultView({ item, spec, regenerating, onRegenerate, onE
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
         <button type="button" className="wk-btn" onClick={onBack} style={small()}>Back</button>
         <div style={{ display: "flex", gap: 6 }}>
-          <button type="button" className="wk-btn" onClick={onEditBrief} style={small()}>Edit brief</button>
-          <button type="button" className="wk-btn" onClick={onRegenerate} disabled={regenerating} style={{ ...small(), opacity: regenerating ? 0.55 : 1 }}>{regenerating ? "Preparing…" : "Redo"}</button>
+          <button type="button" className="wk-btn" onClick={onEditBrief} disabled={regenerating || mustReopen || refining} style={small()}>Edit brief</button>
+          <button type="button" className="wk-btn" onClick={onRegenerate} disabled={regenerating || mustReopen || refining} style={{ ...small(), opacity: regenerating || mustReopen || refining ? 0.55 : 1 }}>{regenerating ? "Preparing…" : "Redo"}</button>
         </div>
       </div>
+      {mustReopen && <p role="status" style={muted}>Reopen this draft from your Library before editing the brief or regenerating, so your latest saved revision is used.</p>}
       <div>
         <h2 style={{ fontFamily: "'Syne', sans-serif", fontSize: 22, fontWeight: 700, color: "var(--bm-text)", margin: "0 0 4px" }}>{payload.title}</h2>
         {payload.summary && <p style={{ ...muted, fontSize: 14 }}>{payload.summary}</p>}
@@ -118,22 +123,22 @@ export default function ResultView({ item, spec, regenerating, onRegenerate, onE
             </div>
           )}
           {current?.why && <p style={muted}>{current.why}</p>}
-          <textarea aria-label="Draft" value={texts[active] ?? ""} onChange={(e) => edit(active, e.target.value)} rows={Math.min(18, Math.max(6, (texts[active] ?? "").split("\n").length + 2))} style={{ ...input, resize: "vertical", fontSize: 15, lineHeight: 1.65, padding: "14px 16px", borderRadius: 12 }} />
+          <textarea aria-label="Draft" disabled={regenerating} value={texts[active] ?? ""} onChange={(e) => edit(active, e.target.value)} rows={Math.min(18, Math.max(6, (texts[active] ?? "").split("\n").length + 2))} style={{ ...input, resize: "vertical", fontSize: 15, lineHeight: 1.65, padding: "14px 16px", borderRadius: 12 }} />
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
             <button type="button" className="wk-btn" onClick={() => void copy("v", texts[active] ?? "")} style={{ ...btn(true), minHeight: 40, padding: "0 20px" }}>{copied === "v" ? "Copied" : "Copy"}</button>
             <button type="button" className="wk-btn" onClick={() => download(texts[active] ?? "")} style={small()}>Download</button>
-            {undo[active] && <button type="button" className="wk-btn" onClick={() => { edit(active, undo[active]); setUndo({ ...undo, [active]: "" }); }} style={small()}>Undo</button>}
+            {undo[active] && <button type="button" className="wk-btn" disabled={regenerating} onClick={() => { edit(active, undo[active]); setUndo({ ...undo, [active]: "" }); }} style={small()}>Undo</button>}
             <span style={{ ...muted, marginLeft: "auto" }}>{saved === "saving" ? "Saving…" : saved === "saved" ? "Saved" : "Not saved"}</span>
           </div>
           <details style={{ borderTop: "1px solid var(--bm-border2)", paddingTop: 10 }}>
             <summary style={{ ...muted, fontWeight: 600, color: "var(--bm-text2)", cursor: "pointer" }}>Change the wording</summary>
             <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                {REFINE_PRESETS.map((p) => (<button key={p} type="button" className="wk-btn" disabled={refining} onClick={() => void refine(p)} style={{ ...small(), opacity: refining ? 0.55 : 1 }}>{p}</button>))}
+                {REFINE_PRESETS.map((p) => (<button key={p} type="button" className="wk-btn" disabled={regenerating || refining} onClick={() => void refine(p)} style={{ ...small(), opacity: refining ? 0.55 : 1 }}>{p}</button>))}
               </div>
               <div style={{ display: "flex", gap: 8 }}>
                 <input value={instruction} maxLength={200} onChange={(e) => setInstruction(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && instruction.trim()) void refine(instruction); }} placeholder="Or say it: mention the free trial" aria-label="Your instruction" style={input} />
-                <button type="button" className="wk-btn" disabled={refining || !instruction.trim()} onClick={() => void refine(instruction)} style={{ ...small(), opacity: refining || !instruction.trim() ? 0.55 : 1 }}>{refining ? "Working…" : "Apply"}</button>
+                <button type="button" className="wk-btn" disabled={regenerating || refining || !instruction.trim()} onClick={() => void refine(instruction)} style={{ ...small(), opacity: refining || !instruction.trim() ? 0.55 : 1 }}>{refining ? "Working…" : "Apply"}</button>
               </div>
             </div>
           </details>
@@ -169,14 +174,14 @@ export default function ResultView({ item, spec, regenerating, onRegenerate, onE
       <div style={{ borderTop: "1px solid var(--bm-border2)", paddingTop: 14, display: "grid", gap: 10 }}>
         <p style={{ ...muted, color: "var(--bm-text2)" }}>You: {spec.you}</p>
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-          <button type="button" className="wk-btn" onClick={() => void mark(status === "used" ? "draft" : "used")} style={small(status === "used")}>{status === "used" ? "Used" : "Mark used"}</button>
-          {canSend && <button type="button" className="wk-btn" onClick={() => void mark(status === "sent" ? "draft" : "sent")} style={small(status === "sent")}>{status === "sent" ? "Sent" : "Mark sent"}</button>}
-          <button type="button" className="wk-btn" onClick={() => void remove()} style={{ ...small(), marginLeft: "auto" }}>Delete</button>
+          <button type="button" className="wk-btn" disabled={regenerating} onClick={() => void mark(status === "used" ? "draft" : "used")} style={small(status === "used")}>{status === "used" ? "Used" : "Mark used"}</button>
+          {canSend && <button type="button" className="wk-btn" disabled={regenerating} onClick={() => void mark(status === "sent" ? "draft" : "sent")} style={small(status === "sent")}>{status === "sent" ? "Sent" : "Mark sent"}</button>}
+          <button type="button" className="wk-btn" disabled={regenerating} onClick={() => void remove()} style={{ ...small(), marginLeft: "auto" }}>Delete</button>
         </div>
         {status !== "draft" && (
           <div>
             <label htmlFor="work-note" style={{ ...muted, fontWeight: 600, display: "block", marginBottom: 4 }}>What happened?</label>
-            <input id="work-note" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} onBlur={() => void saveNote()} placeholder="e.g. 2 of 5 replied" style={input} />
+            <input id="work-note" disabled={regenerating} value={note} maxLength={500} onChange={(e) => { setNote(e.target.value); if (item.id) setRevisionTouched(true); }} onBlur={() => void saveNote()} placeholder="e.g. 2 of 5 replied" style={input} />
           </div>
         )}
       </div>

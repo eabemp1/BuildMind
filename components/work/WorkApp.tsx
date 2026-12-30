@@ -2,6 +2,7 @@
 import VoiceSample from "./VoiceSample";
 import React from "react";
 import { useSearchParams } from "next/navigation";
+import { createClient } from "@/lib/supabase/client";
 import { ACTIVE_PROJECT_CHANGED_EVENT, setActiveProjectId, getActiveProjectId } from "@/lib/api";
 import { useActiveProjectId } from "@/lib/queries";
 import { catalog, SPEC_BY_ID, EXISTING, VISUALS, TOOLS, type CatalogEntry } from "@/lib/work/registry";
@@ -22,7 +23,7 @@ import { api, btn, muted, WORK_CSS } from "./ui";
 type Project = { name: string; targetUsers: string; problem: string; description: string; stage?: string } | null;
 type View =
   | { name: "catalog" }
-  | { name: "brief"; specId: string; given?: Record<string, string>; regenerateId?: string | null; regenerateProjectId?: string | null }
+  | { name: "brief"; specId: string; given?: Record<string, string>; regenerateId?: string | null; regenerateProjectId?: string | null; expectedUpdatedAt?: string | null }
   | { name: "existing"; kind: string; task: string; missionKind?: string | null; firstStep?: string; fromToday?: boolean; prepId?: string; projectId?: string; channel?: string; todayLink?: boolean; instance?: string }
   | { name: "visual"; kind: "stress" | "pmf" | "market" | "investor" }
   | { name: "tool"; kind: "screenshot" }
@@ -30,7 +31,7 @@ type View =
 
 const localDay = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
-export default function WorkApp({ outcomePilotEnabled = false }: { outcomePilotEnabled?: boolean } = {}) {
+export default function WorkApp({ outcomePilotEnabled = false, ownerId }: { outcomePilotEnabled?: boolean; ownerId?: string | null } = {}) {
   const projectId = useActiveProjectId();
   const [tab, setTab] = React.useState<"new" | "library">("new");
   const [view, setView] = React.useState<View>({ name: "catalog" });
@@ -40,6 +41,9 @@ export default function WorkApp({ outcomePilotEnabled = false }: { outcomePilotE
   const [projectScope, setProjectScope] = React.useState<string | null>(null);
   const scopedProject = projectScope === projectId ? project : null;
   const [busy, setBusy] = React.useState(false);
+  const [ownerChanged, setOwnerChanged] = React.useState(false);
+  const accountInvalidated = React.useRef(false);
+  const accountBlocked = ownerId === null || ownerChanged;
   const [error, setError] = React.useState("");
   const [upgrade, setUpgrade] = React.useState(false);
   const entries = React.useMemo(() => catalog(), []);
@@ -51,13 +55,14 @@ export default function WorkApp({ outcomePilotEnabled = false }: { outcomePilotE
   const [todayTask, setTodayTask] = React.useState<string | null | undefined>(undefined);
   React.useEffect(() => {
     setTodayTask(undefined);
+    if (accountBlocked || accountInvalidated.current) return;
     fetch("/api/user/behavior-state?keys=today_action_cache", { cache: "no-store" })
       .then((r) => r.json())
       .then((j) => {
         setTodayTask(currentTodayTask(j?.values?.today_action_cache, projectId, localDay()));
       })
       .catch(() => setTodayTask(null));
-  }, [projectId]);
+  }, [projectId, accountBlocked]);
   const recommended = React.useMemo(() => recommendedForTask(todayTask ?? null, scopedProject?.stage, rows.map((r) => r.kind)).flatMap((r) => {
     const entry = entries.find((e) => e.id === r.id);
     return entry ? [{ entry, reason: r.reason }] : [];
@@ -123,14 +128,30 @@ export default function WorkApp({ outcomePilotEnabled = false }: { outcomePilotE
   }, [query]);
 
   const libraryRequest = React.useRef(0);
+  React.useEffect(() => {
+    if (!ownerId) return;
+    const invalidate = () => {
+      accountInvalidated.current = true;
+      openVersion.current++; generateVersion.current++; libraryRequest.current++;
+      setOwnerChanged(true); setRows([]); setProject(null); setProjectScope(null); setTodayTask(undefined);
+      setView({ name: "catalog" }); setTab("new"); setBusy(false); setError(""); setUpgrade(false);
+    };
+    try {
+      const { data: { subscription } } = createClient().auth.onAuthStateChange((_event, session) => {
+        if (session?.user?.id !== ownerId) invalidate();
+      });
+      return () => subscription.unsubscribe();
+    } catch { invalidate(); }
+  }, [ownerId]);
   const load = React.useCallback(async () => {
     const generation = ++libraryRequest.current;
     setProject(null);
+    if (accountBlocked || accountInvalidated.current) return;
     const q = projectId ? `?projectId=${projectId}` : "";
     const r = await api<{ setup?: boolean; items?: LibraryRow[]; project?: Project }>(`/api/work/items${q}`);
     if (generation !== libraryRequest.current || getActiveProjectId() !== projectId) return;
     if (r.ok && r.data) { setRows(r.data.items ?? []); setSetup(!!r.data.setup); setProject(r.data.project ?? null); setProjectScope(projectId); }
-  }, [projectId]);
+  }, [projectId, accountBlocked]);
   React.useEffect(() => { void load(); return () => { libraryRequest.current++; }; }, [load]);
 
   const pickRef = React.useRef<(e: CatalogEntry) => void>(() => {});
@@ -153,6 +174,7 @@ export default function WorkApp({ outcomePilotEnabled = false }: { outcomePilotE
   pickRef.current = pick;
   openRef.current = (id) => openItem(id);
   async function openItem(id: string, row?: LibraryRow) {
+    if (accountBlocked || accountInvalidated.current) return;
     const version = ++openVersion.current;
     const selected = getActiveProjectId();
     setError("");
@@ -169,14 +191,16 @@ export default function WorkApp({ outcomePilotEnabled = false }: { outcomePilotE
     if (item.kind !== "evidence_test" && row && item.project_id && item.project_id !== selected) setActiveProjectId(item.project_id);
     setTab("new"); setView({ name: "result", item, projectName });
   }
-  async function generate(specId: string, values: Record<string, string>, regenerateId?: string | null, regenerateProjectId?: string | null) {
+  async function generate(specId: string, values: Record<string, string>, regenerateId?: string | null, regenerateProjectId?: string | null, expectedUpdatedAt?: string | null) {
+    if (accountBlocked || accountInvalidated.current) return false;
     const selected = getActiveProjectId();
     if (!selected || selected !== projectId) { setError("Choose the project to prepare work for."); return false; }
     if (regenerateId && regenerateProjectId !== selected) { setError("Switch to the saved draft's project before regenerating."); return false; }
+    if (regenerateId && !expectedUpdatedAt) { setError("Reopen the saved draft before regenerating."); return false; }
     const version = ++openVersion.current;
     const generation = ++generateVersion.current;
     setBusy(true); setError(""); setUpgrade(false);
-    const r = await api<{ item: WorkItem }>("/api/work/generate", { method: "POST", body: JSON.stringify({ kind: specId, inputs: values, projectId: selected, regenerateId: regenerateId ?? undefined }) });
+    const r = await api<{ item: WorkItem }>("/api/work/generate", { method: "POST", body: JSON.stringify({ kind: specId, inputs: values, projectId: selected, regenerateId: regenerateId ?? undefined, expectedUpdatedAt: regenerateId ? expectedUpdatedAt : undefined }) });
     if (generation === generateVersion.current) setBusy(false);
     if (version !== openVersion.current || getActiveProjectId() !== selected) return false;
     if (!r.ok || !r.data?.item) { setError(r.error ?? "Could not prepare this. Please try again."); setUpgrade(Boolean(r.upgrade)); return false; }
@@ -196,6 +220,7 @@ export default function WorkApp({ outcomePilotEnabled = false }: { outcomePilotE
     setView({ name: "catalog" }); setError(""); void load();
   };
 
+  if (accountBlocked) return <div role="status" style={{ ...muted, padding: 24 }}>Your account session changed or could not be verified. Reload Work to continue.</div>;
   const home = view.name === "catalog";
   return (
     <div style={{ maxWidth: 760, margin: "0 auto", padding: "24px 16px 72px", display: "grid", gap: 20 }}>
@@ -228,7 +253,7 @@ export default function WorkApp({ outcomePilotEnabled = false }: { outcomePilotE
 
       {view.name === "brief" && SPEC_BY_ID[view.specId] && (
         <BriefForm key={JSON.stringify([projectId,view.specId,view.regenerateId])} spec={SPEC_BY_ID[view.specId]} project={scopedProject} given={view.given} busy={busy} error={error}
-          onSubmit={(v) => void generate(view.specId, v, view.regenerateId, view.regenerateProjectId)} onBack={back} />
+          onSubmit={(v) => void generate(view.specId, v, view.regenerateId, view.regenerateProjectId, view.expectedUpdatedAt)} onBack={back} />
       )}
       {view.name === "brief" && upgrade && <Link href="/upgrade" style={{ ...btn(true), textDecoration: "none", display: "inline-flex", alignItems: "center", width: "fit-content" }}>See Builder</Link>}
       {view.name === "existing" && (
@@ -258,8 +283,8 @@ export default function WorkApp({ outcomePilotEnabled = false }: { outcomePilotE
       )}
       {view.name === "result" && SPEC_BY_ID[view.item.kind] && (
         <ResultView item={view.item} spec={SPEC_BY_ID[view.item.kind]} regenerating={busy}
-          onRegenerate={() => void generate(view.item.kind, view.item.inputs, view.item.id, view.item.project_id)}
-          onEditBrief={() => setView({ name: "brief", specId: view.item.kind, given: view.item.inputs, regenerateId: view.item.id, regenerateProjectId: view.item.project_id })}
+          onRegenerate={() => void generate(view.item.kind, view.item.inputs, view.item.id, view.item.project_id, view.item.updated_at)}
+          onEditBrief={() => { openVersion.current++; setError(""); setView({ name: "brief", specId: view.item.kind, given: view.item.inputs, regenerateId: view.item.id, regenerateProjectId: view.item.project_id, expectedUpdatedAt: view.item.updated_at }); }}
           onBack={back} onDeleted={back} />
       )}
     </div>

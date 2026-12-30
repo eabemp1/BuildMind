@@ -21,6 +21,20 @@ export default function BriefForm({ spec, project, given, busy, error, onSubmit,
   onSubmit: (values: Record<string, string>) => void; onBack: () => void;
 }) {
   const [values, setValues] = React.useState<Record<string, string>>(() => initial(spec, project, given));
+  const touched = React.useRef(new Set<string>());
+  function change(key: string, value: string) {
+    touched.current.add(key);
+    setValues(v => ({ ...v, [key]: value }));
+  }
+  React.useEffect(() => {
+    if (given || !project?.targetUsers) return;
+    setValues(v => {
+      const next = { ...v };
+      for (const f of spec.fields) if ((f.key === "audience" || f.key === "user") && !touched.current.has(f.key) && !v[f.key]) next[f.key] = project.targetUsers;
+      return next;
+    });
+  }, [project?.targetUsers, spec.fields, given]);
+
   React.useEffect(() => { try { localStorage.removeItem(KEY(spec.id)); } catch { /* legacy cache never read */ } }, [spec.id]);
   const ready = spec.fields.every((f) => f.optional || (values[f.key] ?? "").trim().length > 0);
 
@@ -41,14 +55,14 @@ export default function BriefForm({ spec, project, given, busy, error, onSubmit,
           <div key={f.key}>
             <label htmlFor={`f-${f.key}`} style={label}>{f.label}{f.optional ? " (optional)" : ""}</label>
             {f.type === "long" ? (
-              <textarea id={`f-${f.key}`} rows={3} maxLength={f.max} value={values[f.key] ?? ""} placeholder={f.placeholder} onChange={(e) => setValues({ ...values, [f.key]: e.target.value })} style={{ ...input, resize: "vertical" }} />
+              <textarea id={`f-${f.key}`} rows={3} maxLength={f.max} value={values[f.key] ?? ""} placeholder={f.placeholder} onChange={(e) => change(f.key, e.target.value)} style={{ ...input, resize: "vertical" }} />
             ) : f.type === "choice" ? (
-              <select id={`f-${f.key}`} value={values[f.key] ?? ""} onChange={(e) => setValues({ ...values, [f.key]: e.target.value })} style={input}>
+              <select id={`f-${f.key}`} value={values[f.key] ?? ""} onChange={(e) => change(f.key, e.target.value)} style={input}>
                 <option value="">Choose</option>
                 {(f.options ?? []).map((o) => <option key={o} value={o}>{o}</option>)}
               </select>
             ) : (
-              <input id={`f-${f.key}`} maxLength={f.max} value={values[f.key] ?? ""} placeholder={f.placeholder} onChange={(e) => setValues({ ...values, [f.key]: e.target.value })} style={input} />
+              <input id={`f-${f.key}`} maxLength={f.max} value={values[f.key] ?? ""} placeholder={f.placeholder} onChange={(e) => change(f.key, e.target.value)} style={input} />
             )}
             {f.type !== "choice" && f.max && (values[f.key]?.length ?? 0) >= f.max * 0.7 && (
               <p aria-live="polite" style={{ ...muted, marginTop: 4, color: (values[f.key]?.length ?? 0) >= f.max ? "var(--bm-red)" : undefined }}>

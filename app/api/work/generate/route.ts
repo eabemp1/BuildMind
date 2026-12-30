@@ -25,7 +25,7 @@ async function postInner(request: Request) {
   const user = await getRouteUser();
   if (!user) return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   setJobUser(user.userId);
-  const body = (await request.json().catch(() => ({}))) as { kind?: string; inputs?: unknown; projectId?: string | null; regenerateId?: string | null };
+  const body = (await request.json().catch(() => ({}))) as { kind?: string; inputs?: unknown; projectId?: string | null; regenerateId?: string | null; expectedUpdatedAt?: string | null };
   const spec = body.kind ? SPEC_BY_ID[body.kind] : undefined;
   if (!spec) return NextResponse.json({ ok: false, error: "Unknown kind of work." }, { status: 400 });
   const { values, error } = cleanInputs(spec, body.inputs);
@@ -35,6 +35,7 @@ async function postInner(request: Request) {
   // Explicit ownership before quota reservation, provider calls or service-role writes.
   if (typeof body.projectId !== "string" || !UUID.test(body.projectId)) return NextResponse.json({ ok: false, error: "Choose a project first." }, { status: 400 });
   if (body.regenerateId != null && (typeof body.regenerateId !== "string" || !UUID.test(body.regenerateId))) return NextResponse.json({ ok: false, error: "Invalid saved draft." }, { status: 400 });
+  if (body.regenerateId && (typeof body.expectedUpdatedAt !== "string" || !Number.isFinite(Date.parse(body.expectedUpdatedAt)))) return NextResponse.json({ ok: false, error: "Reopen the saved draft to get its current revision before regenerating." }, { status: 409 });
   const projectId = body.projectId;
   const admin = createAdminClient();
   const { data: ownedProject, error: projectError } = await admin.from("projects")
@@ -57,6 +58,7 @@ async function postInner(request: Request) {
       .eq("id", regenerateId).eq("user_id", user.userId).eq("project_id", projectId).eq("kind", spec.id).maybeSingle();
     if (r.error) return NextResponse.json({ ok: false, error: "Could not verify that draft. Try again." }, { status: 503 });
     if (!r.data || typeof r.data.updated_at !== "string") return NextResponse.json({ ok: false, error: "That draft is not in this project or does not match this kind of work." }, { status: 404 });
+    if (r.data.updated_at !== body.expectedUpdatedAt) return NextResponse.json({ ok: false, error: "The saved draft changed. Reopen it before regenerating." }, { status: 409 });
     existing = r.data;
   }
   const isRegeneration = Boolean(isDoc && existing);
@@ -89,9 +91,9 @@ async function postInner(request: Request) {
       if (!data) return NextResponse.json({ ok: false, error: "The saved draft changed while preparing. Reopen it before retrying." }, { status: 409 });
       return NextResponse.json({ ok: true, saved: true, item: data });
     }
-    const { data, error: insErr } = await admin.from("work_items").insert(row).select("id").single();
+    const { data, error: insErr } = await admin.from("work_items").insert(row).select("*").single();
     if (insErr || !data) return NextResponse.json({ ok: true, saved: false, item: { id: null, ...row } });
-    return NextResponse.json({ ok: true, saved: true, item: { id: (data as { id: string }).id, ...row } });
+    return NextResponse.json({ ok: true, saved: true, item: data });
   } catch {
     if (regenerateId) return NextResponse.json({ ok: false, error: "Could not save the regenerated draft. Check the library before retrying." }, { status: 503 });
     return NextResponse.json({ ok: true, saved: false, item: { id: null, ...row } });

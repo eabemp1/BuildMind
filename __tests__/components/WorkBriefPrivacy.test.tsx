@@ -15,3 +15,13 @@ it("ignores and removes previous account's raw brief; uses selected project defa
  expect(submitted).toHaveBeenCalledWith({learn:"Owned saved brief",audience:"Owned audience"});expect(localStorage.getItem("bm_work_last_survey")).toBeNull();
  }finally{await act(async()=>root.unmount());host.remove();localStorage.clear();}
 });
+
+it("late project default fills only untouched blank audience, never overwrites a typed choice",async()=>{
+ const host=document.createElement("div");document.body.append(host);const root=createRoot(host);const submitted=vi.fn();
+ const render=(project:any)=>act(async()=>root.render(<BriefForm spec={SPEC_BY_ID.survey} project={project} busy={false} error="" onSubmit={submitted} onBack={()=>{}}/>));
+ const get=()=>host.querySelector("#f-audience") as HTMLInputElement;
+ try{await render(null);expect(get().value).toBe("");await render({name:"Owned",targetUsers:"First verified audience",description:"",problem:""});expect(get().value).toBe("First verified audience");
+ await act(async()=>{const input=get();Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,"Typed choice");input.dispatchEvent(new Event("input",{bubbles:true}));});
+ await render({name:"Owned",targetUsers:"Updated project default",description:"",problem:""});expect(get().value).toBe("Typed choice");
+ }finally{await act(async()=>root.unmount());host.remove();}
+});

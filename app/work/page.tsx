@@ -7,13 +7,11 @@ export const metadata = { title: "Work · BuildMind" };
 export const dynamic = "force-dynamic";
 
 export default async function WorkPage() {
-  let outcomePilotEnabled = false;
-  if (process.env.WORK_OUTCOME_LINEAGE === "1") {
-    try {
-      const supabase = await createClient();
-      const { data: { user }, error } = await supabase.auth.getUser();
-      outcomePilotEnabled = !error && workOutcomePilotEnabledFor(user?.id);
-    } catch { /* unavailable identity is not admitted */ }
-  }
-  return <Suspense fallback={null}><WorkApp outcomePilotEnabled={outcomePilotEnabled} /></Suspense>;
+  let ownerId: string | null = null;
+  try {
+    const supabase = await createClient();
+    const { data: { user }, error } = await supabase.auth.getUser();
+    if (!error && user) ownerId = user.id;
+  } catch { /* unverified identity is not admitted */ }
+  return <Suspense fallback={null}><WorkApp ownerId={ownerId} outcomePilotEnabled={workOutcomePilotEnabledFor(ownerId ?? undefined)} /></Suspense>;
 }
