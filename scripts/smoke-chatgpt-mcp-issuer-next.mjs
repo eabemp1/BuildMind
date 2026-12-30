@@ -1,5 +1,4 @@
-// Disposable, local-only end-to-end smoke. Never point this at a real Supabase
-// project or production domain. Build first with:
+// Synthetic localhost smoke by default; gated --hosted mode is one isolated staging test only. Never use production. Build default fixture first with:
 // NEXT_PUBLIC_SUPABASE_URL=https://localhost:38443 NEXT_PUBLIC_SUPABASE_ANON_KEY=fixture-public npm run build
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -17,9 +16,14 @@ import { nativeFixture, issuerMigrations, fixtureSchema } from "./mcp-native-fix
 import { founderFixture } from "./mcp-founder-fixture.mjs";
 import { profileSpawn, observeRuntime, latencySummary } from "./mcp-runtime-profile.mjs";
 import { inspectFixtureImage, startContainer } from "./mcp-cgroup-profile.mjs";
+import { STAGING_URL, validateStagingEnvironment, createHostedFixture } from "./mcp-hosted-staging-fixture.mjs";
+const hosted=process.argv.includes("--hosted");
+const twoConsents=hosted||process.argv.includes("--two-consents");
+if(hosted) validateStagingEnvironment(process.env);
 const cgroup=process.argv.includes("--profile=cgroup");
 
-const dbUrl = "https://localhost:38443";
+const dbUrl = hosted ? STAGING_URL : "https://localhost:38443";
+const publicKey = hosted ? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY : "fixture-public";
 // Refuse any checkout which might load real env values or a non-fixture build.
 assert.ok(!(await readdir(".")).some(name => /^\.env(?:$|\.)/.test(name) && ![".env.example", ".env.docker.example"].includes(name)), "Use a clean isolated checkout; no .env files");
 // The default-off issuer now lazy-loads its compiled server chunks, so
@@ -29,14 +33,14 @@ let fixtureBuild = false;
 if(cgroup){inspectFixtureImage();fixtureBuild=true;} else {
 for (const path of [entry, ...(await readdir(".next/server/chunks")).filter(n=>n.endsWith(".js")).map(n=>".next/server/chunks/"+n)]) {
   const compiled=await readFile(path,"utf8");
-  if(compiled.includes(dbUrl)&&compiled.includes("fixture-public")) {fixtureBuild=true;break;}
+  if(compiled.includes(dbUrl)&&compiled.includes(publicKey)) {fixtureBuild=true;break;}
 }
 }
 assert.ok(fixtureBuild,"Build with fixture-only Supabase values first");
 const origin = "https://localhost:38445";
 const issuer = origin + "/api/mcp-issuer", resource = origin + "/api/mcp";
 const redirect = "https://chatgpt.com/connector_platform_oauth_redirect";
-const A = randomUUID(), B = randomUUID(), PA = randomUUID(), PB = randomUUID();
+let A = randomUUID(), B = randomUUID(), PA = randomUUID(), PB = randomUUID();
 const clientId = "fixture-chatgpt", linkId = "fixture-link";
 const sensitive = new Set();
 const secret = value => { if(typeof value === "string" && value.length>=20) sensitive.add(value); return value; };
@@ -44,7 +48,8 @@ const key = () => secret(randomBytes(32).toString("base64url"));
 const native = process.argv.includes("--native");
 const founder = process.argv.includes("--founder");
 const profile = process.argv.slice(2).find(a=>a.startsWith("--profile="))?.split("=")[1]??null;
-assert.ok(process.argv.slice(2).every(a=>["--native","--founder","--profile=baseline","--profile=low","--profile=cgroup","--phase=off","--phase=enabled"].includes(a)),"Unknown smoke option");
+assert.ok(process.argv.slice(2).every(a=>["--hosted","--two-consents","--native","--founder","--profile=baseline","--profile=low","--profile=cgroup","--phase=off","--phase=enabled"].includes(a)),"Unknown smoke option");
+assert.ok(!hosted || process.argv.length===3,"Hosted staging mode is fixed");
 assert.ok(!profile || (native && founder),"Runtime profiles require the full native founder fixture");
 const phase=process.argv.includes("--phase=off")?"off":process.argv.includes("--phase=enabled")?"enabled":"both";
 assert.ok(phase==="both"||cgroup);
@@ -54,7 +59,9 @@ const profiles=[], latencies=[];
 let monitor, completed=false;
 let output = "", logOverflow = false;
 const dir = await mkdtemp(join(tmpdir(), "bm-issuer-smoke-"));
-const pg = native ? await nativeFixture() : new PGlite();
+const pg = hosted ? null : native ? await nativeFixture() : new PGlite();
+let hostedFixture, failurePhase="setup", cancelled=false;
+if(hosted){process.once("SIGTERM",()=>{cancelled=true;});process.once("SIGINT",()=>{cancelled=true;});}
 const serviceQuery = (sql,args) => native ? pg.queryAsService(sql,args) : pg.query(sql,args);
 let dbServer, proxyServer, next;
 const listen = (server, port, host = "127.0.0.1") => new Promise((resolve, reject) => {
@@ -65,27 +72,30 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const user = id => ({ id, aud: "authenticated", role: "authenticated", email: id + "@fixture.invalid", app_metadata: {}, user_metadata: {}, created_at: new Date().toISOString(), is_anonymous: false });
 
 try {
+try {
   const certPath = join(dir, "cert.pem"), keyPath = join(dir, "key.pem");
   const tlsResult = spawnSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost",
     "-addext", "subjectAltName=DNS:localhost", "-keyout", keyPath, "-out", certPath], { stdio: "ignore" });
   assert.equal(tlsResult.status, 0, "local TLS fixture certificate");
   const tls = { key: await readFile(keyPath), cert: await readFile(certPath) };
+  const providerKeys = await generateKeyPair("RS256", { extractable: true });
+  const providerJwk = { ...await exportJWK(providerKeys.privateKey), kid: "fixture-issuer-key", alg: "RS256", use: "sig" };
+  for(const part of ["d","p","q","dp","dq","qi"]) secret(providerJwk[part]);
+  const subjects = {};
+  let cookies;
+  if(hosted){hostedFixture=createHostedFixture(process.env,secret);({A,B,PA,PB,cookies}=await hostedFixture.setup());} else {
   await pg.exec(fixtureSchema);
   await pg.exec(await readFile("supabase/migrations/20260510000000_ip_rate_limits.sql","utf8"));
   await pg.query("INSERT INTO auth.users VALUES($1),($2)", [A, B]);
   for (const migration of issuerMigrations) await pg.exec(await readFile("supabase/migrations/" + migration, "utf8"));
-  const subjects = {};
   for (const id of [A, B]) {
     subjects[id] = (await pg.query("SELECT public.mcp_issuer_subject($1) AS subject", [id])).rows[0].subject;
     // B is already connected. A must complete the real link-proof and approval
     // journey before ChatGPT can obtain usable access.
-    if (id === B) await pg.query("INSERT INTO public.chatgpt_mcp_grants(issuer,subject,client_id,user_id,granted_at) VALUES($1,$2,$3,$4,clock_timestamp()-interval '2 seconds')", [issuer, subjects[id], clientId, id]);
+    if (id === B && !twoConsents) await pg.query("INSERT INTO public.chatgpt_mcp_grants(issuer,subject,client_id,user_id,granted_at) VALUES($1,$2,$3,$4,clock_timestamp()-interval '2 seconds')", [issuer, subjects[id], clientId, id]);
   }
   const authKeys = await generateKeyPair("ES256", { extractable: true });
   const authJwk = { ...await exportJWK(authKeys.publicKey), kid: "fixture-supabase-key", alg: "ES256", use: "sig" };
-  const providerKeys = await generateKeyPair("RS256", { extractable: true });
-  const providerJwk = { ...await exportJWK(providerKeys.privateKey), kid: "fixture-issuer-key", alg: "RS256", use: "sig" };
-  for(const part of ["d","p","q","dp","dq","qi"]) secret(providerJwk[part]);
   async function nativeCookie(id, sessionId = randomUUID(), patch = {}) {
     const now = Math.floor(Date.now() / 1000);
     const token = await new SignJWT({ role: "authenticated", session_id: sessionId, is_anonymous: false, ...patch })
@@ -97,7 +107,7 @@ try {
       expires_in: 3600, token_type: "bearer", user: user(id),
     })).toString("base64url"));
   }
-  const cookies = { A: await nativeCookie(A), B: await nativeCookie(B), switched: await nativeCookie(A), oauth: await nativeCookie(A, randomUUID(), { client_id: "oauth-client" }) };
+  cookies = { A: await nativeCookie(A), B: await nativeCookie(B), switched: await nativeCookie(A), oauth: await nativeCookie(A, randomUUID(), { client_id: "oauth-client" }) };
   const send = (res, status, data) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(data)); };
   const eq = (url, field) => url.searchParams.get(field)?.replace(/^eq\./, "");
   dbServer = httpsServer(tls, async (req, res) => {
@@ -147,6 +157,7 @@ try {
     } catch { return send(res, 400, { message: "fixture request failed" }); }
   });
   await listen(dbServer, 38443);
+  }
   proxyServer = httpsServer(tls, (req, res) => {
     const forwarded = Object.fromEntries(Object.entries(req.headers).filter(([n]) => !n.startsWith("x-forwarded-") && n !== "forwarded"));
     const upstream = httpRequest({ host: "127.0.0.1", port: 38444, path: req.url, method: req.method, headers: { ...forwarded, "x-forwarded-proto": "https" } }, result => {
@@ -158,8 +169,9 @@ try {
   await listen(proxyServer, 38445);
   const base = {
     PATH: process.env.PATH, HOME: process.env.HOME, NODE_ENV: "production", NODE_EXTRA_CA_CERTS: certPath,
-    NEXT_PUBLIC_SUPABASE_URL: dbUrl, NEXT_PUBLIC_SUPABASE_ANON_KEY: "fixture-public",
-    SUPABASE_SERVICE_ROLE_KEY: "fixture-service", GROQ_API_KEY: "fixture-never-used",
+    NEXT_PUBLIC_SUPABASE_URL: dbUrl, NEXT_PUBLIC_SUPABASE_ANON_KEY: publicKey,
+    SUPABASE_SERVICE_ROLE_KEY: hosted ? secret(process.env.BM_STAGING_TEMP_SECRET) : "fixture-service",
+    ...(!hosted ? {GROQ_API_KEY:"fixture-never-used"} : {}),
   };
   const enabled = {
     ...base,
@@ -189,6 +201,7 @@ try {
     };
   };
   function call(url, { method = "GET", headers = {}, body, browser, native, cold = false } = {}) {
+    if(cancelled)throw Error("staging test cancelled");
     const parsed = new URL(url, origin);
     assert.equal(parsed.origin, origin, "fixture will never contact external endpoints");
     const cookie = [browser?.cookie(parsed.href), native].filter(Boolean).join("; ");
@@ -312,6 +325,7 @@ try {
     "content-type": "application/json", accept: "application/json, text/event-stream", ...(token ? { authorization: "Bearer " + token } : {}),
   }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
 
+  failurePhase="default-off HTTP";
   if(phase!=="enabled"){
   await start(base,"default_off");
   assert.equal((await call(issuer + "/jwks")).status, 404);
@@ -332,6 +346,8 @@ try {
   console.log("PASS: built Next default-off issuer, metadata, resource, link endpoints and native sign-in");
   }
   if(phase!=="off"){
+  failurePhase="enabled discovery and ingress";
+  if(hosted)hostedFixture.markRuntimeStarted();
   await start(enabled,"issuer_and_mcp_enabled");
   if(cgroup)await releaseSafety();
   if(profile)for(let i=0;i<3;i++){const page=await call("/auth/login",{cold:i===0});assert.equal(page.status,200);latencies.push(["app_sign_in_html",page.elapsedMs]);}
@@ -363,42 +379,50 @@ try {
   assert.equal((await mcp(null, "list_buildmind_projects")).status, 401);
   console.log("PASS: built Next canonical OAuth discovery/JWKS, no bearer challenge bypass");
   // Native link proof and explicit app-grant approval (not pre-seeded for A).
+  failurePhase="explicit account consent";
+  async function connectApp(cookie,userId){
   const linkBrowser = jar();
-  const linkStart = await form(origin + "/api/mcp/connect", { intent: "begin" }, linkBrowser, cookies.A);
+  const linkStart = await form(origin + "/api/mcp/connect", { intent: "begin" }, linkBrowser, cookie);
   assert.equal(linkStart.status, 303, "link begin returned HTTP " + linkStart.status);
   const linkAuthorize = location(linkStart);
   secret(new URL(linkAuthorize).searchParams.get("state"));
   assert.ok(linkAuthorize.startsWith(issuer + "/authorize?"), "native account-link begin");
-  const linkLogin = location(await call(linkAuthorize, { browser: linkBrowser, native: cookies.A }));
-  const firstPage = await call(linkLogin, { browser: linkBrowser, native: cookies.A });
-  const proofResume = location(await form(linkLogin, { action: "approve", csrf: proof(firstPage) }, linkBrowser, cookies.A));
-  const identityConsent = location(await call(proofResume, { browser: linkBrowser, native: cookies.A }));
-  const identityPage = await call(identityConsent, { browser: linkBrowser, native: cookies.A });
+  const linkLogin = location(await call(linkAuthorize, { browser: linkBrowser, native: cookie }));
+  const firstPage = await call(linkLogin, { browser: linkBrowser, native: cookie });
+  const proofResume = location(await form(linkLogin, { action: "approve", csrf: proof(firstPage) }, linkBrowser, cookie));
+  const identityConsent = location(await call(proofResume, { browser: linkBrowser, native: cookie }));
+  const identityPage = await call(identityConsent, { browser: linkBrowser, native: cookie });
   assert.ok(identityPage.text.includes("This only proves your BuildMind account identity"));
-  const finalResume = location(await form(identityConsent, { action: "approve", csrf: proof(identityPage) }, linkBrowser, cookies.A));
-  const linkCallback = location(await call(finalResume, { browser: linkBrowser, native: cookies.A }));
+  const finalResume = location(await form(identityConsent, { action: "approve", csrf: proof(identityPage) }, linkBrowser, cookie));
+  const linkCallback = location(await call(finalResume, { browser: linkBrowser, native: cookie }));
   assert.ok(linkCallback.startsWith(origin + "/api/mcp/connect/callback?"));
   secret(new URL(linkCallback).searchParams.get("code"));
-  const reviewed = location(await call(linkCallback, { browser: linkBrowser, native: cookies.A }));
+  const reviewed = location(await call(linkCallback, { browser: linkBrowser, native: cookie }));
   assert.equal(new URL(reviewed).searchParams.get("status"), "review");
-  assert.equal((await pg.query("SELECT * FROM public.chatgpt_mcp_grants WHERE user_id=$1", [A])).rows.length, 0);
-  const approved = location(await form(origin + "/api/mcp/connect", { intent: "approve" }, linkBrowser, cookies.A));
+  assert.equal(hosted?await hostedFixture.grants(userId):(await pg.query("SELECT * FROM public.chatgpt_mcp_grants WHERE user_id=$1",[userId])).rows.length,0);
+  const approved = location(await form(origin + "/api/mcp/connect", { intent: "approve" }, linkBrowser, cookie));
   assert.equal(new URL(approved).searchParams.get("status"), "connected");
-  assert.equal((await pg.query("SELECT subject FROM public.chatgpt_mcp_grants WHERE user_id=$1", [A])).rows[0].subject, subjects[A]);
+  if(hosted){assert.equal(await hostedFixture.grants(userId),1);assert.ok(await hostedFixture.subject(userId));}
+  else assert.equal((await pg.query("SELECT subject FROM public.chatgpt_mcp_grants WHERE user_id=$1",[userId])).rows[0].subject,subjects[userId]);
+  return linkBrowser;
+  }
+  const linkBrowser=await connectApp(cookies.A,A);
+  if(twoConsents)await connectApp(cookies.B,B);
   // Existing grant timestamp guard is deliberately conservative to whole
   // second JWT issuance, so cross that boundary before the next connection.
   await delay(1100);
   console.log("PASS: built Next OIDC link proof creates no grant until separate explicit app approval");
+  failurePhase="session binding and MCP owner isolation";
   const flow = await auth(cookies.A, linkBrowser);
   assert.equal((await call(flow.loginUrl, { browser: flow.browser })).status, 401);
-  assert.equal((await call(flow.loginUrl, { browser: flow.browser, native: cookies.oauth })).status, 401);
+  if(!hosted)assert.equal((await call(flow.loginUrl,{browser:flow.browser,native:cookies.oauth})).status,401);
   const login = await call(flow.loginUrl, { browser: flow.browser, native: cookies.A });
   assert.equal(login.status, 200);
   assert.equal((await form(flow.loginUrl, { action: "approve", csrf: proof(login) }, flow.browser, cookies.A, "https://evil.invalid")).status, 403);
   assert.equal((await form(flow.loginUrl, { action: "approve", csrf: proof(login) }, flow.browser, cookies.B)).status, 403);
   assert.equal((await form(flow.loginUrl, { action: "approve", csrf: proof(login) }, flow.browser, cookies.switched)).status, 403);
   const ta = await finish(flow, cookies.A);
-  const tb = await finish(await auth(cookies.B), cookies.B, {parallel:native});
+  const tb = await finish(await auth(cookies.B), cookies.B, {parallel:native||hosted});
   assert.ok(ta.access_token && ta.refresh_token && tb.access_token && tb.refresh_token);
   const pa = await mcp(ta.access_token, "list_buildmind_projects");
   const pb = await mcp(tb.access_token, "list_buildmind_projects");
@@ -434,6 +458,15 @@ try {
   } finally {await independent.close();}
   const forbidden = await mcp(ta.access_token, "get_saved_today_recommendation", { projectId: PB });
   assert.equal(forbidden.status, 200); assert.ok(forbidden.text.includes("Project not found") && !forbidden.text.includes("Founder B fixture project"));
+  if(hosted){
+    failurePhase="real hosted saved decision and evidence reads";
+    const get=async(token,name,args)=>{const r=await mcp(token,name,args);assert.equal(r.status,200);const v=r.json().result;assert.ok(v&&!v.isError);return v.structuredContent;};
+    const saved=await get(ta.access_token,"get_saved_today_recommendation",{projectId:PA});assert.equal(saved.recommendation.action,"Interview five consenting synthetic founders");assert.equal(saved.recommendation.rationale,"Test a synthetic hypothesis");
+    assert.equal((await get(tb.access_token,"get_saved_today_recommendation",{projectId:PB})).recommendation,null);
+    const readiness=await get(ta.access_token,"get_project_stage_readiness",{projectId:PA});assert.equal(readiness.currentStage,"Validation");assert.equal(readiness.nextStage,"MVP");assert.equal(readiness.stageProgress.milestones,1);assert.equal(readiness.stageProgress.completedMilestones,1);assert.ok(readiness.evidence.filledSlots>=1&&readiness.evidence.gaps.length>0);assert.equal(readiness.reflections.confidenceCount,0);assert.equal(readiness.reflections.avgConfidence,null);assert.ok(readiness.nextStep.guidance.length>20);
+    const peer=await get(tb.access_token,"get_project_stage_readiness",{projectId:PB});assert.equal(peer.currentStage,"Idea");assert.equal(peer.stageProgress.milestones,0);assert.equal(peer.evidence.filledSlots,0);
+    console.log("PASS: hosted saved action, missing recommendation, evidence readiness and peer isolation");
+  }
   if(founderData) {
     const structured=(res,name)=>{
       assert.equal(res.status,200,name+" HTTP");
@@ -501,14 +534,15 @@ try {
     assert.equal((await mcp(ta.access_token,"list_buildmind_projects")).status,200);
     console.log("PASS: built Next native shared limiter enforces HTTP 429 and permits unaffected account");
   }
+  failurePhase="disconnect and refresh replay";
   const disconnected = location(await form(origin + "/api/mcp/connect", { intent: "disconnect" }, linkBrowser, cookies.A));
   assert.equal(new URL(disconnected).searchParams.get("status"), "disconnected");
   assert.equal((await mcp(ta.access_token, "list_buildmind_projects")).status, 401);
   assert.equal((await mcp(tb.access_token, "list_buildmind_projects")).status, 200);
-  console.log("PASS: real native Supabase cookie verification, wrong origin/account/session and OAuth-cookie rejection; two separate consent/token/tool flows; tenant isolation, disconnect and unaffected peer");
-  if(native) {
-    assert.equal(pg.backendCount()>=2,true,"parallel HTTP RPCs use multiple native PostgreSQL backends");
-    console.log("PASS: actual parallel browser approval/resume HTTP requests have one winner on native DB");
+  console.log(hosted?"PASS: hosted GoTrue sessions, wrong origin/account/session denied, separate consent/token flows, disconnect and peer unaffected":"PASS: real native Supabase cookie verification, wrong origin/account/session and OAuth-cookie rejection; two separate consent/token/tool flows; tenant isolation, disconnect and unaffected peer");
+  if(native||hosted){
+    if(native){assert.equal(pg.backendCount()>=2,true,"parallel HTTP RPCs use multiple native PostgreSQL backends");console.log("PASS: actual parallel browser approval/resume HTTP requests have one winner on native DB");}
+    else console.log("PASS: actual hosted parallel approval/resume has one winner");
     const rotation=await renew(tb.refresh_token);
     assert.equal(rotation.status,200,"real native refresh rotation");
     const nextToken=rotation.json(); assert.notEqual(nextToken.refresh_token,tb.refresh_token);
@@ -527,7 +561,7 @@ try {
       else assert.equal(r.json().error,"invalid_grant");
     }
     console.log("PASS: actual native HTTP refresh rotation/replay and code race leave no surviving family");
-    console.log("Native HTTP fixture backend count:",pg.backendCount());
+    if(native)console.log("Native HTTP fixture backend count:",pg.backendCount());
   }
   await stop();
   }
@@ -545,6 +579,7 @@ try {
     else child.kill();
     await finished;
   }
-  await shutdown(proxyServer); await shutdown(dbServer); await pg.close();
-  await rm(dir, { recursive: true, force: true });
+  await shutdown(proxyServer); await shutdown(dbServer);
+  try{if(hostedFixture)await hostedFixture.cleanup();else if(pg)await pg.close();}finally{await rm(dir,{recursive:true,force:true});}
 }
+}catch(error){if(!hosted)throw error;console.error("FAIL: hosted staging smoke or cleanup, phase: "+failurePhase+"; independently audit exact run.");process.exitCode=1;}
