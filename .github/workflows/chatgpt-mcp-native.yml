@@ -1,0 +1,47 @@
+name: ChatGPT MCP native protocol
+on:
+  pull_request:
+    paths:
+      - 'lib/server/mcp/**'
+      - 'app/api/mcp/**'
+      - 'app/.well-known/**'
+      - 'pages/api/mcp-issuer/**'
+      - 'scripts/*mcp*.mjs'
+      - 'supabase/migrations/*mcp*.sql'
+      - 'package*.json'
+      - '.github/workflows/chatgpt-mcp-native.yml'
+concurrency:
+  group: chatgpt-mcp-native-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install pinned dependencies
+        run: npm ci
+      - name: Find local PostgreSQL binaries
+        run: |
+          set -euo pipefail
+          if ! compgen -G '/usr/lib/postgresql/*/bin/initdb' >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql
+          fi
+          pgbin="$(dirname "$(ls /usr/lib/postgresql/*/bin/initdb | sort -V | tail -1)")"
+          echo "PGBIN=$pgbin" >> "$GITHUB_ENV"
+      - name: Native SQL fixture ownership, rotation and concurrency
+        run: node scripts/smoke-chatgpt-mcp-native-db.mjs
+      - name: Build exact synthetic-only app
+        run: npm run build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: https://localhost:38443
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: fixture-public
+      - name: Native built HTTPS OAuth and independent MCP client
+        run: node scripts/smoke-chatgpt-mcp-issuer-next.mjs --native --founder

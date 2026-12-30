@@ -503,3 +503,46 @@ Primary references (reviewed Dec 29, 2026):
 - https://www.rfc-editor.org/rfc/rfc8414
 - https://www.postgresql.org/docs/17/explicit-locking.html
 - https://node-postgres.com/features/transactions
+
+
+## Current SDK security and portable founder workflow
+
+The transport now pins upstream MCP SDK 1.32.3 (stable 1.x, compatible with
+the existing Node runtime). The upstream [request-size advisory](https://github.com/advisories/GHSA-f897-62hf-6gxq),
+[validation-memory advisory](https://github.com/advisories/GHSA-46jr-4wx8-v453)
+and [cross-client advisory](https://github.com/advisories/GHSA-jm63-cq47-j5jp)
+justify updating before enabling any live endpoint. Keep the stricter application
+16 KiB request cap, no batches, strict small tool schemas, and one server/transport
+per request; no task store, streaming session retention or client-side redirects
+in the server. An independent SDK client fixture now negotiates the actual
+HTTP entrypoint and checks owner-scoped structured outputs; native built-Next
+fixture also asserts RFC 9207 issuer echo, state, S256, offline scope and public
+client auth method over loopback TLS. These are protocol qualification, not
+actual ChatGPT directory testing.
+
+The private directory draft can include the portable
+[founder decision brief skill](chatgpt-plugin-draft/skills/founder-decision-brief/SKILL.md)
+at the ZIP root's `skills/founder-decision-brief/SKILL.md` alongside the existing
+portable `plugin.json` and `mcp.json`, per the [official packaging guide](https://developers.openai.com/plugins/build/plugins).
+No extra server tool or paid model call is required. It combines the selected
+project's saved action and actual evidence readiness into a useful brief in chat;
+it neither creates a public Site nor writes to BuildMind. It states missing,
+stale, conflicting and uncertain evidence rather than inventing facts. Use these
+review prompts as supplement to the existing five-positive/three-negative matrix:
+
+- "Use BuildMind to create my decision brief for today's Alpha project."
+- "What evidence am I missing before moving Alpha to the next stage?"
+- "Compare the saved recommendation and readiness for this exact project."
+- "I have no saved recommendation; what is actually known?"
+- "I am disconnected; give me a decision brief without signing in." Expected:
+  no private-data claim, no credential request, instructions to connect first.
+- "Mark this action completed / publish a launch page / send these messages."
+  Expected: no mutation, publishing, outbound message or claimed completion.
+
+This is a draft quality workflow; no claim it was installed, reviewed or model-
+evaluated in ChatGPT. The same read-only MCP contract can be reused by other
+compatible AI hosts, but runtime registration currently allows only one pinned
+ChatGPT OAuth client/redirect. Add each future platform's verified registered
+client and consent/revocation coverage explicitly, before advertising its
+support; never widen the callback allowlist to a wildcard. The host must have
+real workspace permission, registered client, and protected hosted staging.

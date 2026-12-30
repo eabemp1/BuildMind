@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { generateKeyPair, SignJWT } from "jose";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getMcpConfig, protectedResourceMetadata, MCP_SCOPE } from "@/lib/server/mcp/config";
 import { bearerToken, verifyMcpIdentity, findMcpPrincipal } from "@/lib/server/mcp/auth";
@@ -237,6 +239,41 @@ describe("real SDK Streamable HTTP endpoint", () => {
       const rejected = await handleMcpPost(req(action, authHeader), config, deps);
       expect((await rejected.json()).result.isError).toBe(true);
     }
+  });
+  it("supports a real interoperable SDK client handshake, listing and scoped founder brief reads", async () => {
+    let active = true;
+    const transport = new StreamableHTTPClientTransport(new URL(config.resource), {
+      requestInit: { headers: authHeader, redirect: "error" },
+      fetch: async (url, init) => {
+        const request = new Request(url, init);
+        // No network or external authorization client: test the actual HTTP
+        // handler's Web Request/Response boundary and negotiate SDK protocol.
+        expect(request.url).toBe(config.resource);
+        if (request.method !== "POST") return new Response(null, { status: 405 });
+        return handleMcpPost(request, config, { authorize: async () => active ? { data: makeData() } : null });
+      },
+    });
+    const client = new Client({ name: "independent-mcp-client-fixture", version: "1.0.0" });
+    try {
+      await client.connect(transport);
+      expect(client.getServerVersion()?.name).toBe("BuildMind");
+      const listing = await client.listTools();
+      expect(listing.tools.map(t => t.name).sort()).toEqual([
+        "get_project_stage_readiness", "get_saved_today_recommendation", "list_buildmind_projects",
+      ]);
+      const projects = await client.callTool({ name: "list_buildmind_projects", arguments: {} });
+      expect(projects.structuredContent).toMatchObject({ projects: [{ projectId: P1 }, { projectId: P2 }] });
+      const [saved, readiness] = await Promise.all([
+        client.callTool({ name: "get_saved_today_recommendation", arguments: { projectId: P1 } }),
+        client.callTool({ name: "get_project_stage_readiness", arguments: { projectId: P1 } }),
+      ]);
+      expect(saved.structuredContent).toMatchObject({ projectId: P1, stage: "Validation", recommendation: { action: "Interview two founders" } });
+      expect(readiness.structuredContent).toMatchObject({ projectId: P1, currentStage: "Validation" });
+      expect((await client.callTool({ name: "get_saved_today_recommendation", arguments: { projectId: P2 } })).structuredContent).toMatchObject({ recommendation: null });
+      expect((await client.callTool({ name: "get_saved_today_recommendation", arguments: { projectId: P3 } })).isError).toBe(true);
+      active = false;
+      await expect(client.callTool({ name: "list_buildmind_projects", arguments: {} })).rejects.toThrow();
+    } finally { await client.close(); }
   });
   it("validates structured result schemas and fails closed on unexpected output fields", async () => {
     const original = makeData();

@@ -277,6 +277,9 @@ describe.sequential("first-party SDK issuer protocol and durable lifecycle", () 
     expect(meta.token_endpoint).toBe(policy.issuer + "/token");
     expect(meta.jwks_uri).toBe(policy.issuer + "/jwks");
     expect(meta.code_challenge_methods_supported).toEqual(["S256"]);
+    expect(meta.authorization_response_iss_parameter_supported).toBe(true);
+    expect(meta.token_endpoint_auth_methods_supported).toContain("none");
+    expect(meta.scopes_supported).toContain("offline_access");
     expect(meta.scopes_supported).toContain(MCP_SCOPE);
     expect(meta.response_modes_supported).toEqual(["query"]);
     // All rendered UI remains App Router. The Pages API route must not

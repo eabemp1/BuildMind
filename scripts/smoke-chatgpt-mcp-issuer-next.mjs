@@ -11,6 +11,8 @@ import { join } from "node:path";
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 import { generateKeyPair, exportJWK, SignJWT, jwtVerify } from "jose";
 import { PGlite } from "@electric-sql/pglite";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { nativeFixture, issuerMigrations, fixtureSchema } from "./mcp-native-fixture.mjs";
 import { founderFixture } from "./mcp-founder-fixture.mjs";
 import { profileSpawn, observeRuntime, latencySummary } from "./mcp-runtime-profile.mjs";
@@ -233,13 +235,13 @@ try {
   function location(response) { assert.ok(response.headers.location, "expected redirect, received HTTP " + response.status); return new URL(response.headers.location, origin).href; }
   const form = (url, params, browser, native, site = origin) => call(url, { method: "POST", browser, native, headers: { "content-type": "application/x-www-form-urlencoded", Origin: site }, body: new URLSearchParams(params).toString() });
   async function auth(native, browser = jar()) {
-    const verifier = key();
+    const verifier = key(), state = key();
     const url = new URL(issuer + "/authorize");
     url.search = new URLSearchParams({ client_id: clientId, redirect_uri: redirect, response_type: "code",
-      scope: "openid offline_access buildmind:read", resource, state: key(), nonce: key(), prompt: "login consent",
+      scope: "openid offline_access buildmind:read", resource, state, nonce: key(), prompt: "login consent",
       code_challenge_method: "S256", code_challenge: createHash("sha256").update(verifier).digest("base64url") }).toString();
     const loginUrl = location(await call(url, { browser, native }));
-    return { browser, verifier, loginUrl };
+    return { browser, verifier, loginUrl, state };
   }
   async function raceStep(flow, action) {
     const attempts = await Promise.all([flow.browser.clone(),flow.browser.clone()].map(async browser => ({ browser, response: await action(browser) })));
@@ -275,6 +277,8 @@ try {
     const resume = location(await approve(consentUrl,proof(consent)));
     const callback = new URL(location(await resumeReq(resume)));
     assert.equal(callback.origin + callback.pathname, redirect);
+    assert.equal(callback.searchParams.get("iss"),issuer,"RFC 9207 issuer identifier");
+    assert.equal(callback.searchParams.get("state"),flow.state,"exact OAuth state echo");
     const code = secret(callback.searchParams.get("code")); assert.ok(code);
     if(codeOnly) return {code,verifier:flow.verifier};
     const token=await exchange(code,flow.verifier);
@@ -303,6 +307,9 @@ try {
     assert.equal(discovery.status, 200, "canonical OAuth discovery path " + new URL(path, origin).pathname);
     assert.equal(discovery.json().issuer, issuer);
     assert.equal(discovery.json().authorization_endpoint, issuer + "/authorize");
+    assert.equal(discovery.json().authorization_response_iss_parameter_supported,true);
+    assert.ok(discovery.json().token_endpoint_auth_methods_supported.includes("none"));
+    assert.ok(discovery.json().scopes_supported.includes("offline_access"));
     assert.ok(discovery.json().scopes_supported.includes("buildmind:read"));
     assert.deepEqual(discovery.json().response_modes_supported, ["query"]);
   }
@@ -365,6 +372,33 @@ try {
   assert.equal(pa.status, 200); assert.equal(pb.status, 200);
   assert.ok(pa.text.includes("Founder A fixture project") && !pa.text.includes("Founder B fixture project"));
   assert.ok(pb.text.includes("Founder B fixture project") && !pb.text.includes("Founder A fixture project"));
+  // Actual independent SDK client, not solely hand-crafted JSON-RPC: same built
+  // HTTPS endpoint and a real issued resource-bound token. The custom fetch is
+  // loopback-only TLS (no redirects/network fallback, no model/API use).
+  const independent = new Client({name:"portable-mcp-client-fixture",version:"1.0.0"});
+  try {
+    const transport = new StreamableHTTPClientTransport(new URL(resource), {
+      requestInit: {headers:{authorization:"Bearer "+tb.access_token},redirect:"error"},
+      fetch: async (url,init) => {
+        const request=new Request(url,init);
+        assert.equal(request.url,resource);
+        const r=await call(request.url,{method:request.method,headers:Object.fromEntries(request.headers),
+          body:request.body?await request.text():undefined});
+        const headers=new Headers();
+        for(const [name,value] of Object.entries(r.headers)) if(value!==undefined) for(const v of Array.isArray(value)?value:[value]) headers.append(name,String(v));
+        return new Response([202,204,205,304].includes(r.status)?null:r.text,{status:r.status,headers});
+      },
+    });
+    await independent.connect(transport);
+    assert.equal(independent.getServerVersion()?.name,"BuildMind");
+    const listing=await independent.listTools();
+    assert.deepEqual(listing.tools.map(t=>t.name).sort(),["get_project_stage_readiness","get_saved_today_recommendation","list_buildmind_projects"]);
+    const result=await independent.callTool({name:"list_buildmind_projects",arguments:{}});
+    assert.ok(!result.isError);
+    assert.ok(result.structuredContent.projects.some(p=>p.projectId===PB));
+    assert.ok(!result.structuredContent.projects.some(p=>p.projectId===PA));
+    console.log("PASS: independent MCP SDK client initializes, negotiates, lists schemas and reads an issued-token owner scope over built Next HTTPS");
+  } finally {await independent.close();}
   const forbidden = await mcp(ta.access_token, "get_saved_today_recommendation", { projectId: PB });
   assert.equal(forbidden.status, 200); assert.ok(forbidden.text.includes("Project not found") && !forbidden.text.includes("Founder B fixture project"));
   if(founderData) {
