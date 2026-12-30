@@ -39,7 +39,7 @@ const COSINE_THRESHOLD = 0.85; // tags more similar than this are merged
 // ── Embedding helpers ─────────────────────────────────────────────────────────
 
 async function embedTexts(texts: string[]): Promise<number[][]> {
-  const openAiKey = process.env.OPENAI_API_KEY;
+  const openAiKey = process.env.OPENAI_EMBEDDINGS_API_KEY;
   if (!openAiKey || texts.length === 0) return texts.map(() => []);
 
   const res = await fetch("https://api.openai.com/v1/embeddings", {
@@ -155,7 +155,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // Embedding requests are not yet metered by the text admission ledger.
   // Require explicit opt-in and do not enable them under a text budget.
   const embeddingsEnabled = monthlyBudgetCents() === 0 && (process.env.OPENAI_EMBEDDINGS ?? "off").toLowerCase() === "on";
-  if (!embeddingsEnabled || !process.env.OPENAI_API_KEY?.trim()) {
+  if (!embeddingsEnabled || !process.env.OPENAI_EMBEDDINGS_API_KEY?.trim() || process.env.OPENAI_EMBEDDINGS_API_KEY === process.env.OPENAI_API_KEY) {
     return NextResponse.json({
       skipped: true,
       reason: embeddingsEnabled ? "OpenAI embeddings unavailable" : "OpenAI embeddings disabled",
