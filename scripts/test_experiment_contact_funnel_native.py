@@ -71,7 +71,10 @@ with tempfile.TemporaryDirectory(prefix="bm-contact-funnel-") as tmp:
           insert into user_behavior_state values('{A}','test_mode','{{"on":false}}'),('{B}','test_mode','{{"on":false}}');
           insert into customer_experiments(id,user_id,project_id,goal) values('{E}','{A}','{P}','Private contact funnel fixture');
         """)
+        migration("20261101010000_work_items.sql")
         migration("20261101020000_conversation_people.sql")
+        migration("20261101030000_conversation_insights_free_access.sql")
+        migration("20261230130000_work_tracker_owner_write_acl.sql")
         migration("20261230105000_tracker_contact_receipt.sql")
         sql("grant select,update on projects,user_behavior_state,conversation_people,customer_experiments to service_role")
         person=lambda n:f"aaaaaaaa-6666-4666-8666-{n:012d}"
