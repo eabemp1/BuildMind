@@ -45,6 +45,21 @@ describe("corrections keep history and stop counting the old entry", () => {
 });
 
 describe("test data never counts", () => {
+  it("does not let a historical test correction erase real evidence", () => {
+    const history = [ev("live", "Ama", "pilot_agreed", "1"), ev("test", "Ama", "declined", "2", { synthetic: true, corrects_id: "live" })];
+    expect(effectiveEvents(history).map(e => e.id)).toEqual(["live"]);
+    expect(tally(history)).toMatchObject({ pilotAgreed: 1, declined: 0 });
+  });
+  it("does not count a live-labelled descendant of simulated correction history", () => {
+    const history = [
+      ev("live", "Ama", "pilot_agreed", "1"),
+      ev("test", "Ama", "declined", "2", { synthetic: true, corrects_id: "live" }),
+      ev("mixed", "Ama", "replied", "3", { corrects_id: "test" }),
+      ev("mixed-child", "Ama", "paid", "4", { corrects_id: "mixed" }),
+    ];
+    expect(effectiveEvents(history).map(e => e.id)).toEqual(["live"]);
+    expect(tally(history)).toMatchObject({ pilotAgreed: 1, paid: 0 });
+  });
   it("synthetic entries are ignored by tally, receipts and the plan", () => {
     const events = [ev("1", "Fake", "paid", "2026-11-02", { synthetic: true }), ev("2", "Fake", "replied", "2026-11-02", { synthetic: true })];
     expect(tally(events)).toMatchObject({ people: 0, paid: 0, replied: 0 });

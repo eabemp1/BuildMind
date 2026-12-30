@@ -58,9 +58,12 @@ export async function POST(request: Request) {
   if (!p.ok) return NextResponse.json({ ok: false, error: p.error }, { status: 400 });
   const admin = createAdminClient();
   let projectId: string | null = null;
-  if (typeof body.projectId === "string" && UUID.test(body.projectId)) {
-    const { data: proj } = await admin.from("projects").select("id").eq("id", body.projectId).eq("user_id", u.userId).maybeSingle();
-    if (proj) projectId = proj.id as string;
+  if (body.projectId !== null && body.projectId !== undefined) {
+    if (typeof body.projectId !== "string" || !UUID.test(body.projectId)) return NextResponse.json({ ok: false, error: "That project id is not valid." }, { status: 400 });
+    const { data: proj, error: projectError } = await admin.from("projects").select("id").eq("id", body.projectId).eq("user_id", u.userId).maybeSingle();
+    if (projectError) return NextResponse.json({ ok: false, error: "Could not check the experiment's project. Please retry." }, { status: 503 });
+    if (!proj) return NextResponse.json({ ok: false, error: "Project not found." }, { status: 404 });
+    projectId = proj.id as string;
   }
   // A milestone can be attached at the start, but only one of this founder's, in the same project.
   let milestoneId: string | null = null;

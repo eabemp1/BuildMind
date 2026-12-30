@@ -51,8 +51,22 @@ export interface Receipt { who: string; state: ReceiptState; detail: string; at:
  * Everything else stays in the history, but nothing downstream (tally, plan, Coach) reads it as fact.
  */
 export function effectiveEvents(events: ExperimentEvent[]): ExperimentEvent[] {
-  const replaced = new Set(events.map((e) => e.corrects_id).filter((x): x is string => !!x));
-  return events.filter((e) => !e.synthetic && e.kind !== "retracted" && !(e.id && replaced.has(e.id)));
+  const byId = new Map(events.flatMap((e) => e.id ? [[e.id, e] as const] : []));
+  // Older clients could attach synthetic corrections to real entries (or vice versa).
+  // Do not let those chains either suppress existing evidence or turn test history into live evidence.
+  const live = events.filter((e) => {
+    if (e.synthetic) return false;
+    const seen = new Set(e.id ? [e.id] : []);
+    for (let id = e.corrects_id; id;) {
+      const predecessor = byId.get(id);
+      if (seen.has(id) || predecessor?.synthetic) return false;
+      seen.add(id);
+      id = predecessor?.corrects_id;
+    }
+    return true;
+  });
+  const replaced = new Set(live.map((e) => e.corrects_id).filter((x): x is string => !!x));
+  return live.filter((e) => e.kind !== "retracted" && !(e.id && replaced.has(e.id)));
 }
 
 /** One line per person: the latest thing the founder confirmed about them. */
@@ -96,8 +110,13 @@ export function nextMove(t: Tally): { headline: string; why: string } {
   if (t.wouldPay > 0) return { headline: `Ask the ${t.wouldPay} who said they would pay to pay for a small pilot now, with a price and a date.`, why: "Saying they would pay is weaker than paying. A small, real pilot shows which it is." };
   if (t.conversations > 0 && t.replied === 0) return { headline: `Write down what the ${t.conversations} ${t.conversations === 1 ? "person" : "people"} you spoke with actually said, then decide what to ask next.`, why: "A conversation is useful only once what was said is recorded." };
   if (t.replied > 0) return { headline: `Talk to the ${t.replied} ${t.replied === 1 ? "person who replied" : "people who replied"}: ask what they do today and what it costs them.`, why: "A reply is the strongest thing you have so far. Ask about the past, not about your idea." };
-  if (contacted >= 5 && t.replied === 0) return { headline: "No replies from five or more people. Change one thing, then ask five different people.", why: "Silence does not mean no interest. It could be the contact, the message, the timing, or the problem. Change only one of them so you can tell which." };
-  if (contacted > 0) return { headline: `Wait for replies, then ${5 - contacted > 0 ? `ask ${5 - contacted} more` : "follow up once"}.`, why: `${contacted} contacted, ${t.replied} replied. Too few to conclude anything.` };
+  if (t.declined > 0) return {
+    headline: "Review why people declined before changing the next test.",
+    why: `${t.declined} ${t.declined === 1 ? "person" : "people"} said no. That is evidence about these conversations, not proof that the whole audience is uninterested.`,
+  };
+  if (t.noReply >= 5) return { headline: "No replies recorded from five or more people. Change one thing, then ask five different people.", why: "Silence does not mean no interest. It could be the contact, the message, the timing, or the problem. Change only one of them so you can tell which." };
+  if (t.sent > 0) return { headline: `Wait for replies, then ${5 - contacted > 0 ? `ask ${5 - contacted} more` : "follow up once"}.`, why: `${t.sent} still awaiting an outcome. A sent message is not evidence of rejection.` };
+  if (t.noReply > 0) return { headline: `Follow up once or ask ${5 - t.noReply} more.`, why: `${t.noReply} recorded with no reply. Too few to conclude anything.` };
   return { headline: "Record what happened with each person.", why: "Only what you confirm is counted." };
 }
 
@@ -136,7 +155,7 @@ export function decidedExperimentGuidance(e: Experiment, projectId: string, mile
   };
   const history = receipts((e.events ?? []).filter(event => {
     const at = Date.parse(event.created_at);
-    return !event.synthetic && Number.isFinite(at) && at <= now;
+    return Number.isFinite(at) && at <= now;
   })).filter(r => Date.parse(r.at) >= stale);
   const advances = history.filter(r => (Date.parse(r.at) > decidedAt || e.decision === "continue") &&
     (r.state === "delivered" || r.state === "pilot_agreed" || r.state === "conversation" || r.state === "replied"));
