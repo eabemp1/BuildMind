@@ -1,0 +1,77 @@
+name: Portable container check
+on:
+  push:
+    branches: [test/functional-portable-final-qualification-20261230]
+  pull_request:
+    paths:
+      - 'deploy/portable/**'
+      - '.github/workflows/portable-preview.yml'
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NEXT_PUBLIC_APP_URL: http://127.0.0.1:3000
+      NEXT_PUBLIC_SUPABASE_URL: https://example.invalid
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: fixture-anon
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify scheduler and readiness checks
+        run: node --test deploy/portable/*.test.mjs
+      - name: Build without production credentials
+        run: |
+          docker build -t buildmind-local-check -f deploy/portable/Dockerfile \
+            --build-arg NEXT_PUBLIC_APP_URL --build-arg NEXT_PUBLIC_SUPABASE_URL \
+            --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY .
+      - name: Exercise local routes at 0.3 CPU and 512 MiB
+        run: |
+          docker run -d --name bm-preview --network none --cpus=0.3 --memory=512m --memory-swap=512m \
+            -e NEXT_PUBLIC_SUPABASE_URL -e NEXT_PUBLIC_APP_URL -e NEXT_PUBLIC_SUPABASE_ANON_KEY \
+            -e SUPABASE_SERVICE_ROLE_KEY=fixture -e GROQ_API_KEY=fixture \
+            -e CRON_SECRET="$(openssl rand -hex 32)" -e BM_JOBS=off buildmind-local-check
+          trap 'docker logs --tail 25 bm-preview; docker inspect --format "OOM={{.State.OOMKilled}} running={{.State.Running}}" bm-preview; docker rm -f bm-preview' EXIT
+          docker exec -i bm-preview node --input-type=module <<'JS'
+          import {readFileSync, existsSync} from 'node:fs';
+          import {setTimeout as wait} from 'node:timers/promises';
+          import assert from 'node:assert/strict';
+          const base = process.env.NEXT_PUBLIC_APP_URL;
+          function memory(label) {
+            for (const metric of ['memory.current','memory.peak','memory.events','cpu.stat']) {
+              const path = '/sys/fs/cgroup/' + metric;
+              if (existsSync(path)) console.log(label, metric, readFileSync(path,'utf8').trim());
+            }
+          }
+          for (let i=0; i<60; i++) {
+            try {
+              const res=await fetch(base+'/ocr/worker.min.js',{signal:AbortSignal.timeout(4000)});
+              await res.arrayBuffer();
+              if (res.ok) break;
+            } catch {}
+            await wait(1000);
+          }
+          async function visit(path) {
+            const start=Date.now();
+            const res=await fetch(base+path,{redirect:'manual',signal:AbortSignal.timeout(30000)});
+            const bytes=(await res.arrayBuffer()).byteLength;
+            console.log('probe',path,res.status,bytes,Date.now()-start,'ms');
+            if (path==='/today') {
+              assert.ok([302,303,307,308].includes(res.status));
+              assert.equal(new URL(res.headers.get('location'),base).pathname,'/auth/login');
+            } else {
+              assert.equal(res.status,200);
+              assert.ok(bytes>0);
+            }
+          }
+          memory('startup');
+          for(const path of ['/','/auth/login','/today','/ocr/worker.min.js']) await visit(path);
+          for(let n=0;n<3;n++) await Promise.all(['/','/auth/login','/today','/'].map(visit));
+          memory('after');
+          JS
+          test "$(docker inspect --format '{{.State.Running}} {{.State.OOMKilled}}' bm-preview)" = "true false"

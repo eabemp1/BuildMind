@@ -104,7 +104,6 @@ function deduplicateWithEmbeddings(tags: string[], embeddings: number[][]): stri
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
   const start = Date.now();
-
   const authHeader = req.headers.get("authorization");
   const cronSecret = process.env.CRON_SECRET;
   const isCron = cronSecret && authHeader === `Bearer ${cronSecret}`;
@@ -118,7 +117,49 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const supabase = createAdminClient(supabaseUrl, serviceKey);
 
   let body: { userId?: string } = {};
-  try { body = await req.json(); } catch { /* no body for cron sweeps */ }
+  try {
+    const raw = await req.text();
+    if (raw.trim()) {
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw Error("Invalid request");
+      if ("userId" in parsed) {
+        if (typeof parsed.userId !== "string" || !parsed.userId.trim()) throw Error("Invalid userId");
+        body = { userId: parsed.userId };
+      }
+    }
+  } catch {
+    // A missing body is valid for the scheduled sweep; an invalid scoped
+    // request must never widen into the unscoped service-role sweep.
+    return NextResponse.json({ ok: false, error: "Invalid request body" }, { status: 400 });
+  }
+
+  // Authenticate the intended scope before exposing a skipped result. A
+  // disabled provider must not turn this authenticated route into HTTP 200
+  // for arbitrary callers. Only session callers need this Auth lookup.
+  if (!isCron) {
+    const sessionToken = authHeader?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
+    if (!sessionToken || !body.userId) {
+      return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+    }
+    const { data: { user: sessionUser }, error: sessionError } =
+      await supabase.auth.getUser(sessionToken);
+    if (sessionError || !sessionUser || sessionUser.id !== body.userId) {
+      return NextResponse.json({ ok: false, error: "Forbidden" }, { status: 403 });
+    }
+  }
+
+  // No actionable embedding provider: do not read founder memory, mutate
+  // existing vectors or update timestamps. Explicit on overrides inherited off,
+  // but cannot make up for a missing key.
+  const embeddingsEnabled = (process.env.OPENAI_EMBEDDINGS ?? process.env.OPENAI_FIRST ?? "on").toLowerCase() !== "off";
+  if (!embeddingsEnabled || !process.env.OPENAI_API_KEY?.trim()) {
+    return NextResponse.json({
+      skipped: true,
+      reason: embeddingsEnabled ? "OpenAI embeddings unavailable" : "OpenAI embeddings disabled",
+      processed: 0,
+      durationMs: Date.now() - start,
+    });
+  }
 
   // Determine which users to process
   let userIds: string[];
@@ -170,20 +211,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       userIds = (rows ?? []).map((r: { user_id: string }) => r.user_id);
     }
   } else if (body.userId) {
-    // Not cron-secret-authenticated — fall back to verifying the caller's
-    // own session JWT matches the userId they're asking to embed.
-    // IDOR FIX: without this any authenticated user could trigger embedding
-    // for another user's founder_memory by passing an arbitrary UUID.
-    const sessionToken = req.headers.get("authorization")?.replace(/^Bearer /, "");
-    if (!sessionToken) {
-      return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
-    }
-    const { data: { user: sessionUser }, error: sessionError } =
-      await supabase.auth.getUser(sessionToken);
-    if (sessionError || !sessionUser || sessionUser.id !== body.userId) {
-      return NextResponse.json({ ok: false, error: "Forbidden" }, { status: 403 });
-    }
-
+    // The session identity above already matches the requested owner. Keep the
+    // database lookup scoped to that founder.
     const { data: rows } = await supabase
       .from("founder_memory")
       .select("user_id")

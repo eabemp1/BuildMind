@@ -4,7 +4,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, test/functional-portable-final-qualification-20261230]
   pull_request:
 
 concurrency:

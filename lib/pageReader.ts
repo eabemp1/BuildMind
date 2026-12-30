@@ -135,10 +135,20 @@ export async function readPage(url: string): Promise<PageDigest> {
 
 /** Read several pages with bounded concurrency. */
 export async function readPages(urls: string[], concurrency = 3): Promise<PageDigest[]> {
-  const out: PageDigest[] = new Array(urls.length);
+  // Scope the cache to this call. Never reuse a founder’s URL or response
+  // across requests. Preserve ordering, distinct query strings and results.
+  const unique = Array.from(new Set(urls));
+  const results = new Map<string, PageDigest>();
+  const workers = Number.isFinite(concurrency) ? Math.max(1, Math.floor(concurrency)) : 3;
   let i = 0;
-  await Promise.all(Array.from({ length: Math.min(concurrency, urls.length) }, async () => {
-    while (i < urls.length) { const k = i++; out[k] = await readPage(urls[k]); }
+  await Promise.all(Array.from({ length: Math.min(workers, unique.length) }, async () => {
+    while (i < unique.length) {
+      const url = unique[i++];
+      results.set(url, await readPage(url));
+    }
   }));
-  return out;
+  return urls.map((url) => {
+    const page = results.get(url)!;
+    return { ...page, headings: [...page.headings], prices: [...page.prices] };
+  });
 }

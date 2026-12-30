@@ -26,7 +26,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from }) }))
 const RUN = "33333333-3333-4333-8333-333333333333";
 
 
-beforeEach(() => { for (const k of KEYS) saved[k] = process.env[k]; process.env.OPENAI_API_KEY = "sk-test"; delete process.env.OPENAI_REVIEW; delete process.env.OPENAI_REVIEW_MODEL; vi.resetModules(); user = { userId: "u1", plan: "builder" }; db.break_runs = [{ id: RUN, user_id: "u1", idea: "Quests that keep new runners consistent", payload: JSON.parse(JSON.stringify(REPORT)) }]; });
+beforeEach(() => { for (const k of KEYS) saved[k] = process.env[k]; process.env.OPENAI_API_KEY = "sk-test"; delete process.env.OPENAI_REVIEW; delete process.env.OPENAI_REVIEW_MODEL; delete process.env.OPENAI_FIRST; vi.resetModules(); user = { userId: "u1", plan: "builder" }; db.break_runs = [{ id: RUN, user_id: "u1", idea: "Quests that keep new runners consistent", payload: JSON.parse(JSON.stringify(REPORT)) }]; });
 afterEach(() => { for (const k of KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 const REPORT = {
@@ -111,6 +111,14 @@ describe("Astra reviews the final report", () => {
     expect(j.review.status).toBe("unavailable");
     expect(f).not.toHaveBeenCalled();
     expect(j.data.kill_reasons).toHaveLength(1);
+  });
+
+  it("inherits OPENAI_FIRST=off when review is not explicitly enabled", async () => {
+    process.env.OPENAI_FIRST = "off";
+    const f = vi.fn(); vi.stubGlobal("fetch", f);
+    const { POST } = await import("@/app/api/ai/break-my-startup/review/route");
+    expect((await (await POST(post())).json()).review.status).toBe("unavailable");
+    expect(f).not.toHaveBeenCalled();
   });
 
   it("free plan, preview reports, a missing run id and someone else's run are not reviewed", async () => {
