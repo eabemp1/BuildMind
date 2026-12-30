@@ -188,27 +188,41 @@ try {
       cookie(url) { return [...values].filter(([, v]) => new URL(url).pathname.startsWith(v.path)).map(([n, v]) => n + "=" + v.value).join("; "); },
     };
   };
+  const seenRoutes=new Set();
   function call(url, { method = "GET", headers = {}, body, browser, native, cold = false } = {}) {
     const parsed = new URL(url, origin);
     assert.equal(parsed.origin, origin, "fixture will never contact external endpoints");
     const cookie = [browser?.cookie(parsed.href), native].filter(Boolean).join("; ");
+    const route=method+" "+parsed.pathname.replace(/\/interaction\/[^/]+/,"/interaction/[fixture]").replace(/\/authorize\/[^/]+/,"/authorize/[fixture]");
+    // Each separately bundled Next route may be cold on its first request,
+    // even after the app readiness probe. Preserve the original 45s cold
+    // and 15s warm limits; do not treat a new route as an already-warm one.
+    const coldPath=cold||(cgroup&&!seenRoutes.has(route));
+    seenRoutes.add(route);
     const startedAt=performance.now();
     return new Promise((resolve, reject) => {
-      const req = httpsRequest(parsed, { method, ca: tls.cert, servername: "localhost", headers: { ...headers, ...(cookie ? { cookie } : {}), ...(body ? { "content-length": Buffer.byteLength(body) } : {}) }, timeout: cold ? 45000 : 15000 }, res => {
+      const req = httpsRequest(parsed, { method, ca: tls.cert, servername: "localhost", headers: { ...headers, ...(cookie ? { cookie } : {}), ...(body ? { "content-length": Buffer.byteLength(body) } : {}) }, timeout: coldPath ? 45000 : 15000 }, res => {
         const chunks = [];
         res.on("data", part => chunks.push(part));
         res.on("end", () => {
           browser?.save(res.headers);
           const text = Buffer.concat(chunks).toString();
-          resolve({ status: res.statusCode, headers: res.headers, text, elapsedMs:performance.now()-startedAt, json: () => JSON.parse(text) });
+          const elapsedMs=performance.now()-startedAt;
+          if(cgroup)latencies.push(["http_"+(coldPath?"cold_":"warm_")+route,elapsedMs]);
+          resolve({ status: res.statusCode, headers: res.headers, text, elapsedMs, json: () => JSON.parse(text) });
         });
       });
-      req.on("error", reject); req.on("timeout", () => req.destroy(new Error("fixture request timeout: " + method + " " + parsed.pathname.replace(/\/interaction\/[^/]+/,"/interaction/[fixture]").replace(/\/authorize\/[^/]+/,"/authorize/[fixture]"))));
+      req.on("error", reject); req.on("timeout", () => {
+        const elapsedMs=performance.now()-startedAt;
+        if(cgroup)latencies.push(["http_timeout_"+(coldPath?"cold_":"warm_")+route,elapsedMs]);
+        req.destroy(new Error("fixture request timeout: "+route+" ("+(coldPath?"cold 45s":"warm 15s")+")"));
+      });
       req.end(body);
     });
   }
   async function start(env,label="app") {
     const launchAt=performance.now();
+    seenRoutes.clear();
     if(cgroup){container=await startContainer(env,dir,certPath,label);next=container.child;} else {
       const spec=profileSpawn(profile,env,["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", "38444"]);
       next=spawn(spec.command,spec.args,{env:spec.env,detached:spec.detached,stdio:["ignore","pipe","pipe"]});
@@ -221,7 +235,17 @@ try {
       let first;
       try { first=await call(issuer + "/jwks",{cold:!!profile}); } catch { /* wait */ }
       if(first&&first.status!==503) {
-        if(cgroup)container.sampleStartup();
+        const expected=label==="default_off"?404:200;
+        assert.equal(first.status,expected,"initial issuer readiness status");
+        // A successful response is not proof all lazy startup work is done.
+        // One additional bounded cold readiness probe is allowed; the normal
+        // subsequent same-route request still has the 15s warm deadline.
+        if(cgroup) {
+          const confirmed=await call(issuer+"/jwks",{cold:true});
+          assert.equal(confirmed.status,expected,"second issuer readiness status");
+          latencies.push(["cold_issuer_confirmation",confirmed.elapsedMs]);
+          container.sampleStartup();
+        }
         if(profile) {latencies.push(["app_start_ready",performance.now()-launchAt]);latencies.push(["cold_issuer_probe",first.elapsedMs]);}
         return;
       }
