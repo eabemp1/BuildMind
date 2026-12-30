@@ -19,7 +19,6 @@ import { trackEvent } from "@/lib/analytics";
 import { inferStageFromMilestones } from "@/lib/stages";
 import { computeStageProgress } from "@/lib/server/stageProgress";
 import { computeStartupScore } from "@/lib/scoring";
-import { callModel } from "@/lib/ai-providers";
 import type {
   BuildMindProject,
   ProjectSummary,
@@ -440,30 +439,14 @@ export async function updateProjectDetails(
 
   if (!project) return;
 
-  // Rebuild startup_summary — try provider rotation, fall back to concatenation
-  let newSummary = [
+  // This shared module runs in the browser: never import server API credentials.
+  // Preserve the existing deterministic summary from the latest project facts.
+  const newSummary = [
     project.description?.trim() || project.name?.trim() || project.title?.trim(),
     project.target_users?.trim() ? `for ${project.target_users.trim()}` : null,
     project.problem?.trim() ? `solving "${project.problem.trim().slice(0, 80)}"` : null,
   ].filter(Boolean).join(" ").slice(0, 280);
 
-  try {
-    if (project.description) {
-      const synthesized = await callModel([
-        {
-          role: "system",
-          content: "Write one precise sentence (max 30 words) describing a startup for use in AI coaching prompts. Format: '[product] for [specific user type] that [solves specific problem]'. No preamble. Output only the sentence.",
-        },
-        {
-          role: "user",
-          content: `Idea: ${project.description ?? project.title}\nTarget users: ${project.target_users ?? "not specified"}\nProblem: ${project.problem ?? "not specified"}\nStage: ${project.startup_stage ?? "Idea"}`,
-        },
-      ], { role: "fast", temperature: 0.3, maxTokens: 80 });
-      if (synthesized && synthesized.length > 10) newSummary = synthesized.slice(0, 280);
-    }
-  } catch {
-    // Non-fatal — use concatenated fallback
-  }
 
   // Push updated summary back to founder_context (fire-and-forget)
   void supabase
@@ -629,31 +612,14 @@ export async function createProjectWithRoadmap(params: {
   // and hits generic fallbacks. The specificity engine has nothing to work with.
   //
   // startup_summary is a one-sentence description the AI uses in every prompt.
-  // We attempt provider rotation to synthesize a sharp, natural-language sentence.
-  // Falls back to string concatenation so onboarding never blocks on API failure.
-  let startupSummary = [
+  // Browser onboarding must never import server-only providers. The existing
+  // deterministic summary keeps onboarding independent of inference availability.
+  const startupSummary = [
     params.idea_description?.trim(),
     params.target_users?.trim() ? `for ${params.target_users.trim()}` : null,
     params.problem?.trim() ? `solving "${params.problem.trim().slice(0, 80)}"` : null,
   ].filter(Boolean).join(" ").slice(0, 280);
 
-  try {
-    if (params.idea_description) {
-      const synthesized = await callModel([
-        {
-          role: "system",
-          content: "Write one precise sentence (max 30 words) describing a startup for use in AI coaching prompts. Format: '[product] for [specific user type] that [solves specific problem]'. No preamble. Output only the sentence.",
-        },
-        {
-          role: "user",
-          content: `Idea: ${params.idea_description}\nTarget users: ${params.target_users ?? "not specified"}\nProblem: ${params.problem ?? "not specified"}\nStage: ${params.startup_stage ?? "Idea"}`,
-        },
-      ], { role: "fast", temperature: 0.3, maxTokens: 80 });
-      if (synthesized && synthesized.length > 10) startupSummary = synthesized.slice(0, 280);
-    }
-  } catch {
-    // Non-fatal — fallback string concatenation is already set above
-  }
 
   // Map onboarding blocker → initial avoidance signal
   // This seeds the pattern system from day 1 so the first task is already informed
