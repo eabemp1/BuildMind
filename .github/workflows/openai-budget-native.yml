@@ -1,0 +1,21 @@
+name: OpenAI budget native qualification
+on:
+  pull_request:
+    paths:
+      - 'supabase/migrations/20261230140000_openai_budget_reservations.sql'
+      - 'scripts/smoke-openai-budget-native.sh'
+      - '.github/workflows/openai-budget-native.yml'
+permissions:
+  contents: read
+jobs:
+  ledger:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Qualify ledger with private disposable PostgreSQL
+        run: |
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          bash scripts/smoke-openai-budget-native.sh
