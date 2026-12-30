@@ -14,7 +14,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useActiveProjectId } from "@/lib/queries";
 import { usePlan } from "@/lib/usePlan";
-import { AGENT_IDENTITY, type AgentType } from "@/lib/agentWorkforce";
+import { AGENT_IDENTITY, type AgentType } from "@/lib/agentIdentity";
 import { RadialGauge } from "@/components/charts";
 import { OpenBesideButton } from "@/components/layout/OpenBesideButton";
 import { computeCrewStats, computeEvidenceMix, caseNumber } from "@/lib/agentWorkspace";
