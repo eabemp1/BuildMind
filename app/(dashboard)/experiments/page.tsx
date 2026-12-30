@@ -8,7 +8,7 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { rollingPlan } from "@/lib/experimentPlan";
 import {
-  DECISIONS, DECISION_LABEL, STATE_LABEL, effectiveEvents, receipts, tally,
+  DECISIONS, DECISION_LABEL, STATE_LABEL, effectiveEvents, receipts, tally, contactFunnelLine,
   type Decision, type EventKind, type Experiment, type MilestoneRef,
 } from "@/lib/experiments";
 import {
@@ -24,9 +24,10 @@ const post = (url: string, body: unknown, method = "POST") => fetch(url, { metho
 const field: React.CSSProperties = { width: "100%", minHeight: 44, borderRadius: 8, border: "1px solid var(--bm-border)", background: "var(--bm-bg)", color: "var(--bm-text)", padding: "8px 10px", fontSize: 14 };
 const KIND_CHOICES: Array<{ k: EventKind; label: string }> = [
   { k: "prepared", label: "Prepared, not sent" }, { k: "sent", label: "I sent it" }, { k: "replied", label: "They replied" },
+  { k: "booked", label: "A call was booked" }, { k: "interview_completed", label: "I completed an interview" },
   { k: "no_reply", label: "No reply yet" }, { k: "blocked", label: "Blocked" }, { k: "conversation", label: "We had a conversation" },
   { k: "declined", label: "They said no" }, { k: "pilot_agreed", label: "They agreed to a pilot (not paid)" },
-  { k: "would_pay", label: "They said they would pay" }, { k: "paid", label: "They paid" }, { k: "delivered", label: "I delivered it" },
+  { k: "would_pay", label: "They said they would pay" }, { k: "paid", label: "I confirm they paid" }, { k: "refunded", label: "I confirm a refund" }, { k: "delivered", label: "I delivered it" },
 ];
 const FIELD_LABEL: Record<keyof OfferFields, string> = {
   problem: "The problem", solution: "What you are offering", availability: "What works and can be delivered today (and what does not)",
@@ -105,7 +106,7 @@ function ExperimentCard({ exp, activeProjectId, onChange }: { exp: LoopExperimen
   const evs = exp.events ?? [];
   const stage: LoopStage = exp.loop_stage ?? "idea";
   const evidence = exp.evidence ?? []; const offers = exp.offers ?? []; const offer = offers.length ? offers[offers.length - 1] : null;
-  const t = tally(evs); const move = loopNext(stage, evidence, offer, evs, exp.milestone?.title); const rows = receipts(evs); const plan = rollingPlan(exp);
+  const t = tally(evs); const move = loopNext(stage, evidence, offer, evs, exp.milestone?.title, exp.funnelReport); const rows = receipts(evs); const plan = rollingPlan(exp);
   const know = knowledge(stage, evidence, offer, evs); const guide = OFFER_GUIDE[stage];
   const counted = new Set(effectiveEvents(evs).map((e) => e.id));
   const replacedIds = new Set(evs.map((e) => e.corrects_id).filter(Boolean));
@@ -209,7 +210,7 @@ function ExperimentCard({ exp, activeProjectId, onChange }: { exp: LoopExperimen
           <summary style={{ minHeight: 32, cursor: "pointer" }}>Why this next step</summary>
           <ul className="m-0 mt-1 list-disc pl-5">{move.because.map((x) => <li key={x}>{x}</li>)}</ul>
         </details>
-        <p className="mt-2 text-[12px] text-[var(--bm-text3)]">{t.people} {t.people === 1 ? "person" : "people"} · {t.sent} sent · {t.replied + t.conversations} replied or talked · {t.wouldPay + t.pilotAgreed} interested · {t.paid} paid · {t.delivered} delivered · {t.noReply} no reply · {t.declined} said no</p>
+        <p className="mt-2 text-[12px] text-[var(--bm-text3)]">{t.people} contact {t.people === 1 ? "label" : "labels"} · {t.sent} awaiting an outcome · {t.replied + t.conversations} replied or talked · {t.wouldPay + t.pilotAgreed} interested · {t.paid} reported paid · {t.delivered} delivered · {t.noReply} no reply · {t.declined} said no</p>
       </div>
 
       <div className="rounded-[10px] border border-[var(--bm-border)] p-3">
@@ -285,6 +286,14 @@ function ExperimentCard({ exp, activeProjectId, onChange }: { exp: LoopExperimen
         )}
       </div>
 
+      <div className="rounded-lg border border-[var(--bm-border)] p-3 text-[13px]">
+        <p className="font-semibold">Contact evidence over time</p>
+        {exp.funnelReport ? <>
+          <p className="mt-1">All recorded: {contactFunnelLine(exp.funnelReport.allTime)}</p>
+          <p className="mt-1">Last 7 days: {contactFunnelLine(exp.funnelReport.last7Days)}</p>
+        </> : <p className="mt-1 text-[var(--bm-text2)]">Complete evidence history unavailable. Totals are not known.</p>}
+        <p className="mt-1 text-[var(--bm-text3)]">Distinct linked tracker contacts or manual labels you confirmed. Use the same label for each contact; one contact can count at several stages. Payments and refunds are your reports, not verified transactions. The list below shows each contact’s latest state.</p>
+      </div>
       {rows.length > 0 && (
         <ul className="m-0 flex list-none flex-col gap-2 p-0">
           {rows.map((r) => (
@@ -301,7 +310,7 @@ function ExperimentCard({ exp, activeProjectId, onChange }: { exp: LoopExperimen
         <div className="flex flex-col gap-2">
           <p className="text-[13px] font-semibold">Record what happened</p>
           {exp.status === "decided" && <p className="text-[12px] text-[var(--bm-text3)]">Record a later customer result here. Your decision stays the same.</p>}
-          <input style={field} value={who} maxLength={80} onChange={(e) => setWho(e.target.value)} placeholder="Who (name or shop)" aria-label="Who" />
+          <input style={field} value={who} maxLength={80} onChange={(e) => setWho(e.target.value)} placeholder="Who (use the same name or shop label)" aria-label="Who" />
           <select style={field} value={kind} onChange={(e) => setKind(e.target.value as EventKind)} aria-label="What happened">
             {KIND_CHOICES.map((c) => <option key={c.k} value={c.k}>{c.label}</option>)}
           </select>

@@ -23,7 +23,7 @@ const days = (from: string, now: number) => Math.max(0, Math.floor((now - Date.p
 function nthAt(events: ExperimentEvent[], kinds: string[], n: number): string | null {
   const first = new Map<string, string>();
   for (const e of effectiveEvents(events).sort((a, b) => a.created_at.localeCompare(b.created_at))) {
-    if (e.who && kinds.includes(e.kind) && !first.has(e.who.toLowerCase())) first.set(e.who.toLowerCase(), e.created_at);
+    if (e.who && kinds.includes(e.kind) && !first.has(e.who.trim().replace(/\s+/g," ").toLowerCase())) first.set(e.who.trim().replace(/\s+/g," ").toLowerCase(), e.created_at);
   }
   const at = [...first.values()];
   return at.length >= n ? at[n - 1] : null;
@@ -33,16 +33,17 @@ export function rollingPlan(exp: Experiment, now: number = Date.now()): RollingP
   const evs = exp.events ?? [];
   const t = tally(evs);
   const day = Math.min(WINDOW_DAYS, days(exp.created_at, now) + 1);
-  const touched = ["sent", "replied", "no_reply", "conversation", "declined", "pilot_agreed", "would_pay", "paid", "delivered"];
+  // The explicit event ladder never infers a missing earlier event from a later result.
+  const touched = ["sent"];
   const milestones: Milestone[] = [
     { id: "ask5", label: "Ask five people", at: nthAt(evs, touched, 5), done: false },
-    { id: "reply1", label: "Get a first reply", at: nthAt(evs, ["replied", "conversation", "pilot_agreed", "would_pay", "paid", "delivered"], 1), done: false },
-    { id: "talk3", label: "Talk with three people who replied", at: nthAt(evs, ["replied", "conversation", "pilot_agreed", "would_pay", "paid", "delivered"], 3), done: false },
-    { id: "willing", label: "Someone says they would pay", at: nthAt(evs, ["would_pay", "paid"], 1), done: false },
-    { id: "paid", label: "Someone pays for a small pilot", at: nthAt(evs, ["paid"], 1), done: false },
+    { id: "reply1", label: "Get a first reply", at: nthAt(evs, ["replied"], 1), done: false },
+    { id: "talk3", label: "Complete three customer interviews", at: nthAt(evs, ["interview_completed"], 3), done: false },
+    { id: "willing", label: "Someone says they would pay", at: nthAt(evs, ["would_pay"], 1), done: false },
+    { id: "paid", label: "Record a founder-reported payment", at: nthAt(evs, ["paid"], 1), done: false },
   ].map((m) => ({ ...m, done: m.at !== null }));
 
-  const move = nextMove(t);
+  const move = nextMove(t, exp.funnelReport);
   const undone = milestones.filter((m) => !m.done);
   const next: string[] = [move.headline];
   const after: Record<string, string> = {

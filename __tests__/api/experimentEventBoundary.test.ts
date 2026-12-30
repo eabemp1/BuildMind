@@ -26,6 +26,18 @@ describe("Experiment event test-mode boundary", () => {
     });
   });
 
+  it("records an explicit booking once and never treats a booking as a completed interview or payment", async () => {
+    const { POST } = await import("@/app/api/experiments/events/route");
+    const body = { experimentId, who: "Shop C", kind: "booked", clientKey: "new_booking_1" };
+    expect((await POST(request("POST", body))).status).toBe(200);
+    expect((await POST(request("POST", body))).status).toBe(200);
+    expect(f.db.rows("experiment_events").filter(r => r.kind === "booked")).toHaveLength(1);
+    expect((await POST(request("POST", {...body,kind:"interview_completed"}))).status).toBe(409);
+    expect((await POST(request("POST", {...body,clientKey:undefined}))).status).toBe(400);
+    expect((await POST(request("POST", {...body,correctsId:liveId,clientKey:"other_booking"}))).status).toBe(409);
+    expect((await POST(request("POST", {...body,kind:"refunded",clientKey:"refund_record"}))).status).toBe(200);
+  });
+
   it("does not let a simulated correction occupy a live Work outcome's correction slot", async () => {
     const { POST } = await import("@/app/api/experiments/events/route");
     f.db.rows("user_behavior_state").push({ user_id: "founder", key: "test_mode", value: { on: true } });

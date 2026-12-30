@@ -83,6 +83,9 @@ export async function POST(request: Request) {
   if (!p.ok) return NextResponse.json({ ok: false, error: p.error }, { status: 400 });
   if (p.value.kind === "retracted") return NextResponse.json({ ok: false, error: "Use remove to withdraw an entry." }, { status: 400 });
   const clientKey = cleanKey(b.clientKey);
+  if(clientKey?.startsWith("conv-v2-"))return NextResponse.json({ok:false,error:"Reserved tracker receipt key."},{status:400});
+  const explicitFunnelKind = ["booked", "interview_completed", "refunded"].includes(p.value.kind);
+  if (explicitFunnelKind && !clientKey) return NextResponse.json({ ok: false, error: "A stable save key is required for this result." }, { status: 400 });
   const correctsId = b.correctsId === undefined || b.correctsId === null ? null : cleanId(b.correctsId);
   if (b.correctsId && !correctsId) return NextResponse.json({ ok: false, error: "That entry id is not valid." }, { status: 400 });
   const admin = createAdminClient();
@@ -97,13 +100,16 @@ export async function POST(request: Request) {
   }
   const synthetic = await eventTestMode(admin, u.userId, exp.project_id, !correctsId);
   if (synthetic === null) return contextUnavailable();
+  let trackerIdentity:string|null=null;
   if (correctsId) {
-    const { data: orig, error } = await admin.from("experiment_events").select("id, synthetic").eq("id", correctsId).eq("experiment_id", experimentId).eq("user_id", u.userId).maybeSingle();
+    const { data: orig, error } = await admin.from("experiment_events").select("id, synthetic, work_item_id, conversation_person_id").eq("id", correctsId).eq("experiment_id", experimentId).eq("user_id", u.userId).maybeSingle();
     if (error) return NextResponse.json({ ok: false, error: "Could not check the entry to correct." }, { status: 503 });
     if (!orig) return NextResponse.json({ ok: false, error: "The entry to correct was not found." }, { status: 404 });
-    if ((orig.synthetic === true) !== synthetic) return NextResponse.json({ ok: false, error: "A correction must stay in the same live or test context as the original entry." }, { status: 409 });
+    trackerIdentity=(orig as unknown as {conversation_person_id?:string|null}).conversation_person_id??null;
+    if (explicitFunnelKind && (orig as { work_item_id?: unknown }).work_item_id) return NextResponse.json({ ok: false, error: "Correct the linked result in its original Work item, or record this as a separate event." }, { status: 409 });
+    if (((orig as unknown as { synthetic?: unknown }).synthetic === true) !== synthetic) return NextResponse.json({ ok: false, error: "A correction must stay in the same live or test context as the original entry." }, { status: 409 });
   }
-  const { data, error } = await admin.from("experiment_events").insert({ ...intent, user_id: u.userId, client_key: clientKey, synthetic }).select(EVENT_COLS).single();
+  const { data, error } = await admin.from("experiment_events").insert({ ...intent, user_id: u.userId, client_key: clientKey, synthetic, ...(trackerIdentity?{conversation_person_id:trackerIdentity}:{}) }).select(EVENT_COLS).single();
   if (error && error.code === "23505") {
     // Lost a race with an identical retry, or that entry was already corrected.
     if (clientKey) {
@@ -112,7 +118,7 @@ export async function POST(request: Request) {
     }
     return NextResponse.json({ ok: false, error: "That entry was already corrected. Reload to see the latest." }, { status: 409 });
   }
-  if (migrationNeeded(error)) return NextResponse.json({ ok: false, setup: true, error: "Run 20261117000000_experiment_loop.sql in Supabase, then try again." }, { status: 503 });
+  if (migrationNeeded(error)) return NextResponse.json({ ok: false, setup: true, error: explicitFunnelKind ? "This result needs the experiment contact funnel migration. Try again after the database is prepared." : "Run 20261117000000_experiment_loop.sql in Supabase, then try again." }, { status: 503 });
   if (error || !data) return NextResponse.json({ ok: false, error: "Could not save that." }, { status: 503 });
   // Today uses a decided experiment's timestamp as the decision boundary.
   // A later customer event must not move it forward and hide that new evidence.
@@ -128,8 +134,9 @@ export async function DELETE(request: Request) {
   const id = cleanId(b.id);
   if (!id) return NextResponse.json({ ok: false, error: "id required" }, { status: 400 });
   const clientKey = cleanKey(b.clientKey);
+  if(clientKey?.startsWith("conv-v2-"))return NextResponse.json({ok:false,error:"Reserved tracker receipt key."},{status:400});
   const admin = createAdminClient();
-  const { data: orig, error: readError } = await admin.from("experiment_events").select("id, experiment_id, who, synthetic").eq("id", id).eq("user_id", u.userId).maybeSingle();
+  const { data: orig, error: readError } = await admin.from("experiment_events").select("id, experiment_id, who, synthetic, conversation_person_id").eq("id", id).eq("user_id", u.userId).maybeSingle();
   if (readError) return NextResponse.json({ ok: false, error: "Could not check the entry to withdraw." }, { status: 503 });
   if (!orig) return NextResponse.json({ ok: false, error: "Not found." }, { status: 404 });
   const intent = { experiment_id: orig.experiment_id, who: orig.who, kind: "retracted", detail: "Withdrawn by the founder", corrects_id: id };
@@ -147,7 +154,7 @@ export async function DELETE(request: Request) {
     if (context === null) return contextUnavailable();
     if (context) return NextResponse.json({ ok: false, error: "Cannot withdraw a live entry while in a test context." }, { status: 409 });
   }
-  const { error } = await admin.from("experiment_events").insert({ ...intent, user_id: u.userId, client_key: clientKey, synthetic });
+  const { error } = await admin.from("experiment_events").insert({ ...intent, user_id: u.userId, client_key: clientKey, synthetic, ...((orig as unknown as {conversation_person_id?:string|null}).conversation_person_id?{conversation_person_id:(orig as unknown as {conversation_person_id:string}).conversation_person_id}:{}) });
   if (error && error.code === "23505") {
     if (clientKey) {
       const replay = await checkReplay(admin, u.userId, clientKey, intent, false);

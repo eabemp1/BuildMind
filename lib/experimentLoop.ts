@@ -16,16 +16,16 @@ export const LOOP_STAGE_LABEL: Record<LoopStage, string> = {
 };
 
 /**
- * The founder's own choice wins. Otherwise the project stage, except that a confirmed payment moves a Launch project
+ * The founder's own choice wins. Otherwise the project stage, except that a founder-reported payment changes the suggested experiment stage of a Launch project
  * to "after revenue", and nothing else moves a stage. Unknown stages are read as Idea, the most cautious.
  */
-export function loopStage(chosen: string | null | undefined, projectStage: string | null | undefined, hasConfirmedPayment: boolean): LoopStage {
+export function loopStage(chosen: string | null | undefined, projectStage: string | null | undefined, hasReportedPayment: boolean): LoopStage {
   const c = LOOP_STAGES.find((s) => s === chosen);
   if (c) return c;
   const p = (projectStage ?? "").trim().toLowerCase();
   if (p === "validation") return "validation";
   if (p === "mvp" || p === "build") return "build";
-  if (p === "launch") return hasConfirmedPayment ? "after_revenue" : "first_revenue";
+  if (p === "launch") return hasReportedPayment ? "after_revenue" : "first_revenue";
   if (p === "growth") return "after_revenue";
   return "idea";
 }
@@ -106,7 +106,8 @@ export function knowledge(stage: LoopStage, evidence: Evidence[], offer: Offer |
     }
   }
   const t = tally(events);
-  if (t.paid > 0) known.push(`${t.paid} ${t.paid === 1 ? "person has" : "people have"} paid (you confirmed it)`);
+  if (t.paid > 0) known.push(`${t.paid} ${t.paid === 1 ? "person has" : "people have"} reported paying (not independently verified)`);
+  if (t.refunded > 0) known.push(`${t.refunded} contact refund reports; no net revenue is inferred`);
   if (t.replied + t.conversations > 0) known.push(`${t.replied + t.conversations} replied or talked with you (you confirmed it)`);
 
   if (!ev.length) unknown.push("No evidence recorded yet. Add one thing you saw or heard, or write down an assumption.");
@@ -125,7 +126,7 @@ export function knowledge(stage: LoopStage, evidence: Evidence[], offer: Offer |
 export interface LoopNext { headline: string; why: string; because: string[] }
 
 /** One next step, with the records it rests on. Outcome rules come from nextMove; this adds what must exist before them. */
-export function loopNext(stage: LoopStage, evidence: Evidence[], offer: Offer | null, events: ExperimentEvent[], milestoneTitle?: string | null): LoopNext {
+export function loopNext(stage: LoopStage, evidence: Evidence[], offer: Offer | null, events: ExperimentEvent[], milestoneTitle?: string | null, funnel?: import("./experiments").ContactFunnelReport | null): LoopNext {
   const ev = eligibleEvidence(evidence);
   const t = tally(events);
   const real = effectiveEvents(events).length;
@@ -137,11 +138,12 @@ export function loopNext(stage: LoopStage, evidence: Evidence[], offer: Offer | 
     offer ? `Offer version ${offer.version}` : "No offer yet",
     `${real} confirmed outcome${real === 1 ? "" : "s"} recorded`,
   ];
+  if (funnel?.pendingBooked) { const move = nextMove(t, funnel); return { ...move, because }; }
   if (!ev.length && !real) return { headline: "Write down one thing you actually saw or heard about this problem, or mark one belief as an assumption.", why: "Everything after this rests on it, and BuildMind will not make one up.", because };
   if (stage !== "idea" && !offer) return { headline: `Write the offer for this stage. ${OFFER_GUIDE[stage].what}`, why: "Without a written offer there is nothing concrete to put in front of anyone.", because };
   if (offer && (stage === "build" || stage === "first_revenue" || stage === "after_revenue") && !offer.availability) return { headline: "Say what works and can be delivered today, and what does not.", why: "An offer that claims more than exists will cost you trust.", because };
   if (offer && stage === "first_revenue" && !offer.price_hypothesis) return { headline: "Put a price to test on the offer, so you can ask for a real answer.", why: "A price you have not stated cannot be accepted or refused.", because };
-  const move = nextMove(t);
+  const move = nextMove(t, funnel);
   if (stage === "idea" && t.paid === 0 && t.wouldPay === 0 && t.replied + t.conversations === 0 && real > 0) return { headline: move.headline, why: `${move.why} At the idea stage you are asking for a conversation, not a sale.`, because };
   return { headline: move.headline, why: move.why, because };
 }

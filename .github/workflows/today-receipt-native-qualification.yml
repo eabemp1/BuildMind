@@ -5,6 +5,9 @@ on:
     paths:
       - 'scripts/test_today_checkin_binding_native.py'
       - 'scripts/test_recovery_receipts_native.py'
+      - 'scripts/test_experiment_contact_funnel_native.py'
+      - 'supabase/migrations/20261230103000_experiment_contact_funnel.sql'
+      - 'supabase/migrations/20261230105000_tracker_contact_receipt.sql'
       - 'supabase/migrations/20261230104500_recovery_mission_receipts.sql'
       - 'supabase/migrations/20261210000000_today_checkin_receipts.sql'
       - 'supabase/migrations/20261211160000_today_reflection_handoff.sql'
@@ -34,4 +37,7 @@ jobs:
           python3 scripts/test_today_checkin_binding_native.py
           if [ -f scripts/test_recovery_receipts_native.py ]; then
             python3 scripts/test_recovery_receipts_native.py
+          fi
+          if [ -f scripts/test_experiment_contact_funnel_native.py ]; then
+            python3 scripts/test_experiment_contact_funnel_native.py
           fi
