@@ -13,9 +13,10 @@ afterEach(()=>vi.unstubAllEnvs());
 
 describe("OpenAI budget admission",()=>{
   it("requires a bounded integer amount in cents",()=>{
-    for(const bad of ["","0","-1","1.5","1e3","Infinity","1000001","  "])
+    for(const bad of ["","0","-1","1.5","1e3","Infinity","20001","1000001","  "])
       expect(monthlyBudgetCents({OPENAI_MONTHLY_BUDGET_CENTS:bad})).toBe(0);
     expect(monthlyBudgetCents({OPENAI_MONTHLY_BUDGET_CENTS:"15000"})).toBe(15000);
+    expect(monthlyBudgetCents({OPENAI_MONTHLY_BUDGET_CENTS:"20000"})).toBe(20000);
   });
   it("prices only allowlisted models and bounds payloads and output",()=>{
     expect(reservationMicros("never-priced","{}",100)).toBeNull();
