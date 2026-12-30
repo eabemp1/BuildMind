@@ -2,6 +2,7 @@
 
 import { type Plan } from "@/lib/plan";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { subscriptionAllowsBuilder,hasActiveFounderTrial } from "@/lib/server/subscriptionAccess";
 
 type UserLike = {
   id?: string;
@@ -48,72 +49,16 @@ export async function getPlanContext(userId: string): Promise<{ plan: Plan; tria
     const admin = createAdminClient();
     const now = new Date();
 
-    // 1. Active trial check — single indexed lookup, fast path
-    const { data: ctx } = await admin
-      .from("founder_context")
-      .select("trial_ends_at")
-      .eq("user_id", userId)
-      .maybeSingle();
-
-    if (ctx?.trial_ends_at && new Date(ctx.trial_ends_at) > now) {
-      // Trial access is Builder-level for features, but a trialist who has
-      // actually paid is a paying customer and must not get trial AI limits.
-      const { data: paid, error: paymentLookupError } = await admin
-        .from("subscriptions")
-        .select("plan, status, current_period_end, grace_period_ends_at")
-        .eq("user_id", userId)
-        .maybeSingle();
-      // Match billing/status: a stale provider status is not proof of a current paid period.
-      // Preserve legacy active rows without a period end as before. A missing or
-      // expired grace end does not qualify. The existing trial remains available.
-      const paidStatus = String(paid?.status ?? "").toLowerCase();
-      const paidPeriodValid = !paid?.current_period_end || new Date(paid.current_period_end) > now;
-      const paidGraceValid = Boolean(paid?.grace_period_ends_at && new Date(paid.grace_period_ends_at) > now);
-      const isPaying = !paymentLookupError && paid?.plan === "builder" && (
-        (paidStatus === "active" && paidPeriodValid) || (paidStatus === "grace" && paidGraceValid)
-      );
-      return { plan: "builder", trial: !isPaying };
-    }
-
-    // 2. Canonical plan from subscriptions table (A2 fix — primary source)
-    const { data: sub } = await admin
-      .from("subscriptions")
-      .select("plan, status, current_period_end, grace_period_ends_at")
-      .eq("user_id", userId)
-      .maybeSingle();
-
-    if (sub?.plan) {
-      if (sub.plan !== "builder") return { plan: "free", trial: false };
-
-      const status = String(sub.status ?? "").toLowerCase();
-      const currentPeriodEnd = typeof sub.current_period_end === "string"
-        ? new Date(sub.current_period_end)
-        : null;
-      const gracePeriodEnd = typeof sub.grace_period_ends_at === "string"
-        ? new Date(sub.grace_period_ends_at)
-        : null;
-
-      if (status === "grace") {
-        return gracePeriodEnd && gracePeriodEnd > now ? { plan: "builder", trial: false } : { plan: "free", trial: false };
-      }
-
-      if (!["active", "trialing"].includes(status)) {
-        return { plan: "free", trial: false };
-      }
-
-      // New Builder writes are monthly and date-based. Legacy rows without a
-      // period end remain active until the next webhook/reconcile refresh writes
-      // one, avoiding accidental lockouts during rollout.
-      if (currentPeriodEnd && currentPeriodEnd <= now) {
-        return { plan: "free", trial: false };
-      }
-
-      return { plan: "builder", trial: false };
-    }
-
-    // user_metadata is user-editable, including when freshly fetched by admin.
-    // Backfill legitimate legacy subscriptions from verified payment records.
-    return { plan: "free", trial: false };
+    const { data:ctx,error:ctxError }=await admin.from("founder_context")
+      .select("trial_ends_at, trial_expired").eq("user_id",userId).maybeSingle();
+    const { data:sub,error:subError }=await admin.from("subscriptions")
+      .select("plan, status, current_period_end, grace_period_ends_at").eq("user_id",userId).maybeSingle();
+    // Existing legacy active/null-end access is preserved, not payment proof.
+    if(!subError&&subscriptionAllowsBuilder(sub,now)) return {plan:"builder",trial:false};
+    // A trialing subscription row alone is not an active founder trial and
+    // never unlocks paid AI limits. A real protected trial remains available.
+    if(!ctxError&&hasActiveFounderTrial(ctx,now)) return {plan:"builder",trial:true};
+    return {plan:"free",trial:false};
   } catch {
     return { plan: "free", trial: false }; // fail closed
   }

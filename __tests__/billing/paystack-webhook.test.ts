@@ -7,12 +7,14 @@ vi.mock("@/lib/billing/server",async()=>{const f=await import("./paystackFixture
 vi.mock("@/lib/email",async()=>({sendEmail:(await import("./paystackFixture")).emailMock}));
 vi.mock("@/lib/ownerNotify",async()=>({recordOwnerEvent:(await import("./paystackFixture")).notify,maskEmail:()=>"masked"}));
 vi.mock("@/lib/server/logger",()=>({logError:vi.fn()}));
+vi.mock("@/lib/billing/polar",async()=>{const f=await import("./paystackFixture");return{getPolarClient:()=>({subscriptions:{get:f.polarGet,update:f.polarUpdate}})};});
 import { POST } from "@/app/api/billing/paystack/webhook/route";
 import { POST as reconcile } from "@/app/api/billing/reconcile/route";
 import { POST as cancel } from "@/app/api/billing/cancel/route";
 beforeEach(F.reset);afterEach(F.cleanup);
 const charge=(overrides:Record<string,unknown>={})=>F.signed("charge.success",F.transaction(overrides));
-const noGrant=()=>{expect(F.rpc).not.toHaveBeenCalled();expect(F.persist).not.toHaveBeenCalled();expect(F.notify).not.toHaveBeenCalled();expect(F.emailMock).not.toHaveBeenCalled();};
+const mutations=()=>F.rpc.mock.calls.filter(([name])=>name!=="claim_paystack_reconcile_batch");
+const noGrant=()=>{expect(mutations()).toHaveLength(0);expect(F.persist).not.toHaveBeenCalled();expect(F.notify).not.toHaveBeenCalled();expect(F.emailMock).not.toHaveBeenCalled();};
 describe("signed Paystack event integrity",()=>{
   it("invalid signature rejected before DB or provider request",async()=>{
     expect((await POST(F.signed("charge.success",F.transaction(),{"x-paystack-signature":"invalid"}))).status).toBe(401);
@@ -120,7 +122,7 @@ describe("canonical Paystack reconciliation and cancellation",()=>{
   it("nonrenewing authoritative reconcile marks only exact lifecycle, never invents another payment",async()=>{
     F.seedPaid();F.fetchMock.mockResolvedValueOnce(F.response(F.subscription({status:"non-renewing"})));
     expect((await reconcile(cron())).status).toBe(200);
-    expect(F.rpc).toHaveBeenCalledOnce();expect(F.rpc).toHaveBeenCalledWith("apply_paystack_lifecycle",expect.objectContaining({p_kind:"nonrenew",p_subscription_code:"SUB_fixture"}));
+    expect(mutations()).toHaveLength(1);expect(F.rpc).toHaveBeenCalledWith("apply_paystack_lifecycle",expect.objectContaining({p_kind:"nonrenew",p_subscription_code:"SUB_fixture"}));
     expect(F.cancel).not.toHaveBeenCalled();expect(F.persist).not.toHaveBeenCalled();
   });
   it("active subscription without an exact matching paid invoice does not project a renewal",async()=>{
@@ -139,5 +141,123 @@ describe("canonical Paystack reconciliation and cancellation",()=>{
   it("unknown legacy cancellation cannot promise no further charge or change local state",async()=>{
     F.getSnapshot.mockResolvedValue(null);const r=await cancel(F.req("/api/billing/cancel",{mode:"cancel"}));
     expect(r.status).toBe(409);expect(F.fetchMock).not.toHaveBeenCalled();noGrant();
+  });
+  it("legacy Paystack subscription without protected customer identity remains held",async()=>{
+    F.getSnapshot.mockResolvedValue({provider:"paystack",providerSubscriptionId:"SUB_fixture",providerCustomerId:null,periodEnd:F.END});
+    expect((await cancel(F.req("/api/billing/cancel",{mode:"cancel"}))).status).toBe(409);
+    expect(F.fetchMock).not.toHaveBeenCalled();noGrant();
+  });
+});
+
+describe("provider mutation authorization — canonical identity only",()=>{
+  const sub="00000000-0000-4000-8000-000000000100",cust="00000000-0000-4000-8000-000000000101";
+  function polar(overrides:Record<string,unknown>={}) {
+    vi.stubEnv("POLAR_SERVER","production");vi.stubEnv("POLAR_BUILDER_PRODUCT_ID","product_fixture");
+    F.getSnapshot.mockResolvedValue({provider:"polar",providerSubscriptionId:sub,providerCustomerId:cust,periodEnd:F.END});
+    const owned={id:sub,customerId:cust,customer:{id:cust,externalId:F.USER},productId:"product_fixture",metadata:{user_id:F.USER},status:"active",cancelAtPeriodEnd:false,...overrides};
+    F.polarGet.mockResolvedValue(owned);F.polarUpdate.mockResolvedValue({...owned,cancelAtPeriodEnd:true});
+    return owned;
+  }
+  it("forged editable metadata cannot select foreign Polar or Paystack ID",async()=>{
+    F.getSnapshot.mockResolvedValue(null);
+    const r=await cancel(F.req("/api/billing/cancel",{mode:"cancel",provider:"polar",subscription_id:sub}));
+    expect(r.status).toBe(409);expect(F.polarGet).not.toHaveBeenCalled();expect(F.polarUpdate).not.toHaveBeenCalled();expect(F.fetchMock).not.toHaveBeenCalled();noGrant();
+  });
+  it("unknown canonical provider cannot fall through to Paystack or Polar",async()=>{
+    F.getSnapshot.mockResolvedValue({provider:"stripe",providerSubscriptionId:"SUB_foreign",providerCustomerId:"CUS_foreign"});
+    expect((await cancel(F.req("/api/billing/cancel",{mode:"cancel"}))).status).toBe(409);
+    expect(F.fetchMock).not.toHaveBeenCalled();expect(F.polarGet).not.toHaveBeenCalled();noGrant();
+  });
+  it("pause does not upsert Builder/processing or erase the provider even for signed-in accounts",async()=>{
+    for(const snap of [null,{provider:"polar",providerSubscriptionId:sub,providerCustomerId:cust},{provider:"paystack",providerSubscriptionId:"SUB_fixture"}]){
+      F.getSnapshot.mockResolvedValue(snap);expect((await cancel(F.req("/api/billing/cancel",{mode:"pause"}))).status).toBe(409);
+    }
+    expect(F.getSnapshot).not.toHaveBeenCalled();expect(F.polarGet).not.toHaveBeenCalled();expect(F.fetchMock).not.toHaveBeenCalled();noGrant();
+  });
+  it.each([{customer:{id:cust,externalId:F.OTHER}},{customerId:"foreign"},{id:"foreign"},{productId:"foreign"},{metadata:{user_id:F.OTHER}}])("foreign Polar provider object cannot be mutated %j",async(overrides)=>{
+    polar(overrides);expect((await cancel(F.req("/api/billing/cancel",{mode:"cancel"}))).status).toBe(409);
+    expect(F.polarGet).toHaveBeenCalledWith({id:sub});expect(F.polarUpdate).not.toHaveBeenCalled();noGrant();
+  });
+  it("missing canonical customer binding holds before provider API",async()=>{
+    polar();F.getSnapshot.mockResolvedValue({provider:"polar",providerSubscriptionId:sub,providerCustomerId:null});
+    expect((await cancel(F.req("/api/billing/cancel",{mode:"cancel"}))).status).toBe(409);expect(F.polarGet).not.toHaveBeenCalled();noGrant();
+  });
+  it("verified existing Polar owner can stop renewal; no local entitlement write",async()=>{
+    polar();const r=await cancel(F.req("/api/billing/cancel",{mode:"cancel"}));expect(r.status).toBe(202);expect(await r.json()).toMatchObject({ok:true,pending:true,accessUntil:F.END});
+    expect(F.polarUpdate).toHaveBeenCalledWith({id:sub,subscriptionUpdate:{cancelAtPeriodEnd:true}});noGrant();
+  });
+  it("Polar update that doesn't confirm cancellation reports uncertainty",async()=>{
+    const owned=polar();F.polarUpdate.mockResolvedValue(owned);
+    expect((await cancel(F.req("/api/billing/cancel",{mode:"cancel"}))).status).toBe(502);noGrant();
+  });
+  it("already nonrenewing verified Polar owner does not send second update",async()=>{
+    polar({cancelAtPeriodEnd:true});expect((await cancel(F.req("/api/billing/cancel",{mode:"cancel"}))).status).toBe(202);expect(F.polarUpdate).not.toHaveBeenCalled();noGrant();
+  });
+  it("resume never enables unqualified Polar collections",async()=>{
+    polar();expect((await cancel(F.req("/api/billing/cancel",{mode:"resume"}))).status).toBe(409);expect(F.polarGet).not.toHaveBeenCalled();expect(F.polarUpdate).not.toHaveBeenCalled();noGrant();
+  });
+});
+
+describe("renewal reversal and fair recovery",()=>{
+  it("full processed refund before a bound renewal success passes exact provider customer/subscription/plan/transaction",async()=>{
+    F.seedPaid();
+    const ref="renewal-ref-before-paid",paid=F.END;
+    F.fetchMock.mockResolvedValueOnce(F.response({id:122,domain:"live",transaction:12346,status:"processed",currency:"GHS",amount:44500,updatedAt:paid}))
+      .mockResolvedValueOnce(F.response(F.transaction({id:12346,reference:ref,paid_at:paid,metadata:{},status:"reversed"})))
+      .mockResolvedValueOnce(F.response(F.subscription()));
+    expect((await POST(F.signed("refund.processed",{id:122,domain:"live"}))).status).toBe(200);
+    expect(F.rpc).toHaveBeenCalledWith("apply_paystack_adjustment",expect.objectContaining({
+      p_reference:ref,p_transaction_id:"12346",p_subscription_code:"SUB_fixture",p_customer_code:"CUS_fixture",p_plan_code:"PLN_fixture",p_customer_email:F.EMAIL,p_amount_minor:44500}));
+    expect(F.notify).not.toHaveBeenCalled();
+  });
+  it("renewal refund without explicit link or matching provider invoice is held, not guessed from customer",async()=>{
+    F.seedPaid();
+    F.fetchMock.mockResolvedValueOnce(F.response({id:123,domain:"live",transaction:12347,status:"processed",currency:"GHS",amount:44500,updatedAt:F.END}))
+      .mockResolvedValueOnce(F.response(F.transaction({id:12347,reference:"another-ref",paid_at:F.END,metadata:{},subscription_code:null,status:"reversed"})))
+      .mockResolvedValueOnce(F.response(F.subscription()));
+    expect((await POST(F.signed("refund.processed",{id:123,domain:"live"}))).status).toBe(503);noGrant();
+  });
+  it("provider invoice proves exact renewal adjustment when direct transaction omits subscription link",async()=>{
+    F.seedPaid();
+    const reference="invoice-linked-ref",end="2027-02-28T10:00:00.000Z";
+    const invoice={domain:"live",invoice_code:"INV_refund",status:"success",paid:true,paid_at:F.END,amount:44500,period_start:F.END,period_end:end,
+      subscription:{subscription_code:"SUB_fixture"},customer:{customer_code:"CUS_fixture"},transaction:{reference,status:"success",amount:44500,currency:"GHS"}};
+    F.fetchMock.mockResolvedValueOnce(F.response({id:124,domain:"live",transaction:12348,status:"processed",currency:"GHS",amount:44500,updatedAt:F.END}))
+      .mockResolvedValueOnce(F.response(F.transaction({id:12348,reference,paid_at:F.END,metadata:{},subscription_code:null,status:"reversed"})))
+      .mockResolvedValueOnce(F.response(F.subscription({invoices:[invoice]})));
+    expect((await POST(F.signed("refund.processed",{id:124,domain:"live"}))).status).toBe(200);
+    expect(F.rpc).toHaveBeenCalledWith("apply_paystack_adjustment",expect.objectContaining({p_reference:reference,p_subscription_code:"SUB_fixture"}));
+  });
+  it("rotates more than eight unresolved commitments so a later owned payment is recovered",async()=>{
+    const uid=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
+    F.rows.paystack_checkout_commitments=Array.from({length:9},(_,i)=>F.currentCommitment({reference:"bm-"+uid(i+1),user_id:uid(i+20),email:"held"+i+"@example.invalid"}));
+    F.rows.paystack_checkout_commitments.push(F.currentCommitment());
+    const req=()=>F.req("/api/billing/reconcile",{},{"x-cron-secret":"fixture-cron"}) as NextRequest;
+    expect((await reconcile(req())).status).toBe(503);
+    expect(mutations()).toHaveLength(0);
+    expect((await reconcile(req())).status).toBe(503);
+    expect(F.rpc).toHaveBeenCalledWith("apply_paystack_paid",expect.objectContaining({p_reference:F.REF,p_expected_user_id:F.USER}));
+    expect(F.rows.paystack_checkout_commitments).toHaveLength(10);
+    expect(F.fetchMock.mock.calls.filter(c=>String(c[0]).includes("initialize"))).toHaveLength(0);
+  });
+  it("rotates more than five older bindings, recovering an exact later renewal",async()=>{
+    const uid=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
+    const owner=uid(99),reference="later-renewal-ref",end="2027-02-28T10:00:00.000Z";
+    F.rows.paystack_checkout_commitments=[F.currentCommitment({user_id:owner,consumed_at:F.NOW})];
+    F.rows.paystack_paid_receipts=[F.receipt({user_id:owner})];
+    F.rows.paystack_entitlement_bindings=Array.from({length:6},(_,i)=>F.binding({user_id:uid(i+20),subscription_code:"SUB_old"+i,customer_code:"CUS_old"+i,period_end:"2025-01-01T00:00:00Z"}));
+    F.rows.paystack_entitlement_bindings.push(F.binding({user_id:owner}));
+    const invoice={domain:"live",invoice_code:"INV_later",status:"success",paid:true,paid_at:F.END,amount:44500,period_start:F.END,period_end:end,
+      subscription:{subscription_code:"SUB_fixture"},customer:{customer_code:"CUS_fixture"},transaction:{reference,status:"success",amount:44500,currency:"GHS"}};
+    F.fetchMock.mockImplementation(async(url:string)=>{
+      if(url.endsWith("/subscription/SUB_fixture")) return F.response(F.subscription({invoices:[invoice]}));
+      if(url.endsWith("/transaction/verify/"+reference)) return F.response(F.transaction({id:12350,reference,paid_at:F.END,metadata:{}}));
+      throw Error("held older subscription");
+    });
+    const req=()=>F.req("/api/billing/reconcile",{},{"x-cron-secret":"fixture-cron"}) as NextRequest;
+    expect((await reconcile(req())).status).toBe(503);expect(mutations()).toHaveLength(0);
+    expect((await reconcile(req())).status).toBe(503);
+    expect(F.rpc).toHaveBeenCalledWith("apply_paystack_paid",expect.objectContaining({p_reference:reference,p_expected_user_id:owner,p_period_start:F.END,p_period_end:end}));
+    expect(F.rows.paystack_entitlement_bindings).toHaveLength(7);
   });
 });

@@ -11,7 +11,7 @@ export const END=new Date("2027-01-29T10:00:00Z").toISOString();
 type Row=Record<string,any>;
 export const rows:Record<string,Row[]>={};
 export const calls:Array<{path:string;method:string;body:any}>=[];
-export const getUser=vi.fn(),rpc=vi.fn(),fetchMock=vi.fn(),admin=vi.fn(),getSnapshot=vi.fn(),persist=vi.fn(),cancel=vi.fn(),resume=vi.fn(),notify=vi.fn(),emailMock=vi.fn();
+export const getUser=vi.fn(),rpc=vi.fn(),fetchMock=vi.fn(),admin=vi.fn(),getSnapshot=vi.fn(),persist=vi.fn(),cancel=vi.fn(),resume=vi.fn(),notify=vi.fn(),emailMock=vi.fn(),polarGet=vi.fn(),polarUpdate=vi.fn();
 function query(table:string) {
   let filters:Array<(r:Row)=>boolean>=[],max=Infinity,changes:Row|null=null;
   const matching=()=> (rows[table]??[]).filter(r=>filters.every(f=>f(r))).slice(0,max);
@@ -44,7 +44,7 @@ export function receipt(overrides:Row={}) {
 }
 export function binding(overrides:Row={}) {
   return {mode:"live",user_id:USER,subscription_code:"SUB_fixture",customer_code:"CUS_fixture",plan_code:"PLN_fixture",amount_minor:44500,
-    current_reference:REF,period_start:NOW,period_end:END,...overrides};
+    commitment_reference:REF,current_reference:REF,period_start:NOW,period_end:END,...overrides};
 }
 export function seedCommitment(overrides:Row={}) { rows.paystack_checkout_commitments=[currentCommitment(overrides)]; }
 export function seedPaid() { seedCommitment({consumed_at:NOW});rows.paystack_paid_receipts=[receipt()];rows.paystack_entitlement_bindings=[binding()]; }
@@ -66,7 +66,17 @@ export function reset() {
   vi.stubEnv("PAYSTACK_BUILDER_PLAN_CODE","PLN_fixture");vi.stubEnv("PAYSTACK_AMOUNT_BUILDER","44500");vi.stubEnv("APP_URL","https://buildmind.live");
   vi.stubEnv("BUILDMIND_TRUSTED_VERCEL_GEO","false");vi.stubEnv("VERCEL","0");vi.stubEnv("CRON_SECRET","fixture-cron");
   getUser.mockResolvedValue({data:{user:{id:USER,email:EMAIL}},error:null});
+  let scan=0;
   rpc.mockImplementation(async(name:string,args:Row)=>{
+    if(name==="claim_paystack_reconcile_batch"){
+      const pick=(table:string,limit:number,filter:(r:Row)=>boolean)=>{
+        const selected=(rows[table]??[]).filter(r=>r.mode===args.p_mode&&filter(r))
+          .sort((a,b)=>(a.last_reconcile_scan_at??-1)-(b.last_reconcile_scan_at??-1)||String(a.reference??a.user_id).localeCompare(String(b.reference??b.user_id))).slice(0,limit);
+        for(const row of selected) row.last_reconcile_scan_at=++scan;
+        return selected;
+      };
+      return {data:{commitments:pick("paystack_checkout_commitments",8,r=>!r.consumed_at),bindings:pick("paystack_entitlement_bindings",5,()=>true)},error:null};
+    }
     if(name==="reserve_paystack_checkout"){
       const existing=(rows.paystack_checkout_commitments??[]).find(r=>r.user_id===args.p_user_id&&r.mode===args.p_mode&&!r.consumed_at);
       if(existing)return{data:"existing_attempt",error:null};

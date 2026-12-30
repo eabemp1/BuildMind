@@ -10,7 +10,8 @@ CREATE TABLE public.paystack_checkout_commitments (
   amount_minor integer NOT NULL CHECK (amount_minor > 0),
   currency text NOT NULL CHECK (currency='GHS'),
   reserved_at timestamptz NOT NULL DEFAULT now(),
-  consumed_at timestamptz
+  consumed_at timestamptz,
+  last_reconcile_scan_at timestamptz
 );
 -- An ambiguous initialize must keep the original attempt. Do not automatically
 -- release it after a timeout: an already-issued checkout may still be payable.
@@ -51,7 +52,8 @@ CREATE TABLE public.paystack_entitlement_bindings (
   period_end timestamptz NOT NULL,
   canceled_at timestamptz,
   grace_end timestamptz,
-  terminal_at timestamptz,
+  receipt_revoked_at timestamptz,
+  last_reconcile_scan_at timestamptz,
   lifecycle_at timestamptz NOT NULL,
   PRIMARY KEY(mode,user_id),
   UNIQUE(mode,customer_code),
@@ -68,6 +70,9 @@ CREATE TABLE public.paystack_payment_adjustments (
   transaction_id text NOT NULL CHECK(transaction_id ~ '^[1-9][0-9]{0,19}$'),
   amount_minor integer NOT NULL CHECK(amount_minor>0),
   original_amount_minor integer NOT NULL CHECK(original_amount_minor>=amount_minor),
+  customer_code text,
+  subscription_code text,
+  plan_code text,
   currency text NOT NULL CHECK(currency='GHS'),
   occurred_at timestamptz NOT NULL,
   PRIMARY KEY(mode,kind,event_id)
@@ -209,7 +214,7 @@ BEGIN
       OR r.amount_minor<>p_amount_minor OR r.currency<>p_currency OR r.paid_at<>p_paid_at
       OR r.period_start<>p_period_start OR r.period_end<>p_period_end THEN RETURN 'ownership_mismatch'; END IF;
     -- Only a still-current, nonterminal live exact receipt can report Builder on a callback replay.
-    IF p_mode='live' AND b.current_reference=p_reference AND b.terminal_at IS NULL AND b.period_end>now()
+    IF p_mode='live' AND b.current_reference=p_reference AND b.receipt_revoked_at IS NULL AND b.period_end>now()
       AND EXISTS(SELECT 1 FROM public.subscriptions WHERE user_id=target AND provider='paystack'
         AND provider_subscription_id=p_subscription_code AND provider_customer_id=p_customer_code
         AND provider_reference=p_reference AND plan='builder' AND status IN ('active','grace'))
@@ -217,7 +222,7 @@ BEGIN
     RETURN 'duplicate';
   END IF;
   IF initial AND (c.consumed_at IS NOT NULL OR b.user_id IS NOT NULL) THEN RETURN 'unverified'; END IF;
-  IF NOT initial AND (b.terminal_at IS NOT NULL OR b.canceled_at IS NOT NULL OR p_period_start<b.period_end
+  IF NOT initial AND (b.canceled_at IS NOT NULL OR p_period_start<b.period_end
       OR p_period_end<=b.period_end OR p_paid_at<b.lifecycle_at)
     THEN RETURN 'stale'; END IF;
   IF EXISTS(SELECT 1 FROM public.paystack_entitlement_bindings WHERE mode=p_mode
@@ -240,12 +245,12 @@ BEGIN
   IF initial THEN
     UPDATE public.paystack_checkout_commitments SET consumed_at=now() WHERE reference=c.reference;
     INSERT INTO public.paystack_entitlement_bindings(mode,user_id,commitment_reference,customer_code,subscription_code,plan_code,
-         amount_minor,currency,current_reference,period_start,period_end,lifecycle_at,terminal_at)
+         amount_minor,currency,current_reference,period_start,period_end,lifecycle_at,receipt_revoked_at)
       VALUES(p_mode,target,c.reference,p_customer_code,p_subscription_code,p_plan_code,p_amount_minor,p_currency,p_reference,
         p_period_start,p_period_end,p_paid_at,CASE WHEN reversed THEN now() END);
   ELSE
     UPDATE public.paystack_entitlement_bindings SET current_reference=p_reference,period_start=p_period_start,period_end=p_period_end,
-      lifecycle_at=p_paid_at,grace_end=NULL,terminal_at=CASE WHEN reversed THEN now() END
+      lifecycle_at=p_paid_at,grace_end=NULL,receipt_revoked_at=CASE WHEN reversed THEN now() END
       WHERE mode=p_mode AND user_id=target;
   END IF;
   IF p_mode='test' THEN RETURN 'test_recorded'; END IF;
@@ -256,7 +261,7 @@ BEGIN
       customer_email,amount_minor,currency,current_period_start,current_period_end,grace_period_ends_at,canceled_at)
     VALUES(target,CASE WHEN decision='applied' THEN 'builder' ELSE 'free' END,
       CASE WHEN decision='applied' THEN 'active' ELSE 'canceled' END,'paystack',p_subscription_code,p_customer_code,p_reference,
-      c.email,p_amount_minor,p_currency,p_period_start,p_period_end,NULL,CASE WHEN reversed THEN now() END)
+      c.email,p_amount_minor,p_currency,p_period_start,p_period_end,NULL,NULL)
     ON CONFLICT(user_id) DO UPDATE SET
       plan=excluded.plan,status=excluded.status,provider=excluded.provider,provider_subscription_id=excluded.provider_subscription_id,
       provider_customer_id=excluded.provider_customer_id,provider_reference=excluded.provider_reference,
@@ -296,7 +301,7 @@ BEGIN
   IF b.customer_code IS DISTINCT FROM p_customer_code OR b.plan_code IS DISTINCT FROM p_plan_code THEN RETURN 'ownership_mismatch'; END IF;
   IF EXISTS(SELECT 1 FROM public.paystack_lifecycle_receipts WHERE mode=p_mode AND event_id=p_event_id AND user_id=b.user_id
     AND subscription_code=p_subscription_code AND kind=p_kind AND occurred_at=p_occurred_at) THEN RETURN 'duplicate'; END IF;
-  IF b.terminal_at IS NOT NULL OR p_occurred_at<b.lifecycle_at THEN RETURN 'stale'; END IF;
+  IF p_occurred_at<b.lifecycle_at THEN RETURN 'stale'; END IF;
   IF p_mode='live' THEN
     SELECT * INTO s FROM public.subscriptions WHERE user_id=b.user_id FOR UPDATE;
     IF s.user_id IS NULL OR s.provider IS DISTINCT FROM 'paystack' OR s.provider_subscription_id IS DISTINCT FROM b.subscription_code
@@ -305,7 +310,7 @@ BEGIN
   END IF;
   IF p_kind='failure' THEN
     -- Grace derives from the already-paid end, not callback/processing time.
-    IF b.canceled_at IS NOT NULL OR p_due_at IS NULL OR p_due_at<b.period_end OR p_due_at>b.period_end+interval '1 day'
+    IF b.receipt_revoked_at IS NOT NULL OR b.canceled_at IS NOT NULL OR p_due_at IS NULL OR p_due_at<b.period_end OR p_due_at>b.period_end+interval '1 day'
       OR p_occurred_at<p_due_at-interval '5 minutes' OR now()<b.period_end OR now()>=b.period_end+interval '3 days'
     THEN RETURN 'stale'; END IF;
     ends:=b.period_end+interval '3 days';
@@ -332,11 +337,13 @@ BEGIN
 END $$;
 
 -- Adjustment inputs must come from authenticated provider GET evidence,
--- not a user-provided amount/status. Before a paid receipt exists only the
--- exact initial commitment can hold an adjustment tombstone.
+-- not a user-provided amount/status. A verified initial commitment or exact
+-- bound renewal can hold an adjustment tombstone before its paid receipt.
 CREATE FUNCTION public.apply_paystack_adjustment(
   p_mode text,p_kind text,p_event_id text,p_reference text,p_transaction_id text,p_currency text,
-  p_amount_minor integer,p_original_amount_minor integer,p_occurred_at timestamptz
+  p_amount_minor integer,p_original_amount_minor integer,p_occurred_at timestamptz,
+  p_subscription_code text DEFAULT NULL,p_customer_code text DEFAULT NULL,p_plan_code text DEFAULT NULL,
+  p_customer_email text DEFAULT NULL,p_metadata_user_id uuid DEFAULT NULL
 ) RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE r public.paystack_paid_receipts%ROWTYPE; c public.paystack_checkout_commitments%ROWTYPE;
   b public.paystack_entitlement_bindings%ROWTYPE; target uuid; old public.paystack_payment_adjustments%ROWTYPE;
@@ -349,18 +356,42 @@ BEGIN
     OR p_currency IS DISTINCT FROM 'GHS' OR p_occurred_at IS NULL OR p_occurred_at>now()+interval '5 minutes' THEN RETURN 'invalid'; END IF;
   SELECT * INTO r FROM public.paystack_paid_receipts WHERE mode=p_mode AND reference=p_reference AND transaction_id=p_transaction_id;
   IF r.user_id IS NOT NULL THEN target:=r.user_id;
-  ELSE SELECT * INTO c FROM public.paystack_checkout_commitments WHERE mode=p_mode AND reference=p_reference; target:=c.user_id; END IF;
+  ELSE
+    SELECT * INTO c FROM public.paystack_checkout_commitments WHERE mode=p_mode AND reference=p_reference;
+    target:=c.user_id;
+    IF target IS NULL AND p_subscription_code IS NOT NULL THEN
+      SELECT * INTO b FROM public.paystack_entitlement_bindings WHERE mode=p_mode AND subscription_code=p_subscription_code;
+      target:=b.user_id;
+    END IF;
+  END IF;
   IF target IS NULL THEN RETURN 'unverified'; END IF;
+  IF p_metadata_user_id IS NOT NULL AND p_metadata_user_id<>target THEN RETURN 'ownership_mismatch'; END IF;
   PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('paystack-user:'||target::text,0));
   PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('paystack-tx:'||p_mode||':'||p_transaction_id,0));
   SELECT * INTO r FROM public.paystack_paid_receipts WHERE mode=p_mode AND reference=p_reference AND transaction_id=p_transaction_id;
   IF r.user_id IS NOT NULL THEN
     IF r.user_id<>target OR r.amount_minor<>p_original_amount_minor OR r.currency<>p_currency OR p_occurred_at<r.paid_at
+      OR (p_subscription_code IS NOT NULL AND p_subscription_code<>r.subscription_code)
+      OR (p_customer_code IS NOT NULL AND p_customer_code<>r.customer_code)
+      OR (p_plan_code IS NOT NULL AND p_plan_code<>r.plan_code)
       THEN RETURN 'ownership_mismatch'; END IF;
   ELSE
     SELECT * INTO c FROM public.paystack_checkout_commitments WHERE mode=p_mode AND reference=p_reference;
-    IF c.user_id IS DISTINCT FROM target OR c.amount_minor<>p_original_amount_minor OR c.currency<>p_currency
-      OR p_occurred_at<c.reserved_at THEN RETURN 'ownership_mismatch'; END IF;
+    IF c.user_id IS NOT NULL THEN
+      IF c.user_id IS DISTINCT FROM target OR p_metadata_user_id IS DISTINCT FROM target OR c.email IS DISTINCT FROM p_customer_email
+        OR c.amount_minor<>p_original_amount_minor OR c.currency<>p_currency OR p_occurred_at<c.reserved_at
+        THEN RETURN 'ownership_mismatch'; END IF;
+    ELSE
+      -- Full/partial renewal adjustment may arrive before the success receipt.
+      -- Exact provider-proven renewal subscription/customer/plan and original
+      -- commitment email bind the tombstone without fabricating a paid row.
+      SELECT * INTO b FROM public.paystack_entitlement_bindings WHERE mode=p_mode AND user_id=target FOR UPDATE;
+      IF b.user_id IS NULL OR b.subscription_code IS DISTINCT FROM p_subscription_code OR b.customer_code IS DISTINCT FROM p_customer_code
+        OR b.plan_code IS DISTINCT FROM p_plan_code OR b.amount_minor<>p_original_amount_minor OR b.currency<>p_currency
+        OR p_occurred_at<b.period_start THEN RETURN 'ownership_mismatch'; END IF;
+      SELECT * INTO c FROM public.paystack_checkout_commitments WHERE reference=b.commitment_reference;
+      IF c.user_id IS DISTINCT FROM target OR c.email IS DISTINCT FROM p_customer_email THEN RETURN 'ownership_mismatch'; END IF;
+    END IF;
   END IF;
   SELECT * INTO old FROM public.paystack_payment_adjustments WHERE mode=p_mode AND kind=p_kind AND event_id=p_event_id;
   IF old.event_id IS NOT NULL THEN
@@ -369,18 +400,19 @@ BEGIN
     RETURN 'ownership_mismatch';
   END IF;
   INSERT INTO public.paystack_payment_adjustments(mode,kind,event_id,user_id,reference,transaction_id,amount_minor,
-    original_amount_minor,currency,occurred_at)
-    VALUES(p_mode,p_kind,p_event_id,target,p_reference,p_transaction_id,p_amount_minor,p_original_amount_minor,p_currency,p_occurred_at);
+    original_amount_minor,currency,occurred_at,customer_code,subscription_code,plan_code)
+    VALUES(p_mode,p_kind,p_event_id,target,p_reference,p_transaction_id,p_amount_minor,p_original_amount_minor,p_currency,p_occurred_at,
+       coalesce(r.customer_code,p_customer_code),coalesce(r.subscription_code,p_subscription_code),coalesce(r.plan_code,p_plan_code));
   IF NOT public.paystack_terminal_adjusted(p_mode,p_transaction_id,p_reference,p_original_amount_minor,p_currency) THEN RETURN 'partial'; END IF;
   UPDATE public.paystack_payment_notice_outbox SET suppressed_at=coalesce(suppressed_at,p_occurred_at)
     WHERE mode=p_mode AND reference=p_reference AND user_id=target AND delivered_at IS NULL;
   SELECT * INTO b FROM public.paystack_entitlement_bindings WHERE mode=p_mode AND user_id=target FOR UPDATE;
   IF b.current_reference=p_reference AND r.user_id=target THEN
-    UPDATE public.paystack_entitlement_bindings SET terminal_at=coalesce(terminal_at,p_occurred_at),grace_end=NULL
+    UPDATE public.paystack_entitlement_bindings SET receipt_revoked_at=coalesce(receipt_revoked_at,p_occurred_at),grace_end=NULL
       WHERE mode=p_mode AND user_id=target;
     IF p_mode='live' THEN
       -- Exact transaction only: refunding an old cycle cannot evict a later paid cycle or Polar account.
-      UPDATE public.subscriptions SET plan='free',status='canceled',grace_period_ends_at=NULL,canceled_at=coalesce(canceled_at,p_occurred_at)
+      UPDATE public.subscriptions SET plan='free',status='canceled',grace_period_ends_at=NULL
         WHERE user_id=target AND provider='paystack' AND provider_subscription_id=b.subscription_code
           AND provider_customer_id=b.customer_code AND provider_reference=p_reference;
     END IF;
@@ -388,12 +420,44 @@ BEGIN
   RETURN 'terminal';
 END $$;
 
+CREATE INDEX paystack_pending_scan ON public.paystack_checkout_commitments(mode,last_reconcile_scan_at,reference) WHERE consumed_at IS NULL;
+CREATE INDEX paystack_binding_scan ON public.paystack_entitlement_bindings(mode,last_reconcile_scan_at,user_id);
+CREATE FUNCTION public.claim_paystack_reconcile_batch(p_mode text,p_test_user_id uuid DEFAULT NULL)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
+DECLARE commitments jsonb; bindings jsonb;
+BEGIN
+  IF p_mode IS NULL OR p_mode NOT IN ('live','test') OR (p_mode='test' AND p_test_user_id IS NULL)
+    THEN RAISE EXCEPTION 'Invalid Paystack reconcile mode'; END IF;
+  WITH candidates AS (
+    SELECT reference FROM public.paystack_checkout_commitments
+      WHERE mode=p_mode AND consumed_at IS NULL AND (p_mode='live' OR user_id=p_test_user_id)
+      ORDER BY last_reconcile_scan_at NULLS FIRST,reference LIMIT 8 FOR UPDATE SKIP LOCKED
+  ), scanned AS (
+    UPDATE public.paystack_checkout_commitments c SET last_reconcile_scan_at=clock_timestamp()
+      FROM candidates x WHERE c.reference=x.reference RETURNING c.reference,c.user_id
+  )
+  SELECT coalesce(jsonb_agg(jsonb_build_object('reference',reference,'user_id',user_id)), '[]'::jsonb) INTO commitments FROM scanned;
+  WITH candidates AS (
+    SELECT user_id FROM public.paystack_entitlement_bindings
+      WHERE mode=p_mode AND (p_mode='live' OR user_id=p_test_user_id)
+      ORDER BY last_reconcile_scan_at NULLS FIRST,user_id LIMIT 5 FOR UPDATE SKIP LOCKED
+  ), scanned AS (
+    UPDATE public.paystack_entitlement_bindings b SET last_reconcile_scan_at=clock_timestamp()
+      FROM candidates x WHERE b.mode=p_mode AND b.user_id=x.user_id
+      RETURNING b.user_id,b.subscription_code,b.customer_code,b.plan_code,b.amount_minor,b.period_end,b.canceled_at,b.receipt_revoked_at
+  )
+  SELECT coalesce(jsonb_agg(to_jsonb(scanned)), '[]'::jsonb) INTO bindings FROM scanned;
+  RETURN jsonb_build_object('commitments',commitments,'bindings',bindings);
+END $$;
+REVOKE ALL ON FUNCTION public.claim_paystack_reconcile_batch(text,uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.claim_paystack_reconcile_batch(text,uuid) TO service_role;
+
 REVOKE ALL ON FUNCTION public.reserve_paystack_checkout(uuid,text,text,text,text,integer,text) FROM PUBLIC,anon,authenticated;
 REVOKE ALL ON FUNCTION public.paystack_terminal_adjusted(text,text,text,integer,text) FROM PUBLIC,anon,authenticated;
 REVOKE ALL ON FUNCTION public.apply_paystack_paid(text,text,text,text,text,text,text,integer,text,timestamptz,timestamptz,timestamptz,uuid,uuid) FROM PUBLIC,anon,authenticated;
 REVOKE ALL ON FUNCTION public.apply_paystack_lifecycle(text,text,text,text,text,text,timestamptz,timestamptz) FROM PUBLIC,anon,authenticated;
-REVOKE ALL ON FUNCTION public.apply_paystack_adjustment(text,text,text,text,text,text,integer,integer,timestamptz) FROM PUBLIC,anon,authenticated;
+REVOKE ALL ON FUNCTION public.apply_paystack_adjustment(text,text,text,text,text,text,integer,integer,timestamptz,text,text,text,text,uuid) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reserve_paystack_checkout(uuid,text,text,text,text,integer,text) TO service_role;
 GRANT EXECUTE ON FUNCTION public.apply_paystack_paid(text,text,text,text,text,text,text,integer,text,timestamptz,timestamptz,timestamptz,uuid,uuid) TO service_role;
 GRANT EXECUTE ON FUNCTION public.apply_paystack_lifecycle(text,text,text,text,text,text,timestamptz,timestamptz) TO service_role;
-GRANT EXECUTE ON FUNCTION public.apply_paystack_adjustment(text,text,text,text,text,text,integer,integer,timestamptz) TO service_role;
+GRANT EXECUTE ON FUNCTION public.apply_paystack_adjustment(text,text,text,text,text,text,integer,integer,timestamptz,text,text,text,text,uuid) TO service_role;

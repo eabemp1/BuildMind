@@ -1,15 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-/** Access audience, NOT a payment or revenue metric. Legacy valid access is
- * preserved, and a legitimate unexpired trial qualifies for Builder features. */
-export function subscriptionAllowsBuilder(row:Record<string,unknown>,now:Date):boolean {
-  if(row.plan!=="builder") return false;
-  const status=String(row.status??"").toLowerCase();
-  const valid=(v:unknown)=>typeof v==="string"&&Number.isFinite(Date.parse(v))&&Date.parse(v)>now.getTime();
-  if(status==="grace") return valid(row.grace_period_ends_at);
-  // Preserve the explicitly supported legacy null paid end for access only.
-  return ["active","trialing"].includes(status)&&(row.current_period_end==null||valid(row.current_period_end));
-}
+import { subscriptionAllowsBuilder,hasActiveFounderTrial } from "@/lib/server/subscriptionAccess";
+export { subscriptionAllowsBuilder } from "@/lib/server/subscriptionAccess";
+/** Access audience, NOT a payment or revenue metric. */
 export async function canonicalBuilderIds(admin:SupabaseClient,ids:readonly string[],now=new Date()):Promise<Set<string>> {
   const unique=[...new Set(ids)],out=new Set<string>();
   for(let i=0;i<unique.length;i+=200) {
@@ -20,7 +13,7 @@ export async function canonicalBuilderIds(admin:SupabaseClient,ids:readonly stri
     ]);
     if(subs.error||trials.error) throw new Error("Canonical Builder audience unavailable");
     for(const r of subs.data??[]) if(allowed.has(r.user_id)&&subscriptionAllowsBuilder(r,now)) out.add(r.user_id);
-    for(const r of trials.data??[]) if(allowed.has(r.user_id)&&r.trial_expired!==true&&typeof r.trial_ends_at==="string"&&Date.parse(r.trial_ends_at)>now.getTime()) out.add(r.user_id);
+    for(const r of trials.data??[]) if(allowed.has(r.user_id)&&hasActiveFounderTrial(r,now)) out.add(r.user_id);
   }
   return out;
 }

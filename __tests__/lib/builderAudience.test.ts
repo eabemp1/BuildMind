@@ -25,13 +25,15 @@ describe("canonical access audience (not revenue)",()=>{
       {user_id:"paid",plan:"builder",status:"active",current_period_end:future},
       {user_id:"legacy",plan:"builder",status:"active",current_period_end:null},
       {user_id:"expired",plan:"builder",status:"active",current_period_end:past},
+      {user_id:"trialing",plan:"builder",status:"trialing",current_period_end:future},
+      {user_id:"malformed",plan:"builder",status:"active",current_period_end:"invalid"},
       {user_id:"grace",plan:"builder",status:"grace",grace_period_ends_at:future},
       {user_id:"expiredGrace",plan:"builder",status:"grace",grace_period_ends_at:past},
       {user_id:"missingGrace",plan:"builder",status:"grace",grace_period_ends_at:null},
       {user_id:"refunded",plan:"free",status:"canceled",current_period_end:future},
       {user_id:"other",plan:"builder",status:"active",current_period_end:future},
     ],[{user_id:"trial",trial_ends_at:future,trial_expired:false},{user_id:"spent",trial_ends_at:future,trial_expired:true}]);
-    const result=await canonicalBuilderIds(f.admin,["paid","legacy","expired","grace","expiredGrace","missingGrace","refunded","trial","spent","metadataOnly"],now);
+    const result=await canonicalBuilderIds(f.admin,["paid","legacy","expired","grace","expiredGrace","missingGrace","refunded","trial","spent","metadataOnly","trialing","malformed"],now);
     expect([...result].sort()).toEqual(["grace","legacy","paid","trial"]);expect(f.auth.admin.getUserById).not.toHaveBeenCalled();
   });
   it("deduplicates and uses bounded batches; no per-user auth metadata calls",async()=>{

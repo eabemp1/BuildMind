@@ -6,7 +6,7 @@ const m = vi.hoisted(() => ({
   getUser: vi.fn(), admin: vi.fn(), from: vi.fn(), getUserById: vi.fn(),
   snapshot: vi.fn(), persist: vi.fn(), resolve: vi.fn(), grace: vi.fn(),
   cancel: vi.fn(), resume: vi.fn(), email: vi.fn(), owner: vi.fn(),
-  rateLimit: vi.fn(), fx: vi.fn(), polarUpdate: vi.fn(), fetch: vi.fn(), cancelPaystackAccount: vi.fn(),
+  rateLimit: vi.fn(), fx: vi.fn(), polarGet: vi.fn(), polarUpdate: vi.fn(), fetch: vi.fn(), cancelPaystackAccount: vi.fn(),
 }));
 
 vi.mock("next/server", () => ({ NextResponse: { json: (body: unknown, init?: ResponseInit) => Response.json(body, init) } }));
@@ -22,7 +22,7 @@ vi.mock("@/lib/fx", () => ({ usdToPesewas: m.fx }));
 vi.mock("@/lib/email", () => ({ sendEmail: m.email }));
 vi.mock("@/lib/ownerNotify", () => ({ recordOwnerEvent: m.owner, maskEmail: () => "masked" }));
 vi.mock("@/lib/server/logger", () => ({ logError: vi.fn() }));
-vi.mock("@/lib/billing/polar", () => ({ getPolarClient: () => ({ subscriptions: { update: m.polarUpdate } }) }));
+vi.mock("@/lib/billing/polar", () => ({ getPolarClient: () => ({ subscriptions: { get: m.polarGet, update: m.polarUpdate } }) }));
 
 import { POST as checkout } from "@/app/api/billing/checkout/route";
 import { POST as verify } from "@/app/api/billing/paystack/verify/route";
@@ -57,7 +57,7 @@ beforeEach(() => {
   vi.stubEnv("CRON_SECRET","fixture-cron");
   m.getUser.mockResolvedValue({data:{user:USER},error:null});
   m.getUserById.mockResolvedValue({data:{user:{user_metadata:{billing_subscription_token:"fake-token"}}},error:null});
-  m.snapshot.mockResolvedValue({provider:"paystack",providerSubscriptionId:"SUB_fixture",periodEnd:PAID_END});
+  m.snapshot.mockResolvedValue({provider:"paystack",providerSubscriptionId:"SUB_fixture",providerCustomerId:"CUS_fixture",periodEnd:PAID_END});
   m.rateLimit.mockResolvedValue({ok:true});
   m.admin.mockReturnValue({auth:{admin:{getUserById:m.getUserById}},from:m.from});
   m.from.mockImplementation((table)=>table==="subscriptions"?{select:()=>({eq:()=>({maybeSingle:async()=>({data:{is_founding_member:false}})})})}:{upsert:async()=>({error:null})});
@@ -130,13 +130,17 @@ describe("emergency Paystack payment pause", () => {
     expect(m.cancelPaystackAccount).toHaveBeenCalledWith(expect.objectContaining({userId:USER.id,email:USER.email,subscriptionCode:"SUB_fixture",periodEnd:PAID_END}));
     expect(m.cancel).not.toHaveBeenCalled();expect(m.persist).not.toHaveBeenCalled();
   });
-  it("leaves established Polar cancellation and resume controls unchanged",async()=>{
-    m.snapshot.mockResolvedValue({provider:"polar",providerSubscriptionId:"POLAR_fixture",periodEnd:PAID_END});
-    expect((await cancellation(req("/api/billing/cancel",{mode:"resume"}))).status).toBe(200);
-    expect(m.polarUpdate).toHaveBeenCalledWith({id:"POLAR_fixture",subscriptionUpdate:{cancelAtPeriodEnd:false}});
-    expect(m.resume).toHaveBeenCalledOnce();
-    expect((await cancellation(req("/api/billing/cancel",{mode:"cancel"}))).status).toBe(200);
-    expect(m.polarUpdate).toHaveBeenCalledWith({id:"POLAR_fixture",subscriptionUpdate:{cancelAtPeriodEnd:true}});
-    expect(m.fetch).not.toHaveBeenCalled();
+  it("leaves independently verified Polar cancellation available while reactivation remains unqualified",async()=>{
+    const id="00000000-0000-4000-8000-000000000099",customer="00000000-0000-4000-8000-000000000098";
+    vi.stubEnv("POLAR_SERVER","production");vi.stubEnv("POLAR_BUILDER_PRODUCT_ID","product_fixture");
+    m.snapshot.mockResolvedValue({provider:"polar",providerSubscriptionId:id,providerCustomerId:customer,periodEnd:PAID_END});
+    const owned={id,customerId:customer,customer:{id:customer,externalId:USER.id},productId:"product_fixture",metadata:{user_id:USER.id},status:"active",cancelAtPeriodEnd:false};
+    m.polarGet.mockResolvedValue(owned);m.polarUpdate.mockResolvedValue({...owned,cancelAtPeriodEnd:true});
+    expect((await cancellation(req("/api/billing/cancel",{mode:"resume"}))).status).toBe(409);
+    expect(m.polarGet).not.toHaveBeenCalled();expect(m.polarUpdate).not.toHaveBeenCalled();expect(m.resume).not.toHaveBeenCalled();
+    expect((await cancellation(req("/api/billing/cancel",{mode:"cancel"}))).status).toBe(202);
+    expect(m.polarGet).toHaveBeenCalledWith({id});
+    expect(m.polarUpdate).toHaveBeenCalledWith({id,subscriptionUpdate:{cancelAtPeriodEnd:true}});
+    expect(m.fetch).not.toHaveBeenCalled();expect(m.cancel).not.toHaveBeenCalled();
   });
 });

@@ -61,7 +61,7 @@ SELECT pg_temp.check_value('foreign provider existing access held',pg_temp.reser
 SELECT pg_temp.check_value('legacy paid access preserved',pg_temp.reserve(4),'legacy_or_other_provider');
 SELECT pg_temp.check_value('legacy remains active',(SELECT plan FROM public.subscriptions WHERE user_id=pg_temp.uid(4)),'builder');
 SELECT pg_temp.check_value('refund-before-payment reservation',pg_temp.reserve(5),'reserved');
-SELECT pg_temp.check_value('prepayment terminal tombstone',public.apply_paystack_adjustment('live','refund','R5',pg_temp.ref(5),'5','GHS',44500,44500,now()+interval '1 second'),'terminal');
+SELECT pg_temp.check_value('prepayment terminal tombstone',public.apply_paystack_adjustment('live','refund','R5',pg_temp.ref(5),'5','GHS',44500,44500,now()+interval '1 second','SUB_5','CUS_5','PLN_fixture','u5@example.invalid',pg_temp.uid(5)),'terminal');
 SELECT pg_temp.check_value('late success cannot grant after reverse',pg_temp.pay(5),'revoked');
 SELECT pg_temp.check_value('pre-refund remains free',(SELECT plan FROM public.subscriptions WHERE user_id=pg_temp.uid(5)),'free');
 SELECT pg_temp.check_value('pre-refunded receipt has no notice',(SELECT count(*)::text FROM public.paystack_payment_notice_outbox WHERE user_id=pg_temp.uid(5)),'0');
@@ -115,3 +115,39 @@ SELECT pg_temp.check_value('late Paystack terminal adjustment recorded for its r
 SELECT pg_temp.check_value('newer provider paid row intact',(SELECT provider||':'||plan||':'||provider_reference FROM public.subscriptions WHERE user_id=pg_temp.uid(13)),'polar:builder:polar_order');
 DELETE FROM auth.users WHERE id=pg_temp.uid(1);
 SELECT pg_temp.check_value('account deletion removes owner scoped receipts and commitments',(SELECT (NOT EXISTS(SELECT 1 FROM public.paystack_paid_receipts WHERE user_id=pg_temp.uid(1)) AND NOT EXISTS(SELECT 1 FROM public.paystack_checkout_commitments WHERE user_id=pg_temp.uid(1)) AND NOT EXISTS(SELECT 1 FROM public.paystack_entitlement_bindings WHERE user_id=pg_temp.uid(1)) AND NOT EXISTS(SELECT 1 FROM public.paystack_payment_adjustments WHERE user_id=pg_temp.uid(1)) AND NOT EXISTS(SELECT 1 FROM public.paystack_lifecycle_receipts WHERE user_id=pg_temp.uid(1)) AND NOT EXISTS(SELECT 1 FROM public.paystack_payment_notice_outbox WHERE user_id=pg_temp.uid(1)))::text),'true');
+
+-- A refunded receipt is terminal for that transaction, not a perpetual
+-- cancellation of the provider subscription's separately verified future cycle.
+SELECT pg_temp.check_value('future-after-refund commitment',pg_temp.reserve(15),'reserved');
+UPDATE public.paystack_checkout_commitments SET reserved_at=now()-interval '62 days' WHERE reference=pg_temp.ref(15);
+SELECT pg_temp.check_value('future-after-refund initial historical cycle',pg_temp.pay(15,start_at=>now()-interval '62 days',paid=>now()-interval '62 days',end_at=>now()-interval '32 days'),'historical');
+SELECT pg_temp.check_value('historical second cycle advances original period only',pg_temp.pay(15,refn=>115,tx=>'115',start_at=>now()-interval '31 days',paid=>now()-interval '31 days',end_at=>now()-interval '1 day'),'historical');
+SELECT pg_temp.check_value('refund current old cycle terminal',public.apply_paystack_adjustment('live','refund','R115',pg_temp.ref(115),'115','GHS',44500,44500,now()),'terminal');
+SELECT pg_temp.check_value('refund is not subscription termination',(SELECT (canceled_at IS NULL AND receipt_revoked_at IS NOT NULL)::text FROM public.paystack_entitlement_bindings WHERE user_id=pg_temp.uid(15) AND mode='live'),'true');
+SELECT pg_temp.check_value('genuine next separately verified paid cycle restores access',pg_temp.pay(15,refn=>215,tx=>'215',start_at=>now()-interval '1 hour',paid=>now()-interval '1 hour',end_at=>now()+interval '29 days'),'applied');
+SELECT pg_temp.check_value('later receipt restored active plan not revoked one',(SELECT plan||':'||provider_reference FROM public.subscriptions WHERE user_id=pg_temp.uid(15)),'builder:'||pg_temp.ref(215));
+SELECT pg_temp.check_value('renewal refund-before-receipt initial commitment',pg_temp.reserve(16),'reserved');
+UPDATE public.paystack_checkout_commitments SET reserved_at=now()-interval '31 days' WHERE reference=pg_temp.ref(16);
+SELECT pg_temp.check_value('renewal refund-before-receipt initial paid binding',pg_temp.pay(16,start_at=>now()-interval '31 days',paid=>now()-interval '31 days',end_at=>now()-interval '1 day'),'historical');
+SELECT pg_temp.check_value('foreign renewal adjustment identity refused',public.apply_paystack_adjustment('live','refund','Rbad116',pg_temp.ref(116),'116','GHS',44500,44500,now(),'SUB_16','CUS_foreign','PLN_fixture','u16@example.invalid',NULL),'ownership_mismatch');
+SELECT pg_temp.check_value('verified bound renewal adjustment before success recorded',public.apply_paystack_adjustment('live','refund','R116',pg_temp.ref(116),'116','GHS',44500,44500,now(),'SUB_16','CUS_16','PLN_fixture','u16@example.invalid',NULL),'terminal');
+SELECT pg_temp.check_value('later success for that already refunded renewal cannot grant',pg_temp.pay(16,refn=>116,tx=>'116',start_at=>now()-interval '1 hour',paid=>now()-interval '1 hour',end_at=>now()+interval '29 days'),'revoked');
+SELECT pg_temp.check_value('pre-receipt renewal refund no notice or Builder',(SELECT (s.plan='free' AND NOT EXISTS(SELECT 1 FROM public.paystack_payment_notice_outbox WHERE user_id=pg_temp.uid(16)))::text FROM public.subscriptions s WHERE s.user_id=pg_temp.uid(16)),'true');
+-- Fair scan is operational only: held commitments and old/expired bindings
+-- remain in storage yet cannot hide all later candidates indefinitely.
+INSERT INTO auth.users(id,email) SELECT pg_temp.uid(n),'u'||n||'@example.invalid' FROM generate_series(30,46) n;
+DO $$ DECLARE n int; BEGIN
+ FOR n IN 30..39 LOOP IF pg_temp.reserve(n)<>'reserved' THEN RAISE EXCEPTION 'reserve fixture %',n; END IF; END LOOP;
+ FOR n IN 40..46 LOOP
+   IF pg_temp.reserve(n)<>'reserved' THEN RAISE EXCEPTION 'reserve fixture %',n; END IF;
+   UPDATE public.paystack_checkout_commitments SET reserved_at=now()-interval '32 days' WHERE reference=pg_temp.ref(n);
+   IF pg_temp.pay(n,start_at=>now()-interval '32 days',paid=>now()-interval '32 days',end_at=>now()-interval '2 days')<>'historical' THEN RAISE EXCEPTION 'binding fixture %',n; END IF;
+ END LOOP;
+END $$;
+CREATE TEMP TABLE scan_results(n int,batch jsonb);
+INSERT INTO scan_results SELECT n,public.claim_paystack_reconcile_batch('live',NULL) FROM generate_series(1,5) n;
+SELECT pg_temp.check_value('fair pending scan bounded',(SELECT bool_and(jsonb_array_length(batch->'commitments')<=8 AND jsonb_array_length(batch->'bindings')<=5)::text FROM scan_results),'true');
+SELECT pg_temp.check_value('later held reference eventually scanned',(SELECT EXISTS(SELECT 1 FROM scan_results s CROSS JOIN LATERAL jsonb_array_elements(s.batch->'commitments') c WHERE c->>'reference'=pg_temp.ref(39) AND s.n>1)::text),'true');
+SELECT pg_temp.check_value('later bound subscription eventually scanned',(SELECT EXISTS(SELECT 1 FROM scan_results s CROSS JOIN LATERAL jsonb_array_elements(s.batch->'bindings') b WHERE b->>'subscription_code'='SUB_46' AND s.n>1)::text),'true');
+SELECT pg_temp.check_value('reconcile never consumes/deletes pending commitments',(SELECT count(*)::text FROM public.paystack_checkout_commitments WHERE user_id BETWEEN pg_temp.uid(30) AND pg_temp.uid(39) AND consumed_at IS NULL),'10');
+SELECT pg_temp.check_value('user cannot claim operational scan',has_function_privilege('authenticated','public.claim_paystack_reconcile_batch(text,uuid)','EXECUTE')::text,'false');

@@ -259,43 +259,71 @@ export async function processAdjustment(ctx:ProviderConfig,kind:"refund"|"disput
     return hold("adjustment_unverified");
   const txn=normalizeTransaction(await get(ctx,"/transaction/"+encodeURIComponent(transactionId)),ctx,undefined,true);
   if(txn.tx!==transactionId || amount>txn.amount) return hold("adjustment_transaction_mismatch");
+  if(Date.parse(occurred)<Date.parse(txn.paidAt)) return hold("adjustment_time_mismatch");
   const receipt=await one("paystack_paid_receipts",ctx,"reference",txn.reference);
   const commitment=await one("paystack_checkout_commitments",ctx,"reference",txn.reference);
-  const owner=uuid(receipt.user_id)??uuid(commitment.user_id);
-  if(!owner) return hold("unverified_adjustment");
-  allowOwner(ctx,owner);
+  let owner=uuid(receipt.user_id)??uuid(commitment.user_id);
+  let linkedSubscription=txn.subscriptionCode,linkedPlan=txn.planCode;
+  const metaUser=uuid(txn.meta.user_id);
+  if(txn.meta.user_id!==undefined && !metaUser) return hold("adjustment_owner_invalid");
   if(receipt.reference) {
-    if(receipt.transaction_id!==txn.tx || receipt.customer_code!==txn.customerCode || receipt.amount_minor!==txn.amount) return hold("adjustment_identity_mismatch");
-  } else if(commitment.email!==txn.customerEmail || commitment.amount_minor!==txn.amount || uuid(txn.meta.user_id)!==owner || txn.meta.buildmind_commitment_reference!==txn.reference) {
-    return hold("adjustment_commitment_mismatch");
+    if(receipt.transaction_id!==txn.tx || receipt.customer_code!==txn.customerCode || receipt.amount_minor!==txn.amount
+      || (linkedSubscription&&linkedSubscription!==receipt.subscription_code) || (linkedPlan&&linkedPlan!==receipt.plan_code))
+      return hold("adjustment_identity_mismatch");
+    linkedSubscription=code(receipt.subscription_code,"SUB");linkedPlan=code(receipt.plan_code,"PLN");
+  } else if(commitment.reference) {
+    if(!owner||commitment.email!==txn.customerEmail || commitment.amount_minor!==txn.amount || metaUser!==owner || txn.meta.buildmind_commitment_reference!==txn.reference)
+      return hold("adjustment_commitment_mismatch");
+  } else {
+    // Renewal reversal can arrive before its success receipt. Candidate lookup
+    // by UNIQUE bound customer is not identity proof; require the provider's
+    // explicit subscription link or its exact paid invoice matching this ref.
+    const binding=await one("paystack_entitlement_bindings",ctx,"customer_code",txn.customerCode);
+    owner=uuid(binding.user_id);const subCode=code(binding.subscription_code,"SUB");
+    if(!owner||!subCode||binding.amount_minor!==txn.amount||(metaUser&&metaUser!==owner)
+      ||(linkedSubscription&&linkedSubscription!==subCode)) return hold("unverified_adjustment");
+    const sub=await fetchSubscription(ctx,subCode);
+    if(sub.customerCode!==txn.customerCode||sub.customerEmail!==txn.customerEmail||sub.amount!==txn.amount
+      ||sub.planCode!==binding.plan_code||(linkedPlan&&linkedPlan!==sub.planCode)) return hold("adjustment_binding_mismatch");
+    const source=await one("paystack_checkout_commitments",ctx,"reference",String(binding.commitment_reference??""));
+    if(source.user_id!==owner||source.email!==txn.customerEmail||source.amount_minor!==txn.amount) return hold("adjustment_binding_mismatch");
+    if(!linkedSubscription) {
+      const matches=sub.invoices.map(i=>invoiceProof(i,ctx)).filter(i=>i&&i.reference===txn.reference&&i.subscriptionCode===sub.code
+        &&i.customerCode===txn.customerCode&&i.amount===txn.amount&&i.paidAt===txn.paidAt);
+      if(matches.length!==1) return hold("missing_adjustment_subscription_link");
+    }
+    linkedSubscription=subCode;linkedPlan=sub.planCode;
   }
+  if(!owner||(metaUser&&metaUser!==owner)) return hold("adjustment_identity_mismatch");
+  allowOwner(ctx,owner);
   return rpc("apply_paystack_adjustment",{
     p_mode:ctx.mode,p_kind:kind,p_event_id:eventId,p_reference:txn.reference,p_transaction_id:txn.tx,p_currency:"GHS",
     p_amount_minor:amount,p_original_amount_minor:txn.amount,p_occurred_at:occurred,
+    p_subscription_code:linkedSubscription,p_customer_code:txn.customerCode,p_plan_code:linkedPlan,p_customer_email:txn.customerEmail,p_metadata_user_id:metaUser,
   });
 }
 
 /** Bounded authoritative recovery. No user-editable metadata or active-status grants. */
 export async function reconcilePending(ctx:ProviderConfig):Promise<{processed:number;held:number}> {
   const admin=createAdminClient(),deadline=Date.now()+35_000;
-  const {data,error}=await admin.from("paystack_checkout_commitments").select("reference,user_id").eq("mode",ctx.mode)
-    .is("consumed_at",null).order("reserved_at",{ascending:true}).limit(8);
-  if(error) return hold("receipt_store_unavailable");
+  // A short, atomic rotation claim marks scan order only, never payment handled.
+  // Held/abandoned references remain pinned and eventually rotate; no starvation.
+  const {data,error}=await admin.rpc("claim_paystack_reconcile_batch",{p_mode:ctx.mode,p_test_user_id:ctx.qaUserId??null});
+  const claimed=obj(data);
+  if(error||!Array.isArray(claimed.commitments)||!Array.isArray(claimed.bindings)||claimed.commitments.length>8||claimed.bindings.length>5)
+    return hold("receipt_store_unavailable");
   let processed=0,held=0;
   const accepted=["applied","duplicate_active","duplicate","historical","test_recorded","revoked"];
-  for(const row of data??[]) {
-    const owner=uuid(row.user_id),reference=ref(row.reference);
+  for(const raw of claimed.commitments) {
+    const row=obj(raw),owner=uuid(row.user_id),reference=ref(row.reference);
     if(Date.now()>deadline||!owner||!reference||(ctx.mode==="test"&&ctx.qaUserId!==owner)){held++;continue;}
     try {
       const result=await settleReference(ctx,reference,owner);
       if(accepted.includes(result)) processed++; else held++;
     } catch { held++; }
   }
-  const bindings=await admin.from("paystack_entitlement_bindings")
-    .select("user_id,subscription_code,customer_code,plan_code,amount_minor,period_end,canceled_at,terminal_at")
-    .eq("mode",ctx.mode).is("terminal_at",null).order("period_end",{ascending:true}).limit(5);
-  if(bindings.error) return hold("receipt_store_unavailable");
-  for(const b of bindings.data??[]) {
+  for(const raw of claimed.bindings) {
+    const b=obj(raw);
     const owner=uuid(b.user_id),subCode=code(b.subscription_code,"SUB"),paidEnd=date(b.period_end);
     if(Date.now()>deadline||!owner||!subCode||!paidEnd||(ctx.mode==="test"&&ctx.qaUserId!==owner)){held++;continue;}
     try {
@@ -329,7 +357,7 @@ export async function reconcilePending(ctx:ProviderConfig):Promise<{processed:nu
  */
 export async function cancelPaystackAccount(args:{userId:string;email:string;subscriptionCode:string;customerCode:string|null;periodEnd:string|null;existingCanceledAt?:string|null}) {
   const ctx=providerConfig({cancelOnly:true});
-  if(!ctx||ctx.mode!=="live"||!code(args.subscriptionCode,"SUB")) return hold("cancellation_identity_unverified");
+  if(!ctx||ctx.mode!=="live"||!code(args.subscriptionCode,"SUB")||!code(args.customerCode,"CUS")) return hold("cancellation_identity_unverified");
   const read=async()=>{
     const s=await get(ctx,"/subscription/"+encodeURIComponent(args.subscriptionCode));
     const cust=obj(s.customer),customer=code(cust.customer_code,"CUS"),plan=code(obj(s.plan).plan_code,"PLN");

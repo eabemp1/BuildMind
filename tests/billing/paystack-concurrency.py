@@ -40,7 +40,7 @@ assert psql(f"SELECT amount_minor FROM public.subscriptions WHERE user_id='{uid(
 assert psql(f"SELECT count(*) FROM public.paystack_payment_notice_outbox WHERE user_id='{uid(9)}'")=="2"
 assert psql(reserve(10))=="reserved"
 at=psql("SELECT now()")
-refund=f"SELECT public.apply_paystack_adjustment('live','refund','R10','{ref(10)}','10','GHS',44500,44500,'{at}');"
+refund=f"SELECT public.apply_paystack_adjustment('live','refund','R10','{ref(10)}','10','GHS',44500,44500,'{at}','SUB_10','CUS_10','PLN_fixture','u10@example.invalid','{uid(10)}');"
 race(refund,paid(10,at),"terminal","revoked","refund_before_success_race")
 assert psql(f"SELECT plan FROM public.subscriptions WHERE user_id='{uid(10)}'")=="free"
 assert psql(reserve(11))=="reserved"
@@ -68,3 +68,24 @@ assert psql(f"SELECT provider||':'||plan||':'||provider_reference FROM public.su
 assert psql(f"SELECT count(*) FROM public.paystack_paid_receipts WHERE user_id='{uid(14)}'")=="0"
 assert psql(f"SELECT count(*) FROM public.paystack_entitlement_bindings WHERE user_id='{uid(14)}'")=="0"
 print("PASS native foreign provider insertion race; receipt rollback")
+
+def historical(n):
+    assert psql(reserve(n))=="reserved"
+    psql(f"UPDATE public.paystack_checkout_commitments SET reserved_at=now()-interval '31 days' WHERE reference='{ref(n)}'")
+    sql=f"SELECT public.apply_paystack_paid('live','{ref(n)}','{n}','CUS_{n}','u{n}@example.invalid','SUB_{n}','PLN_fixture',44500,'GHS',now()-interval '31 days',now()-interval '31 days',now()-interval '1 day','{uid(n)}',NULL)"
+    assert psql(sql)=="historical"
+def renewal(n,at):
+    return f"SELECT public.apply_paystack_paid('live','{ref(n+100)}','{n+100}','CUS_{n}','u{n}@example.invalid','SUB_{n}','PLN_fixture',44500,'GHS','{at}','{at}','{at}'::timestamptz+interval '30 days',NULL,NULL);"
+def reversal(n,at):
+    return f"SELECT public.apply_paystack_adjustment('live','refund','R{n+100}','{ref(n+100)}','{n+100}','GHS',44500,44500,'{at}','SUB_{n}','CUS_{n}','PLN_fixture','u{n}@example.invalid',NULL);"
+historical(17)
+at=psql("SELECT now()")
+race(reversal(17,at),renewal(17,at),"terminal","revoked","renewal_refund_before_success")
+assert psql(f"SELECT plan FROM public.subscriptions WHERE user_id='{uid(17)}'")=="free"
+assert psql(f"SELECT count(*) FROM public.paystack_payment_notice_outbox WHERE user_id='{uid(17)}'")=="0"
+historical(18)
+at=psql("SELECT now()")
+race(renewal(18,at),reversal(18,at),"applied","terminal","renewal_success_before_refund")
+assert psql(f"SELECT plan FROM public.subscriptions WHERE user_id='{uid(18)}'")=="free"
+assert psql(f"SELECT count(*) FROM public.paystack_payment_notice_outbox WHERE user_id='{uid(18)}' AND suppressed_at IS NOT NULL")=="1"
+print("PASS renewal reversal both orderings; no grant or unsuppressed notice")
