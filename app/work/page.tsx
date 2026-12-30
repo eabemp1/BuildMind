@@ -13,5 +13,5 @@ export default async function WorkPage() {
     const { data: { user }, error } = await supabase.auth.getUser();
     if (!error && user) ownerId = user.id;
   } catch { /* unverified identity is not admitted */ }
-  return <Suspense fallback={null}><WorkApp ownerId={ownerId} outcomePilotEnabled={workOutcomePilotEnabledFor(ownerId ?? undefined)} /></Suspense>;
+  return <Suspense fallback={null}><WorkApp key={ownerId ?? "unverified"} ownerId={ownerId} outcomePilotEnabled={workOutcomePilotEnabledFor(ownerId ?? undefined)} /></Suspense>;
 }
