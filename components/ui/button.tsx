@@ -15,7 +15,7 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const variantStyles: Record<ButtonVariant, string> = {
   primary:
-    "text-white border-transparent hover:bg-[var(--bm-accent2)] active:opacity-100 active:scale-[0.98]",
+    "text-[var(--bm-on-accent)] border-transparent hover:bg-[var(--bm-accent2)] active:opacity-100 active:scale-[0.98]",
   secondary:
     "bg-transparent text-[var(--bm-text2)] border-[var(--bm-border2)] hover:bg-[var(--bm-bg3)] hover:text-[var(--bm-text)] hover:border-[var(--bm-border2)] active:scale-[0.98]",
   ghost:
@@ -66,7 +66,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
           isPrimary
             ? {
                 background: "var(--bm-accent)",
-                color: "#fff",
+                color: "var(--bm-on-accent)",
                 border: "none",
                 borderRadius: "6px",
                 fontFamily: "inherit",

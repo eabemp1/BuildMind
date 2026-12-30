@@ -1,0 +1,31 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+
+const page = readFileSync("app/today/page.tsx", "utf8");
+describe("presentation-only Today order", () => {
+  it("prioritizes the actual task and check-in while retaining daily context", () => {
+    const action = page.indexOf("<TodayCommandCenter");
+    const checkin = page.indexOf('id="checkin"');
+    const context = page.indexOf('aria-label="Daily context"');
+    expect(action).toBeGreaterThan(0);
+    expect(page.indexOf("<TaskAudience")).toBeGreaterThan(action);
+    expect(checkin).toBeGreaterThan(action);
+    expect(context).toBeGreaterThan(checkin);
+    for (const element of ["<EnergyCheck", "<StatusTicker", "<CompanionBrief", "<RadarBar", "<PathCard"]) {
+      expect(page.indexOf(element, context)).toBeGreaterThan(context);
+    }
+  });
+  it("keeps the evening, debt and risk gates, action identity and receipt handling", () => {
+    expect(page).toContain("isEveningSurfaced && !taskPillExpanded");
+    expect(page).toContain("(!isEveningSurfaced || taskPillExpanded)");
+    expect(page).toContain("debtSuppression && !aiAction");
+    expect(page).toContain('uiMode === "pro" && criticalSignal');
+    expect(page).toContain("action={linkifyChannels(sanitizeOutput(actionData.action))}");
+    expect(page).toContain("actionTitle={actionData?.action ? sanitizeOutput(actionData.action) : null}");
+    expect(page).toContain("onReplace={handlePreTaskReplace}");
+    expect(page).toContain("<PendingCheckInReceipt");
+    expect(page).toContain("void handleCheckIn(chip.id");
+    expect(page).toContain("operationId: pending?.operationId");
+    expect(page).toContain('onClick={() => checkinEl?.scrollIntoView');
+  });
+});

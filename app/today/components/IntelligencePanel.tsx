@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { AlertTriangle, ArrowRight, BrainCircuit, ChevronDown, ChevronUp, ShieldAlert } from "lucide-react";
 
 export type Signal = {
@@ -70,7 +70,7 @@ function trimToSentence(text: string | undefined | null, maxWords = 26): string 
 }
 
 function Label({ children }: { children: React.ReactNode }) {
-  return <div style={{ fontFamily: "'DM Mono', monospace", color: "var(--bm-text4)", fontSize: 10, textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 6 }}>{children}</div>;
+  return <div style={{ fontFamily: "'DM Mono', monospace", color: "var(--bm-text4)", fontSize: "var(--text-xs)", textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 6 }}>{children}</div>;
 }
 
 export type ResolvedOutcome = { action_shown: string; outcome: string; outcome_note: string | null; evidence_match_score: number | null; outcome_recorded_at: string | null };
@@ -81,6 +81,7 @@ export function IntelligencePanel({ data, onSwap, recentOutcomes }: {
   recentOutcomes?: ResolvedOutcome[];
 }) {
   const [open, setOpen] = useState(false);
+  const detailId = useId();
   if (!data) return null;
 
   const judgment = data.cofounder_judgment;
@@ -104,6 +105,7 @@ export function IntelligencePanel({ data, onSwap, recentOutcomes }: {
   return (
     <section
       aria-label="BuildMind decision brief"
+      className="bm-readable-copy"
       style={{
         marginBottom: 14,
         border: `1px solid ${isUrgent ? "var(--bm-red)" : "var(--bm-border2)"}`,
@@ -123,14 +125,14 @@ export function IntelligencePanel({ data, onSwap, recentOutcomes }: {
             {trimToSentence(headline, 28)}
           </div>
           {isLowConfidence && (
-            <div style={{ color: "var(--bm-text3)", fontSize: 12.5, lineHeight: 1.5, marginTop: 8 }}>
+            <div style={{ color: "var(--bm-text3)", fontSize: "var(--text-base)", lineHeight: 1.6, marginTop: 8 }}>
               Not enough recent evidence yet to recommend with confidence — today's task is about closing that gap, not a high-conviction call.
             </div>
           )}
           {negative && (
-            <div style={{ display: "flex", gap: 6, alignItems: "flex-start", marginTop: 10, color: "var(--bm-text3)", fontSize: 12.5, lineHeight: 1.5 }}>
+            <div style={{ display: "flex", gap: 6, alignItems: "flex-start", marginTop: 10, color: "var(--bm-text3)", fontSize: "var(--text-base)", lineHeight: 1.6 }}>
               <ShieldAlert size={13} color="var(--bm-text4)" style={{ marginTop: 2, flexShrink: 0 }} />
-              <span><span style={{ color: "var(--bm-text2)" }}>Skip:</span> {trimToSentence(negative.statement, 20)}</span>
+              <span><span style={{ color: "var(--bm-text2)" }}>Skip:</span> {negative.statement}</span>
             </div>
           )}
         </div>
@@ -139,32 +141,33 @@ export function IntelligencePanel({ data, onSwap, recentOutcomes }: {
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
+        aria-expanded={open} aria-controls={detailId} className="bm-readable-control"
         style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "10px 20px", background: "var(--bm-bg3)", border: 0, borderTop: "1px solid var(--bm-border)", color: "var(--bm-text3)", fontSize: 12, cursor: "pointer" }}
       >
-        <span>See the full reasoning</span>
+        <span>{open ? "Hide reasoning" : "See the reasoning"}</span>
         {open ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
       </button>
 
       {open && (
-        <div style={{ borderTop: "1px solid var(--bm-border)", padding: "16px 20px", display: "grid", gap: 16 }}>
+        <div id={detailId} style={{ borderTop: "1px solid var(--bm-border)", padding: "16px 20px", display: "grid", gap: 16 }}>
           {data.what_changed[0] && (
             <div>
               <Label>What changed</Label>
-              <div style={{ color: "var(--bm-text2)", fontSize: 13, lineHeight: 1.55 }}>{trimToSentence(data.what_changed[0], 30)}</div>
+              <div style={{ color: "var(--bm-text2)", fontSize: "var(--text-base)", lineHeight: 1.6 }}>{data.what_changed[0]}</div>
             </div>
           )}
           {(reasoning?.observation ?? signal?.summary) && (
             <div>
               <Label>What we noticed</Label>
-              <div style={{ color: "var(--bm-text2)", fontSize: 13, lineHeight: 1.55 }}>{trimToSentence(reasoning?.observation ?? signal?.summary, 30)}</div>
+              <div style={{ color: "var(--bm-text2)", fontSize: "var(--text-base)", lineHeight: 1.6 }}>{reasoning?.observation ?? signal?.summary}</div>
             </div>
           )}
           {data.decision.top_candidate?.evidence && (
             <div>
               <Label>{data.decision.top_candidate.evidence.kind === "recheck" ? "From your Agent crew: needs a re-check" : "From your Agent crew"}</Label>
-              <div style={{ color: "var(--bm-text2)", fontSize: 13, lineHeight: 1.55 }}>
+              <div style={{ color: "var(--bm-text2)", fontSize: "var(--text-base)", lineHeight: 1.6 }}>
                 {data.decision.top_candidate.evidence.title}
-                <span style={{ display: "block", fontSize: 11.5, color: "var(--bm-text4)" }}>
+                <span style={{ display: "block", fontSize: "var(--text-xs)", color: "var(--bm-text4)" }}>
                   {data.decision.top_candidate.evidence.tier.replace("_", "-")} · {data.decision.top_candidate.evidence.source_count === 1 ? "1 source" : `${data.decision.top_candidate.evidence.source_count} sources`}
                 </span>
               </div>
@@ -172,13 +175,13 @@ export function IntelligencePanel({ data, onSwap, recentOutcomes }: {
           )}
           {data.decision.top_candidate?.why_it_beats_alternatives && (
             <div>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
                 <Label>Why this beats the alternatives</Label>
                 {data.decision.top_candidate.scores?.total != null && (
-                  <span style={{ fontFamily: "'DM Mono', monospace", fontSize: 11, color: "var(--bm-intel)" }}>{data.decision.top_candidate.scores.total}/100</span>
+                  <span style={{ fontFamily: "'DM Mono', monospace", fontSize: "var(--text-xs)", color: "var(--bm-intel)", flexShrink: 0, whiteSpace: "nowrap" }}>{data.decision.top_candidate.scores.total}/100</span>
                 )}
               </div>
-              <div style={{ color: "var(--bm-text2)", fontSize: 13, lineHeight: 1.55 }}>{trimToSentence(data.decision.top_candidate.why_it_beats_alternatives, 30)}</div>
+              <div style={{ color: "var(--bm-text2)", fontSize: "var(--text-base)", lineHeight: 1.6 }}>{data.decision.top_candidate.why_it_beats_alternatives}</div>
             </div>
           )}
           {data.decision.alternatives?.length ? (
@@ -190,21 +193,22 @@ export function IntelligencePanel({ data, onSwap, recentOutcomes }: {
                     key={`${alt.id}-${i}`}
                     type="button"
                     onClick={() => onSwap?.(alt)}
+                    className="bm-readable-control bm-reason-option"
                     disabled={!onSwap}
                     style={{
-                      display: "flex", alignItems: "center", gap: 8, textAlign: "left",
+                      alignItems: "center", gap: 8, textAlign: "left",
                       background: "var(--bm-bg3)", border: "1px solid var(--bm-border)", borderRadius: 8,
-                      padding: "8px 10px", color: "var(--bm-text2)", fontSize: 12.5, lineHeight: 1.45,
+                      padding: "8px 10px", color: "var(--bm-text2)", fontSize: "var(--text-base)", lineHeight: 1.55,
                       cursor: onSwap ? "pointer" : "default", width: "100%",
                     }}
                   >
                     <ArrowRight size={13} color="var(--bm-text4)" style={{ flexShrink: 0 }} />
                     <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>
-                      {alt.swap_label && <span style={{ display: "block", fontSize: 11, fontWeight: 600, color: "var(--bm-text3)", marginBottom: 1 }}>{alt.swap_label}</span>}
-                      {trimToSentence(alt.action, alt.swap_mode === "shrink" ? 40 : 18)}
+                      {alt.swap_label && <span style={{ display: "block", fontSize: "var(--text-sm)", fontWeight: 600, color: "var(--bm-text3)", marginBottom: 1 }}>{alt.swap_label}</span>}
+                      {alt.action}
                     </span>
                     {alt.minutes != null && (
-                      <span style={{ fontFamily: "'DM Mono', monospace", fontSize: 10.5, color: "var(--bm-text4)", flexShrink: 0 }}>~{alt.minutes} min</span>
+                      <span className="bm-reason-time" style={{ fontFamily: "'DM Mono', monospace", fontSize: "var(--text-xs)", color: "var(--bm-text4)", whiteSpace: "nowrap" }}>~{alt.minutes} min</span>
                     )}
                   </button>
                 ))}
@@ -214,7 +218,7 @@ export function IntelligencePanel({ data, onSwap, recentOutcomes }: {
           {(reasoning?.smallest_evidence_to_resolve ?? data.decision.top_candidate?.expected_evidence) && (
             <div>
               <Label>What we're watching for</Label>
-              <div style={{ color: "var(--bm-text2)", fontSize: 13, lineHeight: 1.55 }}>{trimToSentence(reasoning?.smallest_evidence_to_resolve ?? data.decision.top_candidate?.expected_evidence, 26)}</div>
+              <div style={{ color: "var(--bm-text2)", fontSize: "var(--text-base)", lineHeight: 1.6 }}>{reasoning?.smallest_evidence_to_resolve ?? data.decision.top_candidate?.expected_evidence}</div>
             </div>
           )}
           {recentOutcomes && recentOutcomes.length > 0 && (
@@ -227,12 +231,12 @@ export function IntelligencePanel({ data, onSwap, recentOutcomes }: {
                   const dot = worked ? "var(--bm-good, #6fcf97)" : noSignal ? "var(--bm-text4)" : "var(--bm-accent)";
                   const date = o.outcome_recorded_at ? new Date(o.outcome_recorded_at).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "";
                   return (
-                    <div key={i} style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 12.5, lineHeight: 1.5 }}>
+                    <div key={i} style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: "var(--text-base)", lineHeight: 1.6 }}>
                       <div style={{ width: 6, height: 6, borderRadius: "50%", background: dot, marginTop: 5, flexShrink: 0 }} />
                       <div>
-                        <span style={{ color: "var(--bm-text4)", fontFamily: "'DM Mono', monospace", fontSize: 10 }}>{date}</span>{" "}
-                        <span style={{ color: "var(--bm-text2)" }}>{trimToSentence(o.action_shown, 16)}</span>
-                        {o.outcome_note && <span style={{ color: "var(--bm-text3)" }}> — {trimToSentence(o.outcome_note, 16)}</span>}
+                        <span style={{ color: "var(--bm-text4)", fontFamily: "'DM Mono', monospace", fontSize: "var(--text-xs)" }}>{date}</span>{" "}
+                        <span style={{ color: "var(--bm-text2)" }}>{o.action_shown}</span>
+                        {o.outcome_note && <span style={{ color: "var(--bm-text3)" }}> — {o.outcome_note}</span>}
                       </div>
                     </div>
                   );

@@ -162,7 +162,7 @@ function Medal({ emoji, badgeImage, state, rarity, secretLocked }: {
 function RarityChip({ rarity, xp }: { rarity: Achievement["rarity"]; xp: number }) {
   const rc = RARITY_COLORS[rarity];
   return (
-    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11, color: "var(--bm-text3)" }}>
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: "var(--text-xs)", color: "var(--bm-text3)" }}>
       <span style={{ width: 7, height: 7, borderRadius: 99, background: rc.text }} />
       {RARITY_LABELS[rarity]}
       <span className="bm-data" style={{ color: "var(--bm-text4)" }}>+{xp} XP</span>
@@ -191,13 +191,14 @@ function AchievementCard({ a, unlocked, unlockedAt, stats }: {
       <Medal emoji={a.emoji} badgeImage={a.badgeImage} rarity={a.rarity}
         state={unlocked ? "unlocked" : prog ? "progress" : "locked"} secretLocked={secretLocked} />
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
+        <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
           <h3 style={{ fontSize: 15, fontWeight: 700, margin: 0, color: unlocked ? "var(--bm-text)" : "var(--bm-text2)" }}>
             {secretLocked ? "Secret achievement" : a.label}
           </h3>
-          {unlocked && ago && <span style={{ fontSize: 11, color: "var(--bm-text4)", flexShrink: 0 }}>{ago}</span>}
+          {unlocked && ago && <span style={{ fontSize: "var(--text-xs)", color: "var(--bm-text4)", flexShrink: 0 }}>{ago}</span>}
         </div>
-        <p style={{ fontSize: 13, color: "var(--bm-text3)", lineHeight: 1.5, margin: "3px 0 8px" }}>
+        <p style={{ fontSize: "var(--text-xs)", fontWeight: 600, color: "var(--bm-text2)", margin: "4px 0" }}>{unlocked ? "Earned" : "Locked"}</p>
+        <p style={{ fontSize: "var(--text-base)", color: "var(--bm-text3)", lineHeight: 1.6, margin: "3px 0 8px", overflowWrap: "anywhere" }}>
           {secretLocked ? "Keep building. This one reveals itself when you earn it." : a.description}
         </p>
         {prog && !secretLocked && (
@@ -242,7 +243,8 @@ function TrackCard({ track, stats, unlocked }: { track: AchievementTrack; stats:
               Level {level}/{tiers.length}
             </span>
           </div>
-          <p style={{ fontSize: 13, color: "var(--bm-text3)", lineHeight: 1.5, margin: "3px 0 8px" }}>
+          <p style={{ fontSize: "var(--text-xs)", fontWeight: 600, color: "var(--bm-text2)", margin: "4px 0" }}>{unlocked ? "Earned" : "Locked"}</p>
+        <p style={{ fontSize: "var(--text-base)", color: "var(--bm-text3)", lineHeight: 1.6, margin: "3px 0 8px", overflowWrap: "anywhere" }}>
             {secretNext ? "The final tier stays hidden until you reach it." : shown.description}
           </p>
         </div>
