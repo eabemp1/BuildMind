@@ -1,0 +1,102 @@
+# Do not push before verifying the exact protected environment and owner approval.
+name: One-time protected hosted MCP acceptance
+on:
+  push:
+    branches: ['test/mcp-hosted-staging-http-20261230-mobile']
+permissions:
+  contents: read
+concurrency:
+  group: mcp-hosted-staging-http-one-time
+  cancel-in-progress: false
+jobs:
+  acceptance:
+    if: github.repository == 'eabemp1/BuildMind' && github.ref == 'refs/heads/test/mcp-hosted-staging-http-20261230-mobile' && github.run_attempt == 1
+    environment: mcp-staging-http-20261230-mobile
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.24.0
+      - name: Verify exact reviewed source
+        env:
+          APPROVED_SHA: ${{ vars.BM_STAGING_APPROVED_SHA }}
+        run: |
+          set -euo pipefail
+          [[ "$APPROVED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$APPROVED_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 9bce5ca715f09093b0675365815c7d96bc9c6703
+          test -z "$(git status --porcelain)"
+          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort | tr '\n' ' ')" = ".github/workflows/mcp-hosted-staging-http.yml docs/mcp-hosted-staging-http.md scripts/mcp-hosted-staging-fixture.mjs scripts/mcp-hosted-staging-fixture.test.mjs scripts/smoke-chatgpt-mcp-issuer-next.mjs "
+      - name: Early protected credential-context check (no network)
+        # Scope the value to this bounded shell-only preflight; do not pass
+        # it to install, setup-node, unit tests, build or any persisted env.
+        env:
+          BM_STAGING_TEMP_SECRET: ${{ secrets.BM_STAGING_TEMP_SECRET }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${BM_STAGING_TEMP_SECRET:-}" ]]; then
+            printf '%s\n' 'FAIL: hosted staging preflight: MISSING_STAGING_SECRET'
+            exit 1
+          fi
+          if [[ ! "$BM_STAGING_TEMP_SECRET" =~ ^sb_secret_[A-Za-z0-9_-]+$ ]]; then
+            printf '%s\n' 'FAIL: hosted staging preflight: INVALID_STAGING_SECRET_FORMAT'
+            exit 1
+          fi
+          printf '%s\n' 'PASS: protected staging secret context is nonempty and modern-format; value not emitted.'
+      - name: Install locked dependencies without staging secret
+        run: npm ci --no-audit --no-fund
+      - name: No-network fixture tests
+        run: node --test scripts/mcp-hosted-staging-fixture.test.mjs
+      - name: Build with public staging configuration only
+        env:
+          NEXT_PUBLIC_APP_URL: https://localhost:38445
+          NEXT_PUBLIC_SUPABASE_URL: https://aivqbmgecuwrhwqstnbz.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.BM_STAGING_PUBLISHABLE_KEY }}
+        run: |
+          set -euo pipefail
+          [[ "$NEXT_PUBLIC_SUPABASE_ANON_KEY" =~ ^sb_publishable_[A-Za-z0-9_-]+$ ]]
+          test -z "${SUPABASE_SERVICE_ROLE_KEY:-}" && test -z "${BM_STAGING_TEMP_SECRET:-}"
+          npm run build
+      - name: Real GoTrue, PostgREST and loopback HTTPS MCP
+        env:
+          BM_HOSTED_STAGING_APPROVED: aivqbmgecuwrhwqstnbz
+          NEXT_PUBLIC_SUPABASE_URL: https://aivqbmgecuwrhwqstnbz.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.BM_STAGING_PUBLISHABLE_KEY }}
+          BM_STAGING_TEMP_SECRET: ${{ secrets.BM_STAGING_TEMP_SECRET }}
+        run: |
+          set -euo pipefail
+          # An unresolved secrets context evaluates to an empty string. Stop
+          # before importing the app/test harness; never fall back to vars,
+          # print a credential, or infer that a missing value is invalid.
+          if [[ -z "${BM_STAGING_TEMP_SECRET:-}" ]]; then
+            printf '%s\n' 'FAIL: hosted staging preflight: MISSING_STAGING_SECRET'
+            exit 1
+          fi
+          if [[ ! "$BM_STAGING_TEMP_SECRET" =~ ^sb_secret_[A-Za-z0-9_-]+$ ]]; then
+            printf '%s\n' 'FAIL: hosted staging preflight: INVALID_STAGING_SECRET_FORMAT'
+            exit 1
+          fi
+          timeout --signal=TERM --kill-after=90s 8m node --input-type=module <<'JS'
+          import {spawn} from "node:child_process";
+          const HOSTED_PREFLIGHT_CODES=["HOSTED_CONTEXT_MISMATCH","HOSTED_STAGING_URL_MISMATCH","MISSING_STAGING_PUBLISHABLE_KEY","INVALID_STAGING_PUBLISHABLE_KEY_FORMAT","MISSING_STAGING_SECRET","INVALID_STAGING_SECRET_FORMAT","UNEXPECTED_INHERITED_CREDENTIAL","HOSTED_RUN_ID_INVALID","HOSTED_SMOKE_OPTIONS_INVALID","HOSTED_ENV_FILE_PRESENT","HOSTED_BUILD_FILES_UNAVAILABLE","HOSTED_BUILD_PUBLIC_CONFIG_MISMATCH","HOSTED_TEMP_DIRECTORY_UNAVAILABLE","HOSTED_PREINIT_UNKNOWN"];
+          const child=spawn(process.execPath,["scripts/smoke-chatgpt-mcp-issuer-next.mjs","--hosted"],{stdio:["ignore","pipe","pipe"]});
+          const phases=["setup","default-off HTTP","enabled discovery and ingress","explicit account consent","session binding and MCP owner isolation","real hosted saved decision and evidence reads","disconnect and refresh replay"];
+          let captured="",tooLarge=false;
+          for(const stream of [child.stdout,child.stderr])stream.on("data",chunk=>{if(captured.length+chunk.length>1048576){tooLarge=true;return;}captured+=chunk.toString("utf8");});
+          for(const signal of ["SIGTERM","SIGINT"])process.once(signal,()=>child.kill(signal));
+          child.once("error",()=>{console.error("FAIL: staging child start; audit and revoke.");process.exitCode=1;});
+          child.once("close",(code,signal)=>{
+            const preflight=HOSTED_PREFLIGHT_CODES.find(c=>captured.split(/\r?\n/).includes("FAIL: hosted staging preflight: "+c));
+            const phase=phases.find(p=>captured.includes("FAIL: hosted staging smoke or cleanup, phase: "+p+";"))??"unknown";captured="";
+            if(code===0&&!signal&&!tooLarge)console.log("PASS: protected hosted GoTrue, PostgREST and built HTTPS MCP; verify independent SQL cleanup.");
+            else if(preflight&&!tooLarge){console.error("FAIL: hosted staging preflight: "+preflight+"; audit and revoke.");process.exitCode=1;}
+            else{console.error("FAIL: protected hosted staging phase: "+phase+"; verify cleanup and revoke.");process.exitCode=1;}
+          });
+          JS
