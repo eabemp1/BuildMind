@@ -204,15 +204,25 @@ export function SidebarContent({ onNavClick, onSignOut }: { onNavClick?: () => v
   }, []);
 
   useEffect(() => {
+    // Use the same server-side authority as the owner page and admin APIs.
+    // NEXT_PUBLIC_ADMIN_USER_ID is build-time configuration, so a runtime
+    // hosting migration alone must not hide an authorized owner's menu.
+    const controller = new AbortController();
     const check = async () => {
       try {
-        const sb = createClient();
-        const { data } = await sb.auth.getUser();
-        const aid = process.env.NEXT_PUBLIC_ADMIN_USER_ID;
-        setIsAdmin(!!aid && data.user?.id === aid);
-      } catch {}
+        const response = await fetch("/api/system/admin-check", {
+          cache: "no-store",
+          credentials: "same-origin",
+          signal: controller.signal,
+        });
+        const allowed = response.ok && (await response.json()).isAdmin === true;
+        if (!controller.signal.aborted) setIsAdmin(allowed);
+      } catch {
+        if (!controller.signal.aborted) setIsAdmin(false);
+      }
     };
     void check();
+    return () => controller.abort();
   }, []);
 
   const renderedSections = new Set<string>();
