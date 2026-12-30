@@ -118,9 +118,20 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
   let body: { userId?: string } = {};
   try {
-    const parsed = await req.json();
-    if (parsed && typeof parsed.userId === "string") body = { userId: parsed.userId };
-  } catch { /* no body for cron sweeps */ }
+    const raw = await req.text();
+    if (raw.trim()) {
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw Error("Invalid request");
+      if ("userId" in parsed) {
+        if (typeof parsed.userId !== "string" || !parsed.userId.trim()) throw Error("Invalid userId");
+        body = { userId: parsed.userId };
+      }
+    }
+  } catch {
+    // A missing body is valid for the scheduled sweep; an invalid scoped
+    // request must never widen into the unscoped service-role sweep.
+    return NextResponse.json({ ok: false, error: "Invalid request body" }, { status: 400 });
+  }
 
   // Authenticate the intended scope before exposing a skipped result. A
   // disabled provider must not turn this authenticated route into HTTP 200

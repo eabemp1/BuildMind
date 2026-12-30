@@ -60,6 +60,18 @@ describe("embedding cost switch retains auth and never mutates when unavailable"
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("rejects malformed scoped cron requests without widening to an all-founder sweep", async () => {
+    vi.stubEnv("OPENAI_EMBEDDINGS", "on");
+    for (const body of ["{", "null", "[]", '{"userId":null}', '{"userId":0}', '{"userId":""}']) {
+      const request = new NextRequest(url, {
+        method: "POST", headers: { authorization: "Bearer fixture-cron" }, body,
+      });
+      expect((await POST(request)).status).toBe(400);
+    }
+    expect(db.from).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("never clears vectors if explicitly enabled but the provider key is missing", async () => {
     vi.stubEnv("OPENAI_EMBEDDINGS", "on");
     vi.stubEnv("OPENAI_API_KEY", "");
