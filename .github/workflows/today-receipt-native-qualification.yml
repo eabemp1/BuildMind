@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   disposable-postgres:
-    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'reconcile/205-current-main-20261219' || github.head_ref == 'qualify/functional-task-loop-20261230')
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'reconcile/205-current-main-20261219' || github.head_ref == 'qualify/functional-task-loop-20261230' || github.head_ref == 'qualify/functional-founder-flow-20261230')
     runs-on: ubuntu-24.04
     timeout-minutes: 4
     steps:

@@ -442,7 +442,7 @@ function addDays(date: Date, days: number): Date {
 function TodayProjectScope() {
   const { data: summaries = [], isLoading, isError, refetch } = useProjectSummariesQuery();
   const activeProjectId = useActiveProjectId();
-  const project = useMemo(() => selectActiveProject(summaries, activeProjectId), [summaries, activeProjectId]);
+  const project = useMemo(() => activeProjectId ? summaries.find(item => item.id === activeProjectId) ?? null : selectActiveProject(summaries, null), [summaries, activeProjectId]);
   if (isError && !summaries.length) return <div role="alert" className="mx-auto max-w-[820px] p-6">Could not load your project. <button className="bm-readable-control" onClick={() => void refetch()}>Retry</button></div>;
   return <TodayContent key={JSON.stringify([project?.id, project?.startup_stage])} summaries={summaries} project={project} activeProjectId={project?.id ?? null} isLoading={isLoading} />;
 }
