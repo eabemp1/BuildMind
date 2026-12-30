@@ -10,6 +10,7 @@ import { trackPageView, trackFunnelStep } from "@/lib/onboarding-analytics";
 import { firstTouch } from "@/lib/funnel/source";
 import { createClient } from "@/lib/supabase/client";
 import { TrialBanner } from "@/components/TrialBanner";
+import FirstStepBanner from "@/components/FirstStepBanner";
 import { storage } from "@/lib/storage";
 import { taskStripLabel } from "@/lib/taskOutcome";
 import { cachedRead } from "@/lib/shellCache";
@@ -317,7 +318,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
           {trialDaysRemaining > 0 && (
             <div className="mb-4 sm:hidden"><TrialBanner daysRemaining={trialDaysRemaining} /></div>
           )}
-          <div style={{ maxWidth: 1120, margin: "0 auto", width: "100%", minWidth: 0 }}>{children}</div>
+          <div style={{ maxWidth: 1120, margin: "0 auto", width: "100%", minWidth: 0 }}><FirstStepBanner />{children}</div>
         </main>
       </div>
 

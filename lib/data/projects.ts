@@ -558,6 +558,7 @@ export async function createProjectWithRoadmap(params: {
   problem: string;
   startup_stage?: string;
   blocker_type?: string;
+  biggest_blocker?: string | null;
   key_metric?: string;
   current_hypothesis?: string;
 }) {
@@ -566,6 +567,7 @@ export async function createProjectWithRoadmap(params: {
   await ensureUserProfile(user);
   const supabase = createClient();
 
+  const statedBlocker = params.biggest_blocker?.trim().slice(0, 240);
   const projectPayload = {
     user_id: user.id,
     name: params.project_name,
@@ -576,6 +578,7 @@ export async function createProjectWithRoadmap(params: {
     key_metric: params.key_metric?.trim() || null,
     current_hypothesis: params.current_hypothesis?.trim() || null,
     startup_stage: params.startup_stage ?? "Idea",
+    ...(statedBlocker ? { biggest_blocker: statedBlocker } : {}),
     validation_strengths: [],
     validation_weaknesses: [],
     validation_suggestions: [],
