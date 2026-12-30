@@ -3,7 +3,9 @@
 The code does not enable paid inference by default. The operator must apply and
 qualify the reservation ledger on an isolated database before applying the
 migration to the live Supabase database, then set an approved limit in integer
-US cents and explicitly enable `OPENAI_FIRST=on`.
+US cents (maximum 20,000 cents / $200) and explicitly enable `OPENAI_FIRST=on`.
+
+OpenAI is a paid-user benefit only: the server verifies a Supabase user session and an active Builder row with a real provider reference and current paid-period bounds. Trial access, metadata, admin overrides, expired/grace/legacy rows without payment evidence, unauthenticated users, and lookup failures never spend the paid budget. Background jobs without a verified user session use free providers. No paid OpenAI call may use a rented/shared third-party credential; use a properly authorized project credential, not a personal key transferred from another account.
 
 The existing free Groq and OpenRouter provider chains are unchanged. Every
 Chat Completions request (including strict review and on-demand provider ping)
