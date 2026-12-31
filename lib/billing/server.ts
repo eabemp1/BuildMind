@@ -236,7 +236,7 @@ export async function persistUserPlan(userId: string, plan: PublicPlan, update: 
 type SubscriptionSnapshot = {
   plan: string | null;
   status: string | null;
-  provider: "paystack" | "stripe" | "polar" | null;
+  provider: "paystack" | "stripe" | "polar" | "paystack_momo" | null;
   providerSubscriptionId: string | null;
   providerCustomerId: string | null;
   providerReference: string | null;
@@ -264,7 +264,7 @@ export async function getSubscriptionSnapshot(userId: string, verifyOwner = fals
   return {
     plan: str(row.plan),
     status: str(row.status),
-    provider: provider === "paystack" || provider === "stripe" || provider === "polar" ? provider : null,
+    provider: provider === "paystack" || provider === "stripe" || provider === "polar" || provider === "paystack_momo" ? provider : null,
     providerSubscriptionId: str(row.provider_subscription_id),
     providerCustomerId: str(row.provider_customer_id),
     providerReference: str(row.provider_reference),
@@ -280,6 +280,7 @@ export async function getSubscriptionSnapshot(userId: string, verifyOwner = fals
 /** Everything persistUserPlan would otherwise reset to null on a re-write. */
 function carryOver(snap: SubscriptionSnapshot | null): BillingUpdate {
   if (!snap) return {};
+  if(snap.provider==="paystack_momo")throw new Error("One-time Mobile Money access must use the canonical receipt projector");
   return {
     provider: snap.provider ?? undefined,
     reference: snap.providerReference,

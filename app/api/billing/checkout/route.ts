@@ -10,7 +10,9 @@ import { isPolarSandboxContext,polarSandboxCheckoutOrigin,polarSandboxRequestAll
 import { portablePolarLiveConfig,portablePolarLiveRequestAllowed } from "@/lib/billing/polarLive";
 import { portablePaystackTestRequested,portablePaystackTestConfig,portablePaystackTestRequestAllowed } from "@/lib/billing/paystackTest";
 import { portablePaystackLiveRequested,portablePaystackCheckoutAdmitted,portablePaystackRequestAllowed,PORTABLE_PAYSTACK_ORIGIN } from "@/lib/billing/paystackLive";
-import { providerConfig,configuredQuote,initializeCommittedCheckout,PaymentHeld,uuid } from "@/lib/billing/paystackReceipts";
+import { providerConfig,configuredQuote,initializeCommittedCheckout,initializeMomoCheckout,PaymentHeld,uuid } from "@/lib/billing/paystackReceipts";
+
+import { momoCheckoutAdmitted } from "@/lib/billing/paystackMomoGate";
 
 const json=(body:object,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"no-store"}});
 const internationalHold=()=>json({error:"International checkout is temporarily unavailable."},503);
@@ -53,7 +55,7 @@ async function committedPolar(user:{id:string;email:string},origin:string,produc
       } catch { return uncertain(); }
 }
 
-async function committedPaystack(user:{id:string;email:string},origin:string|null,trustedCountry:string){
+async function committedPaystack(user:{id:string;email:string},origin:string|null,trustedCountry:string,momo=false){
     const cfg=providerConfig();
     if(!cfg||!origin||!uuid(user.id)) return json({error:PAYSTACK_CHECKOUT_PAUSED_MESSAGE},503);
     if(cfg.mode==="test"&&cfg.qaUserId!==user.id) return json({error:PAYSTACK_CHECKOUT_PAUSED_MESSAGE},503);
@@ -63,6 +65,11 @@ async function committedPaystack(user:{id:string;email:string},origin:string|nul
     const tier=effectiveTier(trustedCountry);
     const quote=configuredQuote(tier,founding);
     if(!quote) return json({error:"The exact Paystack subscription price is not verified. Checkout is temporarily unavailable."},503);
+    if(momo){
+      if(!momoCheckoutAdmitted())return json({error:"Mobile Money checkout is temporarily unavailable."},503);
+      const result=await initializeMomoCheckout(cfg,{userId:user.id,email:user.email.trim().toLowerCase(),catalogPlanCode:quote.planCode,amount:quote.amount,callback:origin+"/upgrade"});
+      return json({url:result.url,reference:result.reference,plan:"builder",recurring:false,payment_method:"mobile_money",period:"calendar_month_utc",currency:"GHS",amount_minor:result.amount,tier,...(cfg.mode==="test"?{test:true}:{})});
+    }
     const result=await initializeCommittedCheckout(cfg,{
       userId:user.id,email:user.email.trim().toLowerCase(),planCode:quote.planCode,amount:quote.amount,callback:origin+"/upgrade",
     });
@@ -78,24 +85,27 @@ export async function POST(req:Request) {
     if(error||!user?.email||!user.id) return json({error:"Not authenticated"},401);
     const userLimit=await rateLimitAsync("checkout:user:"+user.id,10,15*60*1000,{failClosed:true});
     if(!userLimit.ok) return json({error:"Too many checkout attempts. Try again shortly."},429);
+    const body=await req.json().catch(()=>({}));
     // Canonical portable production and Sandbox are mutually exclusive configurations.
     // The browser selects payment currency, never tier or amount. Each provider has an independent release gate.
     if(portablePaystackLiveRequested()){
       const live=portablePolarLiveConfig();
-      const body=await req.json().catch(()=>({}));
+      if(body?.payment_method==="mobile_money"&&!gh(body?.country))return json({error:"Mobile Money requires Ghana cedi checkout."},400);
       if(gh(body?.country)){
-        if(!portablePaystackCheckoutAdmitted()||!portablePaystackRequestAllowed(req,true)||!user.email_confirmed_at)
+        const momo=body?.payment_method==="mobile_money";
+        if(!(momo?momoCheckoutAdmitted():portablePaystackCheckoutAdmitted())||!portablePaystackRequestAllowed(req,true)||!user.email_confirmed_at)
           return json({error:PAYSTACK_CHECKOUT_PAUSED_MESSAGE},503);
         // Portable Hostless has no qualified geo header. Standard local GHS
         // catalog only, including server-owned founding eligibility; never
         // trust body/forwarded country or a client price.
-        return await committedPaystack({id:user.id,email:user.email},PORTABLE_PAYSTACK_ORIGIN,"");
+        return await committedPaystack({id:user.id,email:user.email},PORTABLE_PAYSTACK_ORIGIN,"",momo);
       }
       if(!live?.checkoutEnabled||!portablePolarLiveRequestAllowed(req,true)||!user.email_confirmed_at)
         return internationalHold();
       return committedPolar({id:user.id,email:user.email},live.origin,live.productId,"live");
     }
     if(isPolarSandboxContext()) {
+      if(body?.payment_method==="mobile_money")return json({error:"Mobile Money checkout is temporarily unavailable."},503);
       const origin=polarSandboxCheckoutOrigin();
       if(!origin||!polarSandboxRequestAllowed(req,user.id)) {
         if (portablePolarSandboxRequested()) {
@@ -118,14 +128,14 @@ export async function POST(req:Request) {
       }
       return committedPolar({id:user.id,email:user.email},origin,polarSandboxProductId(),"test");
     }
-    const body=await req.json().catch(()=>({}));
     // Actual Test Mode runs only on the isolated, exact staging identity.
     if(portablePaystackTestRequested()){
       const test=portablePaystackTestConfig();
-      if(!test||paystackPaymentsPaused()||!gh(body?.country)||test.qaUserId!==user.id||!user.email_confirmed_at||!portablePaystackTestRequestAllowed(req,true))
+      if(!test||paystackPaymentsPaused()||(body?.payment_method==="mobile_money"&&!momoCheckoutAdmitted())||!gh(body?.country)||test.qaUserId!==user.id||!user.email_confirmed_at||!portablePaystackTestRequestAllowed(req,true))
         return json({error:PAYSTACK_CHECKOUT_PAUSED_MESSAGE},503);
-      return await committedPaystack({id:user.id,email:user.email},test.appOrigin,"");
+      return await committedPaystack({id:user.id,email:user.email},test.appOrigin,"",body?.payment_method==="mobile_money");
     }
+    if(body?.payment_method==="mobile_money")return json({error:"Mobile Money checkout is temporarily unavailable."},503);
     const header=req.headers.get("x-vercel-ip-country");
     // Preserve the existing emergency behavior before any quote, provider, or
     // reservation lookup. No other provider is enabled by this patch.

@@ -4,7 +4,9 @@ import { NextRequest,NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { getClientIp,rateLimitAsync } from "@/lib/server/rateLimit";
 import { paystackPaymentsPaused,PAYSTACK_VERIFICATION_PAUSED_MESSAGE } from "@/lib/billing/paystackPause";
-import { providerConfig,settleReference,ref,PaymentHeld } from "@/lib/billing/paystackReceipts";
+import { providerConfig,settleReference,readMomoReceipt,ref,PaymentHeld } from "@/lib/billing/paystackReceipts";
+
+import { momoReference } from "@/lib/billing/paystackMomoGate";
 
 const json=(body:object,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"no-store"}});
 export async function POST(req:NextRequest) {
@@ -23,7 +25,7 @@ export async function POST(req:NextRequest) {
     if(!reference) return json({ok:false,error:"A valid reference is required."},400);
     const config=providerConfig();
     if(!config) return json({ok:false,error:PAYSTACK_VERIFICATION_PAUSED_MESSAGE},503);
-    const result=await settleReference(config,reference,user.id);
+    const result=momoReference(reference)?await readMomoReceipt(config,reference,user.id):await settleReference(config,reference,user.id);
     if(result==="applied"||result==="duplicate_active") return json({ok:true,plan:"builder",reference});
     if(result==="test_recorded") return json({ok:true,test:true,reference,plan:"free",message:"Test receipt recorded; no live entitlement granted."});
     if(["duplicate","historical","revoked"].includes(result)) return json({ok:false,reference,error:"Payment recorded, but this is not a current paid period. Contact support; do not pay again."},409);
