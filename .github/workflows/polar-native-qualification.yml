@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   disposable-postgres:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'fix/polar-paid-order-entitlement'
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'fix/polar-paid-order-entitlement' || github.head_ref == 'test/current-founder-billing-portable-20261231')
     runs-on: ubuntu-24.04
     timeout-minutes: 4
     steps:

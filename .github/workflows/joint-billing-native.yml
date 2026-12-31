@@ -1,0 +1,52 @@
+name: Joint billing native qualification
+on:
+  pull_request:
+    paths:
+      - 'supabase/migrations/20261218000100_polar_entitlement_projection.sql'
+      - 'supabase/migrations/20261229011000_polar_terminal_revocation_order.sql'
+      - 'supabase/migrations/20261230101500_paystack_receipt_integrity.sql'
+      - 'tests/billing/joint-provider-native.py'
+      - '.github/workflows/joint-billing-native.yml'
+permissions:
+  contents: read
+jobs:
+  joint-disposable-postgres:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/current-founder-billing-portable-20261231'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: fixture_password
+          POSTGRES_DB: buildmind_joint_billing_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fixture -d buildmind_joint_billing_fixture"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 15
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGDATABASE: buildmind_joint_billing_fixture
+      PGUSER: fixture
+      PGPASSWORD: fixture_password
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Apply canonical migrations only to disposable joint fixture
+        run: |
+          set -euo pipefail
+          test "$PGHOST" = 127.0.0.1
+          test "$PGDATABASE" = buildmind_joint_billing_fixture
+          psql -X -v ON_ERROR_STOP=1 -f tests/billing/paystack-fixture.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20260520000002_subscriptions_table.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261218000100_polar_entitlement_projection.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261229011000_polar_terminal_revocation_order.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261230101500_paystack_receipt_integrity.sql
+      - name: Verify real cross-provider row races and receipt isolation
+        run: python3 tests/billing/joint-provider-native.py original
