@@ -102,7 +102,7 @@ export default function TryPage() {
             <p id="draft-help" className="mb-2 mt-1 text-xs leading-relaxed bm-text2">Replace the brackets with your own details. Edits are local to this page. BuildMind does not submit the draft or save it to an account.</p>
             <textarea ref={textarea} id="sample-draft" aria-describedby="draft-help" rows={5} value={draft}
               onChange={e => { resetCopy(); setDrafts(prev => ({ ...prev, [stage]: e.target.value })); }}
-              className="ph-no-capture ph-mask block w-full resize-y rounded-md border border-[var(--bm-border2)] bm-bg px-3 py-3 text-sm leading-relaxed bm-text focus:outline-none focus:ring-2 focus:ring-[var(--bm-accent)]" />
+              className="ph-no-capture rr-block rr-mask block w-full resize-y rounded-md border border-[var(--bm-border2)] bm-bg px-3 py-3 text-sm leading-relaxed bm-text focus:outline-none focus:ring-2 focus:ring-[var(--bm-accent)]" />
             <div className="mt-2 flex flex-wrap items-center gap-3">
               <Button type="button" variant="secondary" onClick={copy} disabled={!draft.trim()}>
                 <Copy size={15} aria-hidden="true" /> Copy draft
