@@ -575,18 +575,27 @@ const WORRY_CHIPS = [
   "Too many things at once",
 ];
 
+type FounderStateNext = "start" | "integrations" | "analysis";
+
 function FounderStateScreen({
   onSubmit,
   onBack,
+  initialWorries,
+  initialNote,
+  error,
 }: {
-  onSubmit: (worries: string[], note: string) => void;
+  onSubmit: (worries: string[], note: string, next: FounderStateNext) => void;
   onBack: () => void;
+  initialWorries: string[];
+  initialNote: string;
+  error: string | null;
 }) {
-  const [selected, setSelected] = useState<string[]>([]);
-  const [note, setNote] = useState("");
+  const [selected, setSelected] = useState<string[]>(initialWorries);
+  const [note, setNote] = useState(initialNote);
   const competingGoals = hasCompetingFirstActionConcerns(selected);
   const firstConcern = pickFirstActionConcern(selected);
   const firstTool = firstConcern && { customers: "Find Customers", experiment: "Experiments", competition: "Break My Startup", resources: "Work" }[firstConcern.kind];
+  const readyToStart = Boolean(firstTool || competingGoals);
 
   function toggle(chip: string) {
     setSelected(prev =>
@@ -602,6 +611,7 @@ function FounderStateScreen({
         exit={{ opacity: 0, y: -12 }}
         transition={{ duration: 0.3 }}
       >
+        {error && <p role="alert" style={{ color: "var(--bm-text)", fontSize: 13 }}>{error}</p>}
         <p style={{
           fontFamily: "'DM Mono', monospace",
           fontSize: 9,
@@ -639,6 +649,7 @@ function FounderStateScreen({
               <button
                 key={chip}
                 onClick={() => toggle(chip)}
+                aria-pressed={active}
                 style={{
                   padding: "8px 14px",
                   border: `1px solid ${active ? "var(--bm-accent-bd)" : "var(--bm-border2)"}`,
@@ -714,7 +725,7 @@ function FounderStateScreen({
             ← Back
           </button>
           <button
-            onClick={() => onSubmit(selected, note)}
+            onClick={() => onSubmit(selected, note, readyToStart ? "start" : "analysis")}
             style={{
               padding: "11px 20px",
               background: "var(--bm-accent)",
@@ -730,9 +741,24 @@ function FounderStateScreen({
               gap: 6,
             }}
           >
-            {firstTool ? `Start with ${firstTool}` : competingGoals ? "Continue without choosing" : "Run Break My Startup"} <ArrowRight size={13} />
+            {firstTool ? `Start with ${firstTool}` : competingGoals ? "Start with Today" : "Run Break My Startup"} <ArrowRight size={13} />
           </button>
         </div>
+        <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "flex-end", gap: "8px 16px", marginTop: 14 }}>
+          {!readyToStart && (
+            <button type="button" onClick={() => onSubmit(selected, note, "start")} style={{
+              background: "none", border: "none", color: "var(--bm-text2)", fontSize: 12,
+              cursor: "pointer", fontFamily: "inherit", padding: "8px 0", textDecoration: "underline",
+            }}>Start with Today instead</button>
+          )}
+          <button type="button" onClick={() => onSubmit(selected, note, "integrations")} style={{
+            background: "none", border: "none", color: "var(--bm-text2)", fontSize: 12,
+            cursor: "pointer", fontFamily: "inherit", padding: "8px 0", textDecoration: "underline",
+          }}>Connect tools first (optional)</button>
+        </div>
+        <p style={{ color: "var(--bm-text3)", fontSize: 12, marginTop: 8, textAlign: "right" }}>
+          You can connect Notion or Linear later in Settings.
+        </p>
       </motion.div>
     </OnboardingShell>
   );
@@ -1749,7 +1775,7 @@ function OnboardingInner() {
     setScreen("integrations");
   };
 
-  async function saveOnboarding(options?: { worries?: string[]; avoidanceNote?: string }) {
+  async function saveOnboarding(options?: { worries?: string[]; avoidanceNote?: string; directStart?: boolean }) {
     if (saving.current) return;
     const projectName = (startupName || idea).slice(0, 60).replace(/[.!?]+$/, "").trim();
     if (!projectName || !idea.trim()) {
@@ -1772,7 +1798,7 @@ function OnboardingInner() {
       const resolvedWorries = options?.worries ?? founderWorries;
       const resolvedDepthAnswers = {
         ...depthAnswers,
-        avoidance: options?.avoidanceNote || depthAnswers.avoidance,
+        avoidance: options?.avoidanceNote ?? depthAnswers.avoidance,
       };
 
       // Map onboarding v2 fields to createProjectWithRoadmap's expected params.
@@ -1831,7 +1857,7 @@ function OnboardingInner() {
 
       const supabase = createClient();
       // Keep the strike's first task (only a real answer, never the generic fallback) so Today can open with it.
-      const firstTask = !firstAction && strikeResult && !strikeResult.generic && strikeResult.firstTask?.trim()
+      const firstTask = !options?.directStart && !firstAction && strikeResult && !strikeResult.generic && strikeResult.firstTask?.trim()
         ? { task: strikeResult.firstTask.trim().slice(0, 600), why: (strikeResult.rationale ?? "").trim().slice(0, 200), at: new Date().toISOString() }
         : undefined;
       await supabase.auth.updateUser({ data: { onboarding_completed: true, ...(firstTask ? { first_task: firstTask } : {}) } });
@@ -1846,23 +1872,28 @@ function OnboardingInner() {
       router.push(scopedAction?.href ?? "/today?first_session=true");
     } catch {
       setError("Something went wrong saving your project. Please try again.");
-      setScreen("integrations");
+      setScreen(options?.directStart ? "founder_state" : "integrations");
     } finally {
       saving.current = false;
     }
   }
 
-  const handleFounderState = (worries: string[], note: string) => {
+  const handleFounderState = (worries: string[], note: string, next: FounderStateNext) => {
     setFounderWorries(worries);
-    setDepthAnswers(prev => ({ ...prev, avoidance: note || prev.avoidance }));
+    setDepthAnswers(prev => ({ ...prev, avoidance: note }));
+    setError(null);
     trackFunnelStep("founder_state_complete");
-    if (pickFirstActionConcern(worries) || hasCompetingFirstActionConcerns(worries)) {
-      ++strikeRequestId.current;
-      setStrikeResult(null);
+    // Only an explicit analysis choice should enter the legacy AI flow.
+    ++strikeRequestId.current;
+    setStrikeResult(null);
+    if (next === "integrations") {
       setScreen("integrations");
       return;
     }
-    setStrikeResult(null);
+    if (next === "start" || pickFirstActionConcern(worries) || hasCompetingFirstActionConcerns(worries)) {
+      void saveOnboarding({ worries, avoidanceNote: note, directStart: true });
+      return;
+    }
     setScreen("strike");
     void runLegacyStrike(idea, startupStage);
   };
@@ -1963,7 +1994,10 @@ function OnboardingInner() {
         <FounderStateScreen
           key="founder_state"
           onSubmit={handleFounderState}
-          onBack={() => setScreen("input")}
+          onBack={() => { setError(null); setScreen("input"); }}
+          initialWorries={founderWorries}
+          initialNote={depthAnswers.avoidance}
+          error={error}
         />
       )}
       {screen === "depth" && (

@@ -42,6 +42,8 @@ export type CreatePolarCheckoutParams = {
   amountCents: number;
   plan: string;
   isFoundingMember: boolean;
+  /** Server-generated, durable checkout commitment; never accepted from the browser. */
+  attemptId?: string;
   /** Regional tier; "africa" prefers POLAR_AFRICA_PRODUCT_ID (see below). */
   priceTier?: "standard" | "africa";
 };
@@ -90,9 +92,9 @@ export async function createPolarCheckout(params: CreatePolarCheckoutParams) {
       throw new Error("[polar] Sandbox catalog price is not verified");
     }
     return polar.checkouts.create({
-      products: [portable.productId], allowTrial: false, customerEmail: params.email,
+      products: [portable.productId], allowTrial: false, allowDiscountCodes: false, customerEmail: params.email,
       externalCustomerId: params.userId, successUrl: params.successUrl + "?checkout_id={CHECKOUT_ID}",
-      metadata: { user_id: params.userId, plan: "builder", founding_member: false, price_tier: "standard" },
+      metadata: { user_id: params.userId, plan: "builder", founding_member: false, price_tier: "standard", ...(params.attemptId ? { buildmind_attempt_id: params.attemptId } : {}) },
     });
   }
   // Regional tier: a dedicated Polar product keeps renewals at the regional
@@ -121,7 +123,7 @@ export async function createPolarCheckout(params: CreatePolarCheckoutParams) {
           },
         }
       : {}),
-    ...(isPolarSandboxContext() ? { allowTrial: false } : {}),
+    ...(isPolarSandboxContext() ? { allowTrial: false, allowDiscountCodes: false } : {}),
     customerEmail: params.email,
     externalCustomerId: params.userId,
     successUrl: `${params.successUrl}?checkout_id={CHECKOUT_ID}`,
@@ -130,6 +132,7 @@ export async function createPolarCheckout(params: CreatePolarCheckoutParams) {
       plan: params.plan,
       founding_member: params.isFoundingMember,
       price_tier: params.priceTier ?? "standard",
+      ...(params.attemptId ? { buildmind_attempt_id: params.attemptId } : {}),
     },
   });
 

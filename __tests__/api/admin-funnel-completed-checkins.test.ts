@@ -21,7 +21,7 @@ vi.mock("@/lib/supabase/admin", () => ({
       const q = {
         select: () => q,
         eq: (key: string, value: unknown) => { eq.set(key, value); state.query.push([table, key, value]); return q; },
-        in: () => q,
+        in: (key: string, value: unknown) => { state.query.push([table, key, value]); return q; },
         is: () => q,
         gte: () => q,
         order: () => q,
@@ -75,6 +75,7 @@ it("reads explicit persisted completion once per account and ignores generic act
   expect(res.status).toBe(200);
   const data = await res.json();
   expect(state.query).toContainEqual(["today_checkin_receipts", "outcome", "completed"]);
+  expect(state.query).toContainEqual(["funnel_events", "step", ["landing_view", "teardown_view", "action_preview_view"]]);
   expect(data.report.total).toMatchObject({ signups: 2, firstAction: 1 });
   expect(data.report.bySource).toEqual([
     expect.objectContaining({ source: "linkedin", firstAction: 0 }),

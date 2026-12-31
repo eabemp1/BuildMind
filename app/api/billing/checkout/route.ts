@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -5,7 +6,7 @@ import { getClientIp,rateLimitAsync } from "@/lib/server/rateLimit";
 import { paystackPaymentsPaused,PAYSTACK_CHECKOUT_PAUSED_MESSAGE } from "@/lib/billing/paystackPause";
 import { effectiveTier,normalizeCountryCode,tierPriceCents } from "@/lib/billing/regionalPricing";
 import { createPolarCheckout } from "@/lib/billing/polar";
-import { isPolarSandboxContext,polarSandboxCheckoutOrigin,polarSandboxRequestAllowed, portablePolarSandboxRequested } from "@/lib/billing/polarPreview";
+import { isPolarSandboxContext,polarSandboxCheckoutOrigin,polarSandboxRequestAllowed, polarSandboxProductId, portablePolarSandboxRequested } from "@/lib/billing/polarPreview";
 import { providerConfig,configuredQuote,initializeCommittedCheckout,PaymentHeld,uuid } from "@/lib/billing/paystackReceipts";
 
 const json=(body:object,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"no-store"}});
@@ -50,10 +51,37 @@ export async function POST(req:Request) {
         }
         return json({error:"Sandbox checkout is not available on this preview."},503);
       }
+      // A provider session is payable even if another provider already has an
+      // outstanding link. Reserve under the shared DB owner lock BEFORE creating
+      // it, then expose only the verified, durably bound provider response.
+      const productId=polarSandboxProductId();
+      const amount=tierPriceCents("standard",false,"builder");
+      if(!productId||!uuid(productId)||!uuid(user.id)||amount!==3900) return internationalHold();
+      const attemptId=randomUUID(), email=user.email.trim().toLowerCase();
+      const uncertain=()=>json({hold:true,error:"Checkout could not be confirmed. Please do not start another payment; contact support."},503);
       try {
-        const checkout=await createPolarCheckout({userId:user.id,email:user.email,successUrl:`${origin}/upgrade`,amountCents:tierPriceCents("standard",false,"builder"),plan:"builder",isFoundingMember:false,priceTier:"standard"});
+        const admin=createAdminClient();
+        const {data:reserved,error:reserveError}=await admin.rpc("reserve_polar_checkout",{
+          p_user_id:user.id,p_attempt_id:attemptId,p_email:email,p_mode:"test",
+          p_product_id:productId,p_amount_minor:amount,p_currency:"USD",
+        });
+        if(reserveError) return uncertain();
+        if(["existing_attempt","existing_subscription","legacy_or_other_provider"].includes(String(reserved)))
+          return json({hold:true,error:"An existing payment attempt or subscription needs verification. Please contact support rather than starting another payment."},409);
+        if(reserved!=="reserved") return uncertain();
+        const checkout=await createPolarCheckout({userId:user.id,email,successUrl:`${origin}/upgrade`,amountCents:amount,plan:"builder",isFoundingMember:false,priceTier:"standard",attemptId});
+        const checkoutUrl=new URL(checkout.url);
+        if(!uuid(checkout.id)||checkout.productId!==productId||checkout.externalCustomerId!==user.id||
+          checkout.metadata?.buildmind_attempt_id!==attemptId||checkout.amount!==amount||
+          checkout.currency.toUpperCase()!=="USD"||checkout.allowTrial!==false||checkout.allowDiscountCodes!==false||
+          checkout.status!=="open"||checkoutUrl.protocol!=="https:"||checkoutUrl.username||checkoutUrl.password||
+          !["sandbox.polar.sh","polar.sh","checkout.polar.sh"].includes(checkoutUrl.hostname)) return uncertain();
+        const {data:bound,error:bindError}=await admin.rpc("bind_polar_checkout",{
+          p_user_id:user.id,p_attempt_id:attemptId,p_mode:"test",p_product_id:productId,p_checkout_id:checkout.id,
+        });
+        if(bindError||!["bound","duplicate"].includes(String(bound))) return uncertain();
         return json({url:checkout.url,plan:"builder",recurring:true,currency:"USD",tier:"standard",test:true});
-      } catch { return json({error:"Could not create checkout session."},502); }
+      } catch { return uncertain(); }
     }
     const body=await req.json().catch(()=>({}));
     const header=req.headers.get("x-vercel-ip-country");

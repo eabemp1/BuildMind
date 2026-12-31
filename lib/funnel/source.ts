@@ -58,9 +58,21 @@ export const TEARDOWN_FUNNEL_STEPS = [
   "teardown_view", "teardown_preview_completed", "teardown_signup_click",
 ] as const;
 
+export const ACTION_PREVIEW_FUNNEL_STEPS = [
+  "action_preview_view", "action_preview_copy", "action_preview_signup_click",
+] as const;
+
+export function trackActionPreviewStep(step: typeof ACTION_PREVIEW_FUNNEL_STEPS[number]): void {
+  trackPublicPreviewStep(step);
+}
+
 // Use the same anonymous visitor ID as the landing page and later signup
 // attribution. Do not send the idea, analysis, or raw referring URL.
 export function trackTeardownStep(step: typeof TEARDOWN_FUNNEL_STEPS[number]): void {
+  trackPublicPreviewStep(step);
+}
+
+function trackPublicPreviewStep(step: typeof TEARDOWN_FUNNEL_STEPS[number] | typeof ACTION_PREVIEW_FUNNEL_STEPS[number]): void {
   try {
     if (isQaBrowser()) return;
     const touch = firstTouch();

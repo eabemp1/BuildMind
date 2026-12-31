@@ -112,3 +112,37 @@ if sys.argv[1]=="admission":
     eq(sql("SELECT has_function_privilege('anon','public.bind_polar_checkout(uuid,uuid,text,uuid,uuid)','EXECUTE')::text"),"false","anonymous cannot attach checkout")
     eq(sql("SELECT count(*) FROM public.polar_checkout_commitments WHERE bound_at IS NOT NULL"),"2","only exact recorded identities bound")
     print("PASS: joint admission proof; production provider calls and original receipt compatibility are separate gates",flush=True)
+
+if sys.argv[1]=="committed":
+    product=uid(990)
+    def reserve_polar(n,mode="live"):
+        return f"SELECT public.reserve_polar_checkout('{uid(n)}','{uid(n)}','u{n}@example.invalid','{mode}','{product}',3900,'USD')"
+    def bind(n,mode="live",checkout=950):
+        return f"SELECT public.bind_polar_checkout('{uid(n)}','{uid(n)}','{mode}','{product}','{uid(checkout)}')"
+    def first(n,mode="live",checkout=950,quote="true",amount=3900,tag=None,prod=None):
+        tag=tag or str(n)
+        checkout_arg="NULL" if checkout is None else f"'{uid(checkout)}'"
+        return f"SELECT public.apply_polar_committed_first_order('committed-event-{tag}','committed-order-{tag}','order.paid','subscription_create',date_trunc('day',now())-interval '1 day','{uid(n)}','polar-{n}','customer-{n}','{prod or product}',date_trunc('day',now())-interval '1 day',date_trunc('day',now())+interval '29 days',{amount},'USD',false,'{mode}',{checkout_arg},{quote})"
+    eq(sql(first(211),True),"awaiting_checkout_commitment","unreserved signed order held")
+    eq(rows("polar_entitlement_receipts",211),"0","unreserved order writes no receipt")
+    eq(sql(reserve_polar(211),True),"reserved","reserve exact owner")
+    eq(sql(first(211),True),"awaiting_checkout_commitment","receipt before bind is retryable")
+    eq(sql(bind(211),True),"bound","bind exact checkout")
+    eq(sql(first(211,mode="test"),True),"awaiting_checkout_commitment","foreign mode held")
+    eq(sql(first(211,checkout=951),True),"awaiting_checkout_commitment","foreign checkout held")
+    eq(sql(first(211,checkout=None),True),"awaiting_checkout_commitment","missing checkout held")
+    eq(sql(first(211,prod=uid(989)),True),"awaiting_checkout_commitment","different product held")
+    eq(sql(first(211,quote="false"),True),"awaiting_checkout_commitment","nonstandard paid quote held")
+    eq(sql(first(211,amount=3899),True),"awaiting_checkout_commitment","short payment held even if quote flag true")
+    eq(rows("polar_entitlement_receipts",211),"0","all invalid attempts leave receipt absent")
+    race("committed_paid_first",first(211),reserve(211),"applied",{"existing_attempt"},None)
+    eq(canonical(211),"polar:builder:active","committed receipt grants Builder exactly once")
+    eq(sql(first(211),True),"duplicate","exact signed retry is idempotent")
+    eq(rows("polar_entitlement_receipts",211),"1","only first paid receipt persists")
+    eq(sql(first(211,tag="second"),True),"stale","second order cannot start another subscription")
+    eq(sql(reserve_polar(212),True),"reserved","separate owner admitted")
+    eq(sql(bind(212,checkout=952),True),"bound","separate identity bound")
+    eq(sql(first(212,checkout=950),True),"awaiting_checkout_commitment","other owner checkout denied")
+    eq(sql(first(212,checkout=952,amount=4200),True),"applied","fixed net amount plus lawful tax accepted by route")
+    eq(sql("SELECT has_function_privilege('authenticated','public.apply_polar_committed_first_order(text,text,text,text,timestamptz,uuid,text,text,text,timestamptz,timestamptz,integer,text,boolean,text,text,boolean)','EXECUTE')::text"),"false","authenticated cannot call committed projector")
+    print("PASS: committed initial-order admission proof",flush=True)

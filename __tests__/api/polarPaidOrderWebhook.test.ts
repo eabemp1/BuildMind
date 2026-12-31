@@ -132,8 +132,8 @@ describe("Polar entitlement database boundary (signed synthetic fixtures)", () =
     const renewal = { ...paidOrder, id:"synthetic-next-period", billing_reason:"subscription_cycle",
       checkout_id:null, subscription:advanced, net_amount:1700, tax_amount:100, total_amount:1800 };
     expect((await POST(delivery("order.paid", paidOrder, testSandboxKey))).status).toBe(200);
-    expect(rpc).toHaveBeenLastCalledWith("apply_polar_entitlement", expect.objectContaining({
-      p_user_id:userId,p_event_id:"synthetic-order.paid",p_order_id:paidOrder.id,
+    expect(rpc).toHaveBeenLastCalledWith("apply_polar_committed_first_order", expect.objectContaining({
+      p_mode:"test",p_checkout_id:subscription.checkout_id,p_quote_verified:false,p_user_id:userId,p_event_id:"synthetic-order.paid",p_order_id:paidOrder.id,
       p_customer_id:customer.id,p_product_id:product.id,p_subscription_id:subscription.id,
       p_reason:"subscription_create",p_amount_minor:1900,p_currency:"USD",
       p_period_start:subscription.current_period_start,p_period_end:subscription.current_period_end
@@ -172,7 +172,7 @@ describe("Polar entitlement database boundary (signed synthetic fixtures)", () =
     const { POST } = await import("@/app/api/billing/polar/webhook/route");
     for (const [data,error,status] of [
       [null,{message:"fictional data error"},500],["awaiting_first_order",null,503],
-      ["legacy_unverified",null,503],["duplicate",null,200],["stale",null,200],
+      ["legacy_unverified",null,503],["awaiting_checkout_commitment",null,503],["duplicate",null,200],["stale",null,200],
     ] as const) {
       rpc.mockResolvedValueOnce({data,error});
       expect((await POST(delivery("order.paid",paidOrder))).status).toBe(status);
@@ -197,7 +197,15 @@ describe("portable Sandbox signed ingress",()=>{
     expect(rpc).not.toHaveBeenCalled();
     expect((await POST(delivery("order.paid",portableOrder,testSandboxKey))).status).toBe(200);
     expect(rpc).toHaveBeenCalledOnce();
-    expect(rpc).toHaveBeenLastCalledWith("apply_polar_entitlement",expect.objectContaining({p_product_id:PORTABLE_SKU,p_user_id:userId,p_amount_minor:3900}));
+    expect(rpc).toHaveBeenLastCalledWith("apply_polar_committed_first_order",expect.objectContaining({p_product_id:PORTABLE_SKU,p_user_id:userId,p_amount_minor:3900,p_mode:"test",p_quote_verified:true,p_checkout_id:subscription.checkout_id}));
+  });
+  it("holds a signed first order with mismatched checkout identities or nonstandard quote",async()=>{
+    const {POST}=await import("@/app/api/billing/polar/webhook/route");
+    rpc.mockResolvedValue({data:"awaiting_checkout_commitment",error:null});
+    expect((await POST(delivery("order.paid",{...portableOrder,checkout_id:"another"},testSandboxKey))).status).toBe(503);
+    expect(rpc).toHaveBeenLastCalledWith("apply_polar_committed_first_order",expect.objectContaining({p_checkout_id:null}));
+    expect((await POST(delivery("order.paid",{...portableOrder,discount_amount:100,net_amount:3800,total_amount:3800},testSandboxKey))).status).toBe(503);
+    expect(rpc).toHaveBeenLastCalledWith("apply_polar_committed_first_order",expect.objectContaining({p_quote_verified:false}));
   });
   it("a signed sandbox payload cannot reach the database from an unpinned origin",async()=>{
     portablePolarEnv("https://other.example.invalid",userId);vi.stubEnv("POLAR_SANDBOX_WEBHOOK_SECRET",testSandboxSecret);

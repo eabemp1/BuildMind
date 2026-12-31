@@ -2323,8 +2323,8 @@ export default function LandingPageClient({ initialStats }: { initialStats?: Pub
           <div className="bm-hero-burst" />
 
           <div className="relative z-[3] grid w-full items-center gap-8 sm:gap-12 md:grid-cols-2 lg:gap-16" style={{ isolation: "isolate" }}>
-          {/* Left */}
-          <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6 }} className="flex flex-col gap-5 sm:gap-6">
+          {/* Keep the first-value entry points visible in SSR, even before hydration. */}
+          <div className="flex flex-col gap-5 sm:gap-6">
             {/* Live pill */}
             <span className="bm-hero-badge">
               <span className="bm-live-dot" />
@@ -2347,14 +2347,15 @@ export default function LandingPageClient({ initialStats }: { initialStats?: Pub
                   Start free <ArrowRight size={16} />
                 </Button>
               </Link>
-              <Link href="/break" className="w-full sm:w-auto">
-                <Button size="lg" variant="secondary" className="html-btn-secondary w-full sm:w-auto">
-                  Try a free teardown, no signup
-                </Button>
+              <Link href="/try" className="html-btn-secondary inline-flex h-12 w-full items-center justify-center rounded-md border border-[var(--bm-border2)] px-6 text-sm font-medium text-[var(--bm-text2)] transition-colors hover:bg-[var(--bm-bg3)] hover:text-[var(--bm-text)] sm:w-auto">
+                Try an action, no signup
               </Link>
-              <button type="button" onClick={() => { track("demo_play"); setDemoOpen(true); }} className="inline-flex items-center gap-2 text-sm text-[var(--bm-text2)] underline-offset-4 hover:underline sm:ml-2">
-                <Play size={12} /> Watch the 30-second demo
-              </button>
+              <div className="flex w-full flex-wrap items-center gap-4 text-sm text-[var(--bm-text2)]">
+                <Link href="/break" className="underline-offset-4 hover:underline">Free startup stress-test</Link>
+                <button type="button" onClick={() => { track("demo_play"); setDemoOpen(true); }} className="inline-flex items-center gap-2 underline-offset-4 hover:underline">
+                  <Play size={12} /> Watch the 30-second demo
+                </button>
+              </div>
             </div>
 
             {showStats ? (
@@ -2388,13 +2389,13 @@ export default function LandingPageClient({ initialStats }: { initialStats?: Pub
             ) : (
               <p style={{ fontSize: 13, color: "var(--bm-text3)", margin: 0 }}>Early access. Built by a solo founder in Ghana, with real founders shaping what comes next.</p>
             )}
-          </motion.div>
+          </div>
 
-          {/* Right — Reflexion Loop agent pipeline */}
-          <motion.div initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.7, delay: 0.15 }} className="relative mt-2 md:mt-0">
+          {/* Right — example founder action, visible without JavaScript */}
+          <div className="relative mt-2 md:mt-0">
             <div className="absolute inset-0 -z-10" style={{ background: "transparent", filter: "blur(20px)", transform: "scale(1.2)" }} />
             <HeroTodayCard />
-          </motion.div>
+          </div>
           </div>
         </div>
 

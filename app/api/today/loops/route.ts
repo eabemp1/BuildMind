@@ -55,13 +55,27 @@ export async function POST(request: Request) {
   const b = parsed.data;
 
   const admin = createAdminClient();
-  const { count } = await admin.from("today_loops").select("id", { count: "exact", head: true }).eq("user_id", user.userId).eq("status", "open");
-  if ((count ?? 0) >= MAX_OPEN_LOOPS) {
+  // A follow-up belongs to the signed-in founder and the selected project.
+  // Do not accidentally confirm another project's identically worded task.
+  if (b.projectId) {
+    const { data: owned, error: ownershipError } = await admin.from("projects")
+      .select("id").eq("id", b.projectId).eq("user_id", user.userId).maybeSingle();
+    if (ownershipError) return NextResponse.json({ ok: false, error: "Could not check the project" }, { status: 503 });
+    if (!owned) return NextResponse.json({ ok: false, error: "Project not found" }, { status: 404 });
+  }
+  const duplicate = admin.from("today_loops").select("id, due_at")
+    .eq("user_id", user.userId).eq("status", "open")
+    .eq("task_text", b.task_text).eq("measure", b.measure);
+  const { data: dup, error: duplicateError } = await (b.projectId ? duplicate.eq("project_id", b.projectId) : duplicate.is("project_id", null))
+    .order("created_at", { ascending: true }).limit(1).maybeSingle();
+  if (duplicateError) return NextResponse.json({ ok: false, error: "Could not check your existing follow-ups" }, { status: 503 });
+  if (dup?.id && dup.due_at) return NextResponse.json({ ok: true, id: dup.id, due_at: dup.due_at, duplicate: true });
+
+  const { count, error: countError } = await admin.from("today_loops").select("id", { count: "exact", head: true }).eq("user_id", user.userId).eq("status", "open");
+  if (countError || typeof count !== "number") return NextResponse.json({ ok: false, error: "Could not check your follow-up limit" }, { status: 503 });
+  if (count >= MAX_OPEN_LOOPS) {
     return NextResponse.json({ ok: false, error: `You already have ${MAX_OPEN_LOOPS} open follow-ups. Record one first.` }, { status: 409 });
   }
-  // Idempotent: the same task + measure is never queued twice.
-  const { data: dup } = await admin.from("today_loops").select("id").eq("user_id", user.userId).eq("status", "open").eq("task_text", b.task_text).maybeSingle();
-  if (dup?.id) return NextResponse.json({ ok: true, id: dup.id, duplicate: true });
 
   const { data, error } = await admin.from("today_loops").insert({
     user_id: user.userId,
@@ -70,6 +84,6 @@ export async function POST(request: Request) {
     measure: b.measure,
     due_at: b.clock ? dueAtClock(b.clock, b.tzOffset ?? 0) : dueAtFor(b.choice!),
   }).select("id, due_at").maybeSingle();
-  if (error) return NextResponse.json({ ok: false, error: "Could not save the follow-up" }, { status: 500 });
-  return NextResponse.json({ ok: true, id: data?.id, due_at: data?.due_at });
+  if (error || !data?.id || !data.due_at) return NextResponse.json({ ok: false, error: "Could not confirm the follow-up" }, { status: 500 });
+  return NextResponse.json({ ok: true, id: data.id, due_at: data.due_at });
 }

@@ -22,16 +22,16 @@ function owner(data: Order | Subscription): string | null {
   return id;
 }
 
-async function project(event: Record<string, unknown>) {
+async function project(event: Record<string, unknown>, firstOrder=false) {
   try {
-    const { data, error } = await createAdminClient().rpc("apply_polar_entitlement", event);
+    const { data, error } = await createAdminClient().rpc(firstOrder ? "apply_polar_committed_first_order" : "apply_polar_entitlement", event);
     if (error) throw error;
     switch (data) {
       case "applied": case "duplicate": case "stale":
         return Response.json({ received: true });
       case "invalid": case "ownership_mismatch":
         return new Response(null, { status: 204 });
-      case "awaiting_first_order": case "legacy_unverified":
+      case "awaiting_first_order": case "legacy_unverified": case "awaiting_checkout_commitment":
         // Do not lose ordered state on an uninitialized account; operations can reconcile
         // the trusted baseline first and then let the provider retry this exact event.
         return new Response(null, { status: 503 });
@@ -115,12 +115,26 @@ export async function POST(request: NextRequest) {
     if (portable && (sub.amount !== tierPriceCents("standard", false, "builder") ||
         sub.currency.toUpperCase() !== "USD" || sub.recurringInterval !== "month" ||
         sub.recurringIntervalCount !== 1)) return new Response(null, { status: 204 });
+    const first = order.billingReason === "subscription_create";
+    const checkoutId = order.checkoutId && order.checkoutId === sub.checkoutId ? order.checkoutId : null;
+    // Use signed provider amounts, not a browser-selected plan or metadata.
+    // Taxes may make total differ from the catalog price; never assume a
+    // discount, balance credit or refund is an exact fixed-price paid order.
+    const quote = tierPriceCents("standard",false,"builder");
+    const quoteVerified = sub.amount===quote && sub.currency.toUpperCase()==="USD" &&
+      sub.recurringInterval==="month" && sub.recurringIntervalCount===1 &&
+      order.subtotalAmount===quote && order.netAmount===quote &&
+      order.discountAmount===0 && order.appliedBalanceAmount===0 &&
+      order.refundedAmount===0 && order.refundedTaxAmount===0 &&
+      Number.isSafeInteger(order.taxAmount) && order.taxAmount>=0 &&
+      order.totalAmount===quote+order.taxAmount;
     return project({
       ...base, p_order_id: order.id, p_reason: order.billingReason,
       p_subscription_id: sub.id, p_period_start: sub.currentPeriodStart.toISOString(),
       p_period_end: sub.currentPeriodEnd.toISOString(), p_amount_minor: order.totalAmount,
       p_currency: "USD", p_founding: false, // preserve pre-existing DB eligibility; never grant from event metadata
-    });
+      ...(first ? {p_mode:preview?"test":"live",p_checkout_id:checkoutId,p_quote_verified:quoteVerified} : {}),
+    },first);
   }
 
   const lifecycle = decoded.type === "subscription.canceled" ? WebhookSubscriptionCanceledPayload$inboundSchema
