@@ -81,6 +81,7 @@ import RecoverySkipPilot from "@/components/today/RecoverySkipPilot";
 import { buildWhyThis, whyThisMarkdown } from "@/lib/whyThis";
 import { UIModeToggle } from "@/components/ui/UIModeToggle";
 import { RadialGauge } from "@/components/charts/RadialGauge";
+import { FounderBrief, summarizeFounderBrief } from "./components/FounderBrief";
 import { PendingCheckInReceipt, lookupCheckInReceipt, type PendingTodayCheckIn } from "./components/PendingCheckInReceipt";
 
 type Outcome = "completed" | "blocked" | "partial" | "learned";
@@ -2317,8 +2318,18 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
     };
   });
 
+  // Only existing owner/project-scoped facts populate the compact brief.
+  // The full original context cards remain available through its disclosure.
+  const founderBrief = summarizeFounderBrief({
+    project: project?.name ?? project?.title,
+    stage: project?.startup_stage ? plainStage(project.startup_stage) : null,
+    intelligence: actionData?.intelligence,
+    lowConfidence: actionData?.isLowConfidence,
+    hasContext: Boolean(project || getArchetypeDisplay(archetypeTags) || stageNudge || transitionEligible),
+  });
+
   return (
-    <div className="today-mood" data-mood={mood} data-tick={moodTick} data-engaged={engaged ? "true" : "false"} data-calm={calm && !engaged ? "true" : "false"} style={{ maxWidth: "var(--mood-max, 920px)", width: "100%", minWidth: 0, boxSizing: "border-box", margin: "0 auto", padding: isMobile ? "0 2px 28px" : "20px 8px 48px", overflowX: "clip", paddingBottom: !checkinInView && !done && actionData?.action ? 96 : undefined }}>
+    <div className="today-mood" data-mood={mood} data-tick={moodTick} data-engaged={engaged ? "true" : "false"} data-calm={calm && !engaged ? "true" : "false"} style={{ maxWidth: founderBrief ? "1120px" : "var(--mood-max, 920px)", width: "100%", minWidth: 0, boxSizing: "border-box", margin: "0 auto", padding: isMobile ? "0 2px 28px" : "20px 8px 48px", overflowX: "clip", paddingBottom: !checkinInView && !done && actionData?.action ? 96 : undefined }}>
 
       {/* Task-first top of page. Only the Lite/Pro toggle lives here: streak, momentum,
           stage progress and the weekly picture are in the Morning Briefing and the
@@ -2383,12 +2394,9 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
         </motion.div>
       )}
 
-      {/* Risk Interrupt — same reasoning as the intelligence grid below: a
-          critical live signal shouldn't go dark just because the task
-          recommendation is tucked behind the evening pill. */}
-      {uiMode === "pro" && criticalSignal ? <RiskInterrupt signal={criticalSignal} /> : null}
-
-      {/* The exact current recommendation is the first full content block. */}
+      {/* Brief is a compact companion, never a competing block above the task.
+          Its mobile disclosure opens below both recommendation and check-in. */}
+      <FounderBrief summary={founderBrief} task={<>
       <section aria-label="Today's recommendation">
       {!actionData && !aiFetchFailed ? (
         /* Loading skeleton — shown while AI fetch is in flight */
@@ -2496,10 +2504,8 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
             style={{
               scrollMarginTop: 16,
               marginBottom: "var(--space-4)",
-              display: actionData.isLowConfidence && actionData.intelligence && !isMobile ? "grid" : "block",
-              gridTemplateColumns: actionData.isLowConfidence && actionData.intelligence && !isMobile ? "1fr 260px" : undefined,
-              gap: actionData.isLowConfidence && actionData.intelligence && !isMobile ? 14 : undefined,
-              alignItems: "start",
+              display: "block",
+              minWidth: 0,
             }}
           >
             {pin && (
@@ -2537,11 +2543,7 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
             {userId && activeProjectId && aiAction?.action && !done && !actionLoading && !replacingTask && !aiAction.radarItemId && (
               <TodayConnectorSuggestion userId={userId} projectId={activeProjectId} task={sanitizeOutput(aiAction.action)} />
             )}
-            {actionData.isLowConfidence && (
-              <div style={{ marginTop: isMobile ? 12 : 0 }}>
-                <ContextAlignmentCard intelligence={actionData.intelligence} />
-              </div>
-            )}
+
           </div>
 
 
@@ -2936,77 +2938,13 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
         </div>
         <TrackedLinks projectId={project?.id} suggestedSource={inferSource(actionData?.action)} nudge={needsTrackedLink(actionData?.action)} />
       </motion.div>
-      {!checkinInView && scrolledPastFold && !done && !actionLoading && actionData?.action && (
-        <button
-          type="button"
-          onClick={() => checkinEl?.scrollIntoView({ behavior: "smooth", block: "center" })}
-          style={{ position: "fixed", left: "50%", transform: "translateX(-50%)", bottom: "max(16px, env(safe-area-inset-bottom))", zIndex: 40, minHeight: 48, padding: "0 22px", borderRadius: 999, border: "none", background: "var(--bm-text)", color: "var(--bm-bg)", fontFamily: "inherit", fontSize: 15, fontWeight: 700, cursor: "pointer", boxShadow: "0 6px 24px rgba(0,0,0,0.35)", whiteSpace: "nowrap" }}
-        >
-          Done? Reflect on today's task
-        </button>
-      )}
-      {/* Secondary context follows the task and outcome controls. */}
-      {isEveningSurfaced && (
-        <div style={{ marginTop: 16, marginBottom: 16 }}>
-          <EveningCloseout task={actionData?.action ?? null} projectId={activeProjectId} onSaved={() => { storage.set(checkinSlot!.key, "1"); }} />
-        </div>
-      )}
-      <div aria-label="Daily context" style={{ marginTop: 18 }}>
-        {/* AI usage warning */}
-        {aiUsage && !aiUsage.unlimited && (aiUsage.monthlyLimit - aiUsage.monthlyUsed) <= 5 && (
-          <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 12px", borderRadius: 10, background: "var(--bm-bg2)", border: "1px solid var(--bm-border)", marginTop: 10 }}>
-            <span style={{ fontSize: 11, color: "var(--bm-text3)", fontWeight: 600, flex: 1 }}>
-              {aiUsage.monthlyLimit - aiUsage.monthlyUsed} AI calls remaining this month.
-            </span>
-            <a href="/upgrade" style={{ fontSize: 11, fontWeight: 700, color: "var(--bm-accent)", textDecoration: "none", whiteSpace: "nowrap" }}>Upgrade for higher limits →</a>
-          </div>
-        )}
-
-      {project?.id && <RecoverySkipPilot projectId={project.id} action={
-        !done && !actionLoading && !replacingTask && swapStatus===null && !pendingTodayCheckIn && aiAction?.action &&
-        !aiAction.radarItemId && !aiAction.pinId && aiAction.log_row_id &&
-        aiAction.intelligence?.recommendation_id===aiAction.log_row_id && actionData?.action===aiAction.action
-        ? {taskTitle:aiAction.action,stage:(process.env.NEXT_PUBLIC_RECOVERY_SKIP_PILOT==="1"?storage.getJSON<CachedTodayAction|null>(`bm_today_action_cache_${userId}`,null)?.stage:undefined)??project.startup_stage??"Idea",dayKey:localDayKey(),
-           logRowId:aiAction.log_row_id,recommendationId:aiAction.log_row_id} : null
-      }/>}
-      {firstRun ? null : (
-        <EnergyCheck
-          inferredNote={actionData?.intelligence?.capacity?.note ?? null}
-          onLighten={() => handlePreTaskReplace({ reason: "no_motivation", mode: "shrink" })}
-        />
-      )}
-      {firstRun ? null : <StatusTicker projectId={project?.id} cogLoad={cogLoad} recoveryActive={recoveryActive} radar={radarQuiet} />}
-      {/* Last night's own first move stays visible in both modes. */}
-      {uiMode === "pro" || firstRun ? null : <div className="mood-dim"><TomorrowCarry /></div>}
-      {/* Lite (the default) keeps the task first: the other daily cards sit behind one quiet row. Pro shows them in place.
-          A first run shows none of them. */}
-      {firstRun ? null : uiMode === "pro" ? (
-        <>
-      <div className="mood-secondary"><CompanionBrief /></div>
-      {radarNeedsBar ? <div style={{ marginBottom: 12 }}>
-        <RadarBar signal={radar.signal} setup={radar.setup} auto={radar.auto} onAutoChange={radar.reload} tookOver={Boolean(aiAction?.radarItemId)} onUndo={undoRadarTakeover} onCantAttend={cantAttendRadar} />
-      </div> : null}
-      <div className="mood-dim"><TomorrowCarry /></div>
-      <div className="mood-dim"><FollowUpCard /><WeeklyNote /><PathCard projectId={project?.id ?? null} /></div>
-        </>
-      ) : (
-        <>
-        {/* A due follow-up or reminder must never sit behind a closed row. */}
-        <div className="mood-dim"><FollowUpCard /><WeeklyNote /></div>
-        <Fold label="Also today" storageKey="bm_today_also_open">
-      <PathCard projectId={project?.id ?? null} />
-      <div className="mood-secondary"><CompanionBrief /></div>
-      {radarNeedsBar ? <div style={{ marginBottom: 12 }}>
-        <RadarBar signal={radar.signal} setup={radar.setup} auto={radar.auto} onAutoChange={radar.reload} tookOver={Boolean(aiAction?.radarItemId)} onUndo={undoRadarTakeover} onCantAttend={cantAttendRadar} />
-      </div> : null}
-        </Fold>
-        </>
-      )}
-
-      </div>
-      {/* Context — deliberately BELOW the task. Archetype, stage readiness and the
-          project/ghost-goal chips are useful but they are not the decision, so they
-          no longer sit between the founder and today's action. */}
+      </>} details={<>
+      {/* Critical risks are named in the compact visible summary in both modes.
+          The complete alert, evidence and recommended response are retained here. */}
+      {criticalSignal ? <RiskInterrupt signal={criticalSignal} /> : null}
+      {actionData?.isLowConfidence && <ContextAlignmentCard intelligence={actionData.intelligence} />}
+      {/* Preserve all previous context, including the project/goal controls,
+          archetype, readiness and both intelligence panels. */}
       <div style={{ marginTop: 22, display: "flex", flexDirection: "column", gap: 0, minWidth: 0 }}>
       {/* Lightweight project + stage badge — Weekly Vigil and The Reckoning
           live here as compact chips, not as their own banners. Per the
@@ -3165,14 +3103,86 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
       })()}
       </div>
 
-      {/* Pro context follows the task and check-in in both time windows. */}
-      {uiMode === "pro" && actionData?.intelligence ? (
-        <div style={{ display: "grid", gridTemplateColumns: isMobile ? "minmax(0, 1fr)" : "minmax(0, 1fr) 304px", gap: 14, marginTop: 14, marginBottom: 14 }}>
-          <div><WhatChangedCard items={actionData.intelligence.what_changed} /><div style={{ marginTop: 14 }}><IntelligencePanel data={actionData.intelligence} onSwap={swapStatus === "pending" ? undefined : handleSwapAlternative} recentOutcomes={recentOutcomes} />{swapStatus && <p role="status">{swapStatus === "pending" ? "Saving your alternative…" : "Couldn’t confirm the change. Your current action is still shown."}</p>}</div></div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 14 }}><RisksGapsCard signals={supportingSignals} /></div>
+      {/* The original Pro cards remain intact. In Lite they are now intentionally
+          available on disclosure, never permanently stacked before the task. */}
+      {actionData?.intelligence ? (
+        <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 14, marginTop: 14, marginBottom: 14 }}>
+          <WhatChangedCard items={actionData.intelligence.what_changed} />
+          <IntelligencePanel data={actionData.intelligence} onSwap={swapStatus === "pending" ? undefined : handleSwapAlternative} recentOutcomes={recentOutcomes} />
+          {swapStatus && <p role="status">{swapStatus === "pending" ? "Saving your alternative…" : "Couldn’t confirm the change. Your current action is still shown."}</p>}
+          <RisksGapsCard signals={supportingSignals} />
         </div>
       ) : null}
 
+      </>} />
+      {!checkinInView && scrolledPastFold && !done && !actionLoading && actionData?.action && (
+        <button
+          type="button"
+          onClick={() => checkinEl?.scrollIntoView({ behavior: "smooth", block: "center" })}
+          style={{ position: "fixed", left: "50%", transform: "translateX(-50%)", bottom: "max(16px, env(safe-area-inset-bottom))", zIndex: 40, minHeight: 48, padding: "0 22px", borderRadius: 999, border: "none", background: "var(--bm-text)", color: "var(--bm-bg)", fontFamily: "inherit", fontSize: 15, fontWeight: 700, cursor: "pointer", boxShadow: "0 6px 24px rgba(0,0,0,0.35)", whiteSpace: "nowrap" }}
+        >
+          Done? Reflect on today's task
+        </button>
+      )}
+      {/* Secondary context follows the task and outcome controls. */}
+      {isEveningSurfaced && (
+        <div style={{ marginTop: 16, marginBottom: 16 }}>
+          <EveningCloseout task={actionData?.action ?? null} projectId={activeProjectId} onSaved={() => { storage.set(checkinSlot!.key, "1"); }} />
+        </div>
+      )}
+      <div aria-label="Daily context" style={{ marginTop: 18 }}>
+        {/* AI usage warning */}
+        {aiUsage && !aiUsage.unlimited && (aiUsage.monthlyLimit - aiUsage.monthlyUsed) <= 5 && (
+          <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 12px", borderRadius: 10, background: "var(--bm-bg2)", border: "1px solid var(--bm-border)", marginTop: 10 }}>
+            <span style={{ fontSize: 11, color: "var(--bm-text3)", fontWeight: 600, flex: 1 }}>
+              {aiUsage.monthlyLimit - aiUsage.monthlyUsed} AI calls remaining this month.
+            </span>
+            <a href="/upgrade" style={{ fontSize: 11, fontWeight: 700, color: "var(--bm-accent)", textDecoration: "none", whiteSpace: "nowrap" }}>Upgrade for higher limits →</a>
+          </div>
+        )}
+
+      {project?.id && <RecoverySkipPilot projectId={project.id} action={
+        !done && !actionLoading && !replacingTask && swapStatus===null && !pendingTodayCheckIn && aiAction?.action &&
+        !aiAction.radarItemId && !aiAction.pinId && aiAction.log_row_id &&
+        aiAction.intelligence?.recommendation_id===aiAction.log_row_id && actionData?.action===aiAction.action
+        ? {taskTitle:aiAction.action,stage:(process.env.NEXT_PUBLIC_RECOVERY_SKIP_PILOT==="1"?storage.getJSON<CachedTodayAction|null>(`bm_today_action_cache_${userId}`,null)?.stage:undefined)??project.startup_stage??"Idea",dayKey:localDayKey(),
+           logRowId:aiAction.log_row_id,recommendationId:aiAction.log_row_id} : null
+      }/>}
+      {firstRun ? null : (
+        <EnergyCheck
+          inferredNote={actionData?.intelligence?.capacity?.note ?? null}
+          onLighten={() => handlePreTaskReplace({ reason: "no_motivation", mode: "shrink" })}
+        />
+      )}
+      {firstRun ? null : <StatusTicker projectId={project?.id} cogLoad={cogLoad} recoveryActive={recoveryActive} radar={radarQuiet} />}
+      {/* Last night's own first move stays visible in both modes. */}
+      {uiMode === "pro" || firstRun ? null : <div className="mood-dim"><TomorrowCarry /></div>}
+      {/* Lite (the default) keeps the task first: the other daily cards sit behind one quiet row. Pro shows them in place.
+          A first run shows none of them. */}
+      {firstRun ? null : uiMode === "pro" ? (
+        <>
+      <div className="mood-secondary"><CompanionBrief /></div>
+      {radarNeedsBar ? <div style={{ marginBottom: 12 }}>
+        <RadarBar signal={radar.signal} setup={radar.setup} auto={radar.auto} onAutoChange={radar.reload} tookOver={Boolean(aiAction?.radarItemId)} onUndo={undoRadarTakeover} onCantAttend={cantAttendRadar} />
+      </div> : null}
+      <div className="mood-dim"><TomorrowCarry /></div>
+      <div className="mood-dim"><FollowUpCard /><WeeklyNote /><PathCard projectId={project?.id ?? null} /></div>
+        </>
+      ) : (
+        <>
+        {/* A due follow-up or reminder must never sit behind a closed row. */}
+        <div className="mood-dim"><FollowUpCard /><WeeklyNote /></div>
+        <Fold label="Also today" storageKey="bm_today_also_open">
+      <PathCard projectId={project?.id ?? null} />
+      <div className="mood-secondary"><CompanionBrief /></div>
+      {radarNeedsBar ? <div style={{ marginBottom: 12 }}>
+        <RadarBar signal={radar.signal} setup={radar.setup} auto={radar.auto} onAutoChange={radar.reload} tookOver={Boolean(aiAction?.radarItemId)} onUndo={undoRadarTakeover} onCantAttend={cantAttendRadar} />
+      </div> : null}
+        </Fold>
+        </>
+      )}
+
+      </div>
       {/* Beyond the 3 changes — Loop Narrative (the 8.5 unlock) */}
       <LoopNarrative
         reflectionCount={(() => {

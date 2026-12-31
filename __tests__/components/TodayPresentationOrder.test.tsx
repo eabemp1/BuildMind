@@ -20,7 +20,9 @@ describe("presentation-only Today order", () => {
     expect(page.indexOf("<EveningCloseout")).toBeGreaterThan(page.indexOf('id="checkin"'));
     expect(page).not.toContain("(!isEveningSurfaced || taskPillExpanded)");
     expect(page).toContain("debtSuppression && !aiAction");
-    expect(page).toContain('uiMode === "pro" && criticalSignal');
+    expect(page).toContain("criticalSignal ? <RiskInterrupt signal={criticalSignal} /> : null");
+    expect(page.indexOf("<RiskInterrupt signal")).toBeGreaterThan(page.indexOf('id="checkin"'));
+    expect(page.indexOf("<FounderBrief summary={founderBrief}")).toBeLessThan(page.indexOf("<TodayCommandCenter"));
     expect(page).toContain("action={linkifyChannels(sanitizeOutput(actionData.action))}");
     expect(page).toContain("actionTitle={actionData?.action ? sanitizeOutput(actionData.action) : null}");
     expect(page).toContain("onReplace={handlePreTaskReplace}");
