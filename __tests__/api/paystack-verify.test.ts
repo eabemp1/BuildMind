@@ -51,9 +51,21 @@ describe("Paystack browser confirmation uses the same verified paid receipt",()=
   it("test-mode receipt is shadow only and never returns Builder",async()=>{
     vi.stubEnv("PAYSTACK_SECRET_KEY","sk_test_synthetic_test_only");vi.stubEnv("PAYSTACK_PROVIDER_MODE","test");
     vi.stubEnv("PAYSTACK_TEST_QA_USER_ID",F.USER);vi.stubEnv("APP_URL","https://protected-staging.invalid");
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL","https://aaaaaaaaaaaaaaaaaaaa.supabase.co");
+    vi.stubEnv("PAYSTACK_TEST_SUPABASE_ORIGIN","https://aaaaaaaaaaaaaaaaaaaa.supabase.co");
+    vi.stubEnv("PAYSTACK_PRODUCTION_SUPABASE_ORIGIN","https://bbbbbbbbbbbbbbbbbbbb.supabase.co");
     F.seedCommitment({mode:"test"});F.fetchMock.mockResolvedValueOnce(F.response(F.transaction({domain:"test"})))
       .mockResolvedValueOnce(F.response(F.subscription({domain:"test",customer:{domain:"test",customer_code:"CUS_fixture",email:F.EMAIL},plan:{domain:"test",plan_code:"PLN_fixture",interval:"monthly",amount:44500,currency:"GHS"}})));
     F.rpc.mockResolvedValue({data:"test_recorded",error:null});
     const r=await POST(request());expect(r.status).toBe(200);expect(await r.json()).toMatchObject({ok:true,test:true,plan:"free"});
+  });
+  it("rejects a Test Mode DB mismatch before querying provider or receipt RPC",async()=>{
+    vi.stubEnv("PAYSTACK_SECRET_KEY","sk_test_synthetic_test_only");vi.stubEnv("PAYSTACK_PROVIDER_MODE","test");
+    vi.stubEnv("PAYSTACK_TEST_QA_USER_ID",F.USER);vi.stubEnv("APP_URL","https://protected-staging.invalid");
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL","https://bbbbbbbbbbbbbbbbbbbb.supabase.co");
+    vi.stubEnv("PAYSTACK_TEST_SUPABASE_ORIGIN","https://aaaaaaaaaaaaaaaaaaaa.supabase.co");
+    vi.stubEnv("PAYSTACK_PRODUCTION_SUPABASE_ORIGIN","https://bbbbbbbbbbbbbbbbbbbb.supabase.co");
+    F.seedCommitment({mode:"test"});expect((await POST(request())).status).toBe(503);
+    expect(F.fetchMock).not.toHaveBeenCalled();expect(F.rpc).not.toHaveBeenCalled();
   });
 });

@@ -28,6 +28,27 @@ export class PaymentHeld extends Error {
 }
 const hold = (reason:string):never => { throw new PaymentHeld(reason); };
 
+// Test-mode receipts are synthetic but still write to a database. Require a
+// separately pinned managed Supabase project for the exact staging environment.
+// Deny BuildMind's currently verified production project even if both test
+// environment variables are accidentally pointed at it. The declared production
+// origin also protects a different/current production project after a migration.
+const KNOWN_PRODUCTION_SUPABASE_ORIGIN = "https://dkzucweuzvutxmilpxbd.supabase.co";
+function canonicalSupabaseProjectOrigin(value: string | undefined): string | null {
+  const raw=value?.trim()??"";
+  // Existing BuildMind staging uses a managed Supabase project, not a custom
+  // proxy. Accept its exact HTTPS project origin with at most a trailing slash.
+  if(!/^https:\/\/[a-z0-9]{20}\.supabase\.co\/?$/.test(raw)) return null;
+  return raw.replace(/\/$/,"");
+}
+function hasPinnedPaystackTestDatabase(): boolean {
+  const actual=canonicalSupabaseProjectOrigin(process.env.NEXT_PUBLIC_SUPABASE_URL);
+  const expected=canonicalSupabaseProjectOrigin(process.env.PAYSTACK_TEST_SUPABASE_ORIGIN);
+  const production=canonicalSupabaseProjectOrigin(process.env.PAYSTACK_PRODUCTION_SUPABASE_ORIGIN);
+  return !!actual && !!expected && !!production && actual===expected &&
+    actual!==production && actual!==KNOWN_PRODUCTION_SUPABASE_ORIGIN;
+}
+
 export function providerConfig(options: { cancelOnly?: boolean } = {}): ProviderConfig | null {
   const key=process.env.PAYSTACK_SECRET_KEY?.trim()??"";
   // Existing, explicitly requested live cancellation may continue even when
@@ -38,7 +59,9 @@ export function providerConfig(options: { cancelOnly?: boolean } = {}): Provider
     const qaUserId=uuid(process.env.PAYSTACK_TEST_QA_USER_ID);
     try {
       const url=new URL(process.env.APP_URL??process.env.NEXT_PUBLIC_APP_URL??"");
-      if(!qaUserId || url.protocol!=="https:" || url.hostname==="buildmind.live" || url.hostname.endsWith(".buildmind.live") && !url.hostname.startsWith("staging.")) return null;
+      if(!qaUserId || !hasPinnedPaystackTestDatabase() || url.protocol!=="https:" ||
+        url.username || url.password || url.pathname!=="/" || url.search || url.hash ||
+        url.hostname==="buildmind.live" || url.hostname.endsWith(".buildmind.live") && !url.hostname.startsWith("staging.")) return null;
       return {mode,key,qaUserId};
     } catch { return null; }
   }
