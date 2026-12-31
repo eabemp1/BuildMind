@@ -1,0 +1,52 @@
+name: Founding metadata regression reproduction (disposable only)
+on:
+  push:
+    branches: [test/billing-founding-metadata-repro-20261231]
+permissions:
+  contents: read
+jobs:
+  bridge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: fixture_only
+          POSTGRES_DB: buildmind_bridge_fixture
+        ports: [5432:5432]
+        options: >-
+          --health-cmd "pg_isready -U fixture -d buildmind_bridge_fixture"
+          --health-interval 3s --health-timeout 3s --health-retries 15
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGDATABASE: buildmind_bridge_fixture
+      PGUSER: fixture
+      PGPASSWORD: fixture_only
+      BM_NATIVE_BRIDGE_FIXTURE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install fixture dependencies
+        run: npm ci
+      - name: Apply exact phased release migrations in the temporary database
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$PGDATABASE" = buildmind_bridge_fixture
+          test "$PGHOST" = 127.0.0.1
+          psql -X -v ON_ERROR_STOP=1 -f tests/billing/paystack-fixture.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20260520000002_subscriptions_table.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261230101500_paystack_receipt_integrity.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261218000100_polar_entitlement_projection.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261229011000_polar_terminal_revocation_order.sql
+          psql -X -v ON_ERROR_STOP=1 -c 'ALTER ROLE service_role BYPASSRLS; GRANT SELECT,INSERT,UPDATE ON public.subscriptions TO service_role;'
+      - name: Reproduce actual legacy metadata helper against native guard
+        run: npx vitest run __tests__/billing/foundingMetadataNative.test.ts
