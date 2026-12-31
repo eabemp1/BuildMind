@@ -1,9 +1,11 @@
 import React from "react";
+import {readFileSync} from "node:fs";
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe,it,expect} from "vitest";
 import BillingChangeNotice from "@/components/settings/BillingChangeNotice";
 import {parseBillingChangeResponse} from "@/lib/billing/changeResponse";
 describe("actual Settings billing notice and response state",()=>{
+ it("records status without promising future charge outcome on reload",()=>{const settings=readFileSync("app/(dashboard)/settings/page.tsx","utf8");expect(settings).toContain("Recorded as renewing monthly");expect(settings).toContain("BuildMind records renewal as stopped");expect(settings).not.toMatch(/won.t be charged again/i);expect(settings).toContain("!projectionPending && scheduled");expect(settings).toContain("!projectionPending && !scheduled");});
  it("displays verified provider pending status without claiming persisted cancellation",()=>{
   const result=parseBillingChangeResponse(202,{ok:true,providerConfirmed:true,projectionPending:true,message:"Provider scheduling confirmed. BuildMind is awaiting authoritative confirmation."});
   expect(result).toMatchObject({ok:true,pending:true});

@@ -50,11 +50,11 @@ async function changePolar(request:Request,userId:string,snap:Snapshot,mode:"can
     // GET readback confirms the scheduling action, not a locally persisted
     // lifecycle event; generic modifiedAt has no proven webhook ordering.
     await assertUnchanged();
-    const alreadyProjected=desired?Boolean(snap.canceledAt):!snap.canceledAt;
+    const alreadyProjected=desired?(Boolean(snap.canceledAt)&&actual.cancelAtPeriodEnd===true&&actual.status!=="canceled"):!snap.canceledAt;
     if(alreadyProjected) return json({ok:true,mode,providerConfirmed:true,projectionPending:false,accessUntil:snap.periodEnd,
       message:"Polar scheduling is confirmed and matches your existing recorded subscription. Your paid period is unchanged."});
     return json({ok:true,mode,providerConfirmed:true,projectionPending:true,accessUntil:snap.periodEnd,
-      message:desired?"Polar confirmed that renewal is scheduled to stop. BuildMind's subscription record is awaiting authoritative confirmation. Your recorded paid access is unchanged; do not repeat this request."
+      message:desired?"Polar confirmed that renewal is stopped or scheduled to stop. BuildMind's subscription record is awaiting authoritative confirmation. Your recorded paid access is unchanged; do not repeat this request."
       :"Polar confirmed that renewal is scheduled. BuildMind's subscription record is awaiting authoritative confirmation. Your recorded paid access is unchanged; do not repeat this request."},202);
   } catch {return held();}
 }

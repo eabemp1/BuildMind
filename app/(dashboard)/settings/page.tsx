@@ -548,7 +548,7 @@ function BillingTab() {
             {trialOnly && <div style={{ fontSize: 12, color: "var(--bm-text3)" }}>{trialLine(facts.trialEndsAt)}</div>}
             {isPaid && (
               <div style={{ fontSize: 12, color: "var(--bm-text3)" }}>
-                {projectionPending ? "Billing update pending · recorded access unchanged" : scheduled ? `Cancelled · Builder continues until ${untilLabel ?? "the end of your paid period"}` : <><Price /> · Renews monthly</>}
+                {projectionPending ? "Billing update pending · recorded access unchanged" : scheduled ? `Cancellation recorded · Builder continues until ${untilLabel ?? "the end of your paid period"}` : <><Price /> · Recorded as renewing monthly</>}
               </div>
             )}
           </div>
@@ -573,7 +573,7 @@ function BillingTab() {
         {!projectionPending && scheduled && cancelStep !== "final" && (
           <div>
             <div style={{ fontSize: 13, color: "var(--bm-text2)", lineHeight: 1.6, marginBottom: 12 }}>
-              Your subscription is cancelled. You won't be charged again, and Builder access continues{untilLabel ? ` until ${untilLabel}` : " until your paid period ends"}.
+              BuildMind records renewal as stopped, and Builder access continues{untilLabel ? ` until ${untilLabel}` : " until your paid period ends"}.
             </div>
             <button onClick={resumeSubscription} disabled={cancelLoading}
               style={{ padding: "10px 18px", borderRadius: 10, border: "none", background: "var(--bm-accent)", color: "#0a0a0a", fontSize: 12, fontWeight: 700, cursor: cancelLoading ? "not-allowed" : "pointer", fontFamily: "inherit", opacity: cancelLoading ? 0.7 : 1 }}>

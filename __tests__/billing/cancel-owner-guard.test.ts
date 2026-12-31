@@ -100,6 +100,15 @@ describe("emergency ownership guard - fixture provider calls only",()=>{
     const response=await POST(req({mode:"resume"}));expect(response.status).toBe(202);expect(await response.json()).toMatchObject({ok:true,providerConfirmed:true,projectionPending:true});expect(f.polarUpdate).toHaveBeenCalledWith({id:POLAR_SUB,subscriptionUpdate:{cancelAtPeriodEnd:false}});
     expect(f.write).not.toHaveBeenCalled();expect(f.row?.canceled_at).toBe("2026-12-30T00:00:00Z");expect(f.row).toMatchObject({plan:"builder",status:"active",current_period_end:future});
   });
+  it("already projected cancellation with exact provider readback is confirmed without another mutation",async()=>{
+    f.row=polarRow({canceled_at:"2026-12-30T00:00:00Z"});f.getPolar.mockResolvedValueOnce(psub({cancelAtPeriodEnd:true}));
+    const response=await POST(req());expect(response.status).toBe(200);expect(await response.json()).toMatchObject({providerConfirmed:true,projectionPending:false});noMutation();
+  });
+  it("terminal provider readback still needs authoritative local projection even if a nonrenewing marker already exists",async()=>{
+    f.row=polarRow({canceled_at:"2026-12-30T00:00:00Z"});f.getPolar.mockResolvedValueOnce(psub({status:"canceled",cancelAtPeriodEnd:false}));
+    const response=await POST(req());expect(response.status).toBe(202);expect(await response.json()).toMatchObject({providerConfirmed:true,projectionPending:true});noMutation();
+    expect(f.row).toMatchObject({plan:"builder",status:"active",current_period_end:future});
+  });
   it("no resume for expired/missing paid period",async()=>{
     f.row=polarRow({current_period_end:null,canceled_at:"2026-12-30T00:00:00Z"});f.getPolar.mockResolvedValueOnce(psub({cancelAtPeriodEnd:true}));
     expect((await POST(req({mode:"resume"}))).status).toBe(503);noMutation();
