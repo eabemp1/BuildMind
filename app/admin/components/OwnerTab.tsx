@@ -18,7 +18,6 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
-import { createClient } from "@/lib/supabase/client";
 import { getPlan, setStoredPlan, type Plan, PLAN_LIMITS } from "@/lib/plan";
 import { getAchievementStats, updateAchievementStats, getTotalXP, checkAndUnlockAchievements, getUnlocked } from "@/lib/achievements";
 import { getFunnelSummary, getDropOffStep, getPageViews, getRecentEvents } from "@/lib/onboarding-analytics";
@@ -52,7 +51,7 @@ function StatCard({ label, value, color = "#a78bfa" }: { label: string; value: s
   );
 }
 
-export function OwnerTab() {
+export function OwnerTab({ dbStats = null }: { dbStats?: { users: number; projects: number; signups_today: number } | null }) {
   const router = useRouter();
   const [authorized, setAuthorized] = useState<boolean | null>(null);
   const [tab, setTab] = useState<Tab>("plans");
@@ -60,7 +59,6 @@ export function OwnerTab() {
   const [stats, setStats] = useState(getAchievementStats());
   const [xp, setXp] = useState(getTotalXP());
   const [unlocked, setUnlocked] = useState(getUnlocked());
-  const [dbStats, setDbStats] = useState<{ users: number; projects: number; signups_today: number } | null>(null);
   const [envStatus, setEnvStatus] = useState<EnvStatus>({ vars: {}, aiProviders: {} });
 
   // Auth check — server-side only via /api/system/admin-check.
@@ -76,10 +74,8 @@ export function OwnerTab() {
           setTimeout(() => router.replace("/today"), 2000);
         } else {
           setAuthorized(true);
-          const sb = createClient();
           setPlan(getPlan());
           loadEnvStatus();
-          loadDbStats(sb);
         }
       } catch {
         setAuthorized(false);
@@ -97,24 +93,6 @@ export function OwnerTab() {
         vars: data.vars ?? {},
         aiProviders: data.aiProviders ?? {},
       });
-    } catch {}
-  };
-
-  const loadDbStats = async (sb: ReturnType<typeof createClient>) => {
-    try {
-      const [{ count: users }, { count: projects }] = await Promise.all([
-        sb.from("profiles").select("*", { count: "exact", head: true }),
-        sb.from("projects").select("*", { count: "exact", head: true }),
-      ]);
-
-      // Signups today
-      const today = new Date().toISOString().split("T")[0];
-      const { count: signups_today } = await sb
-        .from("profiles")
-        .select("*", { count: "exact", head: true })
-        .gte("created_at", `${today}T00:00:00`);
-
-      setDbStats({ users: users ?? 0, projects: projects ?? 0, signups_today: signups_today ?? 0 });
     } catch {}
   };
 
@@ -178,7 +156,7 @@ export function OwnerTab() {
       </div>
 
       {/* Tab bar */}
-      <div style={{ display: "flex", gap: 6, marginBottom: 24 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 24 }}>
         {TABS.map(t => (
           <button key={t.id} onClick={() => setTab(t.id)}
             style={{ ...BTN(tab === t.id), padding: "8px 14px" }}>
@@ -191,7 +169,7 @@ export function OwnerTab() {
       {tab === "plans" && (
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
           <div style={SECTION}>
-            <div style={LABEL}>Current Plan (Local Override)</div>
+            <div style={LABEL}>Local plan UI simulation</div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               {(["free", "builder"] as Plan[]).map(p => (
                 <button key={p} onClick={() => applyPlan(p)}
@@ -202,13 +180,13 @@ export function OwnerTab() {
               ))}
             </div>
             <div style={{ fontSize: 11, color: "#444", marginTop: 10 }}>
-              Changes are local-only (localStorage). Other users are unaffected.
+              Local browser simulation only; not a paid subscription or server entitlement.
             </div>
           </div>
 
           <div style={SECTION}>
             <div style={LABEL}>Current Plan Limits</div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))", gap: 8 }}>
               {Object.entries(PLAN_LIMITS[plan]).map(([key, val]) => (
                 <div key={key} style={{ fontSize: 11, color: "#888", display: "flex", justifyContent: "space-between", padding: "6px 10px", background: "#111", borderRadius: 6 }}>
                   <span style={{ color: "#555" }}>{key}</span>
@@ -233,7 +211,7 @@ export function OwnerTab() {
 
           <div style={SECTION}>
             <div style={LABEL}>Simulate Stats (triggers real badge unlocks)</div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))", gap: 10 }}>
               {[
                 { label: "Streak days", key: "streak" as const, value: stats.streak },
                 { label: "Tasks done", key: "checkInsDone" as const, value: stats.checkInsDone },
@@ -296,9 +274,9 @@ export function OwnerTab() {
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
           {dbStats ? (
             <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 10, marginBottom: 16 }}>
-              <StatCard label="Total Users" value={dbStats.users} color="#60a5fa" />
-              <StatCard label="Total Projects" value={dbStats.projects} color="#4ade80" />
-              <StatCard label="Signups Today" value={dbStats.signups_today} color="#fbbf24" />
+              <StatCard label="All auth accounts" value={dbStats.users} color="#60a5fa" />
+              <StatCard label="All project rows" value={dbStats.projects} color="#4ade80" />
+              <StatCard label="Auth registrations today (UTC)" value={dbStats.signups_today} color="#fbbf24" />
             </div>
           ) : (
           <div style={{ color: "#444", fontSize: 13, marginBottom: 20 }}>Loading DB stats...</div>
@@ -416,7 +394,7 @@ export function OwnerTab() {
             {Object.keys(envStatus.vars).length === 0 ? (
               <div style={{ fontSize: 12, color: "#444" }}>Loading env status...</div>
             ) : (
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 220px), 1fr))", gap: 8 }}>
                 {Object.entries(envStatus.vars).map(([key, present]) => (
                   <div key={key} style={{ padding: "8px 12px", background: "#111", borderRadius: 8, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                     <span style={{ fontSize: 11, color: "#666", fontFamily: "monospace" }}>{key}</span>

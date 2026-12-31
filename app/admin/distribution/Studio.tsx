@@ -5,7 +5,7 @@
  * Writing Lab · Conversations · Experiments, with an action-first overview.
  * Nothing here publishes or sends anything. Missing data is shown as missing.
  */
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { adminCss, C } from "@/app/admin/components/ui";
@@ -35,9 +35,12 @@ export function Studio({ base, backHref, backLabel, subtitle }: StudioProps) {
   const [data, setData] = useState<All | null>(null);
   const [err, setErr] = useState("");
 
+  const loadVersion = useRef(0);
   const load = useCallback(async () => {
+    const version=++loadVersion.current;
     const r = await api<All>("all");
-    if (!r.ok) return setErr(r.error ?? "Could not load");
+    if(version!==loadVersion.current)return;
+    if (!r.ok || !Array.isArray(r.drafts) || !Array.isArray(r.conversations) || !Array.isArray(r.experiments)) { setData(null); return setErr(r.error ?? "Distribution records unavailable."); }
     setErr(""); setData({ drafts: r.drafts, conversations: r.conversations, experiments: r.experiments });
   }, []);
   useEffect(() => { void load(); }, [load]);
@@ -61,7 +64,7 @@ export function Studio({ base, backHref, backLabel, subtitle }: StudioProps) {
         </div>
       </header>
       <main style={{ maxWidth: 1100, margin: "0 auto", padding: "18px 16px 80px" }}>
-        {err && <div style={{ padding: "10px 12px", border: `1px solid ${C.red}`, borderRadius: C.rMd, color: C.red, fontSize: 13, marginBottom: 12 }}>{err}</div>}
+        {err && <div style={{ padding: "10px 12px", border: `1px solid ${C.red}`, borderRadius: C.rMd, color: C.red, fontSize: 13, marginBottom: 12 }}>{err} <button onClick={()=>void load()}>Retry</button></div>}
         {!data && !err && <div style={{ fontSize: 13, color: C.t3 }}>Loading…</div>}
         {data && overview && (
           <>

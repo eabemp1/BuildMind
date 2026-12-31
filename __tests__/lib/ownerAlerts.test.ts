@@ -69,11 +69,11 @@ describe("admin briefing", () => {
       { id: "2", email: "b@x.com", plan: "free", created_at: iso(2), last_seen: iso(0), projects_count: 0 },
       { id: "3", email: "c@x.com", plan: "free", created_at: iso(9), last_seen: iso(0), projects_count: 0 },
     ],
-    mrr: { mrr: 12, active_builders: 1, new_this_month: 1, churned_this_month: 0 },
+    mrr: { mrr: null, active_builders: 1, new_this_month: null, churned_this_month: null },
     webhooks: [{ status: "failed", received_at: iso(1), event: "x", customer_email: null }],
     activity: [{ date: "d", dau: 2, wau: 3 }],
     quality: { qualityAlert: null },
-    operator_gate: { briefing_open_rate: 50, task_completion_rate: 60 },
+    operator_gate: { briefing_open_rate: null, task_completion_rate: null },
   };
   it("builds kpis and attention", () => {
     const b = buildBriefing(base, now);
@@ -81,7 +81,14 @@ describe("admin briefing", () => {
     expect(b.kpis[0].delta).toBe(100);
     expect(b.totals.conversion).toBe(33.3);
     expect(b.attention[0].id).toBe("failed-pay");
-    expect(b.attention.some((a) => a.id === "churn")).toBe(true);
+    expect(b.attention.some((a) => a.id === "churn")).toBe(false);
+    expect(b.kpis.find(k=>k.key==="mrr")?.value).toBe("—");
+    expect(b.kpis.find(k=>k.key==="conv")?.label).toBe("Builder plan share");
+    expect(b.attention[0].detail).toContain("not proof of payment or access");
+    expect(b.attention.some(a=>a.id==="open"||a.id==="tasks")).toBe(false);
+    const unavailable=buildBriefing({...base,activity:[]},now);
+    expect(unavailable.kpis.find(k=>k.key==="wau")?.value).toBe("—");
+    expect(unavailable.kpis.find(k=>k.key==="dau")?.value).toBe("—");
     expect(b.signups30).toHaveLength(30);
     expect(b.recent[0].id).toBe("1");
   });

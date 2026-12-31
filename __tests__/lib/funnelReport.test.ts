@@ -55,7 +55,8 @@ describe("buildFunnel", () => {
     const visits = Array.from({ length: 200 }, (_, i) => ({ vid: `v${i}`, source: "direct", at: d(3) }));
     const accounts = Array.from({ length: 30 }, (_, i) => acc(`u${i}`, 3));
     const r = buildFunnel({ ...base, visits, accounts, completedCheckins: accounts.slice(0, 20).map((a) => ({ userId: a.id, at: d(3) })) });
-    expect(r.diagnosis).toMatch(/signup problem/);
+    expect(r.diagnosis).toMatch(/first-use problem/);
+    expect(r.diagnosis).not.toMatch(/signup problem/);
     expect(buildFunnel({ ...base, visits: [{ vid: "a", source: "x", at: d(1) }] }).diagnosis).toMatch(/Only 1 distinct visitors/);
   });
 });

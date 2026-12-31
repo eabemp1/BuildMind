@@ -17,7 +17,7 @@ function SignupsChart({ data }: { data: { date: string; count: number }[] }) {
       <div style={{ display: "flex", alignItems: "flex-end", gap: 2, height: 96 }}>
         {data.map((d, i) => (
           <div key={d.date} title={`${d.date}: ${d.count}`} style={{ flex: 1, minWidth: 0, height: "100%", display: "flex", alignItems: "flex-end" }}>
-            <div className="adm-bar" style={{ width: "100%", height: `${Math.max(d.count ? 6 : 2, (d.count / max) * 100)}%`, background: d.count ? C.a : C.b2, borderRadius: 2, animationDelay: `${i * 12}ms` }} />
+            <div className="adm-bar" style={{ width: "100%", height: `${d.count ? Math.max(6, (d.count / max) * 100) : 0}%`, background: d.count ? C.a : C.b2, borderRadius: 2, animationDelay: `${i * 12}ms` }} />
           </div>
         ))}
       </div>
@@ -43,9 +43,9 @@ export function BriefingTab({ b, funnel, onTab }: { b: Briefing; funnel: { step:
         ))}
       </div>
 
-      <Panel title="Needs attention" right={<span style={{ fontSize: 11, color: C.t3 }}>{b.attention.length ? `${b.attention.length} item${b.attention.length > 1 ? "s" : ""}` : "all clear"}</span>}>
+      <Panel title="Needs attention" right={<span style={{ fontSize: 11, color: C.t3 }}>{b.attention.length ? `${b.attention.length} item${b.attention.length > 1 ? "s" : ""}` : "no recorded alerts"}</span>}>
         {b.attention.length === 0 ? (
-          <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: C.t2 }}><CheckCircle2 size={15} color={C.a} /> Nothing needs you right now.</div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: C.t2 }}><CheckCircle2 size={15} color={C.a} /> No alerts in the available reporting data.</div>
         ) : (
           <div style={{ display: "flex", flexDirection: "column" }}>
             {b.attention.map((a, i) => {
@@ -72,10 +72,10 @@ export function BriefingTab({ b, funnel, onTab }: { b: Briefing; funnel: { step:
       <TodayQualityCard />
 
       <div className="adm-two">
-        <Panel title="Signups, last 30 days" right={<span style={{ fontSize: 11, color: C.t3 }}>{b.totals.users} total</span>}>
+        <Panel title="Auth registrations, last 30 UTC days" right={<span style={{ fontSize: 11, color: C.t3 }}>{b.totals.users} total</span>}>
           <SignupsChart data={b.signups30} />
         </Panel>
-        <Panel title="Latest signups" right={<button onClick={() => onTab("signups")} style={{ border: 0, background: "none", color: C.a, fontSize: 11, cursor: "pointer", fontFamily: "inherit" }}>All →</button>}>
+        <Panel title="Latest auth registrations" right={<button onClick={() => onTab("signups")} style={{ border: 0, background: "none", color: C.a, fontSize: 11, cursor: "pointer", fontFamily: "inherit" }}>All →</button>}>
           {b.recent.length === 0 && <div style={{ fontSize: 12, color: C.t3 }}>No signups yet.</div>}
           {b.recent.slice(0, 6).map((u, i) => (
             <div key={u.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 0", borderTop: i ? `1px solid ${C.b}` : "none", fontSize: 12 }}>
