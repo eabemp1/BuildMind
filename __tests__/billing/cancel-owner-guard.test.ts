@@ -7,15 +7,16 @@ const POLAR_CUSTOMER = "00000000-0000-4000-8000-000000000004";
 const PRODUCT = "00000000-0000-4000-8000-000000000005";
 const future = new Date(Date.now()+86400000).toISOString();
 const f = vi.hoisted(() => ({ user: null as Record<string,unknown>|null, row:null as Record<string,unknown>|null,
-  write:vi.fn(), fetch:vi.fn(), getPolar:vi.fn(), polarUpdate:vi.fn(), admin:vi.fn(), query:vi.fn() }));
+  bindingError:false, write:vi.fn(), fetch:vi.fn(), getPolar:vi.fn(), polarUpdate:vi.fn(), admin:vi.fn(), query:vi.fn() }));
 vi.mock("@/lib/supabase/server",()=>({createClient:async()=>({auth:{getUser:async()=>({data:{user:f.user},error:null})}})}));
 vi.mock("@/lib/supabase/admin",()=>({createAdminClient:()=>{f.admin();return {from:(table:string)=>{
+  if(table==="paystack_entitlement_bindings"){const q={eq:()=>q,maybeSingle:async()=>({data:null,error:f.bindingError?{message:"fixture missing table"}:null})};return {select:()=>q};}
   expect(table).toBe("subscriptions");
   return {select:()=>({eq:(col:string,val:unknown)=>{expect(col).toBe("user_id");expect(val).toBe(USER);return {maybeSingle:async()=>{f.query();return {data:f.row,error:null};}};}}),
     update:(values:object)=>{
       f.write(values);
       const filters: Record<string,unknown>={};
-      const chain={ eq:(key:string,value:unknown)=>{filters[key]=value;return chain;},select:()=>({maybeSingle:async()=>{
+      const chain={ eq:(key:string,value:unknown)=>{filters[key]=value;return chain;},is:(key:string,value:unknown)=>{filters[key]=value;return chain;},select:()=>({maybeSingle:async()=>{
         const row=f.row;if(!row||Object.entries(filters).some(([k,v])=>row[k]!==v))return {data:null,error:null};
         Object.assign(row,values);return {data:{user_id:row.user_id},error:null};
       }})};
@@ -33,10 +34,10 @@ function polarRow(over:object={}){return canonical({provider:"polar",provider_su
 function psub(over:object={}){return {id:POLAR_SUB,customerId:POLAR_CUSTOMER,customer:{id:POLAR_CUSTOMER,externalId:USER},
   productId:PRODUCT,metadata:{user_id:USER},status:"active",currentPeriodEnd:new Date(future),cancelAtPeriodEnd:false,...over};}
 function pstack(over:object={}){return {domain:"live",subscription_code:"SUB_owned",customer:{customer_code:"CUS_owned",domain:"live",email:"owner@example.invalid"},
-  status:"active",email_token:"provider-owned-token",...over};}
+  plan:{plan_code:"PLN_owned"},status:"active",email_token:"provider-owned-token",...over};}
 const providerResponse=(data:object)=>new Response(JSON.stringify({status:true,data}),{status:200});
 beforeEach(()=>{
-  vi.clearAllMocks();f.fetch.mockReset();f.getPolar.mockReset();f.polarUpdate.mockReset();
+  vi.clearAllMocks();f.bindingError=false;f.fetch.mockReset();f.getPolar.mockReset();f.polarUpdate.mockReset();
   f.user={id:USER,email:"owner@example.invalid",email_confirmed_at:"2026-01-01T00:00:00Z",user_metadata:{
     billing_provider:"polar",billing_subscription_id:FOREIGN,billing_subscription_token:"forged-token"}};
   f.row=canonical();
@@ -75,6 +76,7 @@ describe("emergency ownership guard - fixture provider calls only",()=>{
     f.fetch.mockResolvedValueOnce(providerResponse(pstack())).mockResolvedValueOnce(providerResponse({})).mockResolvedValueOnce(providerResponse(pstack()));
     expect((await POST(req())).status).toBe(503);expect(f.write).not.toHaveBeenCalled();
   });
+  it("missing receipt schema holds cancellation before provider read or mutation",async()=>{f.bindingError=true;expect((await POST(req())).status).toBe(503);expect(f.fetch).not.toHaveBeenCalled();noMutation();});
   it("legacy missing provider customer remains held; no paid fields rewritten",async()=>{
     f.row=canonical({provider_customer_id:null,current_period_end:null});expect((await POST(req())).status).toBe(503);noMutation();
     expect(f.row).toMatchObject({plan:"builder",status:"active",current_period_end:null});

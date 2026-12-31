@@ -1,0 +1,72 @@
+name: Paystack live reconciliation isolated qualification
+on:
+  push:
+    branches: [test/paystack-live-reconciliation-20261231]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Production build
+        run: npx next build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: http://placeholder.invalid
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder
+
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: fixture_password
+          POSTGRES_DB: buildmind_paystack_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fixture -d buildmind_paystack_fixture"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 15
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGDATABASE: buildmind_paystack_fixture
+      PGUSER: fixture
+      PGPASSWORD: fixture_password
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Apply only disposable fixture schema, canonical base and candidate migration
+        run: |
+          test "$PGDATABASE" = buildmind_paystack_fixture
+          psql -X -v ON_ERROR_STOP=1 -f tests/billing/paystack-fixture.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20260520000002_subscriptions_table.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261230101500_paystack_receipt_integrity.sql
+      - name: Exact receipt, lifecycle, rollback and access isolation
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/billing/paystack-projector.sql
+      - name: Native independent-session concurrency
+        run: python3 tests/billing/paystack-concurrency.py

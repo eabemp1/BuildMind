@@ -23,7 +23,7 @@ vi.mock("../../lib/supabase/admin", () => ({
   })),
 }));
 
-import { getEffectivePlan, getFreshPlanForUser } from "../../lib/server/plan";
+import { getEffectivePlan, getFreshPlanForUser, getPlanContext } from "../../lib/server/plan";
 
 describe("getEffectivePlan", () => {
   beforeEach(() => {
@@ -60,6 +60,40 @@ describe("getEffectivePlan", () => {
     });
 
     await expect(getEffectivePlan("user-123")).resolves.toBe("builder");
+  });
+
+  it.each([
+    { status: "active", current: "future", grace: null, trial: false },
+    { status: "active", current: null, grace: null, trial: false },
+    { status: "active", current: "past", grace: null, trial: true },
+    { status: "active", current: "now", grace: null, trial: true },
+    { status: "grace", current: "past", grace: "future", trial: false },
+    { status: "grace", current: "past", grace: "past", trial: true },
+    { status: "grace", current: "past", grace: "now", trial: true },
+    { status: "grace", current: "future", grace: null, trial: true },
+    { status: "trialing", current: "future", grace: null, trial: true },
+    { status: "canceled", current: "future", grace: null, trial: true },
+  ])("uses current paid eligibility, not only status during trial: %j", async ({ status, current, grace, trial }) => {
+    const now = Date.now();
+    const date = (when: string | null) => when === null ? null
+      : new Date(now + (when === "future" ? 86400000 : when === "past" ? -86400000 : 0)).toISOString();
+    mockFounderContext.mockResolvedValue({ data: { trial_ends_at: date("future") }, error: null });
+    mockSubscription.mockResolvedValue({ data: {
+      plan: "builder",
+      status,
+      current_period_end: date(current),
+      grace_period_ends_at: date(grace),
+    }, error: null });
+    await expect(getPlanContext("user-123")).resolves.toEqual({ plan: "builder", trial });
+  });
+
+  it("retains valid trial limits if the payment lookup returns an error", async () => {
+    mockFounderContext.mockResolvedValue({
+      data: { trial_ends_at: new Date(Date.now() + 86400000).toISOString() },
+      error: null,
+    });
+    mockSubscription.mockResolvedValue({ data: null, error: { message: "unavailable" } });
+    await expect(getPlanContext("user-123")).resolves.toEqual({ plan: "builder", trial: true });
   });
 
   it("grants active builder while the monthly period is current", async () => {
@@ -115,4 +149,26 @@ describe("getEffectivePlan", () => {
 
     await expect(getEffectivePlan("user-123")).resolves.toBe("free");
   });
+  it.each(["not-a-date","",12345])("fails closed for non-null malformed active paid end %j",async(current_period_end)=>{
+    mockSubscription.mockResolvedValue({data:{plan:"builder",status:"active",current_period_end},error:null});
+    await expect(getPlanContext("user-123")).resolves.toEqual({plan:"free",trial:false});
+  });
+  it("preserves explicit legacy NULL active access without constructing payment evidence",async()=>{
+    mockSubscription.mockResolvedValue({data:{plan:"builder",status:"active",current_period_end:null},error:null});
+    await expect(getPlanContext("user-123")).resolves.toEqual({plan:"builder",trial:false});
+  });
+  it("trialing status without protected unexpired founder trial is Free",async()=>{
+    mockSubscription.mockResolvedValue({data:{plan:"builder",status:"trialing",current_period_end:new Date(Date.now()+86400000).toISOString()},error:null});
+    await expect(getPlanContext("user-123")).resolves.toEqual({plan:"free",trial:false});
+    mockFounderContext.mockResolvedValue({data:{trial_ends_at:new Date(Date.now()+86400000).toISOString(),trial_expired:false},error:null});
+    await expect(getPlanContext("user-123")).resolves.toEqual({plan:"builder",trial:true});
+    mockFounderContext.mockResolvedValue({data:{trial_ends_at:new Date(Date.now()+86400000).toISOString(),trial_expired:true},error:null});
+    await expect(getPlanContext("user-123")).resolves.toEqual({plan:"free",trial:false});
+  });
+  it("malformed active subscription during valid founder trial cannot lift trial limits",async()=>{
+    mockFounderContext.mockResolvedValue({data:{trial_ends_at:new Date(Date.now()+86400000).toISOString()},error:null});
+    mockSubscription.mockResolvedValue({data:{plan:"builder",status:"active",current_period_end:""},error:null});
+    await expect(getPlanContext("user-123")).resolves.toEqual({plan:"builder",trial:true});
+  });
+
 });

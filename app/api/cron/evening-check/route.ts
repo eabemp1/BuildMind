@@ -3,7 +3,7 @@ import { shouldSendNudge } from "@/lib/nudgeBackoff";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import webpush from "web-push";
-import { planFromUserMetadata } from "@/lib/plan";
+import { canonicalBuilderIds } from "@/lib/server/builderAudience";
 import { enqueueBatch } from "@/lib/queue";
 import { reclassifyFounderArchetypeIfEligible } from "@/lib/founderArchetype";
 import { updateMomentum } from "@/lib/scorecard";
@@ -308,6 +308,10 @@ export async function GET(req: NextRequest) {
     hasMore = rows.length === PAGE_SIZE;
     pageFrom2 += PAGE_SIZE;
 
+    let builderAudience:Set<string>;
+    try { builderAudience=await canonicalBuilderIds(supabase,rows.map(row=>row.user_id)); }
+    catch { return NextResponse.json({ok:false,error:"Builder access lookup unavailable"},{status:503}); }
+
   for (const row of rows) {
     if (!activeUserIds.has(row.user_id) || !usersWithProjects.has(row.user_id)) {
       continue;
@@ -337,23 +341,8 @@ export async function GET(req: NextRequest) {
 
     lastProcessedUserId = row.user_id;
 
+    if (!builderAudience.has(row.user_id)) { skippedFree += 1; continue; }
     const { data: authUser } = await supabase.auth.admin.getUserById(row.user_id);
-    // Use effective plan — trial users should get builder nudges
-    const rawPlan = planFromUserMetadata(authUser.user);
-    // Check trial status directly — ctx is fetched later in this loop
-    const { data: trialRow } = await supabase
-      .from("founder_context")
-      .select("trial_ends_at")
-      .eq("user_id", row.user_id)
-      .maybeSingle();
-    const trialEndsAt = trialRow?.trial_ends_at as string | undefined;
-    const isTrialActive = trialEndsAt ? new Date(trialEndsAt) > new Date() : false;
-    const plan = rawPlan === "builder" || isTrialActive ? "builder" : rawPlan;
-
-    if (plan !== "builder") {
-      skippedFree += 1;
-      continue;
-    }
 
     eligible += 1;
 

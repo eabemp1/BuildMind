@@ -35,7 +35,7 @@ import { NextRequest, NextResponse } from "next/server";
 import webpush from "web-push";
 import { createClient } from "@supabase/supabase-js";
 import { filterByNotificationPref } from "@/lib/server/notificationPrefs";
-import { planFromUserMetadata } from "@/lib/plan";
+import { canonicalBuilderIds } from "@/lib/server/builderAudience";
 import { logError, logInfo } from "@/lib/server/logger";
 import { claimSendSlots } from "@/lib/cronSendLog";
 import { inSendWindow } from "@/lib/pushWindow";
@@ -254,10 +254,10 @@ export async function POST(req: NextRequest) {
   const todayBriefings: Array<{ user_id: string; win: string; action: string }> = [];
   const planMap = new Map<string, string>();
 
-  for (const userId of userIds) {
-    const { data } = await supabase.auth.admin.getUserById(userId);
-    planMap.set(userId, planFromUserMetadata(data.user));
-  }
+  try {
+    const eligible=await canonicalBuilderIds(supabase,userIds);
+    for (const userId of userIds) planMap.set(userId,eligible.has(userId)?"builder":"free");
+  } catch { return NextResponse.json({ success:false,error:"Builder access lookup unavailable" },{status:503}); }
   for (let i = 0; i < userIds.length; i += BATCH_SIZE) {
     const batchIds = userIds.slice(i, i + BATCH_SIZE);
     const contextQuery = supabase

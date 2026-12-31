@@ -1,172 +1,68 @@
-/**
- * __tests__/api/checkout.test.ts
- *
- * Tests for app/api/billing/checkout/route.ts
- *
- * Routing under test: Ghana (GH) pays in GHS through Paystack; new
- * international checkout stays off during the Polar hold. Auth, FX and the founding
- * discount lookup are mocked so only the route's own logic is exercised.
- */
+import { beforeEach,afterEach,describe,it,expect,vi } from "vitest";
+import * as F from "../billing/paystackFixture";
+vi.mock("@/lib/supabase/server",async()=>({createClient:async()=>({auth:{getUser:(await import("../billing/paystackFixture")).getUser}})}));
+vi.mock("@/lib/supabase/admin",async()=>({createAdminClient:(await import("../billing/paystackFixture")).admin}));
+vi.mock("@/lib/server/rateLimit",()=>({getClientIp:()=>"fixture",rateLimitAsync:async()=>({ok:true})}));
+import { POST } from "@/app/api/billing/checkout/route";
 
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-
-const { mockGetUser, mockCreatePolar, mockFounding } = vi.hoisted(() => ({
-  mockGetUser: vi.fn(),
-  mockCreatePolar: vi.fn(),
-  mockFounding: vi.fn(),
-}));
-
-vi.mock("../../lib/supabase/server", () => ({
-  createClient: vi.fn(async () => ({ auth: { getUser: mockGetUser } })),
-}));
-
-vi.mock("../../lib/supabase/admin", () => ({
-  createAdminClient: () => ({
-    from: () => ({
-      select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { is_founding_member: mockFounding() } }) }) }),
-    }),
-  }),
-}));
-
-vi.mock("../../lib/server/rateLimit", () => ({
-  getClientIp: () => "1.2.3.4",
-  rateLimitAsync: vi.fn(async () => ({ ok: true })),
-}));
-
-vi.mock("../../lib/fx", () => ({
-  usdToPesewas: vi.fn(async (usd: number) => ({ pesewas: Math.round(usd * 1500), rateUsed: 15, source: "test" })),
-}));
-
-vi.mock("../../lib/billing/polar", () => ({
-  createPolarCheckout: (...a: unknown[]) => mockCreatePolar(...a),
-}));
-
-vi.mock("next/server", () => ({
-  NextResponse: {
-    json: (body: unknown, init?: ResponseInit) =>
-      new Response(JSON.stringify(body), { ...init, headers: { "Content-Type": "application/json" } }),
-  },
-}));
-
-import { POST } from "../../app/api/billing/checkout/route";
-
-const json = (res: Response) => res.json() as Promise<Record<string, any>>;
-const USER = { id: "user-xyz", email: "founder@example.com" };
-
-function req(country: string | null, body: object = { plan: "builder" }) {
-  return new Request("https://example.com/api/billing/checkout", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...(country ? { "x-vercel-ip-country": country } : {}) },
-    body: JSON.stringify(body),
+beforeEach(F.reset);afterEach(F.cleanup);
+const request=(body:Record<string,unknown>={country:"GH",plan:"builder"},headers:Record<string,string>={})=>F.req("/api/billing/checkout",body,headers);
+describe("exact committed Paystack checkout",()=>{
+  it("rejects unauthenticated user before provider reads",async()=>{
+    F.getUser.mockResolvedValue({data:{user:null},error:null});expect((await POST(request())).status).toBe(401);
+    expect(F.fetchMock).not.toHaveBeenCalled();expect(F.rpc).not.toHaveBeenCalled();
   });
-}
-
-function paystackOk() {
-  return new Response(
-    JSON.stringify({ status: true, data: { authorization_url: "https://checkout.paystack.com/abc" } }),
-    { status: 200, headers: { "Content-Type": "application/json" } },
-  );
-}
-
-let fetchMock: ReturnType<typeof vi.fn>;
-
-afterEach(() => vi.unstubAllEnvs());
-
-beforeEach(() => {
-  vi.stubEnv("PAYSTACK_PAYMENT_PAUSED", "false");
-  process.env.PAYSTACK_SECRET_KEY = "sk_test_key";
-  process.env.PAYSTACK_BUILDER_PLAN_CODE = "PLN_builder_monthly";
-  mockGetUser.mockReset().mockResolvedValue({ data: { user: USER }, error: null });
-  mockCreatePolar.mockReset().mockResolvedValue({ url: "https://polar.sh/checkout/xyz" });
-  mockFounding.mockReset().mockReturnValue(false);
-  fetchMock = vi.fn(async () => paystackOk());
-  vi.stubGlobal("fetch", fetchMock);
-});
-
-describe("POST /api/billing/checkout", () => {
-  it("returns 401 when not signed in", async () => {
-    mockGetUser.mockResolvedValue({ data: { user: null }, error: null });
-    const res = await POST(req("GH"));
-    expect(res.status).toBe(401);
+  it("paused Ghana stays 503 without provider, pricing or receipt writes",async()=>{
+    vi.stubEnv("PAYSTACK_PAYMENT_PAUSED","true");
+    expect((await POST(request())).status).toBe(503);expect(F.admin).not.toHaveBeenCalled();expect(F.fetchMock).not.toHaveBeenCalled();
   });
-
-  describe("Ghana (Paystack, GHS)", () => {
-    it("returns the Paystack checkout url", async () => {
-      const res = await POST(req("GH"));
-      expect(res.status).toBe(200);
-      const body = await json(res);
-      expect(body.url).toBe("https://checkout.paystack.com/abc");
-      expect(body.currency).toBe("GHS");
-      expect(mockCreatePolar).not.toHaveBeenCalled();
-    });
-
-    it("sends user_id, plan and the plan code to Paystack", async () => {
-      await POST(req("GH"));
-      const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-      expect(url).toBe("https://api.paystack.co/transaction/initialize");
-      const sent = JSON.parse(String(init.body));
-      expect(sent.email).toBe(USER.email);
-      expect(sent.currency).toBe("GHS");
-      expect(sent.plan).toBe("PLN_builder_monthly");
-      expect(sent.metadata.user_id).toBe(USER.id);
-      expect(sent.metadata.plan).toBe("builder");
-      expect(sent.metadata.founding_member).toBe(false);
-    });
-
-    it("points the callback at /upgrade", async () => {
-      await POST(req("GH"));
-      const sent = JSON.parse(String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body));
-      expect(sent.callback_url).toMatch(/\/upgrade$/);
-    });
-
-    it("flags founding members and charges less", async () => {
-      await POST(req("GH"));
-      const regular = JSON.parse(String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body)).amount;
-      fetchMock.mockClear();
-      mockFounding.mockReturnValue(true);
-      await POST(req("GH"));
-      const sent = JSON.parse(String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body));
-      expect(sent.metadata.founding_member).toBe(true);
-      expect(sent.amount).toBeLessThan(regular);
-    });
-
-    it("falls back to builder for unknown plan strings", async () => {
-      const res = await POST(req("GH", { plan: "enterprise-ultra" }));
-      expect(res.status).toBe(200);
-      const sent = JSON.parse(String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body));
-      expect(sent.metadata.plan).toBe("builder");
-    });
-
-    it("returns 503 when PAYSTACK_SECRET_KEY is missing", async () => {
-      delete process.env.PAYSTACK_SECRET_KEY;
-      const res = await POST(req("GH"));
-      expect(res.status).toBe(503);
-    });
-
-    it("returns 502 with Paystack's message when initialize fails", async () => {
-      fetchMock.mockResolvedValue(
-        new Response(JSON.stringify({ status: false, message: "Card declined" }), { status: 400 }),
-      );
-      const res = await POST(req("GH"));
-      expect(res.status).toBe(502);
-      expect((await json(res)).error).toMatch(/Card declined/);
-    });
+  it("international hold unchanged",async()=>{
+    expect((await POST(request({country:"US"}))).status).toBe(503);
+    expect(F.fetchMock).not.toHaveBeenCalled();expect(F.rpc).not.toHaveBeenCalled();
   });
-
-  describe("International checkout during the Polar release hold", () => {
-    it.each(["US", "NG", null])("does not create a charge or session for country %s", async (country) => {
-      const res = await POST(req(country));
-      expect(res.status).toBe(503);
-      expect(await json(res)).toEqual({ error: "International checkout is temporarily unavailable." });
-      expect(fetchMock).not.toHaveBeenCalled();
-      expect(mockCreatePolar).not.toHaveBeenCalled();
-    });
-
-    it("does not let a client override a non-Ghana server country", async () => {
-      const res = await POST(req("US", { plan: "builder", country: "GH" }));
-      expect(res.status).toBe(503);
-      expect(fetchMock).not.toHaveBeenCalled();
-      expect(mockCreatePolar).not.toHaveBeenCalled();
-    });
+  it("pins one exact reservation before initialization and uses exact provider plan charge",async()=>{
+    const r=await POST(request());expect(r.status).toBe(200);const b=await r.json();
+    expect(b).toMatchObject({url:"https://checkout.paystack.com/fixture",amount_minor:44500,currency:"GHS",plan:"builder",tier:"standard"});
+    expect(F.rpc).toHaveBeenCalledWith("reserve_paystack_checkout",expect.objectContaining({p_user_id:F.USER,p_email:F.EMAIL,p_reference:b.reference,p_plan_code:"PLN_fixture",p_currency:"GHS",p_amount_minor:44500,p_mode:"live"}));
+    const init=F.calls.find(c=>c.path==="/transaction/initialize")!;
+    expect(init.body).toMatchObject({email:F.EMAIL,amount:44500,currency:"GHS",plan:"PLN_fixture",reference:b.reference,callback_url:"https://buildmind.live/upgrade",metadata:{user_id:F.USER,plan:"builder",buildmind_commitment_reference:b.reference}});
+    expect(F.rpc.mock.invocationCallOrder[0]).toBeLessThan(F.fetchMock.mock.invocationCallOrder[1]);
+  });
+  it("does not trust client-supplied plan, price, discount or spoofed geo",async()=>{
+    const r=await POST(request({country:"GH",plan:"free",amount:100,founding_member:true},{"x-vercel-ip-country":"GH"}));
+    expect(r.status).toBe(200);
+    expect(F.rpc.mock.calls[0][1]).toMatchObject({p_amount_minor:44500,p_plan_code:"PLN_fixture"});
+  });
+  it("holds mismatching actual provider plan amount rather than price-floor validation",async()=>{
+    F.fetchMock.mockResolvedValueOnce(F.response({domain:"live",plan_code:"PLN_fixture",currency:"GHS",interval:"monthly",amount:15000}));
+    expect((await POST(request())).status).toBe(503);expect(F.rpc).not.toHaveBeenCalled();expect(F.fetchMock).toHaveBeenCalledOnce();
+  });
+  it("holds exact plan without verified monthly GHS mode",async()=>{
+    F.fetchMock.mockResolvedValueOnce(F.response({domain:"test",plan_code:"PLN_fixture",currency:"GHS",interval:"monthly",amount:44500}));
+    expect((await POST(request())).status).toBe(503);expect(F.rpc).not.toHaveBeenCalled();
+  });
+  it("missing exact provider plan or founding quote never falls back to higher charge",async()=>{
+    F.rows.subscriptions=[{user_id:F.USER,is_founding_member:true}];
+    expect((await POST(request())).status).toBe(503);expect(F.fetchMock).not.toHaveBeenCalled();
+  });
+  it("two concurrent attempts only initialize once",async()=>{
+    const results=await Promise.all([POST(request()),POST(request())]);expect(results.map(r=>r.status).sort()).toEqual([200,409]);
+    expect(F.calls.filter(c=>c.path==="/transaction/initialize")).toHaveLength(1);
+  });
+  it("ambiguous initializer timeout cannot make a second provider initialize",async()=>{
+    F.fetchMock.mockResolvedValueOnce(F.response({domain:"live",plan_code:"PLN_fixture",currency:"GHS",interval:"monthly",amount:44500}))
+      .mockRejectedValueOnce(new Error("timeout after send"));
+    expect((await POST(request())).status).toBe(503);expect(F.rows.paystack_checkout_commitments).toHaveLength(1);
+    expect((await POST(request())).status).toBe(409);
+    expect(F.fetchMock.mock.calls.filter(c=>String(c[0]).endsWith("/transaction/initialize"))).toHaveLength(1);
+  });
+  it.each(["https://evil.invalid/pay","https://checkout.paystack.com/valid"])("holds foreign redirect or mismatched reference %s",async(url)=>{
+    F.fetchMock.mockResolvedValueOnce(F.response({domain:"live",plan_code:"PLN_fixture",currency:"GHS",interval:"monthly",amount:44500}))
+      .mockResolvedValueOnce(F.response({authorization_url:url,reference:"unexpected"}));
+    const r=await POST(request());expect(r.status).toBe(503);expect((await r.json()).url).toBeUndefined();
+    expect(F.rows.paystack_checkout_commitments).toHaveLength(1);
+  });
+  it("missing secret mode config holds without provider request",async()=>{
+    vi.stubEnv("PAYSTACK_PROVIDER_MODE","test");expect((await POST(request())).status).toBe(503);expect(F.fetchMock).not.toHaveBeenCalled();
   });
 });
