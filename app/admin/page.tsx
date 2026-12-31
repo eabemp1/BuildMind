@@ -48,7 +48,7 @@ type DoneMap = Record<string, boolean>;
 type Tab = "overview" | "users" | "revenue" | "ai" | "engagement" | "growth" | "proof" | "testimonials" | "ventures" | "signups" | "system" | "owner";
 
 interface AdminUser { id: string; email: string; plan: Plan; billing_status: BillingStatus; known_internal: boolean; streak: number; last_seen: string | null; created_at: string; projects_count: number; ai_calls_this_month: number | null; }
-interface MRRData { mrr: number | null; active_builders: number; new_this_month: number | null; churned_this_month: number | null; trend: { date: string; mrr: number }[]; }
+interface MRRData { momo_verified_payers_this_week?:number|null; mrr: number | null; active_builders: number; new_this_month: number | null; churned_this_month: number | null; trend: { date: string; mrr: number }[]; }
 interface WebhookEvent { id: string; event: string; status: "success" | "failed" | "pending" | "unknown"; received_at: string | null; }
 interface StreakBucket { label: string; min: number; max: number; count: number; }
 interface AIUsageRow { user_id: string; email: string; month: string; count: number; plan: Plan; }
@@ -343,6 +343,7 @@ function RevenueTab({ mrr, webhooks, available }: { mrr: MRRData; webhooks: Webh
           {mrr.trend.length ? <Sparkline data={mrr.trend.map(d => d.mrr)} color={C.a} /> : <p style={{ color: C.t3, fontSize: 12 }}>Verified receipt ledger unavailable.</p>}
         </Card>
         <Stat label="Builder plan records" value={n(mrr.active_builders)} color={C.teal} />
+        <Stat label="Verified MoMo payers this week" value={n(mrr.momo_verified_payers_this_week??null)} sub="Distinct real purchasers, includes renewals; not all-provider first-time payers" color={C.teal} />
         <Stat label="New this month" value={n(mrr.new_this_month)} color={C.a} />
         <Stat label="Churned" value={n(mrr.churned_this_month)} color={(mrr.churned_this_month ?? 0) > 0 ? C.red : C.t3} />
       </div>

@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { ghsPlanCodes, type PriceTier } from "@/lib/billing/regionalPricing";
 import { portablePolarSandboxRequested } from "@/lib/billing/polarPreview";
 import { portablePaystackTestConfig,portablePaystackTestRequested } from "@/lib/billing/paystackTest";
+import { momoReference,momoProcessingAdmitted,momoCheckoutAdmitted } from "@/lib/billing/paystackMomoGate";
 
 export type Mode = "test" | "live";
 export type ProviderConfig = { mode: Mode; key: string; qaUserId?: string };
@@ -26,7 +27,7 @@ const metadata = (v:unknown):Obj => {
   return obj(v);
 };
 export class PaymentHeld extends Error {
-  constructor(public readonly reason: string) { super("Paystack payment requires verification"); }
+  constructor(public readonly reason: string,public readonly ownedReference?:string) { super("Paystack payment requires verification"); }
 }
 const hold = (reason:string):never => { throw new PaymentHeld(reason); };
 
@@ -103,6 +104,44 @@ export async function initializeCommittedCheckout(ctx:ProviderConfig,args:{userI
   return {url:url.href,reference,amount:args.amount};
 }
 
+const momoHostedUrl=(raw:unknown):string|null=>typeof raw==="string"&&/^https:\/\/checkout[.]paystack[.]com\/[A-Za-z0-9_-]{5,200}$/.test(raw)?raw:null;
+async function existingMomoSession(ctx:ProviderConfig,owner:string,emailAddress:string):Promise<{url:string;reference:string;amount:number;existing:true}|null>{
+ const {data,error}=await createAdminClient().from("paystack_momo_commitments").select("reference,user_id,mode,email,amount_minor,currency,hosted_url").eq("mode",ctx.mode).eq("user_id",owner).is("consumed_at",null).maybeSingle();
+ if(error)return hold("receipt_store_unavailable");
+ if(!data)return null;
+ if(data.user_id!==owner||data.mode!==ctx.mode||data.email!==emailAddress||data.currency!=="GHS"||!momoReference(data.reference)||!cents(data.amount_minor))return hold("momo_commitment_mismatch");
+ const url=momoHostedUrl(data.hosted_url);
+ if(!url)throw new PaymentHeld("momo_existing_unbound",data.reference);
+ // This is the exact original already-issued reference. No network call or
+ // initialize/release here; UI tells customers to check if already debited.
+ return {url,reference:data.reference,amount:data.amount_minor,existing:true};
+}
+/** One-time GHS offer priced from the same exact server-owned monthly catalog.
+ * Read catalog plan only; deliberately omit plan, invoice_limit, and auth code
+ * from initialize so this cannot create a recurring subscription. */
+export async function initializeMomoCheckout(ctx:ProviderConfig,args:{userId:string;email:string;catalogPlanCode:string;amount:number;callback:string}):Promise<{url:string;reference:string;amount:number;existing?:boolean}> {
+  if(!momoCheckoutAdmitted())return hold("momo_paused");
+  allowOwner(ctx,args.userId);
+  const prior=await existingMomoSession(ctx,args.userId,args.email);if(prior)return prior;
+  const plan=await get(ctx,"/plan/"+encodeURIComponent(args.catalogPlanCode));
+  if(plan.domain!==ctx.mode||plan.plan_code!==args.catalogPlanCode||plan.interval!=="monthly"||plan.currency!=="GHS"||plan.amount!==args.amount)return hold("plan_price_mismatch");
+  const reference="bm-momo-"+crypto.randomUUID();
+  const result=await rpc("reserve_paystack_momo",{p_user_id:args.userId,p_reference:reference,p_email:args.email,p_mode:ctx.mode,p_catalog_plan_code:args.catalogPlanCode,p_amount_minor:args.amount,p_currency:"GHS"});
+  if(result!=="reserved"){if(result==="existing_attempt"){const prior=await existingMomoSession(ctx,args.userId,args.email);if(prior)return prior;}return hold(result);}
+  let data:Obj;
+  try{
+    data=obj((await provider(ctx,"/transaction/initialize",{email:args.email,amount:args.amount,currency:"GHS",channels:["mobile_money"],reference,
+      callback_url:args.callback,metadata:{user_id:args.userId,plan:"builder",payment_kind:"builder_calendar_month_momo",buildmind_commitment_reference:reference}})).data);
+  }catch{throw new PaymentHeld("initialize_ambiguous",reference);}
+  const url=momoHostedUrl(data.authorization_url);
+  if(data.reference!==reference||!url)throw new PaymentHeld("initialize_ambiguous",reference);
+  try{
+    const bound=await rpc("bind_paystack_momo_checkout",{p_user_id:args.userId,p_reference:reference,p_mode:ctx.mode,p_hosted_url:url});
+    if(!["bound","duplicate"].includes(bound))throw new PaymentHeld("initialize_ambiguous",reference);
+  }catch{throw new PaymentHeld("initialize_ambiguous",reference);}
+  return {url,reference,amount:args.amount};
+}
+
 type Transaction = {reference:string;tx:string;amount:number;customerCode:string;customerEmail:string;planCode:string|null;subscriptionCode:string|null;paidAt:string;meta:Obj;status:string};
 function normalizeTransaction(data:Obj,ctx:ProviderConfig,expectedRef?:string,allowReversed=false):Transaction {
   const reference=ref(data.reference),tx=id(data.id),amount=cents(data.amount),cust=obj(data.customer);
@@ -116,6 +155,60 @@ function normalizeTransaction(data:Obj,ctx:ProviderConfig,expectedRef?:string,al
     || data.domain!==ctx.mode || data.currency!=="GHS" || (status!=="success" && !(allowReversed&&status==="reversed"))
     || (subA&&subB&&!subscriptionCode) || (planA&&planB&&!planCode)) return hold("transaction_unverified");
   return {reference,tx,amount,customerCode,customerEmail,planCode,subscriptionCode,paidAt,meta:metadata(data.metadata),status};
+}
+/** Reject all subscription linkage and verify the actual non-reusable payment
+ * channel. Provider's empty plan structures are accepted, not unknown IDs. */
+function noLink(value:unknown):boolean {
+ return value===undefined||value===null||value===""||value===0||
+   (typeof value==="object"&&!Array.isArray(value)&&Object.keys(obj(value)).length===0);
+}
+function normalizeMomo(data:Obj,ctx:ProviderConfig,expectedRef?:string,allowReversed=false):Transaction{
+ const txn=normalizeTransaction(data,ctx,expectedRef,allowReversed),authorization=obj(data.authorization);
+ if(!momoReference(txn.reference)||data.channel!=="mobile_money"||txn.planCode||txn.subscriptionCode||
+   !noLink(data.plan)||!noLink(data.plan_object)||!noLink(data.subscription)||!noLink(data.subscription_code)||
+   (authorization.channel!==undefined&&authorization.channel!=="mobile_money")||authorization.reusable===true||
+   txn.meta.payment_kind!=="builder_calendar_month_momo"||txn.meta.plan!=="builder"||
+   txn.meta.buildmind_commitment_reference!==txn.reference||!uuid(txn.meta.user_id))return hold("momo_transaction_unverified");
+ return txn;
+}
+async function momoCommitment(ctx:ProviderConfig,txn:Transaction){
+ const c=await one("paystack_momo_commitments",ctx,"reference",txn.reference),owner=uuid(c.user_id);
+ if(!owner||owner!==uuid(txn.meta.user_id)||c.email!==txn.customerEmail||c.amount_minor!==txn.amount||c.currency!=="GHS")
+   return hold("momo_commitment_mismatch");
+ allowOwner(ctx,owner);return owner;
+}
+async function applyMomo(ctx:ProviderConfig,txn:Transaction,kind:"charge"|"refund"|"dispute",eventId:string|null=null,adjusted:number|null=null,occurred=txn.paidAt){
+ if(!momoProcessingAdmitted())return hold("momo_paused");
+ const owner=await momoCommitment(ctx,txn);
+ return rpc("apply_paystack_momo_event",{p_mode:ctx.mode,p_reference:txn.reference,p_transaction_id:txn.tx,p_customer_code:txn.customerCode,
+  p_customer_email:txn.customerEmail,p_amount_minor:txn.amount,p_currency:"GHS",p_paid_at:txn.paidAt,p_metadata_user_id:owner,
+  p_kind:kind,p_event_id:eventId,p_adjusted_minor:adjusted,p_occurred_at:occurred});
+}
+export async function settleMomoCharge(ctx:ProviderConfig,reference:string,event:Obj):Promise<string>{
+ if(!momoProcessingAdmitted()||!momoReference(reference))return hold("momo_paused");
+ // Only invoked by HMAC-authenticated webhook; compare authoritative provider
+ // verification with signed charge and exact reservation before fulfillment.
+ const signed=normalizeMomo(event,ctx,reference),txn=normalizeMomo(await get(ctx,"/transaction/verify/"+encodeURIComponent(reference)),ctx,reference);
+ if(signed.tx!==txn.tx||signed.amount!==txn.amount||signed.customerCode!==txn.customerCode||signed.customerEmail!==txn.customerEmail||
+   signed.paidAt!==txn.paidAt||uuid(signed.meta.user_id)!==uuid(txn.meta.user_id))return hold("momo_signed_mismatch");
+ return applyMomo(ctx,txn,"charge");
+}
+/** Browser callback is a read only check, not a grant path. */
+export async function readMomoReceipt(ctx:ProviderConfig,reference:string,userId:string):Promise<string>{
+ if(!momoReference(reference))return hold("invalid_reference");
+ const c=await one("paystack_momo_commitments",ctx,"reference",reference);
+ if(c.user_id!==userId)return hold("ownership_mismatch");
+ allowOwner(ctx,userId);
+ const r=await one("paystack_momo_receipts",ctx,"reference",reference);
+ if(!r.reference)return "pending";
+ if(r.user_id!==userId||r.amount_minor!==c.amount_minor)return hold("ownership_mismatch");
+ if(r.revoked_at||!date(r.period_end)||Date.parse(String(r.period_end))<=Date.now())return "revoked";
+ if(ctx.mode==="test")return "test_recorded";
+ const {data,error}=await createAdminClient().from("subscriptions").select("plan,status,provider,provider_subscription_id,provider_customer_id,provider_reference,current_period_start,current_period_end").eq("user_id",userId).maybeSingle();
+ if(error)return hold("receipt_store_unavailable");
+ if(data?.plan==="builder"&&data.status==="active"&&data.provider==="paystack_momo"&&data.provider_subscription_id===null&&
+   data.provider_reference===reference&&data.provider_customer_id===r.customer_code&&date(data.current_period_start)===date(r.paid_at)&&date(data.current_period_end)===date(r.period_end))return "duplicate_active";
+ return "pending";
 }
 export type VerifiedSubscription={code:string;customerCode:string;customerEmail:string;planCode:string;amount:number;status:string;nextPayment:string|null;updated:string|null;emailToken:string|null;invoices:unknown[]};
 export async function fetchSubscription(ctx:ProviderConfig,subCode:string):Promise<VerifiedSubscription> {
@@ -138,7 +231,7 @@ function invoiceProof(raw:unknown,ctx:ProviderConfig):InvoiceProof|null {
 }
 export type SignedEvidence={subscriptionCode?:string; invoice?:unknown; transaction?:unknown; subscription?:VerifiedSubscription; expectedBindingUser?:string};
 export async function settleReference(ctx:ProviderConfig,reference:string,expectedUser?:string,evidence:SignedEvidence={}):Promise<string> {
-  if(!ref(reference)) return hold("invalid_reference");
+  if(!ref(reference)||momoReference(reference)) return hold("invalid_reference");
   const commitment=await one("paystack_checkout_commitments",ctx,"reference",reference);
   const receipt=await one("paystack_paid_receipts",ctx,"reference",reference);
   const owner=uuid(commitment.user_id)??uuid(receipt.user_id);
@@ -258,9 +351,14 @@ export async function processAdjustment(ctx:ProviderConfig,kind:"refund"|"disput
   if(a.currency!=="GHS" || !amount || !occurred ||
      (kind==="refund"?a.status!=="processed":a.status!=="resolved"||a.resolution!=="merchant-accepted"))
     return hold("adjustment_unverified");
-  const txn=normalizeTransaction(await get(ctx,"/transaction/"+encodeURIComponent(transactionId)),ctx,undefined,true);
+  const rawTxn=await get(ctx,"/transaction/"+encodeURIComponent(transactionId));
+  const txn=normalizeTransaction(rawTxn,ctx,undefined,true);
   if(txn.tx!==transactionId || amount>txn.amount) return hold("adjustment_transaction_mismatch");
   if(Date.parse(occurred)<Date.parse(txn.paidAt)) return hold("adjustment_time_mismatch");
+  if(momoReference(txn.reference)){
+    const momo=normalizeMomo(rawTxn,ctx,txn.reference,true);
+    return applyMomo(ctx,momo,kind,eventId,amount,occurred);
+  }
   const receipt=await one("paystack_paid_receipts",ctx,"reference",txn.reference);
   const commitment=await one("paystack_checkout_commitments",ctx,"reference",txn.reference);
   let owner=uuid(receipt.user_id)??uuid(commitment.user_id);

@@ -3,8 +3,10 @@ import { portablePaystackLiveRequested,portablePaystackRequestAllowed } from "@/
 import { NextResponse } from "next/server";
 import { paystackPaymentsPaused, holdPaystackEvent } from "@/lib/billing/paystackPause";
 import { verifyPaystackSignature, boundedWebhookBody } from "@/lib/billing/paystackSignature";
-import { providerConfig, obj, ref, settleReference, processLifecycle, processAdjustment, PaymentHeld } from "@/lib/billing/paystackReceipts";
+import { providerConfig, obj, ref, settleReference, settleMomoCharge, processLifecycle, processAdjustment, PaymentHeld } from "@/lib/billing/paystackReceipts";
 import { logError } from "@/lib/server/logger";
+
+import { momoReference } from "@/lib/billing/paystackMomoGate";
 
 const json=(body:object,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"no-store"}});
 const held=()=>json({ok:false,error:"Paystack payment processing requires verification; retry later."},503);
@@ -41,7 +43,7 @@ export async function POST(request:Request) {
         const reference=ref(data.reference);
         if(!reference) return held();
         const sc=typeof data.subscription_code==="string"?data.subscription_code:typeof obj(data.subscription).subscription_code==="string"?String(obj(data.subscription).subscription_code):undefined;
-        result=await settleReference(config,reference,undefined,{transaction:data,subscriptionCode:sc});
+        result=momoReference(reference)?await settleMomoCharge(config,reference,data):await settleReference(config,reference,undefined,{transaction:data,subscriptionCode:sc});
       } else if(name==="invoice.update") {
         if(data.paid!==true||data.status!=="success") return json({ok:true,ignored:"invoice_not_paid"});
         const reference=ref(obj(data.transaction).reference);

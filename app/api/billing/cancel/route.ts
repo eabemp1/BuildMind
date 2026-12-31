@@ -88,6 +88,7 @@ export async function POST(request:Request) {
   if(portablePaystackTestRequested()) return held();
   let snap:Awaited<ReturnType<typeof getSubscriptionSnapshot>>;
   try{snap=await getSubscriptionSnapshot(user.id,true);}catch{return json({ok:false,error:"Protected billing record could not be read."},503);}
+  if(snap?.provider==="paystack_momo"&&!snap.providerSubscriptionId)return json({ok:false,error:"Mobile Money is a one-time payment with no automatic renewal. Renew manually after your paid period ends."},409);
   if(!snap?.provider||!snap.providerSubscriptionId||!iso(snap.updatedAt)) return unknown();
   const original=snap;
   const assertUnchanged=async()=>{const fresh=await getSubscriptionSnapshot(user.id,true);
