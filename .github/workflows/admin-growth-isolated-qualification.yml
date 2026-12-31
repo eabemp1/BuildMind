@@ -18,8 +18,12 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm test
+        id: unit
       - run: node --test deploy/portable/*.test.mjs
+        if: always()
       - name: Build with synthetic runtime values
+        if: always()
+        id: build
         run: npm run build
         env:
           NEXT_PUBLIC_APP_URL: http://localhost:39444
@@ -29,4 +33,5 @@ jobs:
           GROQ_API_KEY: fixture-no-provider
           NEXT_TELEMETRY_DISABLED: '1'
       - name: Actual signed-in admin growth API and browser acceptance
+        if: always() && steps.build.outcome == 'success'
         run: node scripts/qa-admin-growth-next-local.mjs

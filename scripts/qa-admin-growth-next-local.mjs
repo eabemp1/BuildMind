@@ -94,11 +94,11 @@ try {
  mode='good';
  const chrome=process.env.QA_CHROME||'/usr/bin/google-chrome';
  browser=await chromium.launch({executablePath:chrome,headless:true,args:['--no-sandbox']});
- const ctx=await browser.newContext(); await ctx.addCookies([{name:'sb-localhost-auth-token',value:av,url:app}]);
+ const ctx=await browser.newContext(); await ctx.addCookies([{name:'sb-localhost-auth-token',value:av,url:app},{name:'bm_onb',value:A,url:app}]);
  await ctx.route('**/*',async route=>{
   const u=new URL(route.request().url());
   if(u.origin!==app){await route.abort();return}
-  if(u.pathname==='/api/admin/dashboard'){await route.fulfill({status:503,contentType:'application/json',body:'{"error":"Unrelated dashboard fixture omitted"}'});return}
+  if(u.pathname.startsWith('/api/')&&u.pathname!=='/api/system/growth-metrics'){await route.fulfill({status:503,contentType:'application/json',body:'{"error":"Unrelated dashboard fixture omitted"}'});return}
   await route.continue();
  });
  const page=await ctx.newPage(); await page.goto(app+'/admin',{waitUntil:'domcontentloaded'});
