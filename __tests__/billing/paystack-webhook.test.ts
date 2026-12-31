@@ -295,3 +295,34 @@ describe("renewal reversal and fair recovery",()=>{
     expect(F.rows.paystack_entitlement_bindings).toHaveLength(7);
   });
 });
+
+describe("portable joint admission signed webhook ingress",()=>{
+ it("rejects an alternate host before any signed receipt lookup, even with a valid HMAC",async()=>{
+  F.portableJointEnv();F.seedCommitment();const r=await POST(F.signed("charge.success",F.transaction(),{...F.portableHostHeaders(),host:"evil.invalid"}));
+  expect(r.status).toBe(503);expect(F.admin).not.toHaveBeenCalled();expect(F.fetchMock).not.toHaveBeenCalled();
+ });
+ it("keeps signed accepted delivery retryable until Paystack is separately qualified",async()=>{
+  F.portableJointEnv();F.seedCommitment();vi.stubEnv("BUILDMIND_PAYSTACK_HOSTLESS_INGRESS_VERIFIED","0");
+  expect((await POST(F.signed("charge.success",F.transaction(),F.portableHostHeaders()))).status).toBe(503);expect(F.admin).not.toHaveBeenCalled();expect(F.fetchMock).not.toHaveBeenCalled();
+ });
+ it("requires valid HMAC even at the exact admitted host",async()=>{
+  F.portableJointEnv();F.seedCommitment();expect((await POST(F.signed("charge.success",F.transaction(),{...F.portableHostHeaders(),"x-paystack-signature":"bad"}))).status).toBe(401);
+  expect(F.admin).not.toHaveBeenCalled();expect(F.fetchMock).not.toHaveBeenCalled();
+ });
+ it("projects exact signed receipt once canonical portable ingress and all gates are qualified",async()=>{
+  F.portableJointEnv();F.seedCommitment();expect((await POST(F.signed("charge.success",F.transaction(),F.portableHostHeaders()))).status).toBe(200);
+  expect(F.rpc).toHaveBeenCalledWith("apply_paystack_paid",expect.objectContaining({p_mode:"live",p_reference:F.REF}));
+ });
+});
+
+describe("portable reconcile admission",()=>{
+ it("rejects foreign Hostless origin even with the valid cron secret",async()=>{
+  F.portableJointEnv();const r=await reconcile(F.req("/api/billing/reconcile",{},{...F.portableHostHeaders(),host:"evil.invalid","x-cron-secret":"fixture-cron"}) as NextRequest);
+  expect(r.status).toBe(403);expect(F.admin).not.toHaveBeenCalled();expect(F.fetchMock).not.toHaveBeenCalled();
+ });
+ it("canonical ingress cannot bypass cron authentication or Ghana release gates",async()=>{
+  F.portableJointEnv();expect((await reconcile(F.req("/api/billing/reconcile",{},F.portableHostHeaders()) as NextRequest)).status).toBe(401);
+  vi.stubEnv("BUILDMIND_PAYSTACK_LIFECYCLE_QUALIFIED","0");expect((await reconcile(F.req("/api/billing/reconcile",{},{...F.portableHostHeaders(),"x-cron-secret":"fixture-cron"}) as NextRequest)).status).toBe(503);
+  expect(F.admin).not.toHaveBeenCalled();expect(F.fetchMock).not.toHaveBeenCalled();
+ });
+});

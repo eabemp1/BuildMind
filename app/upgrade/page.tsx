@@ -258,7 +258,7 @@ export default function UpgradePage() {
 
           {!quote && !paymentHeld && !callbackRef && (
             <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "var(--bm-text2)", marginBottom: 12 }}>
-              <input type="checkbox" checked={payInGhs} onChange={(e) => setPayInGhs(e.target.checked)} />
+              <input type="checkbox" checked={payInGhs} disabled={loading} onChange={(e) => setPayInGhs(e.target.checked)} />
               Use Ghana cedi checkout (Paystack)
             </label>
           )}

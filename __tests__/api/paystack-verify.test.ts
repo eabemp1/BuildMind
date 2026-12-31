@@ -57,3 +57,18 @@ describe("Paystack browser confirmation uses the same verified paid receipt",()=
     const r=await POST(request());expect(r.status).toBe(200);expect(await r.json()).toMatchObject({ok:true,test:true,plan:"free"});
   });
 });
+
+describe("portable joint admission verification",()=>{
+ it("rejects foreign browser origin before any receipt lookup or provider call",async()=>{
+  F.portableJointEnv();F.seedCommitment();const r=await POST(F.req("/api/billing/paystack/verify",{reference:F.REF},{...F.portableHostHeaders(true),origin:"https://evil.invalid"}) as NextRequest);
+  expect(r.status).toBe(403);expect(F.admin).not.toHaveBeenCalled();expect(F.fetchMock).not.toHaveBeenCalled();
+ });
+ it("requires the independent Ghana gates even with canonical browser origin",async()=>{
+  F.portableJointEnv();F.seedCommitment();vi.stubEnv("BUILDMIND_PAYSTACK_LIFECYCLE_QUALIFIED","0");const r=await POST(F.req("/api/billing/paystack/verify",{reference:F.REF},F.portableHostHeaders(true)) as NextRequest);
+  expect(r.status).toBe(503);expect(F.admin).not.toHaveBeenCalled();expect(F.fetchMock).not.toHaveBeenCalled();
+ });
+ it("still confirms only exact owned receipt from the qualified portable production path",async()=>{
+  F.portableJointEnv();F.seedCommitment();const r=await POST(F.req("/api/billing/paystack/verify",{reference:F.REF},F.portableHostHeaders(true)) as NextRequest);
+  expect(r.status).toBe(200);expect(F.rpc).toHaveBeenCalledWith("apply_paystack_paid",expect.objectContaining({p_expected_user_id:F.USER,p_mode:"live",p_reference:F.REF}));
+ });
+});

@@ -138,7 +138,7 @@ describe("pinned portable live admission stays separately gated",()=>{
    expect((await POST(liveReq())).status).toBe(200);expect(F.fetch).not.toHaveBeenCalled();
  });
  it("admits only standard GHS catalog without trusting forwarded country or amount, and reserves before initialize",async()=>{
-   jointEnv();const r=await POST(liveReq({country:"GH",amount:1,founding_member:true,priceTier:"africa"}));
+   jointEnv();const request=liveReq({country:"GH",amount:1,founding_member:true,priceTier:"africa"});request.headers.set("x-vercel-ip-country","GH");const r=await POST(request);
    expect(r.status).toBe(200);expect(await r.json()).toMatchObject({currency:"GHS",amount_minor:44300,tier:"standard",recurring:true});
    expect(F.createPolar).not.toHaveBeenCalled();expect(F.rpc).toHaveBeenCalledWith("reserve_paystack_checkout",expect.objectContaining({p_mode:"live",p_plan_code:"PLN_fixture",p_amount_minor:44300,p_currency:"GHS"}));
    expect(F.fetch).toHaveBeenCalledTimes(2);
