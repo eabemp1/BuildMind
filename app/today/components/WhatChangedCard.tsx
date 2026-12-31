@@ -1,5 +1,7 @@
 "use client";
 
+import React from "react";
+
 /**
  * app/today/components/WhatChangedCard.tsx
  *
@@ -17,7 +19,7 @@ export function WhatChangedCard({ items }: { items: string[] }) {
     <div style={{ background: "var(--bm-bg2)", border: "1px solid var(--bm-border)", borderRadius: 6, padding: "16px 18px" }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 4 }}>
         <h3 style={{ fontFamily: "'Syne', sans-serif", fontWeight: 700, fontSize: 14, letterSpacing: "-0.01em", margin: 0, color: "var(--bm-text)" }}>
-          What changed since yesterday
+          What changed recently
         </h3>
       </div>
 

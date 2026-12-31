@@ -1,0 +1,110 @@
+.container {
+  container-type: inline-size;
+  min-width: 0;
+}
+.grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "strip" "task" "brief";
+  align-items: start;
+  gap: 12px;
+}
+.mobile { grid-area: strip; min-width: 0; width: 100%; max-width: var(--mood-max, 920px); justify-self: center; }
+.task { grid-area: task; min-width: 0; width: 100%; max-width: var(--mood-max, 920px); justify-self: center; }
+.rail { grid-area: brief; min-width: 0; width: 100%; max-width: var(--mood-max, 920px); justify-self: center; overflow-wrap: anywhere; }
+.desktop { display: none; }
+.mobileToggle {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  min-width: 0;
+  padding: 7px 10px;
+  background: var(--bm-bg2);
+  color: var(--bm-text);
+  border: 1px solid var(--bm-border);
+  border-radius: 12px;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.mobileText { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.mobileHeading, .mobileSignal {
+  display: block;
+  width: 100%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  line-height: 1.25;
+}
+.mobileHeading { font-size: 12px; font-weight: 650; }
+.mobileSignal { font-size: 12px; color: var(--bm-text2); }
+.mobileSignal > svg { display: inline-block; vertical-align: -2px; margin-right: 4px; }
+.mobileAction, .mobileClose {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--bm-text2);
+  font-size: 12px;
+  font-weight: 600;
+  flex: 0 0 auto;
+}
+.card {
+  padding: 18px;
+  border: 1px solid var(--bm-border);
+  border-radius: 16px;
+  background: var(--bm-bg2);
+  min-width: 0;
+}
+.heading { margin: 0; font-size: 16px; font-weight: 700; letter-spacing: -.01em; color: var(--bm-text); }
+.project { margin: 6px 0 0; color: var(--bm-text2); font-size: 13px; line-height: 1.5; }
+.headline { margin-top: 14px; border-top: 1px solid var(--bm-border); padding-top: 12px; display: grid; gap: 5px; }
+.label { color: var(--bm-text3); font-size: 12px; font-weight: 650; }
+.signal { color: var(--bm-text); font-size: 14px; line-height: 1.5; font-weight: 550; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.urgent, .urgent .label { color: var(--bm-red); }
+.secondary { margin: 12px 0 0; color: var(--bm-text2); font-size: 12px; line-height: 1.4; }
+.desktopToggle, .mobileClose {
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  min-height: 44px;
+  color: var(--bm-text);
+}
+.desktopToggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 8px;
+  border-top: 1px solid var(--bm-border);
+  margin-top: 12px;
+  padding: 0;
+  text-align: left;
+}
+.mobileClose { padding: 0 4px; }
+.detailHeader { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 14px 0 10px; }
+.detailHeading { margin: 0; font-size: 15px; font-weight: 700; color: var(--bm-text); scroll-margin-top: 80px; }
+.details { min-width: 0; }
+.details[hidden] { display: none !important; }
+.mobileToggle:focus-visible, .desktopToggle:focus-visible, .mobileClose:focus-visible { outline: 2px solid var(--bm-accent); outline-offset: 3px; }
+@container (min-width: 950px) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr) minmax(264px, 27%);
+    grid-template-areas: "task brief";
+    column-gap: 28px;
+  }
+  .mobile, .mobileClose { display: none; }
+  .desktop { display: block; }
+}
+
+/* Keep the same task DOM when context loads late. No brief means one column. */
+.container[data-has-brief="false"] .grid {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "task" "brief";
+  gap: 0;
+}
