@@ -40,6 +40,20 @@ describe("rollingPlan", () => {
     expect(p.summary).toMatch(/Make a decision/);
   });
   it("a decided experiment shows no quiet warning", () => expect(rollingPlan(exp([], { status: "decided", decision: "stop" }), Date.parse(day(20))).quiet).toBeNull());
+  it.each([[-1, false], [0, true], [1, true]] as const)("respects a recorded decision at window boundary offset %i ms", (offset, over) => {
+    const now = Date.parse(day(30)) + offset;
+    const events = [ev("A", "replied", day(2))];
+    const decided = rollingPlan(exp(events, { status: "decided", decision: "stop" }), now);
+    const running = rollingPlan(exp(events), now);
+    expect(decided.windowOver).toBe(over);
+    expect(decided.summary).toContain("Decision recorded.");
+    expect(decided.summary).not.toMatch(/Make a decision/);
+    expect(decided.quiet).toBeNull();
+    expect(decided.milestones).toEqual(running.milestones);
+    expect(running.summary.includes("Make a decision")).toBe(over);
+    expect(running.summary).not.toContain("Decision recorded.");
+  });
+
 });
 describe("paid beats would-pay in nextMove", () => {
   it("says so", () => expect(nextMove(tally([ev("A", "paid", day(1))])).headline).toMatch(/paid/));

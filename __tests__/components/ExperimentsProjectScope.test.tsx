@@ -7,7 +7,7 @@ import ExperimentsPage from "@/app/(dashboard)/experiments/page";
 const scope = vi.hoisted(() => ({ project: "project-a" }));
 vi.mock("@/lib/queries", () => ({ useActiveProjectId: () => scope.project }));
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it("a late evidence update in the previous project cannot reload its data into the current project", async () => {
   vi.stubGlobal("React", React);
@@ -48,6 +48,7 @@ it("a late evidence update in the previous project cannot reload its data into t
 });
 
 it("records, corrects and withdraws later customer results without changing a decided experiment", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-31T00:00:00Z"));
   scope.project = "project-a";
   vi.stubGlobal("React", React);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -94,6 +95,52 @@ it("records, corrects and withdraws later customer results without changing a de
     expect(JSON.parse(String(writes[2][1]?.body))).toMatchObject({ id: originalId });
     expect(target.textContent).toContain("Decision:");
     expect(target.textContent).not.toContain("Make a decision");
+  } finally {
+    await act(async () => root.unmount());
+    target.remove();
+  }
+});
+
+it.each([
+  ["decided", "2026-12-30T23:59:59.999Z", false],
+  ["decided", "2026-12-31T00:00:00.000Z", true],
+  ["decided", "2027-01-01T00:00:00.000Z", true],
+  ["running", "2026-12-30T23:59:59.999Z", false],
+  ["running", "2026-12-31T00:00:00.000Z", true],
+  ["running", "2027-01-01T00:00:00.000Z", true],
+] as const)("%s experiment at %s keeps its actual decision state", async (status, now, expired) => {
+  vi.spyOn(Date, "now").mockReturnValue(Date.parse(now));
+  scope.project = "project-a";
+  vi.stubGlobal("React", React);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const fetch = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ ok: true, experiments: [{
+    id: "experiment-window", project_id: scope.project, goal: "Observe a customer workflow", audience: "",
+    hypothesis: "", plan: "", status, decision: status === "decided" ? "change_message" : null, decision_note: "",
+    created_at: "2026-12-01T00:00:00.000Z", updated_at: "2026-12-02T00:00:00.000Z", loop_stage: "idea",
+    events: [{ id: "reply-1", who: "Synthetic founder", kind: "replied", detail: "", created_at: "2026-12-02T00:00:00.000Z" }],
+  }] }));
+  vi.stubGlobal("fetch", fetch);
+  const target = document.createElement("div");
+  document.body.append(target);
+  const root = createRoot(target);
+  try {
+    await act(async () => root.render(<ExperimentsPage />));
+    expect(target.textContent?.includes("Day 30 is over.")).toBe(expired);
+    expect(target.textContent).toContain("Get a first reply (done)");
+    const decisionControl = Array.from(target.querySelectorAll("summary")).find(s => s.textContent === "Make a decision");
+    if (status === "decided") {
+      expect(target.textContent).toContain("Decision recorded.");
+      expect(target.textContent).toContain("Your decision stays the same.");
+      expect(target.textContent).toContain("Decision: Change the message");
+      expect(target.textContent).not.toContain("Make a decision");
+      expect(decisionControl).toBeUndefined();
+    } else {
+      expect(target.textContent).not.toContain("Decision recorded.");
+      expect(target.textContent?.includes("Make a decision: keep going, change something, or stop.")).toBe(expired);
+      expect(decisionControl).toBeDefined();
+    }
+    expect(target.querySelector('input[aria-label="Who"]')).not.toBeNull();
+    expect(fetch.mock.calls.some(([, init]) => init?.method)).toBe(false);
   } finally {
     await act(async () => root.unmount());
     target.remove();
