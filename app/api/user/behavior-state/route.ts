@@ -40,6 +40,7 @@ const ALLOWED_KEYS = new Set([
   // harmless no-ops (filtered out same as any other unrecognized key).
   "notifications",
   "notification_prefs",
+  "in_app_evidence_cue",
   "blueprint_uses",
   "competitor_history",
   "reframe_usage",
@@ -99,7 +100,7 @@ export async function PATCH(req: NextRequest) {
     .map(([key, value]) => ({
       user_id: user.id,
       key,
-      value: key === "founder_constraints" ? parseConstraints(value) : key === "test_mode" ? parseTestMode(value) : value,
+      value: key === "founder_constraints" ? parseConstraints(value) : key === "test_mode" ? parseTestMode(value) : key === "in_app_evidence_cue" ? value === true : value,
       updated_at: new Date().toISOString(),
     }));
 

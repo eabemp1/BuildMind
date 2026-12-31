@@ -16,6 +16,7 @@ import { agentCandidateTemplates, agentRankingBoost, loadAgentEvidence, type Age
 import { buildCofounderJudgment } from "@/lib/cofounderJudgment";
 import { computeMomentumTrendFromDelta, type MomentumTrendDirection } from "@/lib/momentum";
 import { effectiveStreak, daysSinceActive } from "@/lib/streak";
+import { BLOCKER_RECOVERY_ID, latestReportedBlocker, type ReportedBlockerRecovery } from "@/lib/today/reportedBlocker";
 
 type SupabaseLike = {
   from: (table: string) => any;
@@ -211,6 +212,8 @@ export interface DecisionState {
   state_level?: string;
   /** Fingerprint of the Agent findings this decision used; a cached decision with a different one is rebuilt. */
   agent_key?: string;
+  /** Recent owner-scoped reflection that shaped the ranking. */
+  recovery_key?: string;
 }
 
 export interface FounderIntelligenceState {
@@ -237,6 +240,7 @@ export interface FounderIntelligenceState {
   capacity?: CapacityState | null;
   /** Reviewed Agent crew findings that can steer Today. */
   agent_evidence?: AgentTodayEvidence | null;
+  reported_blocker?: ReportedBlockerRecovery | null;
   source_summary: {
     reflections: number;
     learning_logs: number;
@@ -973,6 +977,8 @@ export function buildFounderIntelligenceState(rawInput: FounderIntelligenceInput
     execution_velocity: thisWeek.length ? Math.round((completedThisWeek.length / thisWeek.length) * 100) : 0,
   };
 
+  const reportedBlocker = project.id === input.projectId && project.user_id === input.userId
+    ? latestReportedBlocker(reflections, input, now, actionLogs) : null;
   const stateWithoutDecision = {
     execution_state: executionState,
     founder,
@@ -984,6 +990,7 @@ export function buildFounderIntelligenceState(rawInput: FounderIntelligenceInput
     archetype_stats: computeArchetypeStats(learningLogs),
     capacity: input.founderState ?? null,
     agent_evidence: input.agentEvidence ?? null,
+    reported_blocker: reportedBlocker,
     source_summary: {
       reflections: reflections.length,
       learning_logs: learningLogs.length,
@@ -1009,7 +1016,9 @@ export function buildFounderIntelligenceState(rawInput: FounderIntelligenceInput
     ? { user_id: input.userId, project_id: input.projectId }
     : undefined;
   const sameScope = sameDecisionCacheScope(cacheScope, input.cachedDecision?.decision?.cache_scope);
-  const hasFreshCache = !input.excludeAction && sameAgentEvidence && input.cachedDecision?.date === todayDateStr && cacheIsCurrentVersion && sameCapacity && sameScope;
+  const recoveryKey = reportedBlocker?.key ?? "";
+  const sameRecovery = (input.cachedDecision?.decision?.recovery_key ?? "") === recoveryKey;
+  const hasFreshCache = !input.excludeAction && sameAgentEvidence && sameRecovery && input.cachedDecision?.date === todayDateStr && cacheIsCurrentVersion && sameCapacity && sameScope;
   // A cached decision keeps its ranked candidates, but its basis lines quote the
   // signals as they were when it was cached. Rebuild them from the live signals
   // so the report never shows 63 days beside 64, or 30 rejections beside 14.
@@ -1017,7 +1026,7 @@ export function buildFounderIntelligenceState(rawInput: FounderIntelligenceInput
     ? refreshDecisionBasis(input.cachedDecision!.decision, stateWithoutDecision.signals, now)
     : buildDecisionState({ ...stateWithoutDecision, decision: { candidates: [], top_candidate: null, decision_basis: [] } }, input.excludeAction);
 
-  return { ...stateWithoutDecision, decision: { ...decision, state_level: input.founderState?.level ?? "fresh", agent_key: input.agentEvidence?.key ?? "", ...(cacheScope ? { cache_scope: cacheScope } : {}) } };
+  return { ...stateWithoutDecision, decision: { ...decision, state_level: input.founderState?.level ?? "fresh", agent_key: input.agentEvidence?.key ?? "", recovery_key: recoveryKey, ...(cacheScope ? { cache_scope: cacheScope } : {}) } };
 }
 
 // Uses the same evidence policy as the direct learning reader. Keep Today’s
@@ -1194,19 +1203,20 @@ function scoreCandidate(candidate: Omit<DecisionCandidate, "scores" | "why_it_be
   const repeated = state.execution.repeated_actions.some((a) => a && candidate.action.toLowerCase().includes(a.toLowerCase().slice(0, 24)));
   const founderAvoidsExternal = state.founder.avoidance_patterns.some((p) => /outreach|interview|customer|sales|pricing|revenue/i.test(p));
   const isGenericContinuation = candidate.id === "continue_best_next_task";
+  const recovery = candidate.id === BLOCKER_RECOVERY_ID ? state.reported_blocker : null;
   // A finding the founder verified is as strong a reason to act as an open evidence gap; a thin one to re-check is weaker.
   const confirmedFinding = agentItem?.kind === "confirmed";
-  const impact = confirmedFinding ? 90 : agentItem ? 70 : isGenericContinuation ? 55 : hasEvidenceGap || hasGoalRisk ? 90 : isExternal ? 75 : 55;
-  const urgency = confirmedFinding ? 80 : agentItem ? 55 : isGenericContinuation ? 45 : signalTypes.has("EVIDENCE_GAP") || signalTypes.has("GOAL_SLIPPAGE") ? 90 : signalTypes.has("MOMENTUM_CHANGE") ? 70 : 55;
-  const goal_relevance = confirmedFinding ? 78 : isGenericContinuation ? 60 : candidate.action.toLowerCase().includes(String(state.startup.current_goal ?? "").toLowerCase().slice(0, 12)) ? 85 : hasGoalRisk ? 80 : 60;
-  const evidence_value = isGenericContinuation ? 45 : isExternal ? 90 : hasEvidenceGap ? 75 : 45;
-  const founder_fit = hasAvoidance ? 55 : founderAvoidsExternal && isExternal ? 50 : 75;
-  const opportunity_cost = isExternal ? 15 : 35;
+  const impact = recovery ? 90 : confirmedFinding ? 90 : agentItem ? 70 : isGenericContinuation ? 55 : hasEvidenceGap || hasGoalRisk ? 90 : isExternal ? 75 : 55;
+  const urgency = recovery ? 88 : confirmedFinding ? 80 : agentItem ? 55 : isGenericContinuation ? 45 : signalTypes.has("EVIDENCE_GAP") || signalTypes.has("GOAL_SLIPPAGE") ? 90 : signalTypes.has("MOMENTUM_CHANGE") ? 70 : 55;
+  const goal_relevance = recovery ? 85 : confirmedFinding ? 78 : isGenericContinuation ? 60 : candidate.action.toLowerCase().includes(String(state.startup.current_goal ?? "").toLowerCase().slice(0, 12)) ? 85 : hasGoalRisk ? 80 : 60;
+  const evidence_value = recovery ? 80 : isGenericContinuation ? 45 : isExternal ? 90 : hasEvidenceGap ? 75 : 45;
+  const founder_fit = recovery ? 85 : hasAvoidance ? 55 : founderAvoidsExternal && isExternal ? 50 : 75;
+  const opportunity_cost = recovery ? 12 : isExternal ? 15 : 35;
   const repetition_penalty = repeated ? 40 : 0;
-  const behavioral_correction = isGenericContinuation ? 40 : hasAvoidance || signalTypes.has("BEHAVIOR_STRATEGY_CONTRADICTION") ? 80 : 45;
-  const risk_reduction = confirmedFinding ? 85 : agentItem ? 75 : isGenericContinuation ? 50 : hasGoalRisk || hasEvidenceGap || signalTypes.has("ASSUMPTION_DECAY") ? 85 : 55;
+  const behavioral_correction = recovery ? 65 : isGenericContinuation ? 40 : hasAvoidance || signalTypes.has("BEHAVIOR_STRATEGY_CONTRADICTION") ? 80 : 45;
+  const risk_reduction = recovery ? 85 : confirmedFinding ? 85 : agentItem ? 75 : isGenericContinuation ? 50 : hasGoalRisk || hasEvidenceGap || signalTypes.has("ASSUMPTION_DECAY") ? 85 : 55;
   const asOf = new Date(state.generated_at);
-  const confidence = agentItem ? Math.round(agentItem.confidence * (agentItem.tier === "decision_grade" ? 100 : agentItem.tier === "supported" ? 90 : 70)) : Math.round(candidate.supporting_signals.reduce((sum, type) => {
+  const confidence = recovery ? 85 : agentItem ? Math.round(agentItem.confidence * (agentItem.tier === "decision_grade" ? 100 : agentItem.tier === "supported" ? 90 : 70)) : Math.round(candidate.supporting_signals.reduce((sum, type) => {
     const signal = state.signals.find((s) => s.type === type);
     return sum + (signal ? decayedSignalConfidence(signal, asOf) : 0.5);
   }, 0) / Math.max(1, candidate.supporting_signals.length) * 100);
@@ -1230,7 +1240,7 @@ function scoreCandidate(candidate: Omit<DecisionCandidate, "scores" | "why_it_be
   // Execution probability is per candidate: the founder's general pace, pulled toward how
   // this kind of action has actually gone for them, and eased for a small first step.
   const paceBase = state.execution.execution_velocity > 70 ? 80 : state.execution.execution_velocity > 40 ? 65 : 45;
-  const isMicroStep = candidate.id === "avoidance_microdose";
+  const isMicroStep = candidate.id === "avoidance_microdose" || Boolean(recovery);
   const execution_probability = clampScore(
     (histN >= 2 ? paceBase * 0.5 + predicted_success * 0.5 : paceBase)
     + (isMicroStep ? 5 : 0),
@@ -1245,17 +1255,17 @@ function scoreCandidate(candidate: Omit<DecisionCandidate, "scores" | "why_it_be
   // Capacity: a candidate heavier than the founder can carry right now is ranked down,
   // the small first-slice candidate up. Importance is untouched.
   const cap = state.capacity;
-  const candidateEffort = ({ avoidance_microdose: 1, evidence_probe: 2, unstall_goal: 3, continue_best_next_task: 3, agent_finding: 2, agent_recheck: 1, break_test: 2 } as Record<string, number>)[candidate.id] ?? 2;
+  const candidateEffort = ({ [BLOCKER_RECOVERY_ID]: 1, avoidance_microdose: 1, evidence_probe: 2, unstall_goal: 3, continue_best_next_task: 3, agent_finding: 2, agent_recheck: 1, break_test: 2 } as Record<string, number>)[candidate.id] ?? 2;
   const capacity_penalty = cap && (cap.level === "low" || cap.level === "depleted") ? Math.max(0, candidateEffort - cap.effortCap) * 12 + (cap.holdBigDecisions && /pivot|pricing|rewrite|rebuild|shut/i.test(candidate.action) ? 20 : 0) : 0;
   const capacity_boost = cap && (cap.level === "low" || cap.level === "depleted") && candidateEffort === 1 ? 8 : 0;
   const agent_boost = agentItem ? agentRankingBoost(agentItem) : 0;
   const total = clampScore(
-    agent_boost + capacity_boost - capacity_penalty + impact * 0.16 + urgency * 0.14 + goal_relevance * 0.13 + evidence_value * 0.15 + founder_fit * 0.1 + execution_probability * 0.1 + behavioral_correction * 0.1 + risk_reduction * 0.1 + confidence * 0.08 + learned_fit * 0.12 - opportunity_cost * 0.08 - repetition_penalty * 0.08 - intervention_penalty,
+    agent_boost + capacity_boost + (recovery ? 5 : 0) - capacity_penalty + impact * 0.16 + urgency * 0.14 + goal_relevance * 0.13 + evidence_value * 0.15 + founder_fit * 0.1 + execution_probability * 0.1 + behavioral_correction * 0.1 + risk_reduction * 0.1 + confidence * 0.08 + learned_fit * 0.12 - opportunity_cost * 0.08 - repetition_penalty * 0.08 - intervention_penalty,
   );
   return {
     ...candidate,
     scores: { impact, urgency, goal_relevance, evidence_value, founder_fit, execution_probability, opportunity_cost, repetition_penalty, behavioral_correction, risk_reduction, confidence, predicted_success, predicted_success_n: histN, intervention_penalty, total },
-    why_it_beats_alternatives: agentItem ? `${agentItem.kind === "recheck" ? "A thin finding from your Agent crew needs a second look before it shapes decisions." : "Backed by an Agent crew finding you confirmed."} ` + `Rests on: ${agentItem.title}.` : `${intervention_penalty > 0 ? `Ranked down: this approach has not worked for you (${archetypeHistory?.successes ?? 0} of ${histN} resolved). ` : ""}Scores highest because it balances ${hasEvidenceGap ? "fresh evidence" : hasGoalRisk ? "goal recovery" : "execution progress"} with founder fit${(archetypeHistory?.successes ?? 0) > 0 ? `, and this approach has worked for you before (${archetypeHistory!.successes} of ${archetypeHistory!.successes + archetypeHistory!.failures} resolved)` : ""} and avoids repeating stale work.`,
+    why_it_beats_alternatives: recovery ? recovery.rationale : agentItem ? `${agentItem.kind === "recheck" ? "A thin finding from your Agent crew needs a second look before it shapes decisions." : "Backed by an Agent crew finding you confirmed."} ` + `Rests on: ${agentItem.title}.` : `${intervention_penalty > 0 ? `Ranked down: this approach has not worked for you (${archetypeHistory?.successes ?? 0} of ${histN} resolved). ` : ""}Scores highest because it balances ${hasEvidenceGap ? "fresh evidence" : hasGoalRisk ? "goal recovery" : "execution progress"} with founder fit${(archetypeHistory?.successes ?? 0) > 0 ? `, and this approach has worked for you before (${archetypeHistory!.successes} of ${archetypeHistory!.successes + archetypeHistory!.failures} resolved)` : ""} and avoids repeating stale work.`,
   };
 }
 
@@ -1298,6 +1308,18 @@ function buildDecisionStateInner(state: FounderIntelligenceState, excludeAction?
   // selection forever — see decayedSignalConfidence() above.
   const live = activeSignals(state.signals, new Date(state.generated_at));
   const topSignals = live.slice(0, 5);
+
+  // An explicit recent obstacle deserves a concrete recovery option without waiting for a pattern.
+  if (state.reported_blocker && !excludeAction) {
+    const recovery = state.reported_blocker;
+    candidates.push({
+      id: BLOCKER_RECOVERY_ID,
+      action: recovery.action,
+      rationale: recovery.rationale,
+      expected_evidence: recovery.doneWhen,
+      supporting_signals: topSignals.filter(s => s.type === "RECOMMENDATION_BLOCKED_PATTERN").map(s => s.type),
+    });
+  }
 
   if (live.some((s) => s.type === "EVIDENCE_GAP" || s.type === "ASSUMPTION_DECAY")) {
     const platform = pickPlatform(`evidence_probe:${currentGoal}`);
@@ -1394,7 +1416,11 @@ export function buildFounderIntelligencePromptBlock(state: FounderIntelligenceSt
     lines.push(`- Expected evidence: ${candidate.expected_evidence}`);
   }
   lines.push("INSTRUCTION: Use the top candidate and signals as the decision basis unless the user's fresh context clearly contradicts them. If changing the action, explain which signal changed the ranking.");
-  lines.push("SCHEMA REQUIREMENT (non-negotiable, overrides candidate wording if they conflict): the final TASK line must name a specific number and a specific platform or channel (WhatsApp, LinkedIn, email, Twitter, phone, in person, Slack, etc). If the top candidate's action is abstract or missing either, do NOT copy its phrasing — keep its intent but make it concrete.");
+  if (candidate?.id === BLOCKER_RECOVERY_ID) {
+    lines.push("RECOVERY: Preserve the goal but choose a small concrete action with a measurable artifact. Do not invent an external channel, existing contacts, customer responses, resolved access, or paid resources; the mission requirements still apply.");
+  } else {
+    lines.push("SCHEMA REQUIREMENT (non-negotiable, overrides candidate wording if they conflict): the final TASK line must name a specific number and a specific platform or channel (WhatsApp, LinkedIn, email, Twitter, phone, in person, Slack, etc). If the top candidate's action is abstract or missing either, do NOT copy its phrasing — keep its intent but make it concrete.");
+  }
   return lines.join("\n");
 }
 
@@ -1522,6 +1548,7 @@ export async function loadFounderIntelligence(
     // never adds latency to the response this decision is already part of.
     const wasFreshCompute = preloaded.excludeAction || cachedDecision?.date !== todayDateStr ||
       result.decision.state_level !== cachedDecision?.decision?.state_level ||
+      (result.decision.recovery_key ?? "") !== (cachedDecision?.decision?.recovery_key ?? "") ||
       !sameDecisionCacheScope(result.decision.cache_scope, cachedDecision?.decision?.cache_scope);
     if (wasFreshCompute && result.decision.cache_scope) {
       Promise.resolve(

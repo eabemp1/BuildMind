@@ -11,6 +11,14 @@ on:
       - 'next.config.mjs'
       - 'app/api/billing/checkout/route.ts'
       - 'lib/billing/paystackTest.ts'
+      - 'app/api/progress/recorded/**'
+      - 'app/api/progress/milestones/**'
+      - 'lib/evidenceMilestones.ts'
+      - 'lib/evidenceCue.ts'
+      - 'app/today/components/EvidenceFollowup.tsx'
+      - 'app/today/components/EvidenceMilestonePanel.tsx'
+      - 'lib/founderIntelligence.ts'
+      - 'lib/today/reportedBlocker.ts'
 permissions:
   contents: read
 jobs:
