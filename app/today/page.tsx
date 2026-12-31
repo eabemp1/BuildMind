@@ -2287,6 +2287,9 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
             <button onClick={() => window.location.assign("/reflect")} style={{ padding: "12px 20px", borderRadius: 10, border: "none", background: "var(--grad-primary)", color: "white", fontSize: 13, fontWeight: 600, cursor: "pointer", fontFamily: "inherit" }}>{storage.get(`bm_reflect_done_${new Date().toISOString().slice(0, 10)}`) === "1" ? "Open today's reflection" : "Reflect on today →"}</button>
             <button onClick={() => router.push("/overview")} style={{ padding: "12px 20px", borderRadius: 10, border: "1px solid var(--bm-border)", background: "transparent", color: "var(--bm-text2)", fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}>View full dashboard</button>
           </div>
+          {userId && activeProjectId && <div style={{textAlign:"left",marginTop:16}}>
+            <EvidenceMilestonePanel userId={userId} projectId={activeProjectId} checkinDone={evidenceCueEnabled} />
+          </div>}
         </motion.div>
 
         <div style={{ marginTop: 24, padding: "14px 18px", background: "rgba(99,102,241,0.06)", border: "1px solid rgba(99,102,241,0.18)", borderRadius: 12, textAlign: "center" }}>
@@ -2946,7 +2949,7 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
         </div>
         <TrackedLinks projectId={project?.id} suggestedSource={inferSource(actionData?.action)} nudge={needsTrackedLink(actionData?.action)} />
       </motion.div>
-      {userId && activeProjectId && <EvidenceMilestonePanel userId={userId} projectId={activeProjectId} checkinDone={done && evidenceCueEnabled} />}
+      {userId && activeProjectId && <EvidenceMilestonePanel userId={userId} projectId={activeProjectId} />}
       </>} details={<>
       {/* Critical risks are named in the compact visible summary in both modes.
           The complete alert, evidence and recommended response are retained here. */}

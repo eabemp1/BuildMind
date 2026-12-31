@@ -18,6 +18,21 @@ async function authenticatedOwner():Promise<string|null>{
   const {data,error}=await client.auth.getUser();
   return !error&&data.user?.id?data.user.id:null;
 }
+/** Hostless/portable TLS may terminate before Next sees Request.url. The
+ * configured public app origin is the sole production CSRF target; do not
+ * infer it from arbitrary Host or forwarded headers. */
+function allowedWriteOrigin(request:Request):boolean{
+  const origin=request.headers.get("origin");
+  if(!origin)return false;
+  try{
+    const configured=process.env.NEXT_PUBLIC_APP_URL?.trim();
+    if(configured){
+      const target=new URL(configured);
+      return (target.protocol==="https:"||(process.env.NODE_ENV!=="production"&&target.protocol==="http:"))&&!target.username&&!target.password&&origin===target.origin;
+    }
+    return process.env.NODE_ENV!=="production"&&origin===new URL(request.url).origin;
+  }catch{return false;}
+}
 const dayOK=(day:unknown,now:number):day is string=>validDay(day)&&Math.abs(Date.parse(day)-Date.parse(streakDayKey(new Date(now))))<=86400000;
 
 async function load(db:DB,userId:string,projectId:string,day:string,now:number):Promise<Loaded>{
@@ -79,7 +94,7 @@ export async function GET(request:Request){
 }
 export async function POST(request:Request){
   try{
-    if(request.headers.get("origin")!==new URL(request.url).origin||!request.headers.get("content-type")?.startsWith("application/json"))return json({error:"Origin not allowed"},403);
+    if(!allowedWriteOrigin(request)||!request.headers.get("content-type")?.startsWith("application/json"))return json({error:"Origin not allowed"},403);
     const userId=await authenticatedOwner();if(!userId)return json({error:"Unauthorized"},401);
     const body=await request.json().catch(()=>null),projectId=cleanId(body?.projectId),evidenceId=cleanId(body?.evidenceId),day=body?.dayKey,now=Date.now();
     if(!projectId||!evidenceId||!dayOK(day,now)||body?.action!=="dismiss")return json({error:"Invalid scope"},400);

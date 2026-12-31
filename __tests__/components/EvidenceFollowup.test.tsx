@@ -27,3 +27,20 @@ it("keeps default-off invisible and does not POST on refresh",async()=>{
  try{await act(async()=>root.render(<EvidenceFollowup projectId={project}/>));expect(f.mock.calls.every(c=>c[1].method!=="POST")).toBe(true);}
  finally{await act(async()=>root.unmount());vi.unstubAllGlobals();}
 });
+
+it("mounts the follow-up only in the completed Today branch after its existing reflection and dashboard actions",async()=>{
+ const {readFileSync}=await import("node:fs");
+ const source=readFileSync("app/today/page.tsx","utf8");
+ const start=source.indexOf("// ── Done state");
+ const end=source.indexOf("// ── Greeting line",start);
+ expect(start).toBeGreaterThan(0);expect(end).toBeGreaterThan(start);
+ const finished=source.slice(start,end),normal=source.slice(end);
+ expect(finished).toContain("Reflect on today");
+ expect(finished).toContain("View full dashboard");
+ expect(finished.indexOf("<EvidenceMilestonePanel")).toBeGreaterThan(finished.indexOf("View full dashboard"));
+ expect(finished).toContain("checkinDone={evidenceCueEnabled}");
+ expect(normal).toContain("<EvidenceMilestonePanel");
+ expect(normal).not.toContain("checkinDone=");
+ expect(finished.match(/<EvidenceMilestonePanel/g)).toHaveLength(1);
+ expect(normal.match(/<EvidenceMilestonePanel/g)).toHaveLength(1);
+});

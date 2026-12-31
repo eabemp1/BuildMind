@@ -33,8 +33,8 @@ function setup(overrides:Partial<Record<string,Result>>={}){
  });
  mocks.admin.mockReturnValue({from});return{q,from};
 }
-beforeEach(()=>{vi.resetAllMocks();vi.useFakeTimers();vi.setSystemTime(new Date(now));mocks.user.mockResolvedValue(cookieUser);});
-afterEach(()=>vi.useRealTimers());
+beforeEach(()=>{vi.resetAllMocks();vi.useFakeTimers();vi.setSystemTime(new Date(now));vi.stubEnv("NEXT_PUBLIC_APP_URL","https://example.invalid");mocks.user.mockResolvedValue(cookieUser);});
+afterEach(()=>{vi.useRealTimers();vi.unstubAllEnvs();});
 describe("opt-in read-only evidence follow-up",()=>{
  it("default off, absent or malformed preference makes no further reads and no writes",async()=>{
    for(const val of [null,{user_id:owner,key:EVIDENCE_CUE_PREF,value:false},{user_id:owner,key:EVIDENCE_CUE_PREF,value:"true"}]){
@@ -81,6 +81,16 @@ describe("opt-in read-only evidence follow-up",()=>{
    let {q}=setup();expect((await POST(post(prior))).status).toBe(409);expect(q.write.insert).not.toHaveBeenCalled();
    ({q}=setup());const res=await POST(post());expect(await res.json()).toEqual({dismissed:true});
    expect(q.write.insert).toHaveBeenCalledWith({user_id:owner,key:cueStateKey(project),value:{version:1,lastDismissedAt:now,dismissed:[ev]}});
+ });
+ it("accepts only configured browser origin across TLS termination and fails closed on missing production config",async()=>{
+   vi.stubEnv("NEXT_PUBLIC_APP_URL","https://example.invalid");
+   const body={action:"dismiss",evidenceId:ev,projectId:project,dayKey:day};
+   const internal=(origin:string)=>new Request("http://127.0.0.1:3000/api/progress/milestones/cue",{method:"POST",headers:{Origin:origin,"Content-Type":"application/json"},body:JSON.stringify(body)});
+   let {q}=setup();expect((await POST(internal("http://127.0.0.1:3000"))).status).toBe(403);expect(q.write.insert).not.toHaveBeenCalled();
+   ({q}=setup());expect(await (await POST(internal("https://example.invalid"))).json()).toEqual({dismissed:true});
+   expect(q.write.insert).toHaveBeenCalledTimes(1);
+   vi.stubEnv("NEXT_PUBLIC_APP_URL","");vi.stubEnv("NODE_ENV","production");
+   const {from}=setup();expect((await POST(post())).status).toBe(403);expect(from).not.toHaveBeenCalled();
  });
  it("saved dismissal/cooldown hides repeat, and explicit update uses owner/project/updated_at CAS",async()=>{
    const state={version:1,lastDismissedAt:now,dismissed:[ev]};
