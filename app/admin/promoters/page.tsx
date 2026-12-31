@@ -9,6 +9,7 @@ interface PromoterRow {
   url: string;
   createdAt: string;
   momentum: number;
+  momentumSample: number;
   totalLogged: number;
   conversions: number;
   lastActive: string | null;
@@ -30,6 +31,7 @@ export default function PromotersAdminPage() {
   const [createdUrl, setCreatedUrl] = useState("");
 
   async function load() {
+    setRows(null); setError("");
     try {
       const res = await fetch("/api/promote/list", { cache: "no-store" });
       const json = await res.json();
@@ -68,7 +70,7 @@ export default function PromotersAdminPage() {
   if (error) {
     return (
       <div style={{ minHeight: "100vh", background: BG, color: TEXT, display: "flex", alignItems: "center", justifyContent: "center", padding: 24 }}>
-        <div style={{ fontSize: 14, color: TEXT2 }}>{error}</div>
+        <div style={{ fontSize: 14, color: TEXT2 }}>{error}<button onClick={load} style={{display:"block",marginTop:12}}>Retry list</button></div>
       </div>
     );
   }
@@ -128,19 +130,19 @@ export default function PromotersAdminPage() {
                 href={p.url}
                 style={{ textDecoration: "none", color: "inherit" }}
               >
-                <div style={{ background: BG2, border: `1px solid ${BORDER}`, borderRadius: 14, padding: 16, display: "flex", alignItems: "center", gap: 16 }}>
+                <div style={{ background: BG2, border: `1px solid ${BORDER}`, borderRadius: 14, padding: 16, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
                   <RadialGauge value={p.momentum} size={56} label="" />
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontWeight: 700, fontSize: 15 }}>{p.name}</div>
                     <div style={{ fontSize: 12, color: TEXT2 }}>
-                      {p.totalLogged} logged · last active {p.lastActive ? new Date(p.lastActive).toLocaleDateString() : "never"}
+                      {p.totalLogged} recorded actions · momentum based on {p.momentumSample} latest actions · last recorded {p.lastActive ? new Date(p.lastActive).toLocaleDateString() : "never"}
                     </div>
                   </div>
                   <div style={{ textAlign: "center", flexShrink: 0 }}>
                     <div style={{ fontFamily: "Syne, sans-serif", fontWeight: 800, fontSize: 22, color: p.conversions > 0 ? "#4ade80" : TEXT2 }}>
                       {p.conversions}
                     </div>
-                    <div style={{ fontSize: 10, color: TEXT2, textTransform: "uppercase", letterSpacing: "0.04em" }}>signups</div>
+                    <div style={{ fontSize: 10, color: TEXT2, textTransform: "uppercase", letterSpacing: "0.04em" }}>attributed records</div>
                   </div>
                   <div style={{ fontSize: 12, color: TEXT2, fontFamily: "DM Mono, monospace" }}>→</div>
                 </div>

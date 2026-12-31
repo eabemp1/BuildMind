@@ -32,7 +32,7 @@ export function OverviewView({ o, go }: { o: Overview; go: (v: string) => void }
         )}
       </Panel>
 
-      <Panel title="Today's action queue" right={<span style={{ fontSize: 11, color: C.t3 }}>{o.interactionsToday} real interaction{o.interactionsToday === 1 ? "" : "s"} today</span>}>
+      <Panel title="Today's action queue" right={<span style={{ fontSize: 11, color: C.t3 }}>{o.interactionsToday} logged interaction{o.interactionsToday === 1 ? "" : "s"} today</span>}>
         {o.actions.length === 0 && <Empty>Nothing queued. Add a conversation or an experiment.</Empty>}
         {o.actions.map((a, i) => (
           <button key={a.id} onClick={() => go(GO[a.kind])} className="adm-rise" style={{ animationDelay: `${i * 35}ms`, display: "flex", alignItems: "center", gap: 10, width: "100%", textAlign: "left", background: "none", border: 0, borderTop: i ? `1px solid ${C.b}` : "none", padding: "10px 0", color: "inherit", font: "inherit", cursor: "pointer" }}>
