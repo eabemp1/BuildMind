@@ -29,3 +29,17 @@ it("Today starter route honors requested project, no silent switch and clears wh
  s.query="start=interview&project="+A;await mount();expect(el.textContent).toContain("Project: Alpha");await click("Open interview workspace");
  await act(async()=>{s.project=B;window.dispatchEvent(new CustomEvent("bm-project-change",{detail:{projectId:B}}));});await mount();expect(el.querySelectorAll('textarea[aria-label^="Response to prompt"]')).toHaveLength(0);expect(s.select).not.toHaveBeenCalled();
 });
+
+it("keeps the free interactive workspace visible in an empty Library, distinct from prepared drafts",async()=>{
+ await mount();await click("Library");expect(el.textContent).toContain("Interactive workspace · Free");
+ await click("Start a customer interview");expect(el.textContent).toContain("Project: Alpha");
+ await click("Open interview workspace");expect(el.querySelectorAll('textarea[aria-label^="Response to prompt"]')).toHaveLength(6);
+ expect(s.api.mock.calls.some(c=>/generate|interview-starter/.test(String(c[0])))).toBe(false);
+});
+it("shows the entry without a project but refuses to open a guide until one is selected",async()=>{
+ s.project="";await mount();await click("Library");await click("Start a customer interview");
+ expect(el.textContent).toContain("Select the intended project");expect(el.querySelectorAll('textarea[aria-label^="Response to prompt"]')).toHaveLength(0);expect(s.select).not.toHaveBeenCalled();
+});
+it("does not expose the workspace when owner verification fails",async()=>{
+ await act(async()=>root.render(<WorkApp ownerId={null}/>));expect(el.textContent).toContain("could not be verified");expect(el.textContent).not.toContain("Start a customer interview");
+});
