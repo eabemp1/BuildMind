@@ -68,7 +68,7 @@ jobs:
       - name: True cgroup default-off signed-in billing hold and existing app surfaces
         run: |
           export PATH="/usr/lib/postgresql/16/bin:$PATH"
-          node scripts/smoke-chatgpt-mcp-issuer-next.mjs --native --founder --profile=cgroup --phase=off
+          PGBIN=/usr/lib/postgresql/16/bin node scripts/smoke-chatgpt-mcp-issuer-next.mjs --native --founder --profile=cgroup --phase=off
       - name: Cleanup disposable container
         if: always()
         run: docker rm -f bm-mcp-fixture-default_off >/dev/null 2>&1 || true
