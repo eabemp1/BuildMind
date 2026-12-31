@@ -4,6 +4,7 @@ on:
     branches: [test/integrated-ghana-paystack-20270101]
     paths:
       - 'scripts/qa/ghana-local-*.mjs'
+      - 'scripts/qa/ghana-local-network-guard.cjs'
       - '.github/workflows/ghana-paystack-local-auth.yml'
 permissions:
   contents: read
