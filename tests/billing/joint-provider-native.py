@@ -43,9 +43,6 @@ def race(label, first, second, first_expected, second_allowed, error_allowed):
     finally:
         for p in (a,b):
             if p and p.poll() is None:p.kill();p.wait()
-def version(n):return sql(f"SELECT updated_at::text FROM public.subscriptions WHERE user_id='{uid(n)}'")
-def marker(n,when,cancel=True,stamp=None,owner=None,customer=None):
-    return f"SELECT public.apply_polar_verified_schedule_marker('{uid(owner or n)}','polar-{n}','{customer or 'customer-'+str(n)}','product','{stamp or version(n)}',date_trunc('day',now())+interval '29 days',{when},{str(cancel).lower()})"
 if sys.argv[1]=="original":
     sql("ALTER ROLE service_role BYPASSRLS; GRANT SELECT,UPDATE ON public.subscriptions TO service_role; INSERT INTO auth.users(id,email) SELECT ('00000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,'u'||n||'@example.invalid' FROM generate_series(101,109) n")
     for n in (101,102):eq(sql(reserve(n),True),"reserved","exact Paystack reservation "+str(n))
