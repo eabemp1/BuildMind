@@ -54,7 +54,6 @@ const nextConfig = {
         source: "/(.*)",
         headers: [
           { key: "X-Content-Type-Options",    value: "nosniff" },
-          { key: "X-Frame-Options",           value: "DENY" },
           { key: "X-XSS-Protection",          value: "1; mode=block" },
           { key: "Referrer-Policy",           value: "strict-origin-when-cross-origin" },
           { key: "Permissions-Policy",        value: "camera=(), microphone=(), geolocation=()" },
@@ -62,6 +61,13 @@ const nextConfig = {
           // using a cryptographic nonce — do not add a static CSP here
           // as it would override the nonce-based header (W5 fix).
         ],
+      },
+      // All documents remain non-frameable except the single inert directory
+      // document. Its response and middleware set an exact frame-ancestors
+      // allowlist; case variants are rejected by middleware.
+      {
+        source: "/((?!launch/buildhop$).*)",
+        headers: [{ key: "X-Frame-Options", value: "DENY" }],
       },
       // Only the Reflection document can request its own microphone.
       // Browser consent is still required, and other devices stay blocked.

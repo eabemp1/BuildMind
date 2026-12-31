@@ -37,3 +37,22 @@ jobs:
         env:
           NEXT_PUBLIC_SUPABASE_URL: http://placeholder.invalid
           NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder
+
+      - name: Verify isolated directory document on built server
+        run: node scripts/smoke-buildhop-public-preview.mjs
+
+      - name: Install browser for BuildHop preview qualification
+        if: startsWith(github.head_ref, 'test/buildhop-')
+        run: npx playwright install --with-deps chromium
+
+      - name: Qualify embedded preview and mobile layout
+        if: startsWith(github.head_ref, 'test/buildhop-')
+        run: BUILDHOP_BROWSER=1 node scripts/smoke-buildhop-public-preview.mjs
+
+      - name: Upload isolated preview screenshots
+        if: startsWith(github.head_ref, 'test/buildhop-') && success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: buildhop-preview
+          path: buildhop-preview-*.png
+          retention-days: 3

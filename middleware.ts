@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { FEATURES } from "@/lib/features";
+import { BUILDHOP_PATH, BUILDHOP_CSP } from "@/lib/preview/buildhopPolicy";
 import { isAdminUser } from "@/lib/server/adminAuth";
 import { LEGACY_PASSWORD_RESET_PATH, PASSWORD_RESET_PATH } from "@/lib/auth/passwordResetRoute";
 
@@ -110,6 +111,23 @@ function getProjectCountWithTimeout(
 }
 
 export async function middleware(request: NextRequest) {
+  // The directory gets an inert, public HTML document only. Never hydrate a
+  // browser session, attribute referrals, or redirect this route to app content.
+  const previewPath = request.nextUrl.pathname;
+  if (previewPath === BUILDHOP_PATH) {
+    const preview = NextResponse.next();
+    preview.headers.set("Content-Security-Policy", BUILDHOP_CSP);
+    return preview;
+  }
+  // Next header matchers are case-insensitive; explicitly fail closed for
+  // noncanonical case variants rather than treating them as a public preview.
+  if (previewPath.toLowerCase() === BUILDHOP_PATH) {
+    return new NextResponse(null, {
+      status: 404,
+      headers: { "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'", "X-Frame-Options": "DENY" },
+    });
+  }
+
   // MCP uses a separate resource-bound bearer and must never fall through
   // the browser-session lookup or redirects. The routes enforce their own
   // default-off, host/origin, OAuth and authorization controls.
