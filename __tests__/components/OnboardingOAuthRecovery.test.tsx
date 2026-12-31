@@ -67,6 +67,36 @@ async function clickContinue() {
   await act(async () => {});
 }
 
+async function clickButton(label: string | RegExp) {
+  const button = [...host.querySelectorAll("button")].find(e => {
+    const text = e.textContent?.trim() ?? "";
+    return typeof label === "string" ? text === label : label.test(text);
+  });
+  if (!button) throw Error("Missing button: " + label);
+  await act(async () => { button.click(); });
+}
+async function fillField(field: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const prototype = field instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+async function startFreshOnboarding() {
+  window.history.replaceState({}, "", "/onboarding");
+  await act(async () => { root.render(<OnboardingPage />); });
+  await fillField(host.querySelectorAll("input")[0], "Fixture founder");
+  await fillField(host.querySelectorAll("input")[1], "Fixture startup");
+  await clickButton("Continue");
+  await fillField(host.querySelector("textarea")!, "Interview recruiters who already test candidate skills.");
+  await clickButton("Building the first version");
+  await clickButton("Continue");
+  expect(host.textContent).toContain("Founder state");
+}
+function calledRoute(path: string): boolean {
+  return vi.mocked(fetch).mock.calls.some(([input]) => input === path);
+}
+
 describe("recover onboarding after returning from integrations", () => {
   beforeEach(() => {
     vi.stubGlobal("React", React);
@@ -182,4 +212,83 @@ describe("recover onboarding after returning from integrations", () => {
     expect(sessionStorage.getItem(oauthDraftKey)).not.toBeNull();
     expect(fixture.router.push).not.toHaveBeenCalled();
   });
+  it.each([
+    ["I need customers", "Start with Find Customers", "/customers"],
+    ["Don't know if people want this", "Start with Experiments", "/experiments"],
+    ["A competitor is ahead of me", "Start with Break My Startup", "/break"],
+    ["Production costs are too high", "Start with Work", "/work"],
+  ])("starts a fresh founder directly on the selected tool for %s", async (worry, label, href) => {
+    await startFreshOnboarding();
+    await clickButton(worry);
+    await fillField(host.querySelector("textarea")!, "One real call");
+    await clickButton(label);
+    expect(fixture.save).toHaveBeenCalledTimes(1);
+    expect(fixture.save).toHaveBeenCalledWith(expect.objectContaining({
+      project_name: "Fixture startup",
+      idea_description: "Interview recruiters who already test candidate skills.",
+      startup_stage: "Building the first version",
+      biggest_blocker: worry + ".",
+    }));
+    expect(fixture.router.push).toHaveBeenCalledWith(href);
+    expect(JSON.parse(sessionStorage.getItem("bm_first_step")!)).toMatchObject({
+      ownerId: "user-a", projectId: "new-project", href,
+    });
+    expect(calledRoute("/api/integrations/status")).toBe(false);
+    expect(calledRoute("/api/ai/reflexion-strike")).toBe(false);
+    expect(calledRoute("/api/onboarding/depth-answers")).toBe(true);
+  });
+
+  it("can start with Today without an optional model request or forced tool", async () => {
+    await startFreshOnboarding();
+    await clickButton("Start with Today instead");
+    expect(fixture.save).toHaveBeenCalledTimes(1);
+    expect(fixture.router.push).toHaveBeenCalledWith("/today?first_session=true");
+    expect(calledRoute("/api/integrations/status")).toBe(false);
+    expect(calledRoute("/api/ai/reflexion-strike")).toBe(false);
+    expect(sessionStorage.getItem("bm_first_step")).toBeNull();
+  });
+
+  it("starts with Today when distinct primary goals compete", async () => {
+    await startFreshOnboarding();
+    await clickButton("I need customers");
+    await clickButton("A competitor is ahead of me");
+    await clickButton("Start with Today");
+    expect(fixture.save).toHaveBeenCalledWith(expect.objectContaining({ biggest_blocker: null }));
+    expect(fixture.router.push).toHaveBeenCalledWith("/today?first_session=true");
+    expect(calledRoute("/api/ai/reflexion-strike")).toBe(false);
+  });
+
+  it("keeps integrations available as an explicit pre-start choice", async () => {
+    await startFreshOnboarding();
+    await clickButton("I need customers");
+    await clickButton("Connect tools first (optional)");
+    expect(host.textContent).toContain("Connect your tools (optional)");
+    expect(fixture.save).not.toHaveBeenCalled();
+    expect(calledRoute("/api/integrations/status")).toBe(true);
+    await clickContinue();
+    expect(fixture.router.push).toHaveBeenCalledWith("/customers");
+  });
+
+  it("preserves the direct start details after a refused save", async () => {
+    fixture.save.mockRejectedValueOnce(new Error("fixture refused save"));
+    await startFreshOnboarding();
+    await clickButton("I need customers");
+    await fillField(host.querySelector("textarea")!, "One real call");
+    await clickButton("Start with Find Customers");
+    expect(host.querySelector('[role="alert"]')?.textContent).toMatch(/saving your project/i);
+    expect(host.querySelector('button[aria-pressed="true"]')?.textContent).toBe("I need customers");
+    expect(host.querySelector("textarea")?.value).toBe("One real call");
+    expect(fixture.router.push).not.toHaveBeenCalled();
+    await clickButton("Start with Find Customers");
+    expect(fixture.save).toHaveBeenCalledTimes(2);
+    expect(fixture.router.push).toHaveBeenCalledWith("/customers");
+  });
+
+  it("still offers analysis when no specific tool has been chosen", async () => {
+    await startFreshOnboarding();
+    await clickButton("Run Break My Startup");
+    expect(calledRoute("/api/ai/reflexion-strike")).toBe(true);
+    expect(fixture.save).not.toHaveBeenCalled();
+  });
+
 });
