@@ -4,6 +4,7 @@
  * This is not proof of edge TLS: the actual staging ingress must be verified
  * before activation. Webhooks separately require Standard Webhooks signatures. */
 const CURRENT_PRODUCTION_APP_ORIGIN = "https://buildmind.live";
+const CURRENT_PRODUCTION_HOSTLESS_ORIGIN = "https://buildmind-preview.hostless.app";
 const CURRENT_PRODUCTION_DB_ORIGIN = "https://dkzucweuzvutxmilpxbd.supabase.co";
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 type Sandbox = { appOrigin: string; qaUserId: string; productId: string };
@@ -35,7 +36,7 @@ function configuredAppMatches(origin: string): boolean {
 }
 function isProductionApp(origin: string): boolean {
   const host=new URL(origin).hostname;
-  return origin===CURRENT_PRODUCTION_APP_ORIGIN ||
+  return origin===CURRENT_PRODUCTION_APP_ORIGIN || origin===CURRENT_PRODUCTION_HOSTLESS_ORIGIN ||
     host==="www.buildmind.live" ||
     (host.endsWith(".buildmind.live") && !host.startsWith("staging."));
 }

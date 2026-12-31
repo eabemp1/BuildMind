@@ -27,7 +27,7 @@ describe("portable Polar ingress uses independent deployment pins, not hosting m
     vi.stubEnv("POLAR_PRODUCTION_SUPABASE_ORIGIN","https://bbbbbbbbbbbbbbbbbbbb.supabase.co");
     expect(polarSandboxConfig()).toBeNull();
   });
-  it.each([LIVE_ORIGIN,"https://www.buildmind.live","https://app.buildmind.live","http://protected-stage.invalid","https://user:pass@protected-stage.invalid","https://protected-stage.invalid/path","https://protected-stage.invalid?query=x","https://protected-stage.invalid:444"])("rejects matching stage app pins at unsafe/production origin %s",origin=>{
+  it.each([LIVE_ORIGIN,"https://buildmind-preview.hostless.app","https://www.buildmind.live","https://app.buildmind.live","http://protected-stage.invalid","https://user:pass@protected-stage.invalid","https://protected-stage.invalid/path","https://protected-stage.invalid?query=x","https://protected-stage.invalid:444"])("rejects matching stage app pins at unsafe/production origin %s",origin=>{
     vi.stubEnv("POLAR_SANDBOX_APP_ORIGIN",origin);vi.stubEnv("APP_URL",origin);vi.stubEnv("NEXT_PUBLIC_APP_URL",origin);
     expect(polarSandboxConfig()).toBeNull();
   });
