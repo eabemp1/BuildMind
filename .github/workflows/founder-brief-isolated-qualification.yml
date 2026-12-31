@@ -26,3 +26,4 @@ jobs:
           NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder
           BM_JOBS: 'off'
           AI_DAILY_CEILING: '0'
+# Explicit update event to qualify exact source and tests.
