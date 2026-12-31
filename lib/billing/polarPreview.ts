@@ -70,13 +70,44 @@ export function polarSandboxCheckoutOrigin(): string | null {
   const host = clean(process.env.VERCEL_URL) ?? "";
   return /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(host) ? "https://" + host : null;
 }
+/**
+ * Render terminates TLS at its edge; Next's Request.url can consequently be
+ * constructed from the private listener instead of the public HTTPS origin.
+ * Only the explicitly pinned Render web service may use this narrow fallback.
+ * Never infer a portable deployment from client/proxy headers alone.
+ */
+export function portablePolarRequestOriginAllowed(request: Request, origin: string, browserCheckout = false): boolean {
+  try {
+    const actual = new URL(request.url);
+    if (actual.origin === origin) return true;
+    const expected = new URL(origin);
+    const forwardedHost = request.headers.get("x-forwarded-host");
+    const port = process.env.PORT;
+    if (process.env.RENDER !== "true" || process.env.RENDER_SERVICE_TYPE !== "web" ||
+      httpsOrigin(process.env.RENDER_EXTERNAL_URL) !== origin ||
+      process.env.RENDER_EXTERNAL_HOSTNAME !== expected.hostname ||
+      !/^[a-z0-9-]+\.onrender\.com$/.test(expected.hostname) ||
+      !port || !/^[1-9][0-9]{0,4}$/.test(port) || Number(port) > 65535 ||
+      request.headers.get("host") !== expected.hostname ||
+      request.headers.get("x-forwarded-proto") !== "https" ||
+      (forwardedHost !== null && forwardedHost !== expected.hostname) ||
+      (browserCheckout && request.headers.get("origin") !== origin)) return false;
+    // Permit only the pinned public host with the TLS-terminated internal
+    // scheme or the actual private listener and its configured port.
+    if (actual.username || actual.password || !["http:", "https:"].includes(actual.protocol)) return false;
+    const privateListener = ["0.0.0.0", "localhost", "127.0.0.1", "[::1]"].includes(actual.hostname) && actual.port === port;
+    const publicHttp = actual.hostname === expected.hostname && actual.protocol === "http:" &&
+      (!actual.port || actual.port === port);
+    return privateListener || publicHttp;
+  } catch { return false; }
+}
 export function polarSandboxRequestAllowed(request: Request, userId: string): boolean {
   const origin = polarSandboxCheckoutOrigin();
   if (!origin || userId !== clean(process.env.POLAR_SANDBOX_QA_USER_ID)) return false;
   try {
     const supplied = request.headers.get("origin");
-    return new URL(request.url).origin === origin &&
-      (!portablePolarSandboxRequested() || !supplied || supplied === origin);
+    if (!portablePolarSandboxRequested()) return new URL(request.url).origin === origin;
+    return (!supplied || supplied === origin) && portablePolarRequestOriginAllowed(request, origin, true);
   } catch { return false; }
 }
 export function polarSandboxProductId(): string | undefined {

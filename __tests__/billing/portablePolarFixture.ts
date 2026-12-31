@@ -19,3 +19,18 @@ export function portablePolarEnv(origin="https://example.invalid",user=PORTABLE_
   };
   for(const [name,value] of Object.entries(env)) vi.stubEnv(name,value);
 }
+
+export const RENDER_TEST_HOST = "isolated-billing-fixture.onrender.com";
+export const RENDER_TEST_ORIGIN = "https://" + RENDER_TEST_HOST;
+export function renderPolarEnv(user=PORTABLE_QA) {
+  portablePolarEnv(RENDER_TEST_ORIGIN,user);
+  vi.stubEnv("RENDER","true");
+  vi.stubEnv("RENDER_SERVICE_TYPE","web");
+  vi.stubEnv("RENDER_EXTERNAL_HOSTNAME",RENDER_TEST_HOST);
+  vi.stubEnv("RENDER_EXTERNAL_URL",RENDER_TEST_ORIGIN);
+  vi.stubEnv("PORT","10000");
+}
+export function renderTestHeaders(browser = false): Record<string,string> {
+  return { "host": RENDER_TEST_HOST, "x-forwarded-host": RENDER_TEST_HOST,
+    "x-forwarded-proto": "https", ...(browser ? {"origin": RENDER_TEST_ORIGIN} : {}) };
+}

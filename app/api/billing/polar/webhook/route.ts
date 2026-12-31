@@ -7,7 +7,7 @@ import { WebhookSubscriptionCanceledPayload$inboundSchema } from "@polar-sh/sdk/
 import { WebhookSubscriptionUncanceledPayload$inboundSchema } from "@polar-sh/sdk/models/components/webhooksubscriptionuncanceledpayload";
 import { WebhookSubscriptionRevokedPayload$inboundSchema } from "@polar-sh/sdk/models/components/webhooksubscriptionrevokedpayload";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { hasPolarLiveBilling, hasPolarSandboxPreview, isPolarSandboxContext, portablePolarSandboxRequested, portablePolarSandboxConfig, polarSandboxProductId } from "@/lib/billing/polarPreview";
+import { hasPolarLiveBilling, hasPolarSandboxPreview, isPolarSandboxContext, portablePolarSandboxRequested, portablePolarSandboxConfig, polarSandboxProductId, portablePolarRequestOriginAllowed } from "@/lib/billing/polarPreview";
 import { tierPriceCents } from "@/lib/billing/regionalPricing";
 import { logError } from "@/lib/server/logger";
 
@@ -47,7 +47,7 @@ export async function POST(request: NextRequest) {
   const preview = isPolarSandboxContext();
   const portableRequested = portablePolarSandboxRequested();
   const portable = portableRequested ? portablePolarSandboxConfig() : null;
-  if (portableRequested && (!portable || new URL(request.url).origin !== portable.origin)) {
+  if (portableRequested && (!portable || !portablePolarRequestOriginAllowed(request, portable.origin))) {
     return new Response(null, { status: 503, headers: { "Cache-Control": "no-store" } });
   }
   const liveSecret = process.env.POLAR_WEBHOOK_SECRET?.trim();

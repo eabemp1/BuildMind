@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 import { createHmac } from "node:crypto";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { portablePolarEnv, PORTABLE_SKU } from "../billing/portablePolarFixture";
+import { portablePolarEnv, PORTABLE_SKU, renderPolarEnv, renderTestHeaders } from "../billing/portablePolarFixture";
 
 vi.mock("@polar-sh/nextjs", () => createRequire(import.meta.url)("@polar-sh/nextjs"));
 const rpc = vi.hoisted(() => vi.fn());
@@ -55,13 +55,13 @@ const paidOrder = {
   description: "Fictional test order", refundable_amount: 1900, refundable_tax_amount: 0,
 };
 
-function delivery(type: string, data: object, signingKey: string | Buffer = secret, eventTime = created) {
+function delivery(type: string, data: object, signingKey: string | Buffer = secret, eventTime = created, url = "https://buildmind.example.invalid/api/billing/polar/webhook", ingress: Record<string,string> = {}) {
   const id = "synthetic-" + type;
   const stamp = Math.floor(Date.now() / 1000).toString();
   const body = JSON.stringify({ type, timestamp: eventTime, data });
   const signature = createHmac("sha256", typeof signingKey === "string" && signingKey.startsWith("whsec_") ? Buffer.from(signingKey.slice(6), "base64") : signingKey)
     .update([id, stamp, body].join(".")).digest("base64");
-  return new NextRequest("https://buildmind.example.invalid/api/billing/polar/webhook", {
+  return new NextRequest(url, {
     method: "POST",
     body,
     headers: {
@@ -69,6 +69,7 @@ function delivery(type: string, data: object, signingKey: string | Buffer = secr
       "webhook-id": id,
       "webhook-timestamp": stamp,
       "webhook-signature": "v1," + signature,
+      ...ingress,
     },
   });
 }
@@ -202,6 +203,16 @@ describe("portable Sandbox signed ingress",()=>{
     portablePolarEnv("https://other.example.invalid",userId);vi.stubEnv("POLAR_SANDBOX_WEBHOOK_SECRET",testSandboxSecret);
     const {POST}=await import("@/app/api/billing/polar/webhook/route");
     expect((await POST(delivery("order.paid",portableOrder,testSandboxKey))).status).toBe(503);expect(rpc).not.toHaveBeenCalled();
+  });
+  it("accepts valid signed Sandbox events across Render TLS termination but rejects spoofed ingress and signatures",async()=>{
+    renderPolarEnv(userId);vi.stubEnv("POLAR_SANDBOX_WEBHOOK_SECRET",testSandboxSecret);
+    const {POST}=await import("@/app/api/billing/polar/webhook/route");
+    const listener="http://0.0.0.0:10000/api/billing/polar/webhook";
+    expect((await POST(delivery("order.paid",portableOrder,secret,created,listener,renderTestHeaders()))).status).toBe(403);
+    expect((await POST(delivery("order.paid",portableOrder,testSandboxKey,created,listener,{...renderTestHeaders(),host:"other.onrender.com"}))).status).toBe(503);
+    expect(rpc).not.toHaveBeenCalled();
+    expect((await POST(delivery("order.paid",portableOrder,testSandboxKey,created,listener,renderTestHeaders()))).status).toBe(200);
+    expect(rpc).toHaveBeenCalledOnce();
   });
   it("a signed event from the wrong QA account does not grant access",async()=>{
     vi.stubEnv("POLAR_SANDBOX_QA_USER_ID","00000000-0000-4000-8000-000000000009");

@@ -1,5 +1,5 @@
 import {describe,it,expect,vi,beforeEach,afterEach} from "vitest";
-import { portablePolarEnv } from "../billing/portablePolarFixture";
+import { portablePolarEnv, renderPolarEnv, renderTestHeaders, RENDER_TEST_ORIGIN } from "../billing/portablePolarFixture";
 const F=vi.hoisted(()=>({getUser:vi.fn(),createPolar:vi.fn(),fetch:vi.fn(),admin:vi.fn()}));
 vi.mock("@/lib/supabase/server",()=>({createClient:async()=>({auth:{getUser:F.getUser}})}));
 vi.mock("@/lib/supabase/admin",()=>({createAdminClient:F.admin}));
@@ -49,6 +49,22 @@ describe("portable Polar-only sandbox checkout",()=>{
  });
  it("rejects a foreign browser origin even with a valid QA session",async()=>{
    portablePolarEnv();const r=await POST(new Request("https://example.invalid/api/billing/checkout",{method:"POST",headers:{origin:"https://evil.invalid"},body:"{}"}));
+   expect(r.status).toBe(503);noProvider();
+ });
+});
+
+describe("Render deployed Sandbox checkout",()=>{
+ it("passes the real proxy listener shape through the isolated checkout and retains the pinned HTTPS callback",async()=>{
+   renderPolarEnv(USER);
+   const r=await POST(new Request("http://0.0.0.0:10000/api/billing/checkout",{method:"POST",headers:renderTestHeaders(true),body:"{}"}));
+   expect(r.status).toBe(200);
+   expect(await r.json()).toMatchObject({test:true,currency:"USD"});
+   expect(F.createPolar).toHaveBeenCalledWith(expect.objectContaining({userId:USER,amountCents:3900,successUrl:RENDER_TEST_ORIGIN+"/upgrade"}));
+   expect(F.admin).not.toHaveBeenCalled();expect(F.fetch).not.toHaveBeenCalled();
+ });
+ it("does not treat the Render proxy as proof of a foreign browser origin",async()=>{
+   renderPolarEnv(USER);
+   const r=await POST(new Request("http://0.0.0.0:10000/api/billing/checkout",{method:"POST",headers:{...renderTestHeaders(true),origin:"https://wrong.onrender.com"},body:"{}"}));
    expect(r.status).toBe(503);noProvider();
  });
 });

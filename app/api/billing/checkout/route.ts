@@ -5,7 +5,7 @@ import { getClientIp,rateLimitAsync } from "@/lib/server/rateLimit";
 import { paystackPaymentsPaused,PAYSTACK_CHECKOUT_PAUSED_MESSAGE } from "@/lib/billing/paystackPause";
 import { effectiveTier,normalizeCountryCode,tierPriceCents } from "@/lib/billing/regionalPricing";
 import { createPolarCheckout } from "@/lib/billing/polar";
-import { isPolarSandboxContext,polarSandboxCheckoutOrigin,polarSandboxRequestAllowed } from "@/lib/billing/polarPreview";
+import { isPolarSandboxContext,polarSandboxCheckoutOrigin,polarSandboxRequestAllowed, portablePolarSandboxRequested } from "@/lib/billing/polarPreview";
 import { providerConfig,configuredQuote,initializeCommittedCheckout,PaymentHeld,uuid } from "@/lib/billing/paystackReceipts";
 
 const json=(body:object,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"no-store"}});
@@ -31,8 +31,25 @@ export async function POST(req:Request) {
     // Live international checkout stays held: no cross-provider checkout admission yet.
     if(isPolarSandboxContext()) {
       const origin=polarSandboxCheckoutOrigin();
-      if(!origin||!polarSandboxRequestAllowed(req,user.id))
+      if(!origin||!polarSandboxRequestAllowed(req,user.id)) {
+        if (portablePolarSandboxRequested()) {
+          // Only decision flags, no credential, user identifier or request body.
+          const expected = origin ? new URL(origin).hostname : null;
+          const actual = new URL(req.url);
+          console.warn("[polar-sandbox] ingress rejected", {
+            configured: Boolean(origin), qaMatched: user.id === process.env.POLAR_SANDBOX_QA_USER_ID?.trim(),
+            renderRuntime: process.env.RENDER === "true", renderType: process.env.RENDER_SERVICE_TYPE === "web",
+            renderUrlMatched: process.env.RENDER_EXTERNAL_URL === origin,
+            urlOriginMatched: actual.origin === origin, privateListener: ["0.0.0.0","localhost","127.0.0.1","[::1]"].includes(actual.hostname),
+            portMatched: actual.port === process.env.PORT, hostMatched: req.headers.get("host") === expected,
+            forwardedHostMatched: req.headers.get("x-forwarded-host") === expected,
+            forwardedHostAbsent: !req.headers.has("x-forwarded-host"),
+            forwardedHttps: req.headers.get("x-forwarded-proto") === "https",
+            browserOriginMatched: req.headers.get("origin") === origin,
+          });
+        }
         return json({error:"Sandbox checkout is not available on this preview."},503);
+      }
       try {
         const checkout=await createPolarCheckout({userId:user.id,email:user.email,successUrl:`${origin}/upgrade`,amountCents:tierPriceCents("standard",false,"builder"),plan:"builder",isFoundingMember:false,priceTier:"standard"});
         return json({url:checkout.url,plan:"builder",recurring:true,currency:"USD",tier:"standard",test:true});
