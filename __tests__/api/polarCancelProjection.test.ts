@@ -8,7 +8,7 @@ describe("shared Polar cancellation preserves signed projector authority",()=>{
  });
 });
 
-import {renderPolarEnv,renderTestHeaders,PORTABLE_QA,PORTABLE_SKU} from "../billing/portablePolarFixture";
+import {portablePolarEnv,renderPolarEnv,renderTestHeaders,PORTABLE_QA,PORTABLE_SKU} from "../billing/portablePolarFixture";
 const F=vi.hoisted(()=>({getUser:vi.fn(),snapshot:vi.fn(),get:vi.fn(),update:vi.fn(),paystack:vi.fn()}));
 vi.mock("@/lib/supabase/server",()=>({createClient:async()=>({auth:{getUser:F.getUser}})}));
 vi.mock("@/lib/billing/server",()=>({getSubscriptionSnapshot:F.snapshot}));
@@ -61,6 +61,17 @@ describe("portable Render cancellation ingress",()=>{
  it("still rejects a different authenticated user before reaching the provider",async()=>{
   F.getUser.mockResolvedValue({data:{user:{id:"00000000-0000-4000-8000-000000000099"}},error:null});
   expect((await POST(req())).status).toBe(503);expect(F.snapshot).not.toHaveBeenCalled();expect(F.update).not.toHaveBeenCalled();
+ });
+ it("keeps a direct exact-origin portable request compatible without an Origin header",async()=>{
+  portablePolarEnv();
+  F.get.mockResolvedValueOnce(sub(false)).mockResolvedValueOnce(sub(true));
+  const r=await POST(req("cancel",{},"https://example.invalid/api/billing/cancel"));
+  expect(r.status).toBe(202);expect(F.update).toHaveBeenCalledTimes(1);expect(F.paystack).not.toHaveBeenCalled();
+ });
+ it("keeps invalid direct Sandbox configuration held before canonical/provider lookup",async()=>{
+  portablePolarEnv();vi.stubEnv("POLAR_WEBHOOK_SECRET","live-fixture");
+  const r=await POST(req("cancel",{},"https://example.invalid/api/billing/cancel"));
+  expect(r.status).toBe(503);expect(F.snapshot).not.toHaveBeenCalled();expect(F.update).not.toHaveBeenCalled();expect(F.paystack).not.toHaveBeenCalled();
  });
  it("does not trust Render headers outside the explicitly configured portable Sandbox",async()=>{
   vi.stubEnv("BUILDMIND_POLAR_SANDBOX_MODE","");vi.stubEnv("POLAR_SERVER","production");

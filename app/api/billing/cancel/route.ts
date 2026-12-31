@@ -57,13 +57,16 @@ async function changePolar(request:Request,userId:string,snap:Snapshot,mode:"can
 }
 export async function POST(request:Request) {
   const origin=request.headers.get("origin");
-  if(portablePolarSandboxRequested()) {
-    // A TLS-terminated Render request has an internal Request.url. Require the
-    // real browser Origin and the same pinned runtime/proxy guard as checkout.
-    const expected=polarSandboxCheckoutOrigin();
-    if(!expected||origin!==expected||!portablePolarRequestOriginAllowed(request,expected,true))
+  const actual=new URL(request.url).origin;
+  const expected=portablePolarSandboxRequested()?polarSandboxCheckoutOrigin():null;
+  if(expected&&actual!==expected) {
+    // Only the pinned TLS-terminated Render path may translate its internal
+    // Request.url. Require the exact browser Origin and verified proxy/runtime.
+    if(origin!==expected||!portablePolarRequestOriginAllowed(request,expected,true))
       return json({ok:false,error:"Invalid request origin."},403);
-  } else if(origin&&origin!==new URL(request.url).origin) return json({ok:false,error:"Invalid request origin."},403);
+  } else if(origin&&origin!==actual) return json({ok:false,error:"Invalid request origin."},403);
+  // Direct requests retain the original exact-origin check. Missing/invalid
+  // portable configuration remains held by the authenticated Sandbox gate below.
   const supabase=await createClient();
   const {data:{user},error}=await supabase.auth.getUser();
   if(error||!user||!uuid(user.id)) return json({ok:false,error:"Unauthorized"},401);
