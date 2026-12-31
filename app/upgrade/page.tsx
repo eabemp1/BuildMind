@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { usePlan } from "@/lib/usePlan";
 import { Check, Loader2, ArrowRight, Zap, Shield } from "lucide-react";
@@ -48,6 +48,47 @@ export default function UpgradePage() {
   const { plan, isLoading: planLoading, trialActive, trialDaysRemaining } = usePlan();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [payInGhs, setPayInGhs] = useState(false);
+  const [quote, setQuote] = useState<{ url: string; amount: number; test: boolean } | null>(null);
+  const [callbackRef, setCallbackRef] = useState<string | null>(null);
+  const [callbackChecked, setCallbackChecked] = useState(false);
+  const [paymentHeld, setPaymentHeld] = useState(false);
+  const callbackStarted = useRef(false);
+
+  async function verifyExisting(reference: string) {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/billing/paystack/verify", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reference }),
+      });
+      const data = await res.json() as { ok?: boolean; plan?: string; test?: boolean; error?: string };
+      if (res.ok && data.ok && data.plan === "builder" && !data.test) router.replace("/overview");
+      else setError(data.error ?? "Payment is not yet verified. Do not start another payment; contact support.");
+    } catch { setError("Payment could not be verified. Do not start another payment; contact support."); }
+    finally { setLoading(false); }
+  }
+
+  useEffect(() => {
+    if (callbackStarted.current) return;
+    callbackStarted.current = true;
+    const params = new URLSearchParams(window.location.search);
+    const reference = params.get("reference") ?? params.get("trxref");
+    const alternate = params.get("trxref");
+    setCallbackChecked(true);
+    if (reference) {
+      setPaymentHeld(true);
+      if (!/^[A-Za-z0-9._=-]{1,120}$/.test(reference) || (alternate && alternate !== reference)) {
+        setError("Payment reference could not be verified. Do not pay again; contact support.");
+        return;
+      }
+      setCallbackRef(reference);
+      void verifyExisting(reference);
+    }
+  // Only confirm the original provider return once, not every render.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     // Builder access during the free trial is not a paid plan: those founders must still be able to pay.
@@ -57,24 +98,41 @@ export default function UpgradePage() {
   }, [plan, planLoading, trialActive, router]);
 
   async function handleUpgrade() {
+    if (callbackRef) { await verifyExisting(callbackRef); return; }
+    if (paymentHeld || !callbackChecked) return;
+    if (quote) { window.location.assign(quote.url); return; }
     setLoading(true);
     setError(null);
+    let responseSeen = false;
     try {
       const res = await fetch("/api/billing/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ plan: "builder" }),
+        body: JSON.stringify({ plan: "builder", ...(payInGhs ? { country: "GH" } : {}) }),
       });
-      const data = await res.json() as { url?: string; error?: string };
-      if (data.url) {
-        window.location.href = data.url;
+      const data = await res.json() as { url?: string; error?: string; hold?: boolean; amount_minor?: number; currency?: string; test?: boolean };
+      responseSeen = true;
+      if (res.ok && data.url) {
+        const destination = new URL(data.url);
+        if (destination.hostname === "checkout.paystack.com") {
+          if (destination.protocol !== "https:" || destination.username || destination.password ||
+              data.currency !== "GHS" || !Number.isSafeInteger(data.amount_minor) || !(data.amount_minor! > 0)) {
+            setPaymentHeld(true);
+            throw new Error("Checkout price could not be confirmed. Do not start another payment; contact support.");
+          }
+          setQuote({ url: destination.href, amount: data.amount_minor!, test: data.test === true });
+        } else {
+          // Existing international checkout flow, when independently qualified.
+          window.location.href = data.url;
+        }
       } else {
+        if (res.status === 409 || data.hold) setPaymentHeld(true);
         throw new Error(data.error ?? "Failed to start checkout");
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Something went wrong. Try again.");
-      setLoading(false);
-    }
+      setError(err instanceof Error ? err.message : "Checkout could not be confirmed. Do not start another payment; contact support.");
+      if (!responseSeen) setPaymentHeld(true);
+    } finally { setLoading(false); }
   }
 
   if (planLoading) {
@@ -174,20 +232,32 @@ export default function UpgradePage() {
             </div>
           )}
 
+          {!quote && !paymentHeld && !callbackRef && (
+            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "var(--bm-text2)", marginBottom: 12 }}>
+              <input type="checkbox" checked={payInGhs} onChange={(e) => setPayInGhs(e.target.checked)} />
+              Use Ghana cedi checkout (Paystack)
+            </label>
+          )}
+          {quote && (
+            <p role="status" style={{ fontSize: 13, color: "var(--bm-text2)", marginBottom: 12 }}>
+              {quote.test ? "Test checkout amount (no live entitlement):" : "Verified monthly charge:"} GHS {(quote.amount / 100).toFixed(2)}. Continue only if this amount is correct.
+            </p>
+          )}
           <button
             onClick={() => void handleUpgrade()}
-            disabled={loading}
+            disabled={loading || !callbackChecked || (paymentHeld && !callbackRef)}
             style={{ width: "100%", padding: "clamp(13px, 3vw, 16px) 0",
               borderRadius: 12, border: "none",
-              background: loading ? "var(--bm-bg3)" : "var(--bm-accent)",
-              color: loading ? "var(--bm-text3)" : "#000",
+              background: loading || (paymentHeld && !callbackRef) ? "var(--bm-bg3)" : "var(--bm-accent)",
+              color: loading || (paymentHeld && !callbackRef) ? "var(--bm-text3)" : "#000",
               fontFamily: "inherit", fontSize: "clamp(14px, 2.5vw, 16px)", fontWeight: 700,
-              cursor: loading ? "not-allowed" : "pointer",
+              cursor: loading || (paymentHeld && !callbackRef) ? "not-allowed" : "pointer",
               display: "flex", alignItems: "center", justifyContent: "center", gap: 8,
               transition: "all 0.15s" }}>
             {loading
-              ? <><Loader2 size={16} className="animate-spin" /> Redirecting to checkout...</>
-              : <><Zap size={15} /> Upgrade to Builder <ArrowRight size={14} /></>}
+              ? <><Loader2 size={16} className="animate-spin" /> {callbackRef ? "Verifying payment..." : "Preparing checkout..."}</>
+              : callbackRef ? "Verify previous payment" : paymentHeld ? "Payment held for verification"
+              : quote ? <>Continue to Paystack <ArrowRight size={14} /></> : <><Zap size={15} /> Upgrade to Builder <ArrowRight size={14} /></>}
           </button>
 
           <div style={{ display: "flex", alignItems: "center", justifyContent: "center",

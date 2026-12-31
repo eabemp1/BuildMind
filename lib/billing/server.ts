@@ -243,20 +243,22 @@ type SubscriptionSnapshot = {
   periodStart: string | null;
   periodEnd: string | null;
   canceledAt: string | null;
+  updatedAt: string | null;
   amountMinor: number | null;
   currency: string | null;
 };
 
-export async function getSubscriptionSnapshot(userId: string): Promise<SubscriptionSnapshot | null> {
+export async function getSubscriptionSnapshot(userId: string, verifyOwner = false): Promise<SubscriptionSnapshot | null> {
   const supabase = createAdminClient();
   const { data, error } = await supabase
     .from("subscriptions")
-    .select("plan, status, provider, provider_subscription_id, provider_customer_id, provider_reference, current_period_start, current_period_end, canceled_at, amount_minor, currency")
+    .select((verifyOwner ? "user_id, " : "") + "plan, status, provider, provider_subscription_id, provider_customer_id, provider_reference, current_period_start, current_period_end, canceled_at, updated_at, amount_minor, currency")
     .eq("user_id", userId)
     .maybeSingle();
   if (error) throw new Error(`[billing/getSubscriptionSnapshot] ${error.message}`);
   if (!data) return null;
-  const row = data as Record<string, unknown>;
+  const row = data as unknown as Record<string, unknown>;
+  if (verifyOwner && row.user_id !== userId) return null;
   const str = (v: unknown) => (typeof v === "string" && v ? v : null);
   const provider = str(row.provider);
   return {
@@ -269,6 +271,7 @@ export async function getSubscriptionSnapshot(userId: string): Promise<Subscript
     periodStart: str(row.current_period_start),
     periodEnd: str(row.current_period_end),
     canceledAt: str(row.canceled_at),
+    updatedAt: str(row.updated_at),
     amountMinor: typeof row.amount_minor === "number" ? row.amount_minor : null,
     currency: str(row.currency),
   };

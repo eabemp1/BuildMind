@@ -17,6 +17,7 @@ import { weeklyRecapMessage, milestoneDueMessage, pmfMessage, type DueMilestone 
 import { loadPmfVisual } from "@/lib/server/pmfLadder";
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { canonicalBuilderIds } from "@/lib/server/builderAudience";
 import { hasAdminEnv } from "@/app/api/ai/_utils";
 import { claimSendSlots } from "@/lib/cronSendLog";
 import { filterByNotificationPref } from "@/lib/server/notificationPrefs";
@@ -95,17 +96,11 @@ export async function GET(request: Request) {
     if ((data?.users ?? []).length < PAGE_SIZE) break;
   }
 
-  // Include both paid builder users and active trial users
-  const { data: trialRows } = await supabase
-    .from("founder_context")
-    .select("user_id, trial_ends_at")
-    .gt("trial_ends_at", now.toISOString());
-
-  const trialUserIds = new Set((trialRows ?? []).map((r: { user_id: string }) => r.user_id));
-
-  const builderUsers = allAuthUsers.filter(
-    (u) => u.user_metadata?.plan === "builder" || trialUserIds.has(u.id),
-  );
+  // Canonical entitlement audience (including legitimate trials), not billing metadata.
+  let builderAudience: Set<string>;
+  try { builderAudience = await canonicalBuilderIds(supabase, allAuthUsers.map(u=>u.id), now); }
+  catch { return NextResponse.json({ success:false,error:"Builder access lookup unavailable" },{status:503}); }
+  const builderUsers = allAuthUsers.filter(u=>builderAudience.has(u.id));
 
   // ── Fix 2: Actually deliver the weekly report via push ─────────────────────
   const builderIds = builderUsers.map((u) => u.id);
