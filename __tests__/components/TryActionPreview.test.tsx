@@ -43,7 +43,7 @@ describe("public founder action sample", () => {
   it("shows a fixed free useful example and all five stages, with real outcome distinctions", async () => {
     expect(host.textContent).toContain("not an AI-generated recommendation");
     // Protect edited founder text from both autocapture and default session replay.
-    for (const cls of ["ph-no-capture", "rr-block", "rr-mask"]) expect(draft().classList.contains(cls)).toBe(true);
+    for (const cls of ["ph-no-capture", "ph-mask", "ph-ignore-input", "rr-block", "rr-mask"]) expect(draft().classList.contains(cls)).toBe(true);
     expect(track.mock.calls).toEqual([["action_preview_view"]]);
     for (const s of SAMPLE_STAGES) {
       await act(async () => stage(s)!.click());
