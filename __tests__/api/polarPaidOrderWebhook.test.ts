@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import { createHmac } from "node:crypto";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { portablePolarEnv, PORTABLE_SKU } from "../billing/portablePolarFixture";
 
 vi.mock("@polar-sh/nextjs", () => createRequire(import.meta.url)("@polar-sh/nextjs"));
 const rpc = vi.hoisted(() => vi.fn());
@@ -175,5 +176,36 @@ describe("Polar entitlement database boundary (signed synthetic fixtures)", () =
       rpc.mockResolvedValueOnce({data,error});
       expect((await POST(delivery("order.paid",paidOrder))).status).toBe(status);
     }
+  });
+});
+
+describe("portable Sandbox signed ingress",()=>{
+  beforeEach(()=>{
+    vi.resetModules();vi.resetAllMocks();rpc.mockResolvedValue({data:"applied",error:null});
+    portablePolarEnv("https://buildmind.example.invalid",userId);
+    vi.stubEnv("POLAR_SANDBOX_WEBHOOK_SECRET",testSandboxSecret);
+  });
+  afterEach(()=>vi.unstubAllEnvs());
+  const portableOrder={...paidOrder,product_id:PORTABLE_SKU,total_amount:3900,net_amount:3900,subtotal_amount:3900,due_amount:3900,refundable_amount:3900,
+    subscription:{...subscription,amount:3900,product_id:PORTABLE_SKU,product:{...product,id:PORTABLE_SKU}}};
+  it("signatures plus pinned product, customer, QA and exact price are required before the projector",async()=>{
+    const {POST}=await import("@/app/api/billing/polar/webhook/route");
+    expect((await POST(delivery("order.paid",portableOrder,secret))).status).toBe(403);
+    expect(rpc).not.toHaveBeenCalled();
+    expect((await POST(delivery("order.paid",{...portableOrder,subscription:{...portableOrder.subscription,amount:1500}},testSandboxKey))).status).toBe(204);
+    expect(rpc).not.toHaveBeenCalled();
+    expect((await POST(delivery("order.paid",portableOrder,testSandboxKey))).status).toBe(200);
+    expect(rpc).toHaveBeenCalledOnce();
+    expect(rpc).toHaveBeenLastCalledWith("apply_polar_entitlement",expect.objectContaining({p_product_id:PORTABLE_SKU,p_user_id:userId,p_amount_minor:3900}));
+  });
+  it("a signed sandbox payload cannot reach the database from an unpinned origin",async()=>{
+    portablePolarEnv("https://other.example.invalid",userId);vi.stubEnv("POLAR_SANDBOX_WEBHOOK_SECRET",testSandboxSecret);
+    const {POST}=await import("@/app/api/billing/polar/webhook/route");
+    expect((await POST(delivery("order.paid",portableOrder,testSandboxKey))).status).toBe(503);expect(rpc).not.toHaveBeenCalled();
+  });
+  it("a signed event from the wrong QA account does not grant access",async()=>{
+    vi.stubEnv("POLAR_SANDBOX_QA_USER_ID","00000000-0000-4000-8000-000000000009");
+    const {POST}=await import("@/app/api/billing/polar/webhook/route");
+    expect((await POST(delivery("order.paid",portableOrder,testSandboxKey))).status).toBe(204);expect(rpc).not.toHaveBeenCalled();
   });
 });

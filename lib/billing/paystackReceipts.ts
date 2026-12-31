@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { ghsPlanCodes, type PriceTier } from "@/lib/billing/regionalPricing";
+import { portablePolarSandboxRequested } from "@/lib/billing/polarPreview";
 
 export type Mode = "test" | "live";
 export type ProviderConfig = { mode: Mode; key: string; qaUserId?: string };
@@ -29,6 +30,8 @@ export class PaymentHeld extends Error {
 const hold = (reason:string):never => { throw new PaymentHeld(reason); };
 
 export function providerConfig(options: { cancelOnly?: boolean } = {}): ProviderConfig | null {
+  // Never use a Paystack merchant while configuring a portable Polar-only fixture.
+  if (portablePolarSandboxRequested() || process.env.POLAR_SERVER?.trim() === "sandbox") return null;
   const key=process.env.PAYSTACK_SECRET_KEY?.trim()??"";
   // Existing, explicitly requested live cancellation may continue even when
   // payments are paused; never infer mode for a path capable of granting access.

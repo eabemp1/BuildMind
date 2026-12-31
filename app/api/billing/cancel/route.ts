@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { getSubscriptionSnapshot } from "@/lib/billing/server";
 import { getPolarClient } from "@/lib/billing/polar";
-import { hasPolarLiveBilling,hasPolarSandboxPreview } from "@/lib/billing/polarPreview";
+import { hasPolarLiveBilling,isPolarSandboxContext,polarSandboxRequestAllowed,polarSandboxProductId } from "@/lib/billing/polarPreview";
 import { paystackPaymentsPaused } from "@/lib/billing/paystackPause";
 import { cancelPaystackAccount,uuid } from "@/lib/billing/paystackReceipts";
 import type { Subscription } from "@polar-sh/sdk/models/components/subscription";
@@ -10,16 +10,13 @@ import type { Subscription } from "@polar-sh/sdk/models/components/subscription"
 const json=(body:object,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"no-store"}});
 const unknown=()=>json({ok:false,error:"No verified recurring subscription could be identified. Contact support; renewal has not been confirmed stopped."},503);
 function polarEnvironmentAllowed(request:Request,userId:string,mode:"cancel"|"resume"):boolean {
-  if(process.env.VERCEL_ENV==="preview") {
-    const host=process.env.VERCEL_URL?.trim()??"";
-    return /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(host)&&new URL(request.url).origin===`https://${host}`&&hasPolarSandboxPreview()&&userId===process.env.POLAR_SANDBOX_QA_USER_ID?.trim();
-  }
+  if(isPolarSandboxContext()) return polarSandboxRequestAllowed(request,userId);
   return (process.env.POLAR_SERVER?.trim()||"production")==="production" && (mode==="cancel"||hasPolarLiveBilling());
 }
 const iso=(v:unknown)=>{const d=v instanceof Date?v:typeof v==="string"?new Date(v):null;return d&&Number.isFinite(d.getTime())?d.toISOString():null;};
 const held=()=>json({ok:false,error:"Subscription change could not be confirmed in BuildMind. Existing recorded paid access is unchanged; contact support to verify future billing. Do not assume renewal stopped or resumed."},503);
 function ownsPolar(s:Subscription,userId:string,subscriptionId:string,customerId:string,preview:boolean):boolean {
-  const products=[process.env.POLAR_BUILDER_PRODUCT_ID,...(preview?[]:[process.env.POLAR_AFRICA_PRODUCT_ID])].filter((v):v is string=>!!v).map(v=>v.trim());
+  const products=[preview?polarSandboxProductId():process.env.POLAR_BUILDER_PRODUCT_ID,...(preview?[]:[process.env.POLAR_AFRICA_PRODUCT_ID])].filter((v):v is string=>!!v).map(v=>v.trim());
   return s?.id===subscriptionId && s.customerId===customerId && s.customer?.id===customerId && s.customer.externalId===userId &&
     (s.metadata?.user_id===undefined||s.metadata.user_id===userId) && products.includes(s.productId);
 }
@@ -30,7 +27,7 @@ async function changePolar(request:Request,userId:string,snap:Snapshot,mode:"can
   try {
     const polar=getPolarClient();
     const owned=async()=>{const s=await polar.subscriptions.get({id:subscriptionId!});
-      if(!ownsPolar(s,userId,subscriptionId!,customerId!,process.env.VERCEL_ENV==="preview")) return null;return s;};
+      if(!ownsPolar(s,userId,subscriptionId!,customerId!,isPolarSandboxContext())) return null;return s;};
     let actual=await owned();
     if(!actual) return unknown();
     if(mode==="resume") {
@@ -70,6 +67,7 @@ export async function POST(request:Request) {
   // A UI "pause" must not manufacture Builder/processing or erase a provider.
   // Use verified provider cancellation to stop future charges instead.
   if(mode==="pause") return json({ok:false,error:"Use Cancel to request stopping renewal without removing your existing paid period."},409);
+  if(isPolarSandboxContext()&&!polarSandboxRequestAllowed(request,user.id)) return held();
   let snap:Awaited<ReturnType<typeof getSubscriptionSnapshot>>;
   try{snap=await getSubscriptionSnapshot(user.id,true);}catch{return json({ok:false,error:"Protected billing record could not be read."},503);}
   if(!snap?.provider||!snap.providerSubscriptionId||!iso(snap.updatedAt)) return unknown();
@@ -80,7 +78,7 @@ export async function POST(request:Request) {
       throw Error("canonical subscription changed");};
   if(snap.provider==="paystack") {
     // Preview is a separate Polar Sandbox; never contact the live Ghana merchant.
-    if(process.env.VERCEL_ENV==="preview") return held();
+    if(isPolarSandboxContext()) return held();
     if(mode==="resume") return json({ok:false,error:paystackPaymentsPaused()?"Paystack subscription renewal is temporarily paused.":"Paystack renewal reactivation requires verified payment reconciliation."},503);
     if(!user.email||!user.email_confirmed_at||!snap.providerCustomerId) return unknown();
     try {

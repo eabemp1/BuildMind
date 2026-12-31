@@ -1,5 +1,6 @@
 import { Polar } from "@polar-sh/sdk";
-import { hasPolarSandboxPreview } from "./polarPreview";
+import { hasPolarSandboxPreview, isPolarSandboxContext, portablePolarSandboxRequested, portablePolarSandboxConfig } from "./polarPreview";
+import { tierPriceCents } from "./regionalPricing";
 
 /**
  * lib/billing/polar.ts — Polar.sh client (Merchant of Record)
@@ -16,23 +17,21 @@ import { hasPolarSandboxPreview } from "./polarPreview";
  *   POLAR_SERVER            — "sandbox" while testing, "production" when live (defaults to production)
  */
 
-let _polar: Polar | null = null;
+let _polar: { client: Polar; accessToken: string; server: "sandbox" | "production" } | null = null;
 
 export function getPolarClient(): Polar {
-  const server = process.env.POLAR_SERVER?.trim();
-  if (process.env.VERCEL_ENV === "preview" && !hasPolarSandboxPreview()) {
+  const sandbox = isPolarSandboxContext();
+  const portable = portablePolarSandboxRequested() ? portablePolarSandboxConfig() : null;
+  if (sandbox && !hasPolarSandboxPreview()) {
     throw new Error("[polar] Polar Sandbox must be explicit and use the configured staging database in Preview");
   }
-  if (_polar) return _polar;
-  const accessToken = process.env.POLAR_ACCESS_TOKEN;
-  if (!accessToken) {
-    throw new Error("[polar] POLAR_ACCESS_TOKEN is not set");
+  const server = sandbox ? "sandbox" : "production";
+  const accessToken = portable ? portable.accessToken : process.env.POLAR_ACCESS_TOKEN;
+  if (!accessToken) throw new Error("[polar] Polar access token is not set");
+  if (!_polar || _polar.server !== server || _polar.accessToken !== accessToken) {
+    _polar = { client: new Polar({ accessToken, server }), accessToken, server };
   }
-  _polar = new Polar({
-    accessToken,
-    server: server === "sandbox" ? "sandbox" : "production",
-  });
-  return _polar;
+  return _polar.client;
 }
 
 export type CreatePolarCheckoutParams = {
@@ -69,6 +68,33 @@ export type CreatePolarCheckoutParams = {
  */
 export async function createPolarCheckout(params: CreatePolarCheckoutParams) {
   const polar = getPolarClient();
+  const portable = portablePolarSandboxRequested() ? portablePolarSandboxConfig() : null;
+  if (portable) {
+    const expected = tierPriceCents("standard", false, "builder");
+    if (params.userId !== portable.qaUserId || params.successUrl !== portable.origin + "/upgrade" ||
+        params.amountCents !== expected || params.plan !== "builder" || params.isFoundingMember ||
+        params.priceTier !== "standard") throw new Error("[polar] Unqualified Sandbox checkout");
+    // Verify actual provider catalog price before creating a test checkout.
+    // Do not infer a price from the UI, use overrides, or accept ambiguous price choices.
+    const product = await polar.products.get({ id: portable.productId });
+    const record = product as unknown as Record<string, unknown>;
+    const prices = Array.isArray(record.prices) ? record.prices : [];
+    const active = prices.filter((price: unknown) => price && typeof price === "object" &&
+      (price as Record<string, unknown>).isArchived === false);
+    const price = active[0] as Record<string, unknown> | undefined;
+    if (record.id !== portable.productId || record.isArchived !== false || record.isRecurring !== true ||
+        record.recurringInterval !== "month" || record.recurringIntervalCount !== 1 ||
+        active.length !== 1 || prices.some((v: unknown) => !v || typeof v !== "object" ||
+          typeof (v as Record<string, unknown>).isArchived !== "boolean") ||
+        price?.amountType !== "fixed" || price.priceAmount !== expected || price.priceCurrency !== "usd") {
+      throw new Error("[polar] Sandbox catalog price is not verified");
+    }
+    return polar.checkouts.create({
+      products: [portable.productId], allowTrial: false, customerEmail: params.email,
+      externalCustomerId: params.userId, successUrl: params.successUrl + "?checkout_id={CHECKOUT_ID}",
+      metadata: { user_id: params.userId, plan: "builder", founding_member: false, price_tier: "standard" },
+    });
+  }
   // Regional tier: a dedicated Polar product keeps renewals at the regional
   // price (the safe, "big company" way). If it isn't configured we fall back
   // to a per-checkout price override on the main product (renewal behaviour
@@ -95,7 +121,7 @@ export async function createPolarCheckout(params: CreatePolarCheckoutParams) {
           },
         }
       : {}),
-    ...(process.env.VERCEL_ENV === "preview" ? { allowTrial: false } : {}),
+    ...(isPolarSandboxContext() ? { allowTrial: false } : {}),
     customerEmail: params.email,
     externalCustomerId: params.userId,
     successUrl: `${params.successUrl}?checkout_id={CHECKOUT_ID}`,

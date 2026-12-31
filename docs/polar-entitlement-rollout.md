@@ -20,3 +20,35 @@ Hostless portability is not established by the existing Vercel-specific preview/
 This candidate is based on live December 31 source and preserves the default Paystack pause and disabled MCP. The canonical checkout hold runs before pricing or provider calls; a separately qualified Vercel Sandbox preview remains limited to the exact QA user, origin, product and isolated database. Hostless does not qualify as a live Polar deployment. Existing strict cancellation ownership checks remain in force: verify the canonical owner/provider/customer/subscription, read the matching provider record and product, recheck the canonical version before a mutation, and conditionally write only the cancellation marker after provider readback. Cancel remains available for a verified owner while billing is held; resume is unavailable unless the exact supported live environment is explicitly qualified. An isolated preview cannot reach live Paystack. No legacy metadata ID/token, unconfirmed provider response or canceled marker grants paid access. The held live path never fabricates hosted or payment verification.
 
 The two existing native SQL migrations remain byte-identical. A standalone code-only disabled release, if separately approved, must precede any production constraint widening; staged/live provider evidence, actual schema inspection, legacy callback/rollback retirement and jointly tested cross-provider receipt projection remain distinct release gates. Never apply both #192/#224 migrations blindly or reopen Paystack. No real provider calls, charges, emails or production records are required by this draft qualification.
+
+## Portable Sandbox fixture (separate source-only change)
+
+Use a **separate** HTTPS staging deployment and isolated database. No production
+app, database, DNS, proxy, provider settings, database migration, or billing flag
+are changed by this draft. Do not set VERCEL_ENV or trust x-vercel-* on Hostless.
+Portable production Polar checkout and webhooks remain held. Keep Paystack held.
+A free-plan deployment must have independently verified available capacity before
+starting a second app; otherwise use a qualified temporary isolated test host.
+
+Runtime and build-time staging configuration (place placeholders only in docs):
+- BUILDMIND_POLAR_SANDBOX_MODE=1, POLAR_SERVER=sandbox, POLAR_LIVE_BILLING=0; no VERCEL_ENV.
+- BUILDMIND_POLAR_SANDBOX_ORIGIN, APP_URL and NEXT_PUBLIC_APP_URL: the exact staging HTTPS origin (no alias, URL path, or credentials).
+- BUILDMIND_POLAR_PRODUCTION_APP_ORIGIN: the actual canonical production origin, distinct.
+- NEXT_PUBLIC_SUPABASE_URL and POLAR_SANDBOX_SUPABASE_ORIGIN: exact isolated HTTPS database origin; POLAR_PRODUCTION_SUPABASE_ORIGIN: distinct live database origin.
+- Only scoped staging DB credentials, the explicit POLAR_SANDBOX_QA_USER_ID, POLAR_SANDBOX_ACCESS_TOKEN, POLAR_SANDBOX_BUILDER_PRODUCT_ID and Standard Webhooks POLAR_SANDBOX_WEBHOOK_SECRET; never copy live provider credentials. Do not set POLAR_ACCESS_TOKEN, POLAR_WEBHOOK_SECRET, POLAR_BUILDER_PRODUCT_ID, POLAR_AFRICA_PRODUCT_ID or live Paystack signing credentials on that fixture.
+- Sandbox catalog must be one active fixed recurring USD 3900-cent monthly price
+  with count 1. The actual provider read must match before a checkout is created; no
+  client country/amount, price overrides, founding discount, trial or Paystack fallback.
+- Only the exact QA account and origin may enter checkout or cancellation.
+  Signed webhook events require the pinned origin, separate signing key, exact
+  synthetic owner and product; paid subscription amount and interval are checked.
+  All durable projections remain protected by the existing atomic RPC.
+
+Local mocked signed-event and checkout tests do not prove hosted transport;
+qualify actual canonical ingress (including proxy URL behavior, unauthorized aliases,
+and signature failure), isolated staging readback, Test/Sandbox credentials,
+provider product pricing, and real test-only lifecycle without introducing live
+charges. Never emulate Vercel headers, set a live flag, or deploy this branch into
+production as a shortcut. Checkout remains intentionally held for production;
+cross-provider admission, discount recurrence, refunds/disputes, legacy recovery
+and separately authorized coordinated schema/source release remain open.

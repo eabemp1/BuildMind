@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { portablePolarEnv, PORTABLE_SKU } from "./portablePolarFixture";
 
 const USER = "00000000-0000-4000-8000-000000000001";
 const FOREIGN = "00000000-0000-4000-8000-000000000002";
@@ -154,4 +155,24 @@ describe("emergency ownership guard - fixture provider calls only",()=>{
     f.row=polarRow();f.getPolar.mockImplementationOnce(async()=>{f.row={...f.row,provider:"paystack",updated_at:"2026-12-30T02:00:00Z"};return psub();});
     expect((await POST(req())).status).toBe(503);noMutation();
   });
+});
+
+describe("portable Sandbox owner guard",()=>{
+ it("a valid QA cancellation reaches only the isolated product, with no direct DB mutation",async()=>{
+   portablePolarEnv();f.row=polarRow();
+   f.getPolar.mockResolvedValueOnce(psub({productId:PORTABLE_SKU})).mockResolvedValueOnce(psub({productId:PORTABLE_SKU,cancelAtPeriodEnd:true}));
+   const response=await POST(req());expect(response.status).toBe(202);expect(f.polarUpdate).toHaveBeenCalledOnce();
+   expect(f.write).not.toHaveBeenCalled();expect(f.fetch).not.toHaveBeenCalled();
+ });
+ it("wrong QA configuration or leaked merchant credentials hold before any canonical data or provider call",async()=>{
+   for(const pair of [["POLAR_SANDBOX_QA_USER_ID",FOREIGN],["POLAR_WEBHOOK_SECRET","live-fixture"]]){
+     portablePolarEnv();vi.stubEnv(pair[0],pair[1]);f.row=polarRow();
+     expect((await POST(req())).status).toBe(503);expect(f.admin).not.toHaveBeenCalled();
+     expect(f.getPolar).not.toHaveBeenCalled();expect(f.fetch).not.toHaveBeenCalled();noMutation();
+   }
+ });
+ it("does not contact Paystack for a canonical Paystack row on a valid portable Polar fixture",async()=>{
+   portablePolarEnv();f.row=canonical();expect((await POST(req())).status).toBe(503);
+   expect(f.fetch).not.toHaveBeenCalled();expect(f.getPolar).not.toHaveBeenCalled();noMutation();
+ });
 });

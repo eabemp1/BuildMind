@@ -1,4 +1,5 @@
 import {describe,it,expect,vi,beforeEach,afterEach} from "vitest";
+import { portablePolarEnv } from "../billing/portablePolarFixture";
 const F=vi.hoisted(()=>({getUser:vi.fn(),createPolar:vi.fn(),fetch:vi.fn(),admin:vi.fn()}));
 vi.mock("@/lib/supabase/server",()=>({createClient:async()=>({auth:{getUser:F.getUser}})}));
 vi.mock("@/lib/supabase/admin",()=>({createAdminClient:F.admin}));
@@ -19,4 +20,35 @@ describe("joint checkout retains qualified Preview only, live holds",()=>{
  it("qualified Sandbox fixture from Ghana reaches only exact Preview, no Paystack, no founding discount",async()=>{preview();const r=await POST(req("GH",{founding_member:true}));expect(r.status).toBe(200);expect(await r.json()).toMatchObject({test:true,currency:"USD",tier:"standard"});expect(F.createPolar).toHaveBeenCalledWith(expect.objectContaining({userId:USER,email:"fixture@example.invalid",successUrl:"https://example.invalid/upgrade",isFoundingMember:false,priceTier:"standard"}));expect(F.fetch).not.toHaveBeenCalled();expect(F.admin).not.toHaveBeenCalled();});
  it.each([["POLAR_SANDBOX_QA_USER_ID","foreign"],["VERCEL_URL","other.example.invalid"],["NEXT_PUBLIC_SUPABASE_URL","https://production.example.invalid"],["POLAR_SERVER","production"]])("unqualified Preview %s denies either provider",async(key,value)=>{preview();vi.stubEnv(key,value);expect((await POST(req("GH"))).status).toBe(503);noProvider();});
  it("qualified Sandbox failure returns error, no fallback",async()=>{preview();F.createPolar.mockRejectedValueOnce(Error("fixture"));expect((await POST(req("US"))).status).toBe(502);expect(F.fetch).not.toHaveBeenCalled();});
+});
+
+describe("portable Polar-only sandbox checkout",()=>{
+ it("uses the QA session and pinned URL without needing Vercel or trusting country",async()=>{
+   portablePolarEnv();vi.stubEnv("PAYSTACK_PAYMENT_PAUSED","false");
+   const r=await POST(req("GH",{country:"GH",founding_member:true,amount:1}));expect(r.status).toBe(200);
+   expect(await r.json()).toMatchObject({test:true,currency:"USD",tier:"standard"});
+   expect(F.createPolar).toHaveBeenCalledWith(expect.objectContaining({userId:USER,amountCents:3900,isFoundingMember:false,successUrl:"https://example.invalid/upgrade"}));
+   expect(F.fetch).not.toHaveBeenCalled();expect(F.admin).not.toHaveBeenCalled();
+ });
+ it.each([
+   ["BUILDMIND_POLAR_SANDBOX_MODE","typo"],["VERCEL_ENV","production"],["POLAR_SERVER","production"],
+   ["POLAR_LIVE_BILLING","1"],["NEXT_PUBLIC_SUPABASE_URL","https://prod-db.example.invalid"],
+   ["POLAR_PRODUCTION_SUPABASE_ORIGIN","https://stage-db.example.invalid"],
+   ["POLAR_SANDBOX_QA_USER_ID","00000000-0000-4000-8000-000000000009"],
+   ["BUILDMIND_POLAR_SANDBOX_ORIGIN","https://buildmind.live"],["APP_URL","https://evil.invalid"],
+   ["POLAR_ACCESS_TOKEN","live-fixture-must-not-be-consumed"],["PAYSTACK_SECRET_KEY","sk_live_fictional"],
+   ["POLAR_SANDBOX_BUILDER_PRODUCT_ID",""],["POLAR_SANDBOX_WEBHOOK_SECRET","legacy"],
+ ])("bad portable config %s denies all checkout paths",async(key,value)=>{
+   portablePolarEnv();vi.stubEnv("PAYSTACK_PAYMENT_PAUSED","false");vi.stubEnv(key,value);
+   const r=await POST(req("GH",{country:"GH"}));expect(r.status).toBe(503);
+   expect(r.headers.get("Cache-Control")).toBe("no-store");noProvider();
+ });
+ it("cannot route an origin-mismatched request into Paystack or Polar",async()=>{
+   portablePolarEnv("https://other.example.invalid");vi.stubEnv("PAYSTACK_PAYMENT_PAUSED","false");
+   expect((await POST(req("GH",{country:"GH"}))).status).toBe(503);noProvider();
+ });
+ it("rejects a foreign browser origin even with a valid QA session",async()=>{
+   portablePolarEnv();const r=await POST(new Request("https://example.invalid/api/billing/checkout",{method:"POST",headers:{origin:"https://evil.invalid"},body:"{}"}));
+   expect(r.status).toBe(503);noProvider();
+ });
 });

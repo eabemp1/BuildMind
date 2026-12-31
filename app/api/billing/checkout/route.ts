@@ -5,7 +5,7 @@ import { getClientIp,rateLimitAsync } from "@/lib/server/rateLimit";
 import { paystackPaymentsPaused,PAYSTACK_CHECKOUT_PAUSED_MESSAGE } from "@/lib/billing/paystackPause";
 import { effectiveTier,normalizeCountryCode,tierPriceCents } from "@/lib/billing/regionalPricing";
 import { createPolarCheckout } from "@/lib/billing/polar";
-import { hasPolarSandboxPreview } from "@/lib/billing/polarPreview";
+import { isPolarSandboxContext,polarSandboxCheckoutOrigin,polarSandboxRequestAllowed } from "@/lib/billing/polarPreview";
 import { providerConfig,configuredQuote,initializeCommittedCheckout,PaymentHeld,uuid } from "@/lib/billing/paystackReceipts";
 
 const json=(body:object,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"no-store"}});
@@ -29,9 +29,9 @@ export async function POST(req:Request) {
     if(!userLimit.ok) return json({error:"Too many checkout attempts. Try again shortly."},429);
     // Only the already explicitly isolated Preview fixture can choose Polar.
     // Live international checkout stays held: no cross-provider checkout admission yet.
-    if(process.env.VERCEL_ENV==="preview") {
-      const host=process.env.VERCEL_URL?.trim()??"",origin=`https://${host}`;
-      if(!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(host)||new URL(req.url).origin!==origin||!hasPolarSandboxPreview()||user.id!==process.env.POLAR_SANDBOX_QA_USER_ID?.trim())
+    if(isPolarSandboxContext()) {
+      const origin=polarSandboxCheckoutOrigin();
+      if(!origin||!polarSandboxRequestAllowed(req,user.id))
         return json({error:"Sandbox checkout is not available on this preview."},503);
       try {
         const checkout=await createPolarCheckout({userId:user.id,email:user.email,successUrl:`${origin}/upgrade`,amountCents:tierPriceCents("standard",false,"builder"),plan:"builder",isFoundingMember:false,priceTier:"standard"});

@@ -7,7 +7,8 @@ import { WebhookSubscriptionCanceledPayload$inboundSchema } from "@polar-sh/sdk/
 import { WebhookSubscriptionUncanceledPayload$inboundSchema } from "@polar-sh/sdk/models/components/webhooksubscriptionuncanceledpayload";
 import { WebhookSubscriptionRevokedPayload$inboundSchema } from "@polar-sh/sdk/models/components/webhooksubscriptionrevokedpayload";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { hasPolarLiveBilling, hasPolarSandboxPreview } from "@/lib/billing/polarPreview";
+import { hasPolarLiveBilling, hasPolarSandboxPreview, isPolarSandboxContext, portablePolarSandboxRequested, portablePolarSandboxConfig, polarSandboxProductId } from "@/lib/billing/polarPreview";
+import { tierPriceCents } from "@/lib/billing/regionalPricing";
 import { logError } from "@/lib/server/logger";
 
 const signedHeaders = ["webhook-id", "webhook-timestamp", "webhook-signature"] as const;
@@ -43,13 +44,18 @@ async function project(event: Record<string, unknown>) {
 }
 
 export async function POST(request: NextRequest) {
-  const preview = process.env.VERCEL_ENV === "preview";
+  const preview = isPolarSandboxContext();
+  const portableRequested = portablePolarSandboxRequested();
+  const portable = portableRequested ? portablePolarSandboxConfig() : null;
+  if (portableRequested && (!portable || new URL(request.url).origin !== portable.origin)) {
+    return new Response(null, { status: 503, headers: { "Cache-Control": "no-store" } });
+  }
   const liveSecret = process.env.POLAR_WEBHOOK_SECRET?.trim();
   const sandboxSecret = process.env.POLAR_SANDBOX_WEBHOOK_SECRET?.trim();
   const secret = preview
     ? (hasPolarSandboxPreview() && sandboxSecret !== liveSecret ? sandboxSecret : undefined)
     : (hasPolarLiveBilling() && liveSecret !== sandboxSecret ? liveSecret : undefined);
-  const builder = process.env.POLAR_BUILDER_PRODUCT_ID?.trim();
+  const builder = preview ? polarSandboxProductId() : process.env.POLAR_BUILDER_PRODUCT_ID?.trim();
   const africa = !preview && process.env.POLAR_AFRICA_PRODUCT_ID?.trim();
   const qaId = preview ? process.env.POLAR_SANDBOX_QA_USER_ID?.trim() : undefined;
   if (!secret?.startsWith("whsec_") || !builder || (preview && !qaId)) {
@@ -106,6 +112,9 @@ export async function POST(request: NextRequest) {
       !(time >= sub.currentPeriodStart.getTime() && time < sub.currentPeriodEnd.getTime())) {
       return new Response(null, { status: 204 });
     }
+    if (portable && (sub.amount !== tierPriceCents("standard", false, "builder") ||
+        sub.currency.toUpperCase() !== "USD" || sub.recurringInterval !== "month" ||
+        sub.recurringIntervalCount !== 1)) return new Response(null, { status: 204 });
     return project({
       ...base, p_order_id: order.id, p_reason: order.billingReason,
       p_subscription_id: sub.id, p_period_start: sub.currentPeriodStart.toISOString(),
