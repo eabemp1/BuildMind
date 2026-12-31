@@ -13,7 +13,9 @@ concurrency:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    # The preview browser is not yet supported on ubuntu-latest (26.04).
+    # Keep existing runners for all other PRs and main.
+    runs-on: ${{ startsWith(github.head_ref, 'test/buildhop-') && 'ubuntu-24.04' || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
