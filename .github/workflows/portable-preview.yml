@@ -4,6 +4,11 @@ on:
     paths:
       - 'deploy/portable/**'
       - '.github/workflows/portable-preview.yml'
+      - 'app/launch/buildhop/**'
+      - 'lib/preview/buildhopPolicy.ts'
+      - 'scripts/assert-buildhop-production-headers.mjs'
+      - 'middleware.ts'
+      - 'next.config.mjs'
 permissions:
   contents: read
 jobs:
@@ -72,4 +77,7 @@ jobs:
           for(let n=0;n<3;n++) await Promise.all(['/','/auth/login','/today','/'].map(visit));
           memory('after');
           JS
+          # Run the same fixture-only header/body checks in the exact constrained
+          # standalone server (not next start), with no network access.
+          ( cat scripts/assert-buildhop-production-headers.mjs; printf '\nawait assertBuildHopPreview(process.env.NEXT_PUBLIC_APP_URL);\n' ) | docker exec -i bm-preview node --input-type=module
           test "$(docker inspect --format '{{.State.Running}} {{.State.OOMKilled}}' bm-preview)" = "true false"

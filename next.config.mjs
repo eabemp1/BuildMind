@@ -69,6 +69,10 @@ const nextConfig = {
         source: "/((?!launch/buildhop$).*)",
         headers: [{ key: "X-Frame-Options", value: "DENY" }],
       },
+      {
+        source: "/launch/buildhop",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
       // Only the Reflection document can request its own microphone.
       // Browser consent is still required, and other devices stay blocked.
       {

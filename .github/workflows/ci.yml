@@ -38,9 +38,6 @@ jobs:
           NEXT_PUBLIC_SUPABASE_URL: http://placeholder.invalid
           NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder
 
-      - name: Verify isolated directory document on built server
-        run: node scripts/smoke-buildhop-public-preview.mjs
-
       - name: Install browser for BuildHop preview qualification
         if: startsWith(github.head_ref, 'test/buildhop-')
         run: npx playwright install --with-deps chromium
