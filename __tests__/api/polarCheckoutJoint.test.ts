@@ -113,5 +113,11 @@ describe("pinned portable live admission stays separately gated",()=>{
  it("denies spoofed Origin, Host and unqualified private listener",async()=>{liveEnv();for(const x of [liveReq({},"https://evil.invalid"),liveReq({},"https://buildmind.live","evil.invalid"),liveReq({},"https://buildmind.live","buildmind.live","http://127.0.0.1:9999/api/billing/checkout")])expect((await POST(x)).status).toBe(503);noProvider()});
  it("keeps Ghana checkout held; client price never determines fixed USD",async()=>{liveEnv();expect((await POST(liveReq({country:"GH"}))).status).toBe(503);noProvider();const r=await POST(liveReq({country:"NG",amount:1,founding_member:true}));expect(r.status).toBe(200);expect(await r.json()).toMatchObject({amount_minor:3900,currency:"USD"});expect(F.rpc).toHaveBeenCalledWith("reserve_polar_checkout",expect.objectContaining({p_mode:"live",p_amount_minor:3900}));expect(F.fetch).not.toHaveBeenCalled()});
  it("accepts only verified pinned private listener shape",async()=>{liveEnv();expect((await POST(liveReq({},"https://buildmind.live","buildmind.live","http://0.0.0.0:3000/api/billing/checkout"))).status).toBe(200);expect(F.rpc).toHaveBeenCalledWith("bind_polar_checkout",expect.objectContaining({p_mode:"live"}))});
+ it("admits verified Hostless HTTPS loopback but denies a foreign browser origin first",async()=>{
+  liveEnv();const url="https://localhost:3000/api/billing/checkout";
+  expect((await POST(liveReq({},"https://evil.invalid","buildmind.live",url))).status).toBe(503);noProvider();
+  expect((await POST(liveReq({},"https://buildmind.live","buildmind.live",url))).status).toBe(200);
+  expect(F.rpc).toHaveBeenCalledWith("bind_polar_checkout",expect.objectContaining({p_mode:"live"}));
+ });
  it("does not return Sandbox URL on live mode",async()=>{liveEnv();const original=F.createPolar.getMockImplementation()!;F.createPolar.mockImplementationOnce(async(p)=>({...await original(p),url:"https://sandbox.polar.sh/checkout/fixture"}));const r=await POST(liveReq());expect(r.status).toBe(503);expect(await r.json()).not.toHaveProperty("url");expect(F.rpc).toHaveBeenCalledTimes(1)});
 });

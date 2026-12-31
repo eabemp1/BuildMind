@@ -31,10 +31,16 @@ export function portablePolarLiveRequestAllowed(req:Request,browser:boolean,prob
   if(u.username||u.password||host!=="buildmind.live"||(forward!==null&&forward!=="buildmind.live")||
      (browser&&req.headers.get("origin")!==APP))return false;
   if(u.origin===APP)return true;
-  if((!probe&&process.env.BUILDMIND_POLAR_HOSTLESS_INGRESS_VERIFIED!=="1")||req.headers.get("x-forwarded-proto")!=="https"||u.protocol!=="http:")return false;
+  if((!probe&&process.env.BUILDMIND_POLAR_HOSTLESS_INGRESS_VERIFIED!=="1")||req.headers.get("x-forwarded-proto")!=="https")return false;
   const port=process.env.PORT;
   if(!port||!/^\d{1,5}$/.test(port)||Number(port)<1||Number(port)>65535)return false;
-  return (["0.0.0.0","localhost","127.0.0.1","[::1]"].includes(u.hostname)&&u.port===port)||
-    (u.hostname==="buildmind.live"&&(!u.port||u.port===port));
+  const loopback=["0.0.0.0","localhost","127.0.0.1","[::1]"].includes(u.hostname)&&u.port===port;
+  // Live Hostless proof: HTTPS public traffic becomes an HTTPS loopback URL
+  // on the configured runtime port. Its proxy replaces conflicting forwarded
+  // host/proto and rejects the alternate public alias before reaching Next.
+  // Keep canonical Host AND forwarded Host mandatory for this exact shape.
+  if(u.protocol==="https:")return loopback&&forward==="buildmind.live";
+  if(u.protocol!=="http:")return false;
+  return loopback||(u.hostname==="buildmind.live"&&(!u.port||u.port===port));
  }catch{return false}
 }

@@ -271,6 +271,15 @@ describe("portable live signed ingress remains separately gated",()=>{
   expect((await POST(delivery("order.paid",liveOrder,secret,created,liveUrl,ingress))).status).toBe(200);
   expect(rpc).toHaveBeenCalledWith("apply_polar_paid_after_refund_guard",expect.objectContaining({p_mode:"live",p_quote_verified:true}));
  });
+ it("requires signature at the observed Hostless HTTPS loopback ingress",async()=>{
+  vi.stubEnv("PORT","8000");
+  const {POST}=await import("@/app/api/billing/polar/webhook/route");
+  const loop="https://localhost:8000/api/billing/polar/webhook", proxied={host:"buildmind.live","x-forwarded-host":"buildmind.live","x-forwarded-proto":"https"};
+  expect((await POST(delivery("order.paid",liveOrder,testSandboxKey,created,loop,proxied))).status).toBe(403);
+  expect(rpc).not.toHaveBeenCalled();
+  expect((await POST(delivery("order.paid",liveOrder,secret,created,loop,proxied))).status).toBe(200);
+  expect(rpc).toHaveBeenCalledWith("apply_polar_paid_after_refund_guard",expect.objectContaining({p_mode:"live",p_quote_verified:true}));
+ });
  it.each(["BUILDMIND_POLAR_LIVE_WEBHOOK","BUILDMIND_POLAR_REFUND_PROJECTION"])("fails closed when %s disabled",async(k)=>{vi.stubEnv(k,"0");const {POST}=await import("@/app/api/billing/polar/webhook/route");expect((await POST(delivery("order.paid",liveOrder,secret,created,liveUrl,ingress))).status).toBe(503);expect(rpc).not.toHaveBeenCalled()});
  it("rejects invalid signature and foreign Host independently",async()=>{const {POST}=await import("@/app/api/billing/polar/webhook/route");
   expect((await POST(delivery("order.paid",liveOrder,testSandboxKey,created,liveUrl,ingress))).status).toBe(403);
