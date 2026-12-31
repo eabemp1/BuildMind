@@ -41,7 +41,7 @@ const body = (projectId: string, taskId: string | undefined, over: Record<string
 });
 const send = async (b: Record<string, unknown>) => {
   const r = await save(new Request("http://x/api/ai/reflect-action", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) }));
-  return (await r.json()).data as { notSaved?: boolean; reflectionId?: string };
+  return (await r.json()).data as { notSaved?: boolean; reflectionId?: string; receipt?: { outcome: string; what_tried: string; what_happened: string }; replayed?: boolean; nextAction?: string };
 };
 const reopen = async (projectId: string, dayKey: string, reflectionId?: string) => {
   const r = await saved(new Request(`http://x/api/reflections/saved?projectId=${projectId}&dayKey=${dayKey}${reflectionId ? `&reflectionId=${reflectionId}` : ""}`));
@@ -325,4 +325,21 @@ it("exposes a voice check-in only for an enabled pilot founder and exact project
   h.uid = B;
   expect((await reopen(P1, date)).body.voiceCheckinId).toBeUndefined();
   expect((await reopen(P1, date)).body.checkinId).toBeUndefined();
+});
+
+it("returns the original stored report on a retry with changed content, without coaching or counting it again", async () => {
+  const first = await send(body(P1, T1, { outcome: "partial", what_tried: "Contacted owners", what_happened: "One reply" }));
+  const stored = rows()[0];
+  expect(first.receipt).toMatchObject({ outcome: stored.outcome, what_tried: "Contacted owners", what_happened: "One reply" });
+  expect(first.replayed).toBe(false);
+  const beforeCoach = h.coach.mock.calls.length;
+  const beforeUsage = h.charge.mock.calls.length;
+  const second = await send(body(P1, T1, { outcome: "completed", what_tried: "A different draft", what_happened: "Ten replies" }));
+  expect(second.reflectionId).toBe(first.reflectionId);
+  expect(second.replayed).toBe(true);
+  expect(second.receipt).toMatchObject(first.receipt!);
+  expect(second.nextAction).toBeUndefined();
+  expect(rows()).toHaveLength(1);
+  expect(h.coach.mock.calls.length).toBe(beforeCoach);
+  expect(h.charge.mock.calls.length).toBe(beforeUsage);
 });

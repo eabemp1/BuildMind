@@ -37,6 +37,9 @@ let root: Root | null;
 const reads: URL[] = [];
 let checkin: { action: string; outcome: string } | null;
 const saves: Record<string, unknown>[] = [];
+const loopRequests: Record<string, unknown>[] = [];
+let replyMode: "retry" | "fresh" | "replay";
+let loopReply: Record<string, unknown>;
 const json = (value: unknown) => new Response(JSON.stringify(value));
 const mount = async () => {
   root = createRoot(host);
@@ -59,7 +62,10 @@ beforeEach(() => {
   mocks.persist.mockReset();
   mocks.broadcast.mockReset();
   window.history.replaceState(null, "", `/reflect?project=${PROJECT}&outcome=blocked`);
-  reads.length = saves.length = 0;
+  reads.length = saves.length = loopRequests.length = 0;
+  replyMode = "retry";
+  loopReply = { ok: true, id: "test-loop", due_at: "2026-12-31T14:00:00Z" };
+  window.scrollTo = vi.fn();
   checkin = null;
   vi.stubGlobal("fetch", vi.fn(async (input: string, options?: RequestInit) => {
     const url = new URL(input, window.location.origin);
@@ -71,7 +77,16 @@ beforeEach(() => {
     }
     if (url.pathname === "/api/ai/reflect-action") {
       saves.push(JSON.parse(String(options?.body)));
-      return json({ success: true, data: saves.length === 1 ? {} : { reflectionId: RECEIPT } });
+      const submitted = saves.at(-1)!;
+      const receipt = replyMode === "replay"
+        ? { id: RECEIPT, outcome: "partial", what_tried: "Original report", what_happened: "Original result", created_at: new Date().toISOString() }
+        : { id: RECEIPT, outcome: submitted.outcome, what_tried: submitted.what_tried, what_happened: submitted.what_happened, what_learned: submitted.what_learned, blocker: submitted.blocker, today_action: submitted.todayAction, created_at: new Date().toISOString() };
+      return json({ success: true, data: replyMode === "retry" && saves.length === 1
+        ? {} : { reflectionId: RECEIPT, receipt, replayed: replyMode === "replay" } });
+    }
+    if (url.pathname === "/api/today/loops" && options?.method === "POST") {
+      loopRequests.push(JSON.parse(String(options.body)));
+      return json(loopReply);
     }
     return json({});
   }));
@@ -88,6 +103,61 @@ afterEach(async () => {
 });
 
 describe("saved reflection receipts", () => {
+  it("shows saved report and next suggestion without inventing external evidence or automatically scheduling a reminder", async () => {
+    replyMode = "fresh";
+    await mount();
+    await act(async () => {
+      setField("What did you actually try?", "I contacted café owners");
+      setField("What exactly is blocking you?", "Still waiting for a reply");
+    });
+    expect(host.textContent).toContain("Choose a time if you want a follow-up");
+    const noReminder = [...host.querySelectorAll("button")].find(button => button.textContent === "No reminder");
+    expect(noReminder?.getAttribute("aria-pressed")).toBe("true");
+    await clickSave();
+    expect(loopRequests).toHaveLength(0);
+    expect(host.textContent).toContain("Blocker recorded");
+    expect(host.textContent).toContain("Still waiting for a reply");
+    expect(host.textContent).toContain("From your report");
+    expect(host.textContent).toContain("Suggested next step");
+    expect(host.textContent).not.toContain("Follow-up saved");
+  });
+
+  it.each([true, false])("reports explicit follow-up only when server acknowledged it (confirmed=%s)", async confirmed => {
+    replyMode = "fresh";
+    if (!confirmed) loopReply = { ok: true };
+    await mount();
+    await act(async () => {
+      setField("What did you actually try?", "Contacted café owners");
+      setField("What exactly is blocking you?", "Still waiting for an answer");
+      [...host.querySelectorAll("button")].find(button => button.textContent === "Tomorrow")!.click();
+    });
+    await clickSave();
+    expect(loopRequests).toHaveLength(1);
+    expect(loopRequests[0]).toMatchObject({ projectId: PROJECT, choice: "1d", task_text: "Contacted café owners" });
+    expect(host.textContent).toContain(confirmed ? "Follow-up saved" : "Follow-up not confirmed");
+    expect(host.textContent).toContain("Reflection saved");
+  });
+
+  it("replays the actual persisted report, never the edited draft or another reward/reminder", async () => {
+    replyMode = "replay";
+    await mount();
+    await act(async () => {
+      setField("What did you actually try?", "New unsaved draft");
+      setField("What exactly is blocking you?", "Still waiting for an answer");
+      [...host.querySelectorAll("button")].find(button => button.textContent === "Tomorrow")!.click();
+    });
+    const today = new Date();
+    const dayKey = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,"0")}-${String(today.getDate()).padStart(2,"0")}`;
+    await clickSave();
+    expect(host.textContent).toContain("Reported partial progress");
+    expect(host.textContent).toContain("Original result");
+    expect(host.textContent).not.toContain("New unsaved draft");
+    expect(host.textContent).toContain("No new reminder was requested by this retry");
+    expect(loopRequests).toHaveLength(0);
+    expect(storage.get(`bm_reflection_count_${dayKey}`)).toBeNull();
+    expect(mocks.persist).not.toHaveBeenCalled();
+  });
+
   it("restores the committed check-in and never borrows an unscoped local task", async () => {
     window.history.replaceState(null, "", `/reflect?project=${PROJECT}`);
     storage.setJSON("bm_today_action", { action: "Unscoped advice from another project" });

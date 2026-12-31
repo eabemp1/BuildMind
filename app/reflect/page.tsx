@@ -4,7 +4,6 @@ import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { updateAchievementStats, checkAndUnlockAchievements, getAchievementStats } from "@/lib/achievements";
-import { incrementDailyStreak, getStoredStreak } from "@/lib/plan";
 import { notifyStreakMilestone } from "@/lib/notifications";
 import { trackFunnelStep } from "@/lib/onboarding-analytics";
 import ResolveTest from "@/components/reflect/ResolveTest";
@@ -20,13 +19,13 @@ import TestimonialModal, {
 } from "@/components/TestimonialModal";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { sanitizeOutput } from "@/lib/sanitizeOutput";
-import ReflectionCelebration from "@/components/ReflectionCelebration";
 import { ReflectionField } from "./components/ReflectionField";
 import { ConfidenceSelector } from "./components/ConfidenceSelector";
 import { OutcomePicker, type ReflectionOutcome } from "./components/OutcomePicker";
 import { FollowUpPicker, type FollowUpValue } from "./components/FollowUpPicker";
 import { SignalPicker, type SignalValue } from "./components/SignalPicker";
-import { ReflectionCompletion } from "./components/ReflectionCompletion";
+import { ReflectionCompletion, type FollowUpReceipt, type RecordedActivity } from "./components/ReflectionCompletion";
+import { reflectionReceipt, type ReflectionReceipt } from "@/lib/reflectionReceipt";
 import { effectiveStreak } from "@/lib/streak";
 import { withinUndoWindow } from "@/lib/reflectionUndo";
 import { ReflectionInputMode } from "@/components/reflection/VoiceNoteCapture";
@@ -52,22 +51,6 @@ const OUTCOME_CHIPS: { id: Outcome; label: string; sublabel: string; color: stri
 
 const CONFIDENCE_LABELS = ["", "Lost", "Uncertain", "Steady", "Confident", "Unstoppable"];
 const CONFIDENCE_COLORS = ["", "var(--bm-red)", "var(--bm-amber)", "var(--bm-text2)", "var(--bm-teal)", "var(--bm-accent)"];
-
-function buildFallbackCausality(o: Outcome, n: string, c: number): string {
-  if (o === "completed" && c >= 4) return "You executed with high confidence → tomorrow builds on that momentum and goes one level deeper.";
-  if (o === "completed") return "You got it done → that's the baseline. Tomorrow we sharpen the approach.";
-  if (o === "partial") return "Partial progress is still progress → tomorrow the focus is removing the last blocker.";
-  if (o === "blocked") return n ? `Blocked by: "${n}" → tomorrow the first task is removing this specific obstacle before anything else.` : "You hit a wall → tomorrow starts by naming and removing the obstacle specifically.";
-  return "You gained an insight → tomorrow we apply it. Knowledge without action is just trivia.";
-}
-
-function buildFallbackWitness(o: Outcome, whatTried: string): string {
-  const specific = whatTried?.trim();
-  if (o === "completed") return specific ? `You said you'd try "${specific.slice(0, 60)}" — and you actually did it today.` : "You said you'd do it, and you did — on a day nobody was checking but you.";
-  if (o === "partial") return "You showed up and moved it forward, even without finishing — that's still real progress logged.";
-  if (o === "blocked") return "You hit a wall today and told the system instead of pretending it didn't happen. That matters.";
-  return "Today wasn't a shipped feature, but you're leaving it with something you didn't have this morning.";
-}
 
 function newReflectKey(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `r-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -127,33 +110,25 @@ export default function ReflectPage() {
     } catch { /* ignore */ }
   }, []);
 
-  const NEXT_ACTION_FALLBACK: Record<string, string> = {
-    Idea:       "Tomorrow: find one more person who has this problem and ask them about their current workaround.",
-    Validation: "Tomorrow: convert one opinion into a commitment — time, money, or workflow change.",
-    MVP:        "Tomorrow: put the working link in front of one person you haven't shown it to yet.",
-    Launch:     "Tomorrow: post once, measure the response, iterate the message.",
-    Growth:     "Tomorrow: talk to one churned user.",
-    Revenue:    "Tomorrow: map the biggest drop-off between awareness and payment.",
-  };
   const [todayAction, setTodayAction] = useState("");
   const [history, setHistory] = useState<ReflectionHistoryEntry[]>([]);
   const [showHistory, setShowHistory] = useState(false);
   const [streak, setStreak] = useState(0);
   const [startupStage, setStartupStage] = useState("Idea");
-  const displayNextAction = nextAction || NEXT_ACTION_FALLBACK[startupStage] || "Tomorrow: do the one thing that would most reduce your biggest current risk.";
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [testimonialSource, setTestimonialSource] = useState<TestimonialSource | null>(null);
+  const [testimonialOpen, setTestimonialOpen] = useState(false);
   const [historySynthesis, setHistorySynthesis] = useState<string | null>(null);
   // A "blocked" reflection must say what blocked it: the blocker is what lets the
   // next Today task remove it, and it was empty in every real blocked reflection.
   // Claiming "Nailed it" must say what actually happened; that line (a number, a
   // reply, "nothing yet") is what the next task is built from.
   const canSubmit = outcome !== null && whatTried.trim().length > 0 && (outcome !== "blocked" || blocker.trim().length > 0) && (outcome !== "completed" || whatHappened.trim().length > 0);
-  const [showCelebration, setShowCelebration] = useState(false);
-  const [celebrationMomentum, setCelebrationMomentum] = useState<{ before: number; after: number } | undefined>(undefined);
+  const [receipt, setReceipt] = useState<ReflectionReceipt | null>(null);
+  const [receiptAssessment, setReceiptAssessment] = useState<string[]>([]);
+  const [followUpReceipt, setFollowUpReceipt] = useState<FollowUpReceipt | null>(null);
+  const [recordedActivity, setRecordedActivity] = useState<RecordedActivity | undefined>(undefined);
   const [confidenceAdjustment, setConfidenceAdjustment] = useState<{ before: number; after: number; trend: "up" | "down" | "flat" | "unknown" } | undefined>(undefined);
-  const [celebrationStreak, setCelebrationStreak] = useState(0);
-  const [streakExtended, setStreakExtended] = useState(false);
 
   useEffect(() => {
     // Pre-fill outcome from today page redirect
@@ -197,7 +172,7 @@ export default function ReflectPage() {
               .maybeSingle(),
           ]);
 
-          // Streak: server is always the authority. getStoredStreak() can be
+          // Streak: server is always the authority. Local streak can be
           // stale or 0 cross-device — don't Math.max it against server, just use server.
           // If server has no streak yet (new user), fall back to 0 honestly.
           let resolvedStreak = 0;
@@ -214,10 +189,11 @@ export default function ReflectPage() {
           if (summariesRes.status === "fulfilled" && summariesRes.value.data?.[0]?.startup_stage) {
             setStartupStage(summariesRes.value.data[0].startup_stage);
           }
+          let restoredReceipt = false;
           if (summariesRes.status === "fulfilled" && summariesRes.value.data?.[0]?.id) {
             const pid = summariesRes.value.data[0].id as string;
             setActiveProjectId(pid);
-            await loadSavedReflection(pid);
+            restoredReceipt = (await loadSavedReflection(pid)) === true;
           }
 
           setCheckingDone(false);
@@ -237,7 +213,7 @@ export default function ReflectPage() {
               : 0;
             // Opening an exact saved receipt is a read, not a request for new coaching.
             const receiptView = new URLSearchParams(window.location.search).has("reflectionId");
-            if (!receiptView && reflectionCount >= 5) {
+            if (!receiptView && !restoredReceipt && reflectionCount >= 5) {
               try {
                 const synthRes = await fetch("/api/ai/reflect-synthesis", {
                   method: "POST",
@@ -336,11 +312,13 @@ export default function ReflectPage() {
         }
         return;
       }
+      setReceipt(reflectionReceipt(r));
       setTodayAction(r.today_action ?? "");
-      setOutcome(r.outcome); setWhatTried(r.what_tried ?? ""); setWhatHappened(r.what_happened ?? ""); setWhatLearned(r.what_learned ?? ""); setBlocker(r.blocker ?? "");
+      setOutcome(["completed", "partial", "blocked", "learned"].includes(r.outcome) ? r.outcome : null); setWhatTried(r.what_tried ?? ""); setWhatHappened(r.what_happened ?? ""); setWhatLearned(r.what_learned ?? ""); setBlocker(r.blocker ?? "");
       if (typeof r.confidence === "number") setConfidence(r.confidence);
-      if (withinUndoWindow(String(r.created_at))) setSavedId((cur) => cur ?? r.id); else setLockedEarlier(true);
+      if (withinUndoWindow(String(r.created_at))) setSavedId(r.id); else setLockedEarlier(true);
       setDone(true);
+      return true;
     } catch { setSaveCheckFailed(true); }
   }
 
@@ -361,12 +339,16 @@ export default function ReflectPage() {
         blocker      ? `Blocker: ${blocker}` : "",
       ].filter(Boolean).join(" | ");
 
-      let caus = buildFallbackCausality(outcome, blocker.trim(), confidence);
+      let caus = "";
       let next = "";
-      let witness = buildFallbackWitness(outcome, whatTried);
+      let witness = "";
+      let canonicalReceipt: ReflectionReceipt | null = null;
+      let freshReceipt = false;
+      let confirmedStreak: number | undefined;
       // Only true when the server confirmed the reflection reached the account.
       let savedToAccount = false;
       setSaveError("");
+      setFollowUpReceipt(null);
       try {
         const res = await fetch("/api/ai/reflect-action", {
           method: "POST", headers: { "Content-Type": "application/json" },
@@ -397,7 +379,14 @@ export default function ReflectPage() {
           if (!savedToAccount || !receiptId) throw new Error("Missing saved reflection receipt.");
           // Refresh progress only after the account confirms it saved.
           window.dispatchEvent(new CustomEvent("bm:pulse-refresh"));
-          setSavedId(receiptId);
+          const candidate = reflectionReceipt(payload.receipt);
+          canonicalReceipt = candidate?.id === receiptId ? candidate : null;
+          // Only a newly committed receipt may grant local rewards or request a new follow-up.
+          // A replay may represent an earlier version of this form, never the current edits.
+          freshReceipt = payload.replayed === false && Boolean(canonicalReceipt?.outcome);
+          setReceipt(canonicalReceipt);
+          if (canonicalReceipt && withinUndoWindow(canonicalReceipt.created_at)) setSavedId(receiptId);
+          else if (canonicalReceipt) setLockedEarlier(true);
           setReceiptMissing(false);
           if (activeProjectId) {
             const location = new URL(window.location.href);
@@ -409,20 +398,24 @@ export default function ReflectPage() {
           // Only a confirmed receipt ends this save attempt.
           reflectKeyRef.current = newReflectKey();
           attemptDayRef.current = null;
-          caus = payload.causality || caus;
-          next = payload.nextAction || "";
-          witness = payload.witnessed || witness;
-          // The server downgraded the outcome because the founder's own words
-          // contradicted it ("Nailed it" + "I don't have any users"). Say so.
-          if (payload.outcomeAdjusted?.reason) witness = `${payload.outcomeAdjusted.reason} ${witness}`;
-          const newStreak = typeof payload.streak === "number" ? payload.streak : streak;
-          setStreakExtended(newStreak > streak);
-          setCelebrationStreak(newStreak);
-          setStreak(newStreak);
-          if (payload.momentum) setCelebrationMomentum(payload.momentum);
-          if (payload.autoSignalNote) witness = `${payload.autoSignalNote} ${witness}`;
-          if (payload.signalTrustNote) witness = `${payload.signalTrustNote} ${witness}`;
-          if (payload.confidenceAdjustment) setConfidenceAdjustment(payload.confidenceAdjustment);
+          if (freshReceipt) {
+            caus = typeof payload.causality === "string" ? payload.causality : "";
+            next = typeof payload.nextAction === "string" ? payload.nextAction : "";
+            witness = typeof payload.witnessed === "string" ? payload.witnessed : "";
+            setReceiptAssessment([payload.outcomeAdjusted?.reason, payload.autoSignalNote, payload.signalTrustNote]
+              .filter((note): note is string => typeof note === "string" && Boolean(note.trim())));
+            if (typeof payload.streak === "number") setStreak(payload.streak);
+            const activity: RecordedActivity = {};
+            if (Number.isInteger(payload.confirmedStreak) && payload.confirmedStreak >= 0) {
+              confirmedStreak = payload.confirmedStreak;
+              activity.streak = confirmedStreak;
+            }
+            if (Number.isFinite(payload.momentum?.before) && Number.isFinite(payload.momentum?.after)) {
+              activity.momentum = { before: payload.momentum.before, after: payload.momentum.after };
+            }
+            if (activity.streak !== undefined || activity.momentum) setRecordedActivity(activity);
+            if (payload.confidenceAdjustment) setConfidenceAdjustment(payload.confidenceAdjustment);
+          }
         }
       } catch {}
       if (!savedToAccount) {
@@ -433,7 +426,17 @@ export default function ReflectPage() {
       setCausality(caus);
       setWitnessed(witness);
       setNextAction(next);
-      const entry = { date: Date.now(), outcome, note: richNote, confidence, causality: caus };
+      // A replay confirms the original reflection, but must not inflate local rewards,
+      // write current draft contents into history, or schedule a second reminder.
+      if (!freshReceipt || !canonicalReceipt?.outcome) {
+        storage.set(`bm_reflect_done_${attemptDay}`, "1");
+        if (followUp.choice) setFollowUpReceipt({ status: "replayed" });
+        broadcastTabEvent({ type: "reflection_done", date: attemptDay });
+        setDone(true);
+        return;
+      }
+      const confirmedOutcome = canonicalReceipt.outcome;
+      const entry = { date: Date.now(), outcome: confirmedOutcome, note: richNote, confidence, causality: caus };
       const newHistory = [...history, entry].slice(-30);
       setHistory(newHistory);
       storage.setJSON("bm_reflect_history", newHistory);
@@ -441,7 +444,7 @@ export default function ReflectPage() {
       // account-global Today snapshot or a newer day's completion marker.
       if (attemptDay === reflectDayKey()) {
         persistBehaviorState({
-          today_action: { action: todayAction, outcome, note: richNote, confidence, witnessed, date: attemptDay },
+          today_action: { action: canonicalReceipt.today_action, outcome: confirmedOutcome, note: richNote, confidence, witnessed: witness, date: attemptDay },
           reflect_done_date: attemptDay,
         });
       }
@@ -449,9 +452,10 @@ export default function ReflectPage() {
       updateAchievementStats({ ...stats, reflectionsLogged: (stats.reflectionsLogged ?? 0) + 1 });
       checkAndUnlockAchievements();
 
-      const currentStreakForAchievements = getStoredStreak();
-      updateAchievementStats({ ...getAchievementStats(), streak: currentStreakForAchievements });
-      notifyStreakMilestone(currentStreakForAchievements);
+      if (confirmedStreak !== undefined) {
+        updateAchievementStats({ ...getAchievementStats(), streak: confirmedStreak });
+        notifyStreakMilestone(confirmedStreak);
+      }
 
       trackFunnelStep("first_reflect");
       storage.set(`bm_reflect_done_${attemptDay}`, "1");
@@ -464,42 +468,55 @@ export default function ReflectPage() {
       broadcastTabEvent({ type: "reflection_done", date: attemptDay });
       try { window.dispatchEvent(new CustomEvent("bm:loop-refresh")); } catch { /* status bar catches up on next load */ }
 
-      const currentStreak = getStoredStreak();
-      const modalSource = shouldShowTestimonialModal(currentStreak, outcome, confidence);
+      const modalSource = shouldShowTestimonialModal(confirmedStreak ?? 0, confirmedOutcome, confidence);
       if (modalSource) setTestimonialSource(modalSource);
 
       if (followUp.choice) {
+        const measure = (followUp.measure.trim() || "what came back from this").slice(0, 300);
+        let followUpStatus: FollowUpReceipt = { status: "unconfirmed" };
         try {
-          await fetch("/api/today/loops", {
+          const response = await fetch("/api/today/loops", {
             method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              task_text: (todayAction || whatTried).slice(0, 500),
-              measure: (followUp.measure.trim() || "what came back from this").slice(0, 300),
+              task_text: (canonicalReceipt.today_action || canonicalReceipt.what_tried).slice(0, 500),
+              measure,
               choice: followUp.choice,
               projectId: activeProjectId ?? null,
             }),
+            signal: AbortSignal.timeout(10_000),
           });
-        } catch { /* the reflection is saved; the reminder is best-effort */ }
+          const result = response.ok ? await response.json() : null;
+          // Never display a promise from an HTTP status alone. A duplicate
+          // should report its actual existing due date, not a new requested time.
+          if (result?.ok === true && typeof result.id === "string" && result.id
+            && typeof result.due_at === "string" && Number.isFinite(Date.parse(result.due_at))) {
+            followUpStatus = { status: result.duplicate ? "existing" : "saved", dueAt: result.due_at, measure };
+          }
+        } catch { /* the reflection is saved; the reminder remains unconfirmed */ }
+        setFollowUpReceipt(followUpStatus);
       }
-
       setDone(true);
-      setShowCelebration(true);
     } finally { setSubmitting(false); submitLock.current = false; }
   }
 
   if (checkingDone) return <div aria-busy="true" style={{ maxWidth: 560, margin: "0 auto", padding: "48px clamp(12px, 5vw, 24px)", color: "var(--bm-text3)", fontSize: 14 }}>Checking today&apos;s reflection...</div>;
   if (done) {
     return (
-      <div style={{ maxWidth: 560, margin: "0 auto", padding: "48px clamp(12px, 5vw, 24px)" }}>
-        <ReflectionCelebration
-          open={showCelebration}
-          streak={celebrationStreak}
-          streakExtended={streakExtended}
-          momentum={celebrationMomentum}
-          onDismiss={() => setShowCelebration(false)}
-        />
+      <div style={{ maxWidth: 600, width: "100%", minWidth: 0, margin: "0 auto", padding: "12px clamp(8px, 3vw, 20px) 32px" }}>
+        <ReflectionCompletion
+          receipt={receipt}
+          assessment={receiptAssessment.map(sanitizeOutput)}
+          witnessed={sanitizeOutput(witnessed)}
+          causality={sanitizeOutput(causality)}
+          nextAction={sanitizeOutput(nextAction)}
+          confidenceAdjustment={confidenceAdjustment}
+          followUp={followUpReceipt}
+          activity={recordedActivity}
+          onOverview={() => router.push("/overview")}
+          onToday={() => router.push("/today")}
+          footer={<>
         {!savedId && lockedEarlier && (
-          <p style={{ marginBottom: 12, fontSize: 13, color: "var(--bm-text3)" }}>You already reflected today. A reflection can be undone and rewritten for 30 minutes after saving; after that it stays, because it already counts toward your streak. Tomorrow you can write a new one.</p>
+          <p style={{ marginBottom: 12, fontSize: 13, color: "var(--bm-text3)" }}>You already reflected today. A reflection can be undone and rewritten for 30 minutes after saving. After that it stays in the record. Tomorrow you can write a new one.</p>
         )}
         {savedId && (
           <div style={{ marginBottom: 12, fontSize: 13, color: "var(--bm-text3)" }}>
@@ -511,35 +528,30 @@ export default function ReflectPage() {
                 location.searchParams.delete("reflectionId");
                 location.searchParams.delete("dayKey");
                 window.history.replaceState(null, "", location);
-                setSavedId(null); setDone(false); setShowCelebration(false); setUndoMsg("");
+                setSavedId(null); setReceipt(null); setReceiptAssessment([]); setDone(false); setUndoMsg("");
+                setWitnessed(""); setCausality(""); setNextAction(""); setConfidenceAdjustment(undefined);
+                setFollowUpReceipt(null); setFollowUp({ choice: null, measure: "" });
+                setRecordedActivity(undefined); setTestimonialSource(null); setTestimonialOpen(false);
               } else setUndoMsg(r?.error ?? "Could not undo that.");
             }}>Undo it</button>
             <span style={{ display: "block", marginTop: 2 }}>Undo removes the reflection so you can write it again. It reopens its task and puts your streak back. Momentum and the learning log are not rolled back.</span>
             {undoMsg && <span role="alert" style={{ display: "block", color: "var(--bm-red)" }}>{undoMsg}</span>}
           </div>
         )}
-        <ReflectionCompletion
-          witnessed={sanitizeOutput(witnessed)}
-          causality={sanitizeOutput(causality)}
-          answers={[
-            { label: "What you tried", text: whatTried },
-            { label: "What happened", text: whatHappened },
-            { label: "What you learned", text: whatLearned },
-            { label: "What blocked you", text: blocker },
-          ].filter((a) => a.text.trim())}
-          nextAction={sanitizeOutput(displayNextAction)}
-          confidenceAdjustment={confidenceAdjustment}
-          onOverview={() => router.push("/overview")}
-          onToday={() => router.push("/today")}
+        {testimonialSource && (
+          <button type="button" className="min-h-9 text-sm text-[var(--bm-text2)] underline" onClick={() => setTestimonialOpen(true)}>Share feedback on BuildMind</button>
+        )}
+          </>}
         />
 
-        {testimonialSource && (
+        {testimonialOpen && testimonialSource && (
           <TestimonialModal
             source={testimonialSource}
             streak={streak}
             stage={startupStage}
             onClose={() => {
               markTestimonialAsked(testimonialSource);
+              setTestimonialOpen(false);
               setTestimonialSource(null);
             }}
           />
