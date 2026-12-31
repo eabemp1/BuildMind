@@ -82,6 +82,7 @@ import { buildWhyThis, whyThisMarkdown } from "@/lib/whyThis";
 import { UIModeToggle } from "@/components/ui/UIModeToggle";
 import { RadialGauge } from "@/components/charts/RadialGauge";
 import { FounderBrief, summarizeFounderBrief } from "./components/FounderBrief";
+import { EvidenceMilestonePanel } from "./components/EvidenceMilestonePanel";
 import { PendingCheckInReceipt, lookupCheckInReceipt, type PendingTodayCheckIn } from "./components/PendingCheckInReceipt";
 
 type Outcome = "completed" | "blocked" | "partial" | "learned";
@@ -2940,6 +2941,7 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
         </div>
         <TrackedLinks projectId={project?.id} suggestedSource={inferSource(actionData?.action)} nudge={needsTrackedLink(actionData?.action)} />
       </motion.div>
+      {userId && activeProjectId && <EvidenceMilestonePanel userId={userId} projectId={activeProjectId} />}
       </>} details={<>
       {/* Critical risks are named in the compact visible summary in both modes.
           The complete alert, evidence and recommended response are retained here. */}

@@ -10,6 +10,9 @@ on:
       - 'middleware.ts'
       - 'next.config.mjs'
       - 'app/api/progress/recorded/**'
+      - 'app/api/progress/milestones/**'
+      - 'lib/evidenceMilestones.ts'
+      - 'app/today/components/EvidenceMilestonePanel.tsx'
       - 'lib/founderIntelligence.ts'
       - 'lib/today/reportedBlocker.ts'
 permissions:
