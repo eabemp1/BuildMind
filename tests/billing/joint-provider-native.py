@@ -146,3 +146,39 @@ if sys.argv[1]=="committed":
     eq(sql(first(212,checkout=952,amount=4200),True),"applied","fixed net amount plus lawful tax accepted by route")
     eq(sql("SELECT has_function_privilege('authenticated','public.apply_polar_committed_first_order(text,text,text,text,timestamptz,uuid,text,text,text,timestamptz,timestamptz,integer,text,boolean,text,text,boolean)','EXECUTE')::text"),"false","authenticated cannot call committed projector")
     print("PASS: committed initial-order admission proof",flush=True)
+
+if sys.argv[1]=="refunds":
+    product=uid(990)
+    def reserve_polar(n):
+        return f"SELECT public.reserve_polar_checkout('{uid(n)}','{uid(n)}','u{n}@example.invalid','live','{product}',3900,'USD')"
+    def bind(n,checkout):
+        return f"SELECT public.bind_polar_checkout('{uid(n)}','{uid(n)}','live','{product}','{uid(checkout)}')"
+    def paid(n,checkout,tag=None,cycle=False):
+        tag=tag or str(n)
+        start="date_trunc('day',now())+interval '29 days'" if cycle else "date_trunc('day',now())-interval '1 day'"
+        end="date_trunc('day',now())+interval '59 days'" if cycle else "date_trunc('day',now())+interval '29 days'"
+        reason="subscription_cycle" if cycle else "subscription_create"
+        return f"SELECT public.apply_polar_paid_after_refund_guard('committed-event-{tag}','committed-order-{tag}','order.paid','{reason}',{start},'{uid(n)}','polar-{n}','customer-{n}','{product}',{start},{end},3900,'USD',false,'live','{uid(checkout)}',true)"
+    def refund(n,event,order=None,amount=3900,full="true",owner=None):
+        return f"SELECT public.apply_polar_order_refund('live','refund-{event}','committed-order-{order or n}','{uid(owner or n)}','polar-{n}','customer-{n}','{product}',{amount},0,3900,{full},now())"
+    eq(sql(refund(211,"partial",amount=500,full="false"),True),"partial","partial signed refund preserves access")
+    eq(canonical(211),"polar:builder:active","partial refund preserves paid plan")
+    eq(sql(refund(211,"foreign",owner=213),True),"ownership_mismatch","foreign actual order refund cannot remove Builder")
+    eq(sql(refund(211,"full"),True),"refunded","full signed exact current order refund")
+    eq(canonical(211),"polar:free:active","exact full refund removed paid plan without rewriting lifecycle")
+    eq(sql(refund(211,"full"),True),"duplicate","duplicate full refund idempotent")
+    eq(sql(paid(211,950),True),"refunded","delayed original first order cannot restore refunded plan")
+    eq(sql(paid(211,950,tag="211-next",cycle=True),True),"applied","future exact independently paid cycle restores access")
+    eq(sql(refund(211,"late-old"),True),"refunded","late refund old order records history")
+    eq(canonical(211),"polar:builder:active","old refund cannot evict later paid cycle")
+    for n,c in [(213,953),(214,954)]:
+        eq(sql(reserve_polar(n),True),"reserved","fresh exact reservation "+str(n))
+        eq(sql(bind(n,c),True),"bound","fresh exact checkout bound "+str(n))
+    race("refund_before_paid",refund(213,"first"),paid(213,953),"refunded",{"refunded"},None)
+    eq(canonical(213),"","no entitlement when full refund delivered first")
+    eq(rows("polar_entitlement_receipts",213),"0","full refund precludes delayed first paid receipt")
+    race("paid_before_refund",paid(214,954),refund(214,"second"),"applied",{"refunded"},None)
+    eq(canonical(214),"polar:free:active","paid-first then full refund removes only exact plan")
+    eq(sql("SELECT has_function_privilege('authenticated','public.apply_polar_order_refund(text,text,text,uuid,text,text,text,integer,integer,integer,boolean,timestamptz)','EXECUTE')::text"),"false","refund projector restricted to service")
+    eq(sql("SELECT has_table_privilege('anon','public.polar_refund_receipts','SELECT')::text"),"false","refund ledger private")
+    print("PASS: independent full-refund/paid lock races and exact-order projection",flush=True)

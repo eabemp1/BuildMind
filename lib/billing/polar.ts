@@ -1,5 +1,6 @@
 import { Polar } from "@polar-sh/sdk";
 import { hasPolarSandboxPreview, isPolarSandboxContext, portablePolarSandboxRequested, portablePolarSandboxConfig } from "./polarPreview";
+import { portablePolarLiveConfig,portablePolarLiveRequested } from "./polarLive";
 import { tierPriceCents } from "./regionalPricing";
 
 /**
@@ -22,6 +23,7 @@ let _polar: { client: Polar; accessToken: string; server: "sandbox" | "productio
 export function getPolarClient(): Polar {
   const sandbox = isPolarSandboxContext();
   const portable = portablePolarSandboxRequested() ? portablePolarSandboxConfig() : null;
+  if (portablePolarLiveRequested() && !portablePolarLiveConfig()) throw new Error("[polar] Production configuration is held");
   if (sandbox && !hasPolarSandboxPreview()) {
     throw new Error("[polar] Polar Sandbox must be explicit and use the configured staging database in Preview");
   }
@@ -71,20 +73,22 @@ export type CreatePolarCheckoutParams = {
 export async function createPolarCheckout(params: CreatePolarCheckoutParams) {
   const polar = getPolarClient();
   const portable = portablePolarSandboxRequested() ? portablePolarSandboxConfig() : null;
-  if (portable) {
+  const live = portablePolarLiveRequested() ? portablePolarLiveConfig() : null;
+  const pinned = portable ?? live;
+  if (pinned) {
     const expected = tierPriceCents("standard", false, "builder");
-    if (params.userId !== portable.qaUserId || params.successUrl !== portable.origin + "/upgrade" ||
+    if ((portable && params.userId !== portable.qaUserId) || (live && !live.checkoutEnabled) || params.successUrl !== pinned.origin + "/upgrade" ||
         params.amountCents !== expected || params.plan !== "builder" || params.isFoundingMember ||
-        params.priceTier !== "standard") throw new Error("[polar] Unqualified Sandbox checkout");
+        params.priceTier !== "standard") throw new Error("[polar] Unqualified Sandbox checkout or held live checkout");
     // Verify actual provider catalog price before creating a test checkout.
     // Do not infer a price from the UI, use overrides, or accept ambiguous price choices.
-    const product = await polar.products.get({ id: portable.productId });
+    const product = await polar.products.get({ id: pinned.productId });
     const record = product as unknown as Record<string, unknown>;
     const prices = Array.isArray(record.prices) ? record.prices : [];
     const active = prices.filter((price: unknown) => price && typeof price === "object" &&
       (price as Record<string, unknown>).isArchived === false);
     const price = active[0] as Record<string, unknown> | undefined;
-    if (record.id !== portable.productId || record.isArchived !== false || record.isRecurring !== true ||
+    if (record.id !== pinned.productId || record.isArchived !== false || record.isRecurring !== true ||
         record.recurringInterval !== "month" || record.recurringIntervalCount !== 1 ||
         active.length !== 1 || prices.some((v: unknown) => !v || typeof v !== "object" ||
           typeof (v as Record<string, unknown>).isArchived !== "boolean") ||
@@ -92,7 +96,7 @@ export async function createPolarCheckout(params: CreatePolarCheckoutParams) {
       throw new Error("[polar] Sandbox catalog price is not verified");
     }
     return polar.checkouts.create({
-      products: [portable.productId], allowTrial: false, allowDiscountCodes: false, customerEmail: params.email,
+      products: [pinned.productId], allowTrial: false, allowDiscountCodes: false, customerEmail: params.email,
       externalCustomerId: params.userId, successUrl: params.successUrl + "?checkout_id={CHECKOUT_ID}",
       metadata: { user_id: params.userId, plan: "builder", founding_member: false, price_tier: "standard", ...(params.attemptId ? { buildmind_attempt_id: params.attemptId } : {}) },
     });

@@ -3,10 +3,11 @@
  * Do not set the literal false until the shared payment-receipt paths are qualified.
  * Does not cancel subscriptions, disable merchant-side renewal, or revoke keys.
  */
+import { portablePolarLiveRequested } from "./polarLive";
 import { portablePolarSandboxRequested } from "./polarPreview";
 
 export function paystackPaymentsPaused(): boolean {
-  if (portablePolarSandboxRequested() || process.env.POLAR_SERVER?.trim() === "sandbox") return true;
+  if (portablePolarLiveRequested() || portablePolarSandboxRequested() || process.env.POLAR_SERVER?.trim() === "sandbox") return true;
   return process.env.PAYSTACK_PAYMENT_PAUSED !== "false";
 }
 export const PAYSTACK_CHECKOUT_PAUSED_MESSAGE =

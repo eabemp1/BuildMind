@@ -7,13 +7,14 @@ on:
       - 'supabase/migrations/20261230101500_paystack_receipt_integrity.sql'
       - 'supabase/migrations/20261231162000_joint_checkout_admission.sql'
       - 'supabase/migrations/20261231174000_polar_committed_first_order.sql'
+      - 'supabase/migrations/20261231182000_polar_refund_receipts.sql'
       - 'tests/billing/joint-provider-native.py'
       - '.github/workflows/joint-billing-native.yml'
 permissions:
   contents: read
 jobs:
   joint-disposable-postgres:
-    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'test/current-founder-billing-portable-20261231' || github.head_ref == 'test/current-payment-240-commitment-20261231')
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'test/current-founder-billing-portable-20261231' || github.head_ref == 'test/current-payment-240-commitment-20261231' || github.head_ref == 'test/polar-hostless-live-20261231')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     services:
@@ -66,3 +67,10 @@ jobs:
           test "$PGDATABASE" = buildmind_joint_billing_fixture
           psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261231174000_polar_committed_first_order.sql
           python3 tests/billing/joint-provider-native.py committed
+      - name: Qualify signed refund races and exact-order entitlement on disposable database
+        run: |
+          set -euo pipefail
+          test "$PGHOST" = 127.0.0.1
+          test "$PGDATABASE" = buildmind_joint_billing_fixture
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261231182000_polar_refund_receipts.sql
+          python3 tests/billing/joint-provider-native.py refunds

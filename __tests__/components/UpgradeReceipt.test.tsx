@@ -40,4 +40,16 @@ describe("upgrade page protects payment handoff",()=>{
     m.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ok:true,plan:"free",test:true}),{status:200}));
     await render("?reference=test-ref");expect(m.replace).not.toHaveBeenCalled();expect(button(/Verify previous payment/)).toBeDefined();
   });
+  it("shows fixed USD quote before redirecting to exact live Polar origin",async()=>{
+    m.fetch.mockResolvedValueOnce(new Response(JSON.stringify({url:"https://polar.sh/checkout/fixture",currency:"USD",amount_minor:3900}),{status:200}));
+    await render();await act(async()=>button(/Upgrade to Builder/).click());expect(host.textContent).toContain("USD 39.00");expect(button(/Continue to Polar/)).toBeDefined();expect(window.location.pathname).toBe("/upgrade");
+  });
+  it("rejects a returned unqualified live or mismatching URL",async()=>{
+    m.fetch.mockResolvedValueOnce(new Response(JSON.stringify({url:"https://sandbox.polar.sh/checkout/fixture",currency:"USD",amount_minor:3900}),{status:200}));
+    await render();await act(async()=>button(/Upgrade to Builder/).click());expect(button(/Payment held/).disabled).toBe(true);
+  });
+  it("Polar return checks authenticated canonical receipt without starting another checkout",async()=>{
+    m.fetch.mockResolvedValueOnce(new Response(JSON.stringify({authenticated:true,plan:"builder",basePlan:"free"}),{status:200}));
+    await render("?checkout_id=00000000-0000-4000-8000-000000000099");expect(m.fetch.mock.calls[0][0]).toBe("/api/billing/status");expect(m.replace).not.toHaveBeenCalled();expect(button(/Check payment status/)).toBeDefined();expect(host.textContent).toContain("Do not pay again");
+  });
 });

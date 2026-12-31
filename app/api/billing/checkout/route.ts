@@ -7,6 +7,7 @@ import { paystackPaymentsPaused,PAYSTACK_CHECKOUT_PAUSED_MESSAGE } from "@/lib/b
 import { effectiveTier,normalizeCountryCode,tierPriceCents } from "@/lib/billing/regionalPricing";
 import { createPolarCheckout } from "@/lib/billing/polar";
 import { isPolarSandboxContext,polarSandboxCheckoutOrigin,polarSandboxRequestAllowed, polarSandboxProductId, portablePolarSandboxRequested } from "@/lib/billing/polarPreview";
+import { portablePolarLiveConfig,portablePolarLiveRequested,portablePolarLiveRequestAllowed } from "@/lib/billing/polarLive";
 import { providerConfig,configuredQuote,initializeCommittedCheckout,PaymentHeld,uuid } from "@/lib/billing/paystackReceipts";
 
 const json=(body:object,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"no-store"}});
@@ -19,6 +20,37 @@ function callbackOrigin():string|null {
   } catch { return null; }
 }
 
+async function committedPolar(user:{id:string;email:string},origin:string,productId:string|undefined,mode:"test"|"live"){
+      const amount=tierPriceCents("standard",false,"builder");
+      if(!productId||!uuid(productId)||!uuid(user.id)||amount!==3900) return internationalHold();
+      const attemptId=randomUUID(), email=user.email.trim().toLowerCase();
+      const uncertain=()=>json({hold:true,error:"Checkout could not be confirmed. Please do not start another payment; contact support."},503);
+      try {
+        const admin=createAdminClient();
+        const {data:reserved,error:reserveError}=await admin.rpc("reserve_polar_checkout",{
+          p_user_id:user.id,p_attempt_id:attemptId,p_email:email,p_mode:mode,
+          p_product_id:productId,p_amount_minor:amount,p_currency:"USD",
+        });
+        if(reserveError) return uncertain();
+        if(["existing_attempt","existing_subscription","legacy_or_other_provider"].includes(String(reserved)))
+          return json({hold:true,error:"An existing payment attempt or subscription needs verification. Please contact support rather than starting another payment."},409);
+        if(reserved!=="reserved") return uncertain();
+        const checkout=await createPolarCheckout({userId:user.id,email,successUrl:`${origin}/upgrade`,amountCents:amount,plan:"builder",isFoundingMember:false,priceTier:"standard",attemptId});
+        const checkoutUrl=new URL(checkout.url);
+        if(!uuid(checkout.id)||checkout.productId!==productId||checkout.externalCustomerId!==user.id||
+          checkout.metadata?.buildmind_attempt_id!==attemptId||checkout.amount!==amount||
+          checkout.currency.toUpperCase()!=="USD"||checkout.allowTrial!==false||checkout.allowDiscountCodes!==false||
+          checkout.discountId!==null||checkout.discountAmount!==0||checkout.netAmount!==amount||
+          checkout.status!=="open"||checkoutUrl.protocol!=="https:"||checkoutUrl.username||checkoutUrl.password||
+          checkoutUrl.origin!==(mode==="test"?"https://sandbox.polar.sh":"https://polar.sh")||!checkoutUrl.pathname.startsWith("/checkout/")) return uncertain();
+        const {data:bound,error:bindError}=await admin.rpc("bind_polar_checkout",{
+          p_user_id:user.id,p_attempt_id:attemptId,p_mode:mode,p_product_id:productId,p_checkout_id:checkout.id,
+        });
+        if(bindError||!["bound","duplicate"].includes(String(bound))) return uncertain();
+        return json({url:checkout.url,plan:"builder",recurring:true,currency:"USD",tier:"standard",amount_minor:amount,...(mode==="test"?{test:true}:{})});
+      } catch { return uncertain(); }
+}
+
 export async function POST(req:Request) {
   try {
     const ipLimit=await rateLimitAsync("checkout:ip:"+getClientIp(req),30,15*60*1000,{failClosed:true});
@@ -28,8 +60,16 @@ export async function POST(req:Request) {
     if(error||!user?.email||!user.id) return json({error:"Not authenticated"},401);
     const userLimit=await rateLimitAsync("checkout:user:"+user.id,10,15*60*1000,{failClosed:true});
     if(!userLimit.ok) return json({error:"Too many checkout attempts. Try again shortly."},429);
-    // Only the already explicitly isolated Preview fixture can choose Polar.
-    // Live international checkout stays held: no cross-provider checkout admission yet.
+    // Portable live and Sandbox are mutually exclusive configurations.
+    // Ghana checkout remains held independently; no client country sets price.
+    if(portablePolarLiveRequested()){
+      const live=portablePolarLiveConfig();
+      const body=await req.json().catch(()=>({}));
+      if(gh(body?.country))return json({error:PAYSTACK_CHECKOUT_PAUSED_MESSAGE},503);
+      if(!live?.checkoutEnabled||!paystackPaymentsPaused()||!portablePolarLiveRequestAllowed(req,true)||!user.email_confirmed_at)
+        return internationalHold();
+      return committedPolar({id:user.id,email:user.email},live.origin,live.productId,"live");
+    }
     if(isPolarSandboxContext()) {
       const origin=polarSandboxCheckoutOrigin();
       if(!origin||!polarSandboxRequestAllowed(req,user.id)) {
@@ -51,38 +91,7 @@ export async function POST(req:Request) {
         }
         return json({error:"Sandbox checkout is not available on this preview."},503);
       }
-      // A provider session is payable even if another provider already has an
-      // outstanding link. Reserve under the shared DB owner lock BEFORE creating
-      // it, then expose only the verified, durably bound provider response.
-      const productId=polarSandboxProductId();
-      const amount=tierPriceCents("standard",false,"builder");
-      if(!productId||!uuid(productId)||!uuid(user.id)||amount!==3900) return internationalHold();
-      const attemptId=randomUUID(), email=user.email.trim().toLowerCase();
-      const uncertain=()=>json({hold:true,error:"Checkout could not be confirmed. Please do not start another payment; contact support."},503);
-      try {
-        const admin=createAdminClient();
-        const {data:reserved,error:reserveError}=await admin.rpc("reserve_polar_checkout",{
-          p_user_id:user.id,p_attempt_id:attemptId,p_email:email,p_mode:"test",
-          p_product_id:productId,p_amount_minor:amount,p_currency:"USD",
-        });
-        if(reserveError) return uncertain();
-        if(["existing_attempt","existing_subscription","legacy_or_other_provider"].includes(String(reserved)))
-          return json({hold:true,error:"An existing payment attempt or subscription needs verification. Please contact support rather than starting another payment."},409);
-        if(reserved!=="reserved") return uncertain();
-        const checkout=await createPolarCheckout({userId:user.id,email,successUrl:`${origin}/upgrade`,amountCents:amount,plan:"builder",isFoundingMember:false,priceTier:"standard",attemptId});
-        const checkoutUrl=new URL(checkout.url);
-        if(!uuid(checkout.id)||checkout.productId!==productId||checkout.externalCustomerId!==user.id||
-          checkout.metadata?.buildmind_attempt_id!==attemptId||checkout.amount!==amount||
-          checkout.currency.toUpperCase()!=="USD"||checkout.allowTrial!==false||checkout.allowDiscountCodes!==false||
-          checkout.discountId!==null||checkout.discountAmount!==0||checkout.netAmount!==amount||
-          checkout.status!=="open"||checkoutUrl.protocol!=="https:"||checkoutUrl.username||checkoutUrl.password||
-          checkoutUrl.origin!=="https://sandbox.polar.sh"||!checkoutUrl.pathname.startsWith("/checkout/")) return uncertain();
-        const {data:bound,error:bindError}=await admin.rpc("bind_polar_checkout",{
-          p_user_id:user.id,p_attempt_id:attemptId,p_mode:"test",p_product_id:productId,p_checkout_id:checkout.id,
-        });
-        if(bindError||!["bound","duplicate"].includes(String(bound))) return uncertain();
-        return json({url:checkout.url,plan:"builder",recurring:true,currency:"USD",tier:"standard",test:true});
-      } catch { return uncertain(); }
+      return committedPolar({id:user.id,email:user.email},origin,polarSandboxProductId(),"test");
     }
     const body=await req.json().catch(()=>({}));
     const header=req.headers.get("x-vercel-ip-country");

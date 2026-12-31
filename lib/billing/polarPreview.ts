@@ -1,3 +1,4 @@
+import { portablePolarLiveConfig,portablePolarLiveRequested } from "./polarLive";
 /**
  * Server-only Polar deployment gate. Vercel's old isolated fixture remains
  * supported. A portable Sandbox is a different, explicitly configured mode;
@@ -116,6 +117,7 @@ export function polarSandboxProductId(): string | undefined {
 
 /** Portable production is deliberately not activated by this Sandbox-only change. */
 export function hasPolarLiveBilling(): boolean {
+  if(portablePolarLiveRequested()) return Boolean(portablePolarLiveConfig()?.webhookEnabled);
   return !isPolarSandboxContext() && process.env.VERCEL_ENV === "production" &&
     clean(process.env.POLAR_SERVER) === "production" && process.env.POLAR_LIVE_BILLING === "1";
 }

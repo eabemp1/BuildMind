@@ -71,7 +71,7 @@ describe("buildDataExport: user isolation", () => {
     const admin = fakeAdmin();
     await buildDataExport(admin, { id: "u" });
     const read = new Set(admin.calls.map((c: any) => c.table));
-    for (const t of ["integrations", "push_subscriptions", "radar_feeds", "polar_checkout_commitments"]) expect(read.has(t)).toBe(false);
+    for (const t of ["integrations", "push_subscriptions", "radar_feeds", "polar_checkout_commitments", "polar_refund_receipts"]) expect(read.has(t)).toBe(false);
   });
 });
 

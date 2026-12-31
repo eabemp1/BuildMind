@@ -49,7 +49,8 @@ export default function UpgradePage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [payInGhs, setPayInGhs] = useState(false);
-  const [quote, setQuote] = useState<{ url: string; amount: number; test: boolean } | null>(null);
+  const [quote, setQuote] = useState<{ url: string; amount: number; test: boolean; currency:"GHS"|"USD" } | null>(null);
+  const [polarReturn,setPolarReturn]=useState(false);
   const [callbackRef, setCallbackRef] = useState<string | null>(null);
   const [callbackChecked, setCallbackChecked] = useState(false);
   const [paymentHeld, setPaymentHeld] = useState(false);
@@ -70,13 +71,32 @@ export default function UpgradePage() {
     finally { setLoading(false); }
   }
 
+  async function verifyPolarReturn(){
+    setLoading(true);setError(null);
+    try{
+      const res=await fetch("/api/billing/status",{cache:"no-store"});
+      const data=await res.json();
+      if(res.ok&&data.authenticated===true&&data.basePlan==="builder"&&data.billingProvider==="polar"&&data.billingStatus==="active")router.replace("/overview");
+      else setError("Your Polar payment is awaiting confirmation. Do not pay again. Check payment status shortly or contact support.");
+    }catch{setError("Payment could not be verified. Do not pay again; contact support.");}
+    finally{setLoading(false);}
+  }
+
   useEffect(() => {
     if (callbackStarted.current) return;
     callbackStarted.current = true;
     const params = new URLSearchParams(window.location.search);
     const reference = params.get("reference") ?? params.get("trxref");
     const alternate = params.get("trxref");
+    const polarCheckout=params.get("checkout_id");
     setCallbackChecked(true);
+    if(polarCheckout!==null){
+      setPaymentHeld(true);
+      if(reference||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(polarCheckout)){
+        setError("Payment reference could not be verified. Do not pay again; contact support.");return;
+      }
+      setPolarReturn(true);void verifyPolarReturn();return;
+    }
     if (reference) {
       setPaymentHeld(true);
       if (!/^[A-Za-z0-9._=-]{1,120}$/.test(reference) || (alternate && alternate !== reference)) {
@@ -99,6 +119,7 @@ export default function UpgradePage() {
 
   async function handleUpgrade() {
     if (callbackRef) { await verifyExisting(callbackRef); return; }
+    if(polarReturn){await verifyPolarReturn();return;}
     if (paymentHeld || !callbackChecked) return;
     if (quote) { window.location.assign(quote.url); return; }
     setLoading(true);
@@ -120,10 +141,14 @@ export default function UpgradePage() {
             setPaymentHeld(true);
             throw new Error("Checkout price could not be confirmed. Do not start another payment; contact support.");
           }
-          setQuote({ url: destination.href, amount: data.amount_minor!, test: data.test === true });
+          setQuote({ url: destination.href, amount: data.amount_minor!, test: data.test === true,currency:"GHS" });
         } else {
-          // Existing international checkout flow, when independently qualified.
-          window.location.href = data.url;
+          const expected=data.test===true?"https://sandbox.polar.sh":"https://polar.sh";
+          if(destination.origin!==expected||destination.username||destination.password||
+             !destination.pathname.startsWith("/checkout/")||data.currency!=="USD"||data.amount_minor!==3900){
+            setPaymentHeld(true);throw new Error("Checkout price could not be confirmed. Do not start another payment; contact support.");
+          }
+          setQuote({url:destination.href,amount:data.amount_minor,test:data.test===true,currency:"USD"});
         }
       } else {
         if (res.status === 409 || data.hold) setPaymentHeld(true);
@@ -166,7 +191,7 @@ export default function UpgradePage() {
             letterSpacing: "-0.04em", color: "var(--bm-text)", lineHeight: 1.1,
             margin: "0 0 clamp(10px, 2vw, 14px)" }}>
             The full execution system.<br />
-            <span style={{ color: "var(--bm-accent)" }}><Price kind="month" />.</span>
+            <span style={{ color: "var(--bm-accent)" }}>{payInGhs?<Price kind="month"/>:"$39/month"}.</span>
           </h1>
           <p style={{ fontSize: "clamp(13px, 2.5vw, 15px)", color: "var(--bm-text2)",
             lineHeight: 1.7, maxWidth: 420, margin: "0 auto" }}>
@@ -215,11 +240,11 @@ export default function UpgradePage() {
             <span style={{ fontFamily: "'Syne', sans-serif",
               fontSize: "clamp(32px, 8vw, 44px)", fontWeight: 900,
               color: "var(--bm-text)", letterSpacing: "-0.04em" }}>
-              <Price kind="amount" />
+              {payInGhs?<Price kind="amount"/>:"$39"}
             </span>
             <span style={{ fontSize: 14, color: "var(--bm-text3)" }}>/month</span>
           </div>
-          <RegionalNote />
+          {payInGhs?<RegionalNote/>:null}
           <p style={{ fontSize: 12, color: "var(--bm-text4)", marginBottom: "clamp(16px, 3vw, 20px)" }}>
             Cancel anytime. No contracts.
           </p>
@@ -240,24 +265,24 @@ export default function UpgradePage() {
           )}
           {quote && (
             <p role="status" style={{ fontSize: 13, color: "var(--bm-text2)", marginBottom: 12 }}>
-              {quote.test ? "Test checkout amount (no live entitlement):" : "Verified monthly charge:"} GHS {(quote.amount / 100).toFixed(2)}. Continue only if this amount is correct.
+              {quote.test ? "Test checkout amount (no live entitlement):" : "Verified monthly catalog price:"} {quote.currency} {(quote.amount / 100).toFixed(2)}. {quote.currency==="USD"?"Applicable taxes are shown by Polar. ":""}Continue only if this amount is correct.
             </p>
           )}
           <button
             onClick={() => void handleUpgrade()}
-            disabled={loading || !callbackChecked || (paymentHeld && !callbackRef)}
+            disabled={loading || !callbackChecked || (paymentHeld && !callbackRef && !polarReturn)}
             style={{ width: "100%", padding: "clamp(13px, 3vw, 16px) 0",
               borderRadius: 12, border: "none",
-              background: loading || (paymentHeld && !callbackRef) ? "var(--bm-bg3)" : "var(--bm-accent)",
-              color: loading || (paymentHeld && !callbackRef) ? "var(--bm-text3)" : "#000",
+              background: loading || (paymentHeld && !callbackRef && !polarReturn) ? "var(--bm-bg3)" : "var(--bm-accent)",
+              color: loading || (paymentHeld && !callbackRef && !polarReturn) ? "var(--bm-text3)" : "#000",
               fontFamily: "inherit", fontSize: "clamp(14px, 2.5vw, 16px)", fontWeight: 700,
-              cursor: loading || (paymentHeld && !callbackRef) ? "not-allowed" : "pointer",
+              cursor: loading || (paymentHeld && !callbackRef && !polarReturn) ? "not-allowed" : "pointer",
               display: "flex", alignItems: "center", justifyContent: "center", gap: 8,
               transition: "all 0.15s" }}>
             {loading
-              ? <><Loader2 size={16} className="animate-spin" /> {callbackRef ? "Verifying payment..." : "Preparing checkout..."}</>
-              : callbackRef ? "Verify previous payment" : paymentHeld ? "Payment held for verification"
-              : quote ? <>Continue to Paystack <ArrowRight size={14} /></> : <><Zap size={15} /> Upgrade to Builder <ArrowRight size={14} /></>}
+              ? <><Loader2 size={16} className="animate-spin" /> {callbackRef||polarReturn ? "Verifying payment..." : "Preparing checkout..."}</>
+              : callbackRef ? "Verify previous payment" : polarReturn ? "Check payment status" : paymentHeld ? "Payment held for verification"
+              : quote ? <>Continue to {quote.currency==="USD"?"Polar":"Paystack"} <ArrowRight size={14} /></> : <><Zap size={15} /> Upgrade to Builder <ArrowRight size={14} /></>}
           </button>
 
           <div style={{ display: "flex", alignItems: "center", justifyContent: "center",

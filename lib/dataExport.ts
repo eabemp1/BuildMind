@@ -123,6 +123,7 @@ export const EXCLUDED_TABLES: ReadonlyArray<{ table: string; reason: string }> =
   { table: "chatgpt_mcp_link_attempts", reason: "Temporary, single-use connection verification state; active grant and revocation metadata are exported separately." },
   { table: "integrations", reason: "Holds the access keys for apps you connected. Keys are never exported." },
   { table: "polar_entitlement_receipts", reason: "Internal delivery receipts prevent duplicate billing events. Your subscription status is exported separately." },
+  { table: "polar_refund_receipts", reason: "Protected internal signed adjustment receipts prevent duplicate or out-of-order entitlement changes. Refund invoices and receipts are available in the Polar customer portal." },
   { table: "polar_checkout_commitments", reason: "Internal checkout reservations and provider checkout identifiers protect against repeat charges and are not exported. Your subscription status is exported separately." },
   { table: "paystack_payment_notice_outbox", reason: "Internal delivery deduplication for verified payment notices. Your actual payment receipts and refund history are exported separately." },
   { table: "push_subscriptions", reason: "Holds your browser or phone's push-notification keys. Not useful as data and sensitive." },

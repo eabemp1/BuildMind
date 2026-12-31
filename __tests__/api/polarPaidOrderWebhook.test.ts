@@ -222,9 +222,57 @@ describe("portable Sandbox signed ingress",()=>{
     expect((await POST(delivery("order.paid",portableOrder,testSandboxKey,created,listener,renderTestHeaders()))).status).toBe(200);
     expect(rpc).toHaveBeenCalledOnce();
   });
+  it("portable signed refund is projected only for the exact owner/order and paid wrapper is enabled explicitly",async()=>{
+    vi.stubEnv("BUILDMIND_POLAR_REFUND_PROJECTION","1");
+    const {POST}=await import("@/app/api/billing/polar/webhook/route");
+    rpc.mockResolvedValue({data:"refunded",error:null});
+    expect((await POST(delivery("order.refunded",{...portableOrder,status:"refunded",refunded_amount:3900},testSandboxKey))).status).toBe(200);
+    expect(rpc).toHaveBeenLastCalledWith("apply_polar_order_refund",expect.objectContaining({p_mode:"test",p_user_id:userId,p_order_id:paidOrder.id,p_full_refund:true,p_refunded_minor:3900,p_original_total_minor:3900}));
+    expect((await POST(delivery("order.paid",portableOrder,testSandboxKey))).status).toBe(200);
+    expect(rpc).toHaveBeenLastCalledWith("apply_polar_paid_after_refund_guard",expect.objectContaining({p_mode:"test",p_quote_verified:true}));
+  });
+  it("partial refunds never claim full revocation; contradictions and wrong ownership denied",async()=>{
+    vi.stubEnv("BUILDMIND_POLAR_REFUND_PROJECTION","1");
+    const {POST}=await import("@/app/api/billing/polar/webhook/route");
+    rpc.mockResolvedValue({data:"partial",error:null});
+    expect((await POST(delivery("order.refunded",{...portableOrder,status:"partially_refunded",refunded_amount:500},testSandboxKey))).status).toBe(200);
+    expect(rpc).toHaveBeenLastCalledWith("apply_polar_order_refund",expect.objectContaining({p_full_refund:false,p_refunded_minor:500}));
+    rpc.mockClear();
+    expect((await POST(delivery("order.refunded",{...portableOrder,status:"refunded",refunded_amount:300},testSandboxKey))).status).toBe(503);
+    expect((await POST(delivery("order.refunded",{...portableOrder,status:"refunded",refunded_amount:3900,metadata:{user_id:"foreign"}},testSandboxKey))).status).toBe(204);
+    expect(rpc).not.toHaveBeenCalled();
+  });
+  it("qualifies signed inclusive and exclusive tax without discount",async()=>{
+    vi.stubEnv("BUILDMIND_POLAR_REFUND_PROJECTION","1");
+    const {POST}=await import("@/app/api/billing/polar/webhook/route");
+    for(const [subtotal,net,tax,total] of [[3500,3500,400,3900],[3900,3900,400,4300]]){
+      expect((await POST(delivery("order.paid",{...portableOrder,subtotal_amount:subtotal,net_amount:net,tax_amount:tax,total_amount:total},testSandboxKey))).status).toBe(200);
+      expect(rpc).toHaveBeenLastCalledWith("apply_polar_paid_after_refund_guard",expect.objectContaining({p_quote_verified:true,p_amount_minor:total}));
+    }
+  });
   it("a signed event from the wrong QA account does not grant access",async()=>{
     vi.stubEnv("POLAR_SANDBOX_QA_USER_ID","00000000-0000-4000-8000-000000000009");
     const {POST}=await import("@/app/api/billing/polar/webhook/route");
     expect((await POST(delivery("order.paid",portableOrder,testSandboxKey))).status).toBe(204);expect(rpc).not.toHaveBeenCalled();
   });
+});
+
+describe("portable live signed ingress remains separately gated",()=>{
+ beforeEach(()=>{vi.resetModules();vi.resetAllMocks();rpc.mockResolvedValue({data:"applied",error:null});const env={
+  BUILDMIND_POLAR_PRODUCTION_MODE:"1",POLAR_SERVER:"production",VERCEL_ENV:"",RENDER:"",BUILDMIND_POLAR_SANDBOX_MODE:"",
+  APP_URL:"https://buildmind.live",NEXT_PUBLIC_APP_URL:"https://buildmind.live",BUILDMIND_POLAR_PRODUCTION_APP_ORIGIN:"https://buildmind.live",NEXT_PUBLIC_SUPABASE_URL:"https://dkzucweuzvutxmilpxbd.supabase.co",POLAR_PRODUCTION_SUPABASE_ORIGIN:"https://dkzucweuzvutxmilpxbd.supabase.co",POLAR_ACCESS_TOKEN:"fictional-live-token",POLAR_WEBHOOK_SECRET:secret,POLAR_BUILDER_PRODUCT_ID:PORTABLE_SKU,BUILDMIND_POLAR_LIVE_WEBHOOK:"1",BUILDMIND_POLAR_LIVE_CHECKOUT:"0",BUILDMIND_POLAR_REFUND_PROJECTION:"1",BUILDMIND_POLAR_HOSTLESS_INGRESS_VERIFIED:"1",POLAR_SANDBOX_ACCESS_TOKEN:"",POLAR_SANDBOX_WEBHOOK_SECRET:"",POLAR_SANDBOX_BUILDER_PRODUCT_ID:"",POLAR_SANDBOX_QA_USER_ID:"",
+ };for(const [k,v] of Object.entries(env))vi.stubEnv(k,v)});
+ afterEach(()=>vi.unstubAllEnvs());
+ const liveOrder={...paidOrder,product_id:PORTABLE_SKU,total_amount:3900,net_amount:3900,subtotal_amount:3900,due_amount:3900,
+  subscription:{...subscription,amount:3900,product_id:PORTABLE_SKU,product:{...product,id:PORTABLE_SKU}}};
+ const liveUrl="https://buildmind.live/api/billing/polar/webhook", ingress={host:"buildmind.live"};
+ it("allows authenticated signed receipt processing without enabling new checkout",async()=>{
+  const {POST}=await import("@/app/api/billing/polar/webhook/route");
+  expect((await POST(delivery("order.paid",liveOrder,secret,created,liveUrl,ingress))).status).toBe(200);
+  expect(rpc).toHaveBeenCalledWith("apply_polar_paid_after_refund_guard",expect.objectContaining({p_mode:"live",p_quote_verified:true}));
+ });
+ it.each(["BUILDMIND_POLAR_LIVE_WEBHOOK","BUILDMIND_POLAR_REFUND_PROJECTION"])("fails closed when %s disabled",async(k)=>{vi.stubEnv(k,"0");const {POST}=await import("@/app/api/billing/polar/webhook/route");expect((await POST(delivery("order.paid",liveOrder,secret,created,liveUrl,ingress))).status).toBe(503);expect(rpc).not.toHaveBeenCalled()});
+ it("rejects invalid signature and foreign Host independently",async()=>{const {POST}=await import("@/app/api/billing/polar/webhook/route");
+  expect((await POST(delivery("order.paid",liveOrder,testSandboxKey,created,liveUrl,ingress))).status).toBe(403);
+  expect((await POST(delivery("order.paid",liveOrder,secret,created,liveUrl,{host:"evil.invalid"}))).status).toBe(503);expect(rpc).not.toHaveBeenCalled()});
 });

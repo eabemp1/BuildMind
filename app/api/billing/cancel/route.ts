@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getSubscriptionSnapshot } from "@/lib/billing/server";
 import { getPolarClient } from "@/lib/billing/polar";
 import { hasPolarLiveBilling,isPolarSandboxContext,polarSandboxRequestAllowed,polarSandboxProductId,portablePolarSandboxRequested,polarSandboxCheckoutOrigin,portablePolarRequestOriginAllowed } from "@/lib/billing/polarPreview";
+import { portablePolarLiveConfig,portablePolarLiveRequested,portablePolarLiveRequestAllowed } from "@/lib/billing/polarLive";
 import { paystackPaymentsPaused } from "@/lib/billing/paystackPause";
 import { cancelPaystackAccount,uuid } from "@/lib/billing/paystackReceipts";
 import type { Subscription } from "@polar-sh/sdk/models/components/subscription";
@@ -10,6 +11,7 @@ import type { Subscription } from "@polar-sh/sdk/models/components/subscription"
 const json=(body:object,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"no-store"}});
 const unknown=()=>json({ok:false,error:"No verified recurring subscription could be identified. Contact support; renewal has not been confirmed stopped."},503);
 function polarEnvironmentAllowed(request:Request,userId:string,mode:"cancel"|"resume"):boolean {
+  if(portablePolarLiveRequested()) return Boolean(portablePolarLiveConfig()&&portablePolarLiveRequestAllowed(request,true)&&(mode==="cancel"||hasPolarLiveBilling()));
   if(isPolarSandboxContext()) return polarSandboxRequestAllowed(request,userId);
   return (process.env.POLAR_SERVER?.trim()||"production")==="production" && (mode==="cancel"||hasPolarLiveBilling());
 }
@@ -59,7 +61,9 @@ export async function POST(request:Request) {
   const origin=request.headers.get("origin");
   const actual=new URL(request.url).origin;
   const expected=portablePolarSandboxRequested()?polarSandboxCheckoutOrigin():null;
-  if(expected&&actual!==expected) {
+  if(portablePolarLiveRequested()){
+    if(!portablePolarLiveRequestAllowed(request,true))return json({ok:false,error:"Invalid request origin."},403);
+  } else if(expected&&actual!==expected) {
     // Only the pinned TLS-terminated Render path may translate its internal
     // Request.url. Require the exact browser Origin and verified proxy/runtime.
     if(origin!==expected||!portablePolarRequestOriginAllowed(request,expected,true))

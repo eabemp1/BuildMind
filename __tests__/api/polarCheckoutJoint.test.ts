@@ -97,3 +97,21 @@ describe("durable Polar admission before payable URL",()=>{
   const r=await POST(req("US"));expect(r.status).toBe(503);expect(await r.json()).not.toHaveProperty("url");expect(F.rpc).toHaveBeenCalledTimes(1);
  });
 });
+
+describe("pinned portable live admission stays separately gated",()=>{
+ function liveEnv(){
+   const env={BUILDMIND_POLAR_PRODUCTION_MODE:"1",POLAR_SERVER:"production",VERCEL_ENV:"",RENDER:"",BUILDMIND_POLAR_SANDBOX_MODE:"",
+     APP_URL:"https://buildmind.live",NEXT_PUBLIC_APP_URL:"https://buildmind.live",BUILDMIND_POLAR_PRODUCTION_APP_ORIGIN:"https://buildmind.live",NEXT_PUBLIC_SUPABASE_URL:"https://dkzucweuzvutxmilpxbd.supabase.co",POLAR_PRODUCTION_SUPABASE_ORIGIN:"https://dkzucweuzvutxmilpxbd.supabase.co",POLAR_ACCESS_TOKEN:"fictional-live-token",POLAR_WEBHOOK_SECRET:"whsec_"+"a".repeat(40),POLAR_BUILDER_PRODUCT_ID:PORTABLE_SKU,BUILDMIND_POLAR_LIVE_WEBHOOK:"1",BUILDMIND_POLAR_REFUND_PROJECTION:"1",BUILDMIND_POLAR_LIVE_CHECKOUT:"1",BUILDMIND_POLAR_HOSTLESS_INGRESS_VERIFIED:"1",BUILDMIND_POLAR_LIFECYCLE_QUALIFIED:"1",PORT:"3000",PAYSTACK_PAYMENT_PAUSED:"true",POLAR_SANDBOX_ACCESS_TOKEN:"",POLAR_SANDBOX_WEBHOOK_SECRET:"",POLAR_SANDBOX_BUILDER_PRODUCT_ID:"",POLAR_SANDBOX_QA_USER_ID:""};
+   for(const [k,v] of Object.entries(env))vi.stubEnv(k,v);
+   F.getUser.mockResolvedValue({data:{user:{id:USER,email:"fixture@example.invalid",email_confirmed_at:"2026-12-30T00:00:00Z"}},error:null});
+   const original=F.createPolar.getMockImplementation()!;
+   F.createPolar.mockImplementation(async(p)=>({...await original(p),url:"https://polar.sh/checkout/fixture"}));
+ }
+ const liveReq=(body:object={},origin="https://buildmind.live",host="buildmind.live",url="https://buildmind.live/api/billing/checkout",proto="https")=>new Request(url,{method:"POST",headers:{origin,host,"x-forwarded-host":host,"x-forwarded-proto":proto,"Content-Type":"application/json"},body:JSON.stringify(body)});
+ it.each(["BUILDMIND_POLAR_REFUND_PROJECTION","BUILDMIND_POLAR_LIVE_WEBHOOK","BUILDMIND_POLAR_LIVE_CHECKOUT","BUILDMIND_POLAR_HOSTLESS_INGRESS_VERIFIED","BUILDMIND_POLAR_LIFECYCLE_QUALIFIED"])("denies missing %s before provider or DB",async key=>{liveEnv();vi.stubEnv(key,"0");expect((await POST(liveReq())).status).toBe(503);noProvider()});
+ it.each([["NEXT_PUBLIC_SUPABASE_URL","https://staging.example.invalid"],["POLAR_SERVER","sandbox"],["BUILDMIND_POLAR_SANDBOX_MODE","1"],["POLAR_SANDBOX_ACCESS_TOKEN","synthetic"],["BUILDMIND_POLAR_PRODUCTION_MODE","typo"]])("denies mixed configuration %s",async(k,v)=>{liveEnv();vi.stubEnv(k,v);expect((await POST(liveReq())).status).toBe(503);noProvider()});
+ it("denies spoofed Origin, Host and unqualified private listener",async()=>{liveEnv();for(const x of [liveReq({},"https://evil.invalid"),liveReq({},"https://buildmind.live","evil.invalid"),liveReq({},"https://buildmind.live","buildmind.live","http://127.0.0.1:9999/api/billing/checkout")])expect((await POST(x)).status).toBe(503);noProvider()});
+ it("keeps Ghana checkout held; client price never determines fixed USD",async()=>{liveEnv();expect((await POST(liveReq({country:"GH"}))).status).toBe(503);noProvider();const r=await POST(liveReq({country:"NG",amount:1,founding_member:true}));expect(r.status).toBe(200);expect(await r.json()).toMatchObject({amount_minor:3900,currency:"USD"});expect(F.rpc).toHaveBeenCalledWith("reserve_polar_checkout",expect.objectContaining({p_mode:"live",p_amount_minor:3900}));expect(F.fetch).not.toHaveBeenCalled()});
+ it("accepts only verified pinned private listener shape",async()=>{liveEnv();expect((await POST(liveReq({},"https://buildmind.live","buildmind.live","http://0.0.0.0:3000/api/billing/checkout"))).status).toBe(200);expect(F.rpc).toHaveBeenCalledWith("bind_polar_checkout",expect.objectContaining({p_mode:"live"}))});
+ it("does not return Sandbox URL on live mode",async()=>{liveEnv();const original=F.createPolar.getMockImplementation()!;F.createPolar.mockImplementationOnce(async(p)=>({...await original(p),url:"https://sandbox.polar.sh/checkout/fixture"}));const r=await POST(liveReq());expect(r.status).toBe(503);expect(await r.json()).not.toHaveProperty("url");expect(F.rpc).toHaveBeenCalledTimes(1)});
+});
