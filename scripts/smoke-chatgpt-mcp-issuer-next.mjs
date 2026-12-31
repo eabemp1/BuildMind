@@ -325,6 +325,13 @@ try {
     const paused=await post("/api/billing/paystack/verify",{reference:"fixture-never-a-payment"});
     assert.equal(paused.status,503);assert.match(paused.headers["cache-control"],/no-store/);
     assert.equal((await post("/api/billing/cancel",{mode:"cancel"})).status,401);
+    const checkoutGh=await post("/api/billing/checkout",{plan:"builder",country:"GH"},cookies.A);
+    assert.equal(checkoutGh.status,503);assert.match(checkoutGh.json().error,/Paystack checkout is temporarily paused/);
+    const checkoutUs=await post("/api/billing/checkout",{plan:"builder",country:"US"},cookies.A);
+    assert.equal(checkoutUs.status,503);assert.equal(checkoutUs.json().error,"International checkout is temporarily unavailable.");
+    const polar=await post("/api/billing/polar/webhook",{type:"order.paid"});
+    assert.equal(polar.status,503); assert.match(polar.headers["cache-control"],/no-store/);
+    console.log("PASS: held Paystack and Polar checkout, Polar webhook cannot project or initialize billing");
     const work={kind:"survey",inputs:{learn:"How founders validate assumptions",audience:"Founders"},projectId:PB};
     assert.equal((await post("/api/work/generate",work)).status,401);
     const foreign=await post("/api/work/generate",work,cookies.A);

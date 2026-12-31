@@ -1,0 +1,74 @@
+name: Isolated Polar safety reconciliation qualification
+on:
+  push:
+    branches: ['test/polar-live9f27-qualification-20261231']
+permissions:
+  contents: read
+jobs:
+  standard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: node --test deploy/portable/*.test.mjs
+      - name: Build with synthetic values
+        run: npm run build
+        env:
+          NEXT_PUBLIC_APP_URL: https://localhost:38445
+          NEXT_PUBLIC_SUPABASE_URL: https://localhost:38443
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: fixture-public
+          SUPABASE_SERVICE_ROLE_KEY: fixture-service
+          GROQ_API_KEY: fixture-no-provider
+          NEXT_TELEMETRY_DISABLED: '1'
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exact two Polar migrations and concurrent orderings against disposable PostgreSQL
+        run: |
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          postgres --version
+          bash scripts/smoke-polar-entitlement-native.sh
+      - name: Existing OpenAI budget and Work scope regressions
+        run: |
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          bash scripts/smoke-openai-budget-native.sh
+          python3 scripts/test_work_project_scope_native.py
+  capped:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Build isolated portable image
+        env:
+          NEXT_PUBLIC_APP_URL: https://localhost:38445
+          NEXT_PUBLIC_SUPABASE_URL: https://localhost:38443
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: fixture-public
+        run: |
+          docker build -t buildmind-mcp-qualification:fixture -f deploy/portable/Dockerfile \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --build-arg NEXT_PUBLIC_APP_URL --build-arg NEXT_PUBLIC_SUPABASE_URL --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY .
+      - name: True cgroup default-off signed-in billing hold and existing app surfaces
+        run: |
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          node scripts/smoke-chatgpt-mcp-issuer-next.mjs --native --founder --profile=cgroup --phase=off
+      - name: Cleanup disposable container
+        if: always()
+        run: docker rm -f bm-mcp-fixture-default_off >/dev/null 2>&1 || true
