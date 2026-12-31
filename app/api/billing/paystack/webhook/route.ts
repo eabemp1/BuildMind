@@ -1,4 +1,4 @@
-import { portablePolarLiveRequested,portablePolarLiveRequestAllowed } from "@/lib/billing/polarLive";
+import { portablePaystackLiveRequested,portablePaystackRequestAllowed } from "@/lib/billing/paystackLive";
 import { NextResponse } from "next/server";
 import { paystackPaymentsPaused, holdPaystackEvent } from "@/lib/billing/paystackPause";
 import { verifyPaystackSignature, boundedWebhookBody } from "@/lib/billing/paystackSignature";
@@ -9,8 +9,6 @@ const json=(body:object,status=200)=>NextResponse.json(body,{status,headers:{"Ca
 const held=()=>json({ok:false,error:"Paystack payment processing requires verification; retry later."},503);
 
 export async function POST(request:Request) {
-  // Authenticate the signed incoming envelope on the canonical Hostless ingress only.
-  if(portablePolarLiveRequested()&&!portablePolarLiveRequestAllowed(request,false)) return held();
   if(!process.env.PAYSTACK_SECRET_KEY && !process.env.PAYSTACK_WEBHOOK_SECRET && !process.env.PAYSTACK_WEBHOOK_SIGNING_SECRET)
     return json({ok:false,error:"Paystack signing is not configured."},500);
   const raw=await boundedWebhookBody(request);
@@ -25,6 +23,9 @@ export async function POST(request:Request) {
     if(holdPaystackEvent(name)||name.startsWith("paymentrequest.")) return json({ok:false,error:"Paystack payment processing temporarily paused; retry later."},503);
     return json({ok:true,ignored:name});
   }
+  // Preserve signed ping and retry semantics during the existing emergency hold.
+  // Once receipt processing is admitted, only the exact Paystack ingress may project.
+  if(portablePaystackLiveRequested()&&!portablePaystackRequestAllowed(request,false)) return held();
   // Creation/active status is not proof of payment. No idempotency row, no
   // paid alert, no state write. The exact successful charge drives the receipt.
   if(name==="subscription.create"||name==="invoice.create"||name==="ping") return json({ok:true,ignored:name});

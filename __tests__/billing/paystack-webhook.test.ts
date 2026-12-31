@@ -326,3 +326,24 @@ describe("portable reconcile admission",()=>{
   expect(F.admin).not.toHaveBeenCalled();expect(F.fetchMock).not.toHaveBeenCalled();
  });
 });
+
+describe("independent Paystack existing-subscription processing",()=>{
+ it.each(["BUILDMIND_PAYSTACK_LIVE_CHECKOUT","POLAR_ACCESS_TOKEN","BUILDMIND_POLAR_PRODUCTION_MODE","BUILDMIND_POLAR_HOSTLESS_INGRESS_VERIFIED"])("retains signed receipt processing if %s changes",async(key)=>{
+  F.portableJointEnv();F.seedCommitment();vi.stubEnv(key,"");const signed=F.signed("charge.success",F.transaction(),F.portableHostHeaders());
+  const req=new Request("https://localhost:3000/api/billing/paystack/webhook",{method:"POST",body:await signed.text(),headers:signed.headers});
+  expect((await POST(req)).status).toBe(200);expect(F.rpc).toHaveBeenCalledWith("apply_paystack_paid",expect.objectContaining({p_mode:"live",p_reference:F.REF}));
+ });
+ it("explicit emergency pause remains retryable and does not project",async()=>{
+  F.portableJointEnv();F.seedCommitment();vi.stubEnv("PAYSTACK_PAYMENT_PAUSED","true");expect((await POST(F.signed("charge.success",F.transaction(),F.portableHostHeaders()))).status).toBe(503);noGrant();expect(F.fetchMock).not.toHaveBeenCalled();
+ });
+});
+
+describe("Paystack customer renewal cancellation remains available when safe",()=>{
+ it.each(["BUILDMIND_PAYSTACK_LIVE_CHECKOUT","POLAR_ACCESS_TOKEN","BUILDMIND_POLAR_PRODUCTION_MODE","BUILDMIND_POLAR_HOSTLESS_INGRESS_VERIFIED","PAYSTACK_PAYMENT_PAUSED"])("retains exact owned cancellation if %s is disabled",async(key)=>{
+  F.portableJointEnv();F.seedPaid();vi.stubEnv(key,key==="PAYSTACK_PAYMENT_PAUSED"?"true":"");
+  F.fetchMock.mockResolvedValueOnce(F.response(F.subscription())).mockResolvedValueOnce(F.response({})).mockResolvedValueOnce(F.response(F.subscription({status:"non-renewing"})));
+  const req=new Request("https://localhost:3000/api/billing/cancel",{method:"POST",body:JSON.stringify({mode:"cancel"}),headers:F.portableHostHeaders(true)});
+  expect((await cancel(req)).status).toBe(200);expect(F.fetchMock.mock.calls[1][0]).toBe("https://api.paystack.co/subscription/disable");
+  expect(F.rpc).toHaveBeenCalledWith("apply_paystack_lifecycle",expect.objectContaining({p_kind:"nonrenew",p_subscription_code:"SUB_fixture"}));
+ });
+});

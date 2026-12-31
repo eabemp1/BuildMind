@@ -26,12 +26,16 @@ export function portablePolarLiveConfig():PortablePolarLive|null{
 /** Exact Origin + Host; an internal listener is accepted only after an explicit
  * real-host ingress verification. Webhook authenticity additionally requires HMAC. */
 export function portablePolarLiveRequestAllowed(req:Request,browser:boolean,probe=false){
+ return canonicalProductionRequestAllowed(req,browser,process.env.BUILDMIND_POLAR_HOSTLESS_INGRESS_VERIFIED==="1",probe);
+}
+/** Shared canonical listener shape; each payment provider owns its own verification flag. */
+export function canonicalProductionRequestAllowed(req:Request,browser:boolean,ingressVerified:boolean,probe=false){
  try{
   const u=new URL(req.url), host=req.headers.get("host"), forward=req.headers.get("x-forwarded-host");
   if(u.username||u.password||host!=="buildmind.live"||(forward!==null&&forward!=="buildmind.live")||
      (browser&&req.headers.get("origin")!==APP))return false;
   if(u.origin===APP)return true;
-  if((!probe&&process.env.BUILDMIND_POLAR_HOSTLESS_INGRESS_VERIFIED!=="1")||req.headers.get("x-forwarded-proto")!=="https")return false;
+  if((!probe&&!ingressVerified)||req.headers.get("x-forwarded-proto")!=="https")return false;
   const port=process.env.PORT;
   if(!port||!/^\d{1,5}$/.test(port)||Number(port)<1||Number(port)>65535)return false;
   const loopback=["0.0.0.0","localhost","127.0.0.1","[::1]"].includes(u.hostname)&&u.port===port;

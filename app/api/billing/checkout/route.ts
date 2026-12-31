@@ -7,7 +7,8 @@ import { paystackPaymentsPaused,PAYSTACK_CHECKOUT_PAUSED_MESSAGE } from "@/lib/b
 import { effectiveTier,normalizeCountryCode,tierPriceCents } from "@/lib/billing/regionalPricing";
 import { createPolarCheckout } from "@/lib/billing/polar";
 import { isPolarSandboxContext,polarSandboxCheckoutOrigin,polarSandboxRequestAllowed, polarSandboxProductId, portablePolarSandboxRequested } from "@/lib/billing/polarPreview";
-import { portablePolarLiveConfig,portablePolarLiveRequested,portablePolarLiveRequestAllowed } from "@/lib/billing/polarLive";
+import { portablePolarLiveConfig,portablePolarLiveRequestAllowed } from "@/lib/billing/polarLive";
+import { portablePaystackLiveRequested,portablePaystackCheckoutAdmitted,portablePaystackRequestAllowed,PORTABLE_PAYSTACK_ORIGIN } from "@/lib/billing/paystackLive";
 import { providerConfig,configuredQuote,initializeCommittedCheckout,PaymentHeld,uuid } from "@/lib/billing/paystackReceipts";
 
 const json=(body:object,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"no-store"}});
@@ -76,18 +77,18 @@ export async function POST(req:Request) {
     if(error||!user?.email||!user.id) return json({error:"Not authenticated"},401);
     const userLimit=await rateLimitAsync("checkout:user:"+user.id,10,15*60*1000,{failClosed:true});
     if(!userLimit.ok) return json({error:"Too many checkout attempts. Try again shortly."},429);
-    // Portable live and Sandbox are mutually exclusive configurations.
+    // Canonical portable production and Sandbox are mutually exclusive configurations.
     // The browser selects payment currency, never tier or amount. Each provider has an independent release gate.
-    if(portablePolarLiveRequested()){
+    if(portablePaystackLiveRequested()){
       const live=portablePolarLiveConfig();
       const body=await req.json().catch(()=>({}));
       if(gh(body?.country)){
-        if(!live||paystackPaymentsPaused()||!portablePolarLiveRequestAllowed(req,true)||!user.email_confirmed_at)
+        if(!portablePaystackCheckoutAdmitted()||!portablePaystackRequestAllowed(req,true)||!user.email_confirmed_at)
           return json({error:PAYSTACK_CHECKOUT_PAUSED_MESSAGE},503);
         // Portable Hostless has no qualified geo header. Standard local GHS
         // catalog only, including server-owned founding eligibility; never
         // trust body/forwarded country or a client price.
-        return await committedPaystack({id:user.id,email:user.email},live.origin,"");
+        return await committedPaystack({id:user.id,email:user.email},PORTABLE_PAYSTACK_ORIGIN,"");
       }
       if(!live?.checkoutEnabled||!portablePolarLiveRequestAllowed(req,true)||!user.email_confirmed_at)
         return internationalHold();
@@ -130,7 +131,7 @@ export async function POST(req:Request) {
     if(!trustedGeo&&header&&normalizeCountryCode(header)!==normalizeCountryCode(body?.country)) return internationalHold();
     const country=trustedGeo&&header?normalizeCountryCode(header):normalizeCountryCode(body?.country);
     if(country!=="GH") return internationalHold();
-    return await committedPaystack(user,callbackOrigin(),trustedGeo?country:"");
+    return await committedPaystack({id:user.id,email:user.email},callbackOrigin(),trustedGeo?country:"");
   } catch(err) {
     if(err instanceof PaymentHeld && ["existing_attempt","existing_subscription","legacy_or_other_provider"].includes(err.reason))
       return json({hold:true,error:"An existing payment attempt or subscription needs verification. Please contact support rather than starting another payment."},409);

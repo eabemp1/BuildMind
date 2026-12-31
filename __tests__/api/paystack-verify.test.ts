@@ -72,3 +72,10 @@ describe("portable joint admission verification",()=>{
   expect(r.status).toBe(200);expect(F.rpc).toHaveBeenCalledWith("apply_paystack_paid",expect.objectContaining({p_expected_user_id:F.USER,p_mode:"live",p_reference:F.REF}));
  });
 });
+
+describe("Paystack existing paid commitment survives checkout/provider changes",()=>{
+ it.each(["BUILDMIND_PAYSTACK_LIVE_CHECKOUT","POLAR_ACCESS_TOKEN","BUILDMIND_POLAR_PRODUCTION_MODE","BUILDMIND_POLAR_HOSTLESS_INGRESS_VERIFIED"])("does not interrupt owned historical/renewal confirmation if %s is closed",async(key)=>{
+  F.portableJointEnv();F.seedCommitment();vi.stubEnv(key,"");const req=new Request("https://localhost:3000/api/billing/paystack/verify",{method:"POST",body:JSON.stringify({reference:F.REF}),headers:F.portableHostHeaders(true)}) as NextRequest;
+  expect((await POST(req)).status).toBe(200);expect(F.rpc).toHaveBeenCalledWith("apply_paystack_paid",expect.objectContaining({p_expected_user_id:F.USER,p_mode:"live",p_reference:F.REF}));
+ });
+});

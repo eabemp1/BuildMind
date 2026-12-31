@@ -122,7 +122,7 @@ describe("pinned portable live admission stays separately gated",()=>{
  function jointEnv(){
    liveEnv();
    for(const [k,v] of Object.entries({PAYSTACK_PAYMENT_PAUSED:"false",PAYSTACK_PROVIDER_MODE:"live",PAYSTACK_SECRET_KEY:"sk_live_synthetic_fixture",PAYSTACK_TEST_QA_USER_ID:"",
-       BUILDMIND_PAYSTACK_LIVE_CHECKOUT:"1",BUILDMIND_PAYSTACK_HOSTLESS_INGRESS_VERIFIED:"1",BUILDMIND_PAYSTACK_LIFECYCLE_QUALIFIED:"1",
+       BUILDMIND_PAYSTACK_PRODUCTION_MODE:"1",BUILDMIND_PAYSTACK_PRODUCTION_APP_ORIGIN:"https://buildmind.live",PAYSTACK_PRODUCTION_SUPABASE_ORIGIN:"https://dkzucweuzvutxmilpxbd.supabase.co",BUILDMIND_PAYSTACK_LIVE_PROCESSING:"1",BUILDMIND_PAYSTACK_LIVE_CHECKOUT:"1",BUILDMIND_PAYSTACK_HOSTLESS_INGRESS_VERIFIED:"1",BUILDMIND_PAYSTACK_LIFECYCLE_QUALIFIED:"1",
        PAYSTACK_BUILDER_PLAN_CODE:"PLN_fixture",PAYSTACK_AMOUNT_BUILDER:"44300",PAYSTACK_AFRICA_PLAN_CODE:"PLN_discount",PAYSTACK_AMOUNT_AFRICA:"15000",
        BUILDMIND_TRUSTED_VERCEL_GEO:"true"}))vi.stubEnv(k,v);
    F.admin.mockReturnValue({rpc:F.rpc,from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{is_founding_member:false},error:null})})})})});
@@ -133,7 +133,7 @@ describe("pinned portable live admission stays separately gated",()=>{
      throw Error("Unexpected fixture provider request");
    });
  }
- it.each(["PAYSTACK_PAYMENT_PAUSED","BUILDMIND_PAYSTACK_LIVE_CHECKOUT","BUILDMIND_PAYSTACK_HOSTLESS_INGRESS_VERIFIED","BUILDMIND_PAYSTACK_LIFECYCLE_QUALIFIED","PAYSTACK_PROVIDER_MODE","PAYSTACK_SECRET_KEY"])("holds Ghana when %s is not qualified, but keeps Polar available",async(key)=>{
+ it.each(["PAYSTACK_PAYMENT_PAUSED","BUILDMIND_PAYSTACK_PRODUCTION_MODE","BUILDMIND_PAYSTACK_LIVE_PROCESSING","BUILDMIND_PAYSTACK_LIVE_CHECKOUT","BUILDMIND_PAYSTACK_HOSTLESS_INGRESS_VERIFIED","BUILDMIND_PAYSTACK_LIFECYCLE_QUALIFIED","PAYSTACK_PROVIDER_MODE","PAYSTACK_SECRET_KEY"])("holds Ghana when %s is not qualified, but keeps Polar available",async(key)=>{
    jointEnv();vi.stubEnv(key,"");expect((await POST(liveReq({country:"GH"}))).status).toBe(503);noProvider();
    expect((await POST(liveReq())).status).toBe(200);expect(F.fetch).not.toHaveBeenCalled();
  });
@@ -157,6 +157,14 @@ describe("pinned portable live admission stays separately gated",()=>{
  it("does not reroute or discount international checkout on a concurrent Ghana configuration",async()=>{
    jointEnv();const r=await POST(liveReq({country:"NG",amount:1,priceTier:"africa"}));expect(r.status).toBe(200);
    expect(await r.json()).toMatchObject({currency:"USD",amount_minor:3900,tier:"standard"});expect(F.fetch).not.toHaveBeenCalled();
+ });
+ it.each(["POLAR_ACCESS_TOKEN","BUILDMIND_POLAR_PRODUCTION_MODE","BUILDMIND_POLAR_HOSTLESS_INGRESS_VERIFIED"])("Ghana checkout does not depend on %s after independent qualification",async(key)=>{
+   jointEnv();vi.stubEnv(key,"");const r=await POST(liveReq({country:"GH"},"https://buildmind.live","buildmind.live","https://localhost:3000/api/billing/checkout"));expect(r.status).toBe(200);
+   expect(await r.json()).toMatchObject({currency:"GHS",amount_minor:44300});expect(F.createPolar).not.toHaveBeenCalled();
+ });
+ it("does not fall back to the legacy Paystack route if both production mode flags disappear",async()=>{
+   jointEnv();vi.stubEnv("BUILDMIND_PAYSTACK_PRODUCTION_MODE","");vi.stubEnv("BUILDMIND_POLAR_PRODUCTION_MODE","");
+   expect((await POST(liveReq({country:"GH"}))).status).toBe(503);noProvider();
  });
  it("does not return Sandbox URL on live mode",async()=>{liveEnv();const original=F.createPolar.getMockImplementation()!;F.createPolar.mockImplementationOnce(async(p)=>({...await original(p),url:"https://sandbox.polar.sh/checkout/fixture"}));const r=await POST(liveReq());expect(r.status).toBe(503);expect(await r.json()).not.toHaveProperty("url");expect(F.rpc).toHaveBeenCalledTimes(1)});
 });

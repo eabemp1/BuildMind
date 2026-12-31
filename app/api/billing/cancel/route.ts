@@ -4,6 +4,7 @@ import { getSubscriptionSnapshot } from "@/lib/billing/server";
 import { getPolarClient } from "@/lib/billing/polar";
 import { hasPolarLiveBilling,isPolarSandboxContext,polarSandboxRequestAllowed,polarSandboxProductId,portablePolarSandboxRequested,polarSandboxCheckoutOrigin,portablePolarRequestOriginAllowed } from "@/lib/billing/polarPreview";
 import { portablePolarLiveConfig,portablePolarLiveRequested,portablePolarLiveRequestAllowed } from "@/lib/billing/polarLive";
+import { portablePaystackLiveRequested,portablePaystackRequestAllowed } from "@/lib/billing/paystackLive";
 import { paystackPaymentsPaused } from "@/lib/billing/paystackPause";
 import { cancelPaystackAccount,uuid } from "@/lib/billing/paystackReceipts";
 import type { Subscription } from "@polar-sh/sdk/models/components/subscription";
@@ -61,8 +62,8 @@ export async function POST(request:Request) {
   const origin=request.headers.get("origin");
   const actual=new URL(request.url).origin;
   const expected=portablePolarSandboxRequested()?polarSandboxCheckoutOrigin():null;
-  if(portablePolarLiveRequested()){
-    if(!portablePolarLiveRequestAllowed(request,true))return json({ok:false,error:"Invalid request origin."},403);
+  if(portablePaystackLiveRequested()){
+    if(!portablePaystackRequestAllowed(request,true)&&!(portablePolarLiveRequested()&&portablePolarLiveRequestAllowed(request,true)))return json({ok:false,error:"Invalid request origin."},403);
   } else if(expected&&actual!==expected) {
     // Only the pinned TLS-terminated Render path may translate its internal
     // Request.url. Require the exact browser Origin and verified proxy/runtime.
@@ -92,6 +93,10 @@ export async function POST(request:Request) {
   if(snap.provider==="paystack") {
     // Preview is a separate Polar Sandbox; never contact the live Ghana merchant.
     if(isPolarSandboxContext()) return held();
+    // A qualified Paystack runtime can cancel independently of Polar. Keep
+    // the pre-existing canonical Polar ingress cancellation compatibility
+    // while Paystack remains held during migration. Neither allows grants.
+    if(portablePaystackLiveRequested()&&!portablePaystackRequestAllowed(request,true)&&!(portablePolarLiveRequested()&&portablePolarLiveRequestAllowed(request,true)))return held();
     if(mode==="resume") return json({ok:false,error:paystackPaymentsPaused()?"Paystack subscription renewal is temporarily paused.":"Paystack renewal reactivation requires verified payment reconciliation."},503);
     if(!user.email||!user.email_confirmed_at||!snap.providerCustomerId) return unknown();
     try {

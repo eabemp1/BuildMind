@@ -1,4 +1,4 @@
-import { portablePolarLiveRequested,portablePolarLiveRequestAllowed } from "@/lib/billing/polarLive";
+import { portablePaystackLiveRequested,portablePaystackRequestAllowed } from "@/lib/billing/paystackLive";
 import { NextRequest,NextResponse } from "next/server";
 import { paystackPaymentsPaused } from "@/lib/billing/paystackPause";
 import { providerConfig,reconcilePending } from "@/lib/billing/paystackReceipts";
@@ -12,9 +12,9 @@ function authorized(req:NextRequest):boolean {
   return Boolean(secret)&&secret===process.env.CRON_SECRET;
 }
 export async function POST(req:NextRequest) {
-  if(portablePolarLiveRequested()&&!portablePolarLiveRequestAllowed(req,false)) return json({ok:false,error:"Invalid request origin."},403);
   if(!authorized(req)) return json({ok:false,error:"Unauthorized"},401);
   if(paystackPaymentsPaused()) return json({ok:false,error:"Paystack reconciliation temporarily paused."},503);
+  if(portablePaystackLiveRequested()&&!portablePaystackRequestAllowed(req,false)) return json({ok:false,error:"Invalid request origin."},403);
   const config=providerConfig();
   if(!config) return json({ok:false,error:"Paystack reconciliation not configured."},503);
   try {

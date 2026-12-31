@@ -1,4 +1,4 @@
-import { portablePolarLiveRequested,portablePolarLiveRequestAllowed } from "@/lib/billing/polarLive";
+import { portablePaystackLiveRequested,portablePaystackRequestAllowed } from "@/lib/billing/paystackLive";
 import { NextRequest,NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { getClientIp,rateLimitAsync } from "@/lib/server/rateLimit";
@@ -7,8 +7,8 @@ import { providerConfig,settleReference,ref,PaymentHeld } from "@/lib/billing/pa
 
 const json=(body:object,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"no-store"}});
 export async function POST(req:NextRequest) {
-  if(portablePolarLiveRequested()&&!portablePolarLiveRequestAllowed(req,true)) return json({ok:false,error:"Invalid request origin."},403);
   if(paystackPaymentsPaused()) return json({ok:false,error:PAYSTACK_VERIFICATION_PAUSED_MESSAGE},503);
+  if(portablePaystackLiveRequested()&&!portablePaystackRequestAllowed(req,true)) return json({ok:false,error:"Invalid request origin."},403);
   try {
     const ip=await rateLimitAsync("paystack-verify:ip:"+getClientIp(req),30,15*60*1000,{failClosed:true});
     if(!ip.ok) return json({ok:false,error:"Too many verification attempts."},429);
