@@ -1,0 +1,82 @@
+name: Ghana payment local Auth smoke (test only)
+on:
+  pull_request:
+    branches: [test/integrated-ghana-paystack-20270101]
+    paths:
+      - 'scripts/qa/ghana-local-*.mjs'
+      - '.github/workflows/ghana-paystack-local-auth.yml'
+permissions:
+  contents: read
+jobs:
+  fresh-auth-rest-fixture:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/ghana-paystack-local-auth-smoke-20270101'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install app dependencies and check curated SQL assembly
+        run: |
+          npm ci
+          node --test scripts/qa/ghana-local-schema.test.mjs
+          node scripts/qa/ghana-local-schema.mjs --check
+      - name: Fresh local Auth and actual app route smoke (no provider, no public service)
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          # Fresh, isolated runner-specific root; no repo .env, Supabase link,
+          # provider tokens, production data or tunnel configuration.
+          scratch="$RUNNER_TEMP/ghana-auth-fixture-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$scratch"
+          mkdir -p "$scratch/bin" "$scratch/project" "$scratch/home" "$scratch/supabase-home" "$scratch/cache"
+          root="$PWD"
+          sb="$scratch/bin/supabase"
+          run_sb() {
+            env -i PATH="$PATH" HOME="$scratch/home" SUPABASE_HOME="$scratch/supabase-home" XDG_CACHE_HOME="$scratch/cache" SUPABASE_EXPERIMENTAL_STACK_ENABLED=1 SUPABASE_LOCAL_LISTEN_ADDRESS=127.0.0.1 SUPABASE_NO_UPDATE_NOTIFIER=1 DO_NOT_TRACK=1 "$sb" "$@"
+          }
+          cleanup() {
+            ( cd "$scratch/project"; if test -x "$sb"; then run_sb stack stop >/dev/null 2>&1 || true; run_sb stack destroy --yes >/dev/null 2>&1 || true; fi )
+            rm -f "$scratch/start.json" "$scratch/start.stderr"
+          }
+          trap cleanup EXIT
+          curl --proto '=https' --proto-redir '=https' -fL --retry 1 --max-time 180 -o "$scratch/supabase.tar.gz" https://github.com/supabase/cli/releases/download/v3.8.0/supabase_3.8.0_linux_amd64.tar.gz
+          printf '%s  %s\n' 2400039a779e802bd6b347e153162b6bc22e9961d160e3fabe14d032a9dffc96 "$scratch/supabase.tar.gz" | sha256sum -c
+          tar -xzf "$scratch/supabase.tar.gz" -C "$scratch/bin"
+          test -x "$sb"
+          run_sb --version
+          cd "$scratch/project"
+          run_sb init
+          # Pin unlinked bundled artifact versions and private loopback listener.
+          python3 - <<'PY'
+          import pathlib,re
+          p=pathlib.Path("supabase/config.jsonc")
+          s=p.read_text()
+          if re.search(r'^\s*"local"\s*:',s,re.M):
+              raise SystemExit("Unexpected pre-existing local config")
+          m=re.search(r'^\s*"project_id"\s*:\s*"[^"]+"\s*,',s,re.M)
+          if not m: raise SystemExit("Fresh project_id missing")
+          s=s[:m.end()]+'\n  "local": {"listen_address": "127.0.0.1", "services": {"default": {"version": "bundled"}}},'+s[m.end():]
+          p.write_text(s)
+          PY
+          test ! -e .supabase/project.json
+          test ! -e supabase/.temp/project-ref
+          test ! -e "$scratch/supabase-home/access-token"
+          # start generates local-only fixture credentials; keep them private.
+          # Never print stdout and do not export any values to GITHUB_ENV.
+          if ! run_sb stack start --runtime native --preparation on-demand --eager --exclude realtime,storage,functions,studio,mail,analytics,pooler --output-format json > "$scratch/start.json" 2> "$scratch/start.stderr"; then
+            grep -Ei 'failed|error|denied|timeout' "$scratch/start.stderr" | sed -E 's/eyJ[A-Za-z0-9_.-]+/[redacted]/g; s/sb_(secret|publishable)_[A-Za-z0-9_-]+/[redacted]/g; s#postgresql://[^ ]+#\[redacted\]#g' | tail -10 || true
+            exit 1
+          fi
+          # Actual native launch and socket configuration is checked before
+          # applying the schema; reject non-loopback API/database in wrapper.
+          cd "$root"
+          psql_bin="$(command -v psql || true)"
+          if [ -z "$psql_bin" ]; then psql_bin="$(find "$scratch/supabase-home" -type f -name psql -perm -u+x -print -quit)"; fi
+          test -n "$psql_bin" && test -x "$psql_bin"
+          env -i PATH="$PATH" HOME="$scratch/home" GITHUB_ACTIONS=true BM_QA_APPROVED_CI=ghana-paystack-local-auth-v1 node scripts/qa/ghana-local-ci-run.mjs "$scratch/start.json" "$psql_bin"
