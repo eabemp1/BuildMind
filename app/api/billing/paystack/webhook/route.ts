@@ -1,3 +1,4 @@
+import { portablePaystackTestRequested,portablePaystackTestRequestAllowed } from "@/lib/billing/paystackTest";
 import { portablePaystackLiveRequested,portablePaystackRequestAllowed } from "@/lib/billing/paystackLive";
 import { NextResponse } from "next/server";
 import { paystackPaymentsPaused, holdPaystackEvent } from "@/lib/billing/paystackPause";
@@ -25,7 +26,7 @@ export async function POST(request:Request) {
   }
   // Preserve signed ping and retry semantics during the existing emergency hold.
   // Once receipt processing is admitted, only the exact Paystack ingress may project.
-  if(portablePaystackLiveRequested()&&!portablePaystackRequestAllowed(request,false)) return held();
+  if((portablePaystackLiveRequested()&&!portablePaystackRequestAllowed(request,false))||(portablePaystackTestRequested()&&!portablePaystackTestRequestAllowed(request,false))) return held();
   // Creation/active status is not proof of payment. No idempotency row, no
   // paid alert, no state write. The exact successful charge drives the receipt.
   if(name==="subscription.create"||name==="invoice.create"||name==="ping") return json({ok:true,ignored:name});

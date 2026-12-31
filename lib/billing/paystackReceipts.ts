@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { ghsPlanCodes, type PriceTier } from "@/lib/billing/regionalPricing";
 import { portablePolarSandboxRequested } from "@/lib/billing/polarPreview";
+import { portablePaystackTestConfig,portablePaystackTestRequested } from "@/lib/billing/paystackTest";
 
 export type Mode = "test" | "live";
 export type ProviderConfig = { mode: Mode; key: string; qaUserId?: string };
@@ -37,13 +38,10 @@ export function providerConfig(options: { cancelOnly?: boolean } = {}): Provider
   // payments are paused; never infer mode for a path capable of granting access.
   const mode=process.env.PAYSTACK_PROVIDER_MODE ?? (options.cancelOnly && key.startsWith("sk_live_") ? "live" : "");
   if ((mode!=="live"&&mode!=="test") || !key.startsWith("sk_"+mode+"_") || key.length<12) return null;
-  if(mode==="test") {
-    const qaUserId=uuid(process.env.PAYSTACK_TEST_QA_USER_ID);
-    try {
-      const url=new URL(process.env.APP_URL??process.env.NEXT_PUBLIC_APP_URL??"");
-      if(!qaUserId || url.protocol!=="https:" || url.hostname==="buildmind.live" || url.hostname.endsWith(".buildmind.live") && !url.hostname.startsWith("staging.")) return null;
-      return {mode,key,qaUserId};
-    } catch { return null; }
+  if(portablePaystackTestRequested()) {
+    if(mode!=="test"||options.cancelOnly)return null;
+    const fixture=portablePaystackTestConfig();
+    return fixture?{mode:"test",key:fixture.key,qaUserId:fixture.qaUserId}:null;
   }
   return {mode,key};
 }

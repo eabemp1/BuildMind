@@ -110,3 +110,13 @@ export function portableJointEnv(){
  for(const [k,v] of Object.entries(env))vi.stubEnv(k,v);
 }
 export function portableHostHeaders(browser=false){return {host:"buildmind.live","x-forwarded-host":"buildmind.live","x-forwarded-proto":"https",...(browser?{origin:"https://buildmind.live"}:{})};}
+
+export const TEST_APP="https://protected-staging.invalid",TEST_DB="https://isolated-db.invalid";
+export function isolatedPaystackTestEnv(){
+ for(const [k,v] of Object.entries({BUILDMIND_PAYSTACK_TEST_MODE:"1",PAYSTACK_PROVIDER_MODE:"test",PAYSTACK_SECRET_KEY:"sk_test_synthetic_test_only",PAYSTACK_TEST_QA_USER_ID:USER,
+  PAYSTACK_TEST_APP_ORIGIN:TEST_APP,APP_URL:TEST_APP,NEXT_PUBLIC_APP_URL:TEST_APP,PAYSTACK_TEST_SUPABASE_ORIGIN:TEST_DB,NEXT_PUBLIC_SUPABASE_URL:TEST_DB,
+  BUILDMIND_PAYSTACK_PRODUCTION_MODE:"",BUILDMIND_PAYSTACK_TEST_INGRESS_VERIFIED:"1",PORT:"3000",POLAR_ACCESS_TOKEN:"",POLAR_WEBHOOK_SECRET:"",POLAR_SANDBOX_ACCESS_TOKEN:"",POLAR_SANDBOX_WEBHOOK_SECRET:"",BUILDMIND_POLAR_PRODUCTION_MODE:"",BUILDMIND_POLAR_SANDBOX_MODE:"",POLAR_SERVER:"production"}))vi.stubEnv(k,v);
+}
+export function testBrowserRequest(path:string,body:Row={},overrides:Record<string,string>={}){
+ return new Request(TEST_APP+path,{method:"POST",headers:{host:new URL(TEST_APP).hostname,origin:TEST_APP,...overrides},body:JSON.stringify(body)});
+}

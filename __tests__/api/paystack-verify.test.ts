@@ -49,12 +49,11 @@ describe("Paystack browser confirmation uses the same verified paid receipt",()=
     expect((await POST(request())).status).toBe(503);expect(F.rpc).toHaveBeenCalledOnce();
   });
   it("test-mode receipt is shadow only and never returns Builder",async()=>{
-    vi.stubEnv("PAYSTACK_SECRET_KEY","sk_test_synthetic_test_only");vi.stubEnv("PAYSTACK_PROVIDER_MODE","test");
-    vi.stubEnv("PAYSTACK_TEST_QA_USER_ID",F.USER);vi.stubEnv("APP_URL","https://protected-staging.invalid");
+    F.isolatedPaystackTestEnv();
     F.seedCommitment({mode:"test"});F.fetchMock.mockResolvedValueOnce(F.response(F.transaction({domain:"test"})))
       .mockResolvedValueOnce(F.response(F.subscription({domain:"test",customer:{domain:"test",customer_code:"CUS_fixture",email:F.EMAIL},plan:{domain:"test",plan_code:"PLN_fixture",interval:"monthly",amount:44500,currency:"GHS"}})));
     F.rpc.mockResolvedValue({data:"test_recorded",error:null});
-    const r=await POST(request());expect(r.status).toBe(200);expect(await r.json()).toMatchObject({ok:true,test:true,plan:"free"});
+    const r=await POST(F.testBrowserRequest("/api/billing/paystack/verify",{reference:F.REF}) as NextRequest);expect(r.status).toBe(200);expect(await r.json()).toMatchObject({ok:true,test:true,plan:"free"});
   });
 });
 
@@ -77,5 +76,41 @@ describe("Paystack existing paid commitment survives checkout/provider changes",
  it.each(["BUILDMIND_PAYSTACK_LIVE_CHECKOUT","POLAR_ACCESS_TOKEN","BUILDMIND_POLAR_PRODUCTION_MODE","BUILDMIND_POLAR_HOSTLESS_INGRESS_VERIFIED"])("does not interrupt owned historical/renewal confirmation if %s is closed",async(key)=>{
   F.portableJointEnv();F.seedCommitment();vi.stubEnv(key,"");const req=new Request("https://localhost:3000/api/billing/paystack/verify",{method:"POST",body:JSON.stringify({reference:F.REF}),headers:F.portableHostHeaders(true)}) as NextRequest;
   expect((await POST(req)).status).toBe(200);expect(F.rpc).toHaveBeenCalledWith("apply_paystack_paid",expect.objectContaining({p_expected_user_id:F.USER,p_mode:"live",p_reference:F.REF}));
+ });
+});
+
+describe("isolated actual Test Mode admission",()=>{
+ it.each([
+  ["PAYSTACK_TEST_SUPABASE_ORIGIN",""],["NEXT_PUBLIC_SUPABASE_URL","https://dkzucweuzvutxmilpxbd.supabase.co"],["NEXT_PUBLIC_SUPABASE_URL","https://aivqbmgecuwrhwqstnbz.supabase.co"],["POLAR_ACCESS_TOKEN","fictional-live-token"],["PAYSTACK_SECRET_KEY","sk_live_fictional"],["NEXT_PUBLIC_APP_URL","https://other.invalid"],["BUILDMIND_PAYSTACK_TEST_MODE",""]
+ ])("fails before provider or DB when %s is invalid",async(key,value)=>{
+  F.isolatedPaystackTestEnv();F.seedCommitment({mode:"test"});vi.stubEnv(key,value);
+  expect((await POST(F.testBrowserRequest("/api/billing/paystack/verify",{reference:F.REF}) as NextRequest)).status).toBe(503);
+  expect(F.fetchMock).not.toHaveBeenCalled();expect(F.admin).not.toHaveBeenCalled();
+ });
+ it("rejects a genuinely matching production or Polar-fixture DB even if configured twice",async()=>{
+  for(const db of ["https://dkzucweuzvutxmilpxbd.supabase.co","https://aivqbmgecuwrhwqstnbz.supabase.co"]){
+   F.isolatedPaystackTestEnv();vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL",db);vi.stubEnv("PAYSTACK_TEST_SUPABASE_ORIGIN",db);
+   expect((await POST(F.testBrowserRequest("/api/billing/paystack/verify",{reference:F.REF}) as NextRequest)).status).toBe(503);
+   expect(F.fetchMock).not.toHaveBeenCalled();expect(F.admin).not.toHaveBeenCalled();
+  }
+ });
+ it("requires exact browser origin for an isolated Test Mode",async()=>{
+  F.isolatedPaystackTestEnv();expect((await POST(F.testBrowserRequest("/api/billing/paystack/verify",{reference:F.REF},{origin:"https://evil.invalid"}) as NextRequest)).status).toBe(403);
+  expect(F.fetchMock).not.toHaveBeenCalled();expect(F.admin).not.toHaveBeenCalled();
+ });
+});
+
+describe("Test Mode tunnel ingress",()=>{
+ const testReq=(override:Record<string,string>={},url="http://127.0.0.1:3000/api/billing/paystack/verify")=>new Request(url,{method:"POST",body:JSON.stringify({reference:F.REF}),headers:{host:"protected-staging.invalid","x-forwarded-host":"protected-staging.invalid","x-forwarded-proto":"https",origin:F.TEST_APP,...override}}) as NextRequest;
+ it.each([{host:"evil.invalid"},{"x-forwarded-host":"evil.invalid"},{"x-forwarded-proto":"http"},{origin:"https://evil.invalid"}])("rejects mismatched verified tunnel headers %j",async(headers)=>{
+  F.isolatedPaystackTestEnv();expect((await POST(testReq(headers))).status).toBe(403);expect(F.fetchMock).not.toHaveBeenCalled();expect(F.admin).not.toHaveBeenCalled();
+ });
+ it("rejects a different internal port and unverified private listener",async()=>{
+  F.isolatedPaystackTestEnv();expect((await POST(testReq({},"http://127.0.0.1:3001/api/billing/paystack/verify"))).status).toBe(403);
+  vi.stubEnv("BUILDMIND_PAYSTACK_TEST_INGRESS_VERIFIED","0");expect((await POST(testReq())).status).toBe(403);expect(F.fetchMock).not.toHaveBeenCalled();expect(F.admin).not.toHaveBeenCalled();
+ });
+ it("verified exact tunnel listener confirms a shadow receipt only",async()=>{
+  F.isolatedPaystackTestEnv();F.seedCommitment({mode:"test"});F.fetchMock.mockResolvedValueOnce(F.response(F.transaction({domain:"test"}))).mockResolvedValueOnce(F.response(F.subscription({domain:"test",customer:{domain:"test",customer_code:"CUS_fixture",email:F.EMAIL},plan:{domain:"test",plan_code:"PLN_fixture",interval:"monthly",amount:44500,currency:"GHS"}})));
+  F.rpc.mockResolvedValue({data:"test_recorded",error:null});const r=await POST(testReq());expect(r.status).toBe(200);expect(await r.json()).toMatchObject({test:true,plan:"free"});
  });
 });

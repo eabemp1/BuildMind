@@ -10,7 +10,7 @@ export function portablePaystackLiveRequested():boolean{
  // Never accidentally fall into the legacy admission path if production
  // markers are removed but the canonical Hostless identity remains.
  return portablePolarLiveRequested() || Boolean(e.BUILDMIND_PAYSTACK_PRODUCTION_MODE?.trim()) ||
-   (!e.VERCEL_ENV?.trim()&&e.RENDER!=="true"&&exactOrigin(e.APP_URL)===APP&&exactOrigin(e.NEXT_PUBLIC_SUPABASE_URL)===DB);
+   (!e.VERCEL_ENV?.trim()&&e.RENDER!=="true"&&exactOrigin(e.NEXT_PUBLIC_SUPABASE_URL)===DB);
 }
 export function portablePaystackRuntimeValid():boolean{
  const e=process.env;

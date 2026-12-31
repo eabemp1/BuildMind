@@ -347,3 +347,15 @@ describe("Paystack customer renewal cancellation remains available when safe",()
   expect(F.rpc).toHaveBeenCalledWith("apply_paystack_lifecycle",expect.objectContaining({p_kind:"nonrenew",p_subscription_code:"SUB_fixture"}));
  });
 });
+
+describe("actual Test Mode webhook qualified ingress fixture",()=>{
+ it("accepts a correctly signed ping without provider call, grant or notice",async()=>{
+  F.isolatedPaystackTestEnv();const signed=F.modern("ping",{});const headers=new Headers(signed.headers);headers.set("host","protected-staging.invalid");
+  const r=await POST(new Request(F.TEST_APP+"/api/billing/paystack/webhook",{method:"POST",headers,body:await signed.text()}));expect(r.status).toBe(200);expect(F.fetchMock).not.toHaveBeenCalled();expect(F.admin).not.toHaveBeenCalled();noGrant();
+ });
+ it("projects exact signed shadow receipt, not a live entitlement",async()=>{
+  F.isolatedPaystackTestEnv();F.seedCommitment({mode:"test"});const data=F.transaction({domain:"test"});const signed=F.modern("charge.success",data),headers=new Headers(signed.headers);headers.set("host","protected-staging.invalid");headers.set("x-forwarded-host","protected-staging.invalid");headers.set("x-forwarded-proto","https");
+  F.fetchMock.mockResolvedValueOnce(F.response(data)).mockResolvedValueOnce(F.response(F.subscription({domain:"test",customer:{domain:"test",customer_code:"CUS_fixture",email:F.EMAIL},plan:{domain:"test",plan_code:"PLN_fixture",interval:"monthly",amount:44500,currency:"GHS"}})));F.rpc.mockResolvedValue({data:"test_recorded",error:null});
+  const r=await POST(new Request("http://127.0.0.1:3000/api/billing/paystack/webhook",{method:"POST",headers,body:await signed.text()}));expect(r.status).toBe(200);expect(F.rpc).toHaveBeenCalledWith("apply_paystack_paid",expect.objectContaining({p_mode:"test",p_reference:F.REF}));expect(F.notify).not.toHaveBeenCalled();expect(F.persist).not.toHaveBeenCalled();
+ });
+});

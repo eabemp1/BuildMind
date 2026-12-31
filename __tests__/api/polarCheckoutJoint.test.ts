@@ -162,8 +162,8 @@ describe("pinned portable live admission stays separately gated",()=>{
    jointEnv();vi.stubEnv(key,"");const r=await POST(liveReq({country:"GH"},"https://buildmind.live","buildmind.live","https://localhost:3000/api/billing/checkout"));expect(r.status).toBe(200);
    expect(await r.json()).toMatchObject({currency:"GHS",amount_minor:44300});expect(F.createPolar).not.toHaveBeenCalled();
  });
- it("does not fall back to the legacy Paystack route if both production mode flags disappear",async()=>{
-   jointEnv();vi.stubEnv("BUILDMIND_PAYSTACK_PRODUCTION_MODE","");vi.stubEnv("BUILDMIND_POLAR_PRODUCTION_MODE","");
+ it.each(["","https://other.example.invalid","https://buildmind.live"])("does not fall back to the legacy Paystack route if both production mode flags disappear (APP_URL %s)",async(origin)=>{
+   jointEnv();vi.stubEnv("BUILDMIND_PAYSTACK_PRODUCTION_MODE","");vi.stubEnv("BUILDMIND_POLAR_PRODUCTION_MODE","");vi.stubEnv("APP_URL",origin);
    expect((await POST(liveReq({country:"GH"}))).status).toBe(503);noProvider();
  });
  it("does not return Sandbox URL on live mode",async()=>{liveEnv();const original=F.createPolar.getMockImplementation()!;F.createPolar.mockImplementationOnce(async(p)=>({...await original(p),url:"https://sandbox.polar.sh/checkout/fixture"}));const r=await POST(liveReq());expect(r.status).toBe(503);expect(await r.json()).not.toHaveProperty("url");expect(F.rpc).toHaveBeenCalledTimes(1)});

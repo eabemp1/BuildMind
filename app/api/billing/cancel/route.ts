@@ -4,6 +4,7 @@ import { getSubscriptionSnapshot } from "@/lib/billing/server";
 import { getPolarClient } from "@/lib/billing/polar";
 import { hasPolarLiveBilling,isPolarSandboxContext,polarSandboxRequestAllowed,polarSandboxProductId,portablePolarSandboxRequested,polarSandboxCheckoutOrigin,portablePolarRequestOriginAllowed } from "@/lib/billing/polarPreview";
 import { portablePolarLiveConfig,portablePolarLiveRequested,portablePolarLiveRequestAllowed } from "@/lib/billing/polarLive";
+import { portablePaystackTestRequested } from "@/lib/billing/paystackTest";
 import { portablePaystackLiveRequested,portablePaystackRequestAllowed } from "@/lib/billing/paystackLive";
 import { paystackPaymentsPaused } from "@/lib/billing/paystackPause";
 import { cancelPaystackAccount,uuid } from "@/lib/billing/paystackReceipts";
@@ -82,6 +83,9 @@ export async function POST(request:Request) {
   // Use verified provider cancellation to stop future charges instead.
   if(mode==="pause") return json({ok:false,error:"Use Cancel to request stopping renewal without removing your existing paid period."},409);
   if(isPolarSandboxContext()&&!polarSandboxRequestAllowed(request,user.id)) return held();
+  // Test-mode provider lifecycle is qualified separately from live account
+  // customer cancellation; no live merchant action from any test fixture.
+  if(portablePaystackTestRequested()) return held();
   let snap:Awaited<ReturnType<typeof getSubscriptionSnapshot>>;
   try{snap=await getSubscriptionSnapshot(user.id,true);}catch{return json({ok:false,error:"Protected billing record could not be read."},503);}
   if(!snap?.provider||!snap.providerSubscriptionId||!iso(snap.updatedAt)) return unknown();

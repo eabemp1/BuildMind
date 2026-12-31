@@ -8,6 +8,7 @@ import { effectiveTier,normalizeCountryCode,tierPriceCents } from "@/lib/billing
 import { createPolarCheckout } from "@/lib/billing/polar";
 import { isPolarSandboxContext,polarSandboxCheckoutOrigin,polarSandboxRequestAllowed, polarSandboxProductId, portablePolarSandboxRequested } from "@/lib/billing/polarPreview";
 import { portablePolarLiveConfig,portablePolarLiveRequestAllowed } from "@/lib/billing/polarLive";
+import { portablePaystackTestRequested,portablePaystackTestConfig,portablePaystackTestRequestAllowed } from "@/lib/billing/paystackTest";
 import { portablePaystackLiveRequested,portablePaystackCheckoutAdmitted,portablePaystackRequestAllowed,PORTABLE_PAYSTACK_ORIGIN } from "@/lib/billing/paystackLive";
 import { providerConfig,configuredQuote,initializeCommittedCheckout,PaymentHeld,uuid } from "@/lib/billing/paystackReceipts";
 
@@ -118,6 +119,13 @@ export async function POST(req:Request) {
       return committedPolar({id:user.id,email:user.email},origin,polarSandboxProductId(),"test");
     }
     const body=await req.json().catch(()=>({}));
+    // Actual Test Mode runs only on the isolated, exact staging identity.
+    if(portablePaystackTestRequested()){
+      const test=portablePaystackTestConfig();
+      if(!test||paystackPaymentsPaused()||!gh(body?.country)||test.qaUserId!==user.id||!user.email_confirmed_at||!portablePaystackTestRequestAllowed(req,true))
+        return json({error:PAYSTACK_CHECKOUT_PAUSED_MESSAGE},503);
+      return await committedPaystack({id:user.id,email:user.email},test.appOrigin,"");
+    }
     const header=req.headers.get("x-vercel-ip-country");
     // Preserve the existing emergency behavior before any quote, provider, or
     // reservation lookup. No other provider is enabled by this patch.

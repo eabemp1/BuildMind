@@ -66,3 +66,15 @@ describe("exact committed Paystack checkout",()=>{
     vi.stubEnv("PAYSTACK_PROVIDER_MODE","test");expect((await POST(request())).status).toBe(503);expect(F.fetchMock).not.toHaveBeenCalled();
   });
 });
+
+describe("actual Test Mode checkout is scoped to isolated staging",()=>{
+ it("reserves only the single QA owner on the exact standard test catalog",async()=>{
+  F.isolatedPaystackTestEnv();F.fetchMock.mockResolvedValueOnce(F.response({domain:"test",plan_code:"PLN_fixture",currency:"GHS",interval:"monthly",amount:44500})).mockImplementationOnce(async(_input,init)=>{const body=JSON.parse(String(init?.body));return F.response({reference:body.reference,authorization_url:"https://checkout.paystack.com/fixture"});});
+  const r=await POST(F.testBrowserRequest("/api/billing/checkout",{country:"GH",amount:1,founding_member:true}));expect(r.status).toBe(200);expect(await r.json()).toMatchObject({test:true,currency:"GHS",amount_minor:44500});
+  expect(F.rpc).toHaveBeenCalledWith("reserve_paystack_checkout",expect.objectContaining({p_user_id:F.USER,p_mode:"test",p_amount_minor:44500}));
+ });
+ it("rejects foreign owner and origin before provider calls or reservation",async()=>{
+  F.isolatedPaystackTestEnv();F.getUser.mockResolvedValue({data:{user:{id:F.OTHER,email:"fixture@example.invalid",email_confirmed_at:F.NOW}},error:null});
+  expect((await POST(F.testBrowserRequest("/api/billing/checkout",{country:"GH"}))).status).toBe(503);expect(F.admin).not.toHaveBeenCalled();expect(F.fetchMock).not.toHaveBeenCalled();
+ });
+});
