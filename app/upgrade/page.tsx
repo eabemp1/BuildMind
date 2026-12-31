@@ -44,12 +44,12 @@ const BUILDER_FEATURES = [
 
 export default function UpgradePage() {
   const router = useRouter();
-  const { plan, isLoading: planLoading, trialActive, trialDaysRemaining } = usePlan();
+  const { plan, isLoading: planLoading, trialActive, trialDaysRemaining, mobileMoneyAvailable, billingProvider,basePlan } = usePlan();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [payInGhs, setPayInGhs] = useState(false);
   const [useMomo,setUseMomo]=useState(false);
-  const [momoAvailable,setMomoAvailable]=useState(false);
+  const momoAvailable=mobileMoneyAvailable===true;
   const [quote, setQuote] = useState<{ url: string; amount: number; test: boolean; currency:"GHS"|"USD"; momo?:boolean; existing?:boolean } | null>(null);
   const [polarReturn,setPolarReturn]=useState(false);
   const [callbackRef, setCallbackRef] = useState<string | null>(null);
@@ -57,12 +57,8 @@ export default function UpgradePage() {
   const [paymentHeld, setPaymentHeld] = useState(false);
   const callbackStarted = useRef(false);
   useEffect(()=>{
-    let active=true;
-    void fetch("/api/billing/status",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(data=>{
-      if(active){const available=data?.authenticated===true&&data?.paymentOptions?.mobileMoney===true;setMomoAvailable(available);if(available&&data?.billingProvider==="paystack_momo"&&data?.basePlan==="free"){setPayInGhs(true);setUseMomo(true);}}
-    }).catch(()=>{});
-    return ()=>{active=false;};
-  },[]);
+    if(momoAvailable&&billingProvider==="paystack_momo"&&basePlan==="free"){setPayInGhs(true);setUseMomo(true);}
+  },[momoAvailable,billingProvider,basePlan]);
 
   async function verifyExisting(reference: string) {
     setLoading(true);
