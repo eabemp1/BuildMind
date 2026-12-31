@@ -35,7 +35,7 @@ function appOrigin(requestUrl: URL): string {
 async function maybeTagFoundingMember(supabase: Awaited<ReturnType<typeof createClient>>) {
   try {
     const { data: { user } } = await supabase.auth.getUser();
-    if (!user?.email) return;
+    if (!user?.email || !user.email_confirmed_at) return;
 
     const admin = createAdminClient();
     const email = user.email.trim().toLowerCase();
@@ -51,10 +51,15 @@ async function maybeTagFoundingMember(supabase: Awaited<ReturnType<typeof create
 
     await markFoundingEligible(user.id, email);
 
-    await admin
+    // Only the unchanged, still-unconverted pledge can record the first
+    // conversion. Concurrent/replayed sign-ins must not move its timestamp.
+    const { error: conversionError } = await admin
       .from("founding_members")
       .update({ converted_user_id: user.id, converted_at: new Date().toISOString() })
-      .eq("id", match.id);
+      .eq("id", match.id)
+      .eq("email", email)
+      .is("converted_user_id", null);
+    if (conversionError) throw new Error("Founding pledge conversion could not be recorded");
   } catch (err) {
     logError("auth/callback/maybeTagFoundingMember", err);
     // Non-fatal — sign-in proceeds either way; can be reconciled manually if needed.

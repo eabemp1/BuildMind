@@ -85,28 +85,41 @@ export async function getUserPlanById(userId: string): Promise<PublicPlan> {
  * This avoids the free-forever liability of an unknown-cost AI pipeline
  * while still honoring the "lifetime founder pricing" promise.
  */
-export async function markFoundingEligible(userId: string, email: string | null) {
+export async function markFoundingEligible(userId: string, _email: string | null) {
   const supabase = createAdminClient();
-  const nowIso = new Date().toISOString();
 
-  // Only set is_founding_member/founding_member_since — do NOT touch plan or
-  // status. If no subscriptions row exists yet, this creates one defaulted to
-  // "free" (the table's own DEFAULT), which is correct for a brand-new user.
-  const { error } = await supabase
+  // The eligibility flag is independent of paid entitlement. Insert a free
+  // default row only if necessary; never merge provider-owned email, period,
+  // plan or legacy metadata into an existing subscription.
+  const inserted = await supabase
     .from("subscriptions")
     .upsert(
-      {
-        user_id: userId,
-        customer_email: email,
-        is_founding_member: true,
-        founding_member_since: nowIso,
-        updated_at: nowIso,
-      },
-      { onConflict: "user_id", ignoreDuplicates: false },
+      { user_id: userId, is_founding_member: true },
+      { onConflict: "user_id", ignoreDuplicates: true },
     );
+  if (inserted.error) {
+    throw new Error(`[billing/markFoundingEligible] insert failed: ${inserted.error.message}`);
+  }
 
-  if (error) {
-    throw new Error(`[billing/markFoundingEligible] upsert failed: ${error.message}`);
+  // The Polar guard explicitly permits this one independent flag. Do not
+  // rewrite existing rows on replay (including their CAS updated_at/version).
+  // Preserve any existing legacy founding_member_since; the pledge conversion
+  // timestamp is recorded by the owning founding_members row in auth callback.
+  const updated = await supabase
+    .from("subscriptions")
+    .update({ is_founding_member: true })
+    .eq("user_id", userId)
+    .not("is_founding_member", "is", true);
+  if (updated.error) {
+    throw new Error(`[billing/markFoundingEligible] update failed: ${updated.error.message}`);
+  }
+  const { data, error } = await supabase
+    .from("subscriptions")
+    .select("user_id, is_founding_member")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (error || data?.user_id !== userId || data.is_founding_member !== true) {
+    throw new Error("[billing/markFoundingEligible] eligibility could not be confirmed");
   }
 }
 
