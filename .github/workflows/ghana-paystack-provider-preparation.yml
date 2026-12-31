@@ -32,7 +32,7 @@ jobs:
         with:
           node-version: 22
       - name: Offline guard tests
-        run: node --test scripts/qa/ghana-provider-preflight.test.mjs
+        run: node --test scripts/qa/ghana-provider-{preflight,adapter,session}.test.mjs
       - name: Protected approval preflight (deliberate hold)
         env:
           BM_PAYSTACK_TEST_APPROVED: ${{ vars.BM_PAYSTACK_TEST_APPROVED }}

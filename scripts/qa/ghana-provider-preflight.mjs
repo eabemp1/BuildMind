@@ -37,7 +37,7 @@ export function guardedRoute({origin,host,requestOrigin,method,path,qaCookie,gua
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const plan=approval(process.env);console.log('Protected preflight passed: '+plan.instrument+' / '+plan.label);
- // Deliberate hold: merchant adapter and actual Test Mode browser selectors
+ // Deliberate hold: fixture binding and actual Test Mode browser selectors
  // require separate review. No tunnel, endpoint, checkout or payment can start.
- throw Error('HOLD: reviewed merchant adapter not installed; no provider session was started');
+ throw Error('HOLD: reviewed fixture and browser binding not approved; no provider session was started');
 }
