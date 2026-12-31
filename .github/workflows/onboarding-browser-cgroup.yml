@@ -1,0 +1,95 @@
+name: Exact onboarding browser cgroup qualification
+on:
+  push:
+    branches: ['test/onboarding-direct-browser-v2-20261231']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      SOURCE_SHA: 295dfafb2c81336a667b33851f6fcfdcda369ebf
+      SOURCE_TREE: c78a79a9948f639bd34be6937dad85874f9f22ba
+      NEXT_PUBLIC_APP_URL: https://fixture-supabase:38445
+      NEXT_PUBLIC_SUPABASE_URL: https://fixture-supabase:38443
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: fixture-public
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Prove QA-only child and archive exact candidate bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$SOURCE_SHA"
+          test "$(git rev-parse "$SOURCE_SHA^{tree}")" = "$SOURCE_TREE"
+          expected="$(printf '%s\n' .github/workflows/onboarding-browser-cgroup.yml scripts/qualify-onboarding-fixture.mjs scripts/qualify-onboarding-browser.mjs | sort)"
+          test "$(git diff --name-only "$SOURCE_SHA" HEAD | sort)" = "$expected"
+          src="$RUNNER_TEMP/buildmind-exact-onboarding-source"
+          mkdir -p "$src"
+          git archive "$SOURCE_SHA" | tar -xf - -C "$src"
+          test ! -e "$src/.github/workflows/onboarding-browser-cgroup.yml"
+          test ! -e "$src/scripts/qualify-onboarding-fixture.mjs"
+          test ! -e "$src/scripts/qualify-onboarding-browser.mjs"
+          node --check scripts/qualify-onboarding-fixture.mjs
+          node --check scripts/qualify-onboarding-browser.mjs
+          echo "EXACT_SOURCE $SOURCE_SHA $SOURCE_TREE; QA-only files excluded from image"
+      - name: Install test runner browser (standard public-repo runner, no paid resources)
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Build exact portable candidate without deployment credentials
+        run: |
+          docker build -t buildmind-onboarding-fixture -f "$RUNNER_TEMP/buildmind-exact-onboarding-source/deploy/portable/Dockerfile" \
+            --build-arg NEXT_PUBLIC_APP_URL --build-arg NEXT_PUBLIC_SUPABASE_URL --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY "$RUNNER_TEMP/buildmind-exact-onboarding-source"
+      - name: Browser against actual compiled app in isolated 0.3CPU/512MiB container
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          cleanup() {
+            docker rm -f bm-functional-fixture bm-functional-app >/dev/null 2>&1 || true
+            docker network rm bm-functional-internal >/dev/null 2>&1 || true
+            rm -rf "$tmp"
+          }
+          trap cleanup EXIT
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=fixture-supabase' -addext 'subjectAltName=DNS:fixture-supabase' -keyout "$tmp/key.pem" -out "$tmp/cert.pem" >/dev/null 2>&1
+          chmod 644 "$tmp/cert.pem"
+          docker network create --internal bm-functional-internal
+          test "$(docker network inspect --format '{{.Internal}}' bm-functional-internal)" = true
+          docker run -d --name bm-functional-fixture --network bm-functional-internal --network-alias fixture-supabase \
+            --mount "type=bind,src=$tmp,dst=/tls,readonly" --mount "type=bind,src=$PWD/scripts/qualify-onboarding-fixture.mjs,dst=/fixture.mjs,readonly" \
+            node:22-bookworm-slim node /fixture.mjs
+          docker run -d --name bm-functional-app --network bm-functional-internal --cpus=0.3 --memory=512m --memory-swap=512m --restart=no \
+            --cap-drop=ALL --security-opt=no-new-privileges \
+            --mount "type=bind,src=$tmp/cert.pem,dst=/tmp/fixture-cert.pem,readonly" \
+            -e NEXT_PUBLIC_SUPABASE_URL -e NEXT_PUBLIC_SUPABASE_ANON_KEY -e NEXT_PUBLIC_APP_URL -e APP_URL="$NEXT_PUBLIC_APP_URL" \
+            -e SUPABASE_SERVICE_ROLE_KEY=fixture-service -e GROQ_API_KEY=fixture-never-used -e CRON_SECRET=fixture-only-secret-unused-0000000000 \
+            -e BM_JOBS=off -e PORT=38444 -e NODE_EXTRA_CA_CERTS=/tmp/fixture-cert.pem \
+            -e OPENAI_FIRST=off -e OPENAI_EMBEDDINGS=off -e OPENAI_REVIEW=off -e OPENAI_SEARCH=off \
+            -e POLAR_LIVE_BILLING=false -e PAYSTACK_PAYMENT_PAUSED=true -e BUILDMIND_MCP_ENABLED=0 -e WORK_INTERVIEW_STARTER_SAVE=0 -e WORK_SURVEY_EVIDENCE=0 -e RECOVERY_SKIP_PILOT_ENABLED=0 buildmind-onboarding-fixture
+          test "$(docker inspect --format '{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}} {{.HostConfig.MemorySwap}}' bm-functional-app)" = '300000000 536870912 536870912'
+          export FIXTURE_IP="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' bm-functional-fixture)"
+          export FIXTURE_CERT="$tmp/cert.pem"
+          if ! timeout 600 node scripts/qualify-onboarding-browser.mjs; then
+            docker logs --tail 40 bm-functional-fixture
+            docker logs --tail 40 bm-functional-app
+            docker inspect --format 'app running={{.State.Running}} oom={{.State.OOMKilled}} restarts={{.RestartCount}}' bm-functional-app
+            exit 1
+          fi
+          docker exec bm-functional-app sh -c 'for f in cpu.max cpu.stat memory.max memory.swap.max memory.current memory.peak memory.events; do echo "$f"; cat "/sys/fs/cgroup/$f"; done'
+          docker exec bm-functional-app sh -c 'test "$(cat /sys/fs/cgroup/cpu.max)" = "30000 100000" && test "$(cat /sys/fs/cgroup/memory.max)" = 536870912 && test "$(cat /sys/fs/cgroup/memory.swap.max)" = 0 && test "$(cat /sys/fs/cgroup/memory.peak)" -lt 536870912 && test "$(awk "/^oom_kill /{print \$2}" /sys/fs/cgroup/memory.events)" = 0'
+          test "$(docker inspect --format '{{.State.Running}} {{.State.OOMKilled}} {{.RestartCount}}' bm-functional-app)" = 'true false 0'
+          docker stop --time 10 bm-functional-app
+          test "$(docker inspect --format '{{.State.ExitCode}} {{.State.OOMKilled}} {{.RestartCount}}' bm-functional-app)" = '0 false 0'
+          cleanup
+          trap - EXIT
+          ! docker container inspect bm-functional-app >/dev/null 2>&1
+          ! docker container inspect bm-functional-fixture >/dev/null 2>&1
+          ! docker network inspect bm-functional-internal >/dev/null 2>&1
+          echo "PASS disposable containers, bridge, and TLS files removed"
