@@ -20,6 +20,7 @@
 
 import { effectiveBand, type StageBand } from "@/lib/stages";
 import { guardRules } from "@/lib/today/rules";
+import { BLOCKER_RECOVERY_ID } from "@/lib/today/reportedBlocker";
 import { classifyTask, tokenize, stem, type Purpose, type Domain } from "@/lib/taxonomy/taskTaxonomy";
 
 export type MissionKind =
@@ -239,6 +240,7 @@ const PURPOSE_TO_KIND: Partial<Record<Purpose, MissionKind>> = {
 };
 
 const FI_NUDGE: Record<string, Partial<Record<MissionKind, number>>> = {
+  [BLOCKER_RECOVERY_ID]: { unblock: 5, reset: 2 },
   evidence_probe: { interview: 1.5, outreach: 1 },
   unstall_goal: { unblock: 2, reset: 0.5 },
   avoidance_microdose: { unblock: 2.5 },
@@ -350,6 +352,7 @@ export function planTodayMission(s: MissionSignals): Mission {
   // 7. Decision-layer candidate (a nudge, not an override).
   if (s.candidateId && FI_NUDGE[s.candidateId]) {
     for (const [k, n] of Object.entries(FI_NUDGE[s.candidateId])) bump(k as MissionKind, n as number);
+    if (s.candidateId === BLOCKER_RECOVERY_ID) reasons.unshift("Your latest saved reflection named a blocker; take a small step around it before retrying the original task.");
   }
 
   // 8. Open milestones pull toward the kind of work they are.

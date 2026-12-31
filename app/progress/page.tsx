@@ -33,6 +33,7 @@ import { createClient } from "@/lib/supabase/client";
 import { BuildMindCalibrating } from "@/components/BuildMindCalibrating";
 import { useActiveProjectId } from "@/lib/queries";
 import { LiveVisual } from "@/components/visuals/LiveVisual";
+import { RecordedProgress } from "@/app/progress/components/RecordedProgress";
 
 // ── Lazy-loaded tab content ───────────────────────────────────────────────────
 
@@ -198,6 +199,7 @@ function ProgressContent() {
             exit={{ opacity: 0, y: -6 }}
             transition={{ duration: 0.2 }}
           >
+            {activeTab === "week" && <RecordedProgress projectId={activeProjectId} />}
             {loading || countScope !== (activeProjectId ?? null) ? (
               <div role="status" style={{ textAlign: "center", padding: "64px 0", color: "var(--bm-text3)", fontSize: "var(--text-base)" }}>
                 Loading…

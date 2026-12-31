@@ -9,6 +9,9 @@ on:
       - 'scripts/assert-buildhop-production-headers.mjs'
       - 'middleware.ts'
       - 'next.config.mjs'
+      - 'app/api/progress/recorded/**'
+      - 'lib/founderIntelligence.ts'
+      - 'lib/today/reportedBlocker.ts'
 permissions:
   contents: read
 jobs:
