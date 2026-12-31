@@ -61,7 +61,10 @@ describe("Paystack Test Mode requires exact isolated managed database",()=>{
     vi.stubEnv("PAYSTACK_TEST_SUPABASE_ORIGIN","");
     vi.stubEnv("PAYSTACK_PRODUCTION_SUPABASE_ORIGIN","");
     expect(providerConfig()).toEqual({mode:"live",key:"sk_live_synthetic_fixture"});
-    vi.stubEnv("PAYSTACK_PROVIDER_MODE",undefined);
+    // Node environment absence is represented by deleting the key; some Vitest
+    // versions stringify an undefined stub as the literal "undefined".
+    delete process.env.PAYSTACK_PROVIDER_MODE;
+    expect(process.env.PAYSTACK_PROVIDER_MODE).toBeUndefined();
     expect(providerConfig()).toBeNull();
     expect(providerConfig({cancelOnly:true})).toEqual({mode:"live",key:"sk_live_synthetic_fixture"});
   });
