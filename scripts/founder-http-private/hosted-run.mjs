@@ -1,0 +1,68 @@
+// Test-only, one-time authorized execution. This module does no I/O when imported.
+import assert from 'node:assert/strict';import {randomBytes} from 'node:crypto';import {pathToFileURL} from 'node:url';
+import {createClient} from '@supabase/supabase-js';import {createServerClient} from '@supabase/ssr';
+import {actors,day,STAGE,SHA,runJourney} from './journey.mjs';import {appTransport,inspectionTransport,loginFixture} from './transport.mjs';import {startApp} from './server.mjs';import {cleanupTables,checkTables,absent,exactOwnerCount,runReadOnlyPreflight,redactPreflightFailure} from './preflight.mjs';
+import {approvedShaMatches} from './approved-sha.mjs';
+import {runSeed,redactSeedFailure} from './seed.mjs';
+const BRANCH='refs/heads/test/founder-hosted-http-growth-20261231';const MARKER='bm-founder-http-f1dc2026-1230';
+const email=who=>`founder-qa-${actors[who].user.slice(-12)}@fixture.invalid`;
+const want=(ok,label)=>{if(!ok)throw Error(label);};
+export function validateHosted(e){
+ want(e.GITHUB_ACTIONS==='true'&&e.GITHUB_REPOSITORY==='eabemp1/BuildMind'&&e.GITHUB_REF===BRANCH&&e.GITHUB_EVENT_NAME==='push'&&e.GITHUB_RUN_ATTEMPT==='1'&&e.BM_FOUNDER_ENVIRONMENT==='founder-stage-http-20261230','CONTEXT');
+ want(e.BM_APPROVED_BASE===SHA&&approvedShaMatches(e.BM_APPROVED_TEST_SHA,e.GITHUB_SHA),'SHA');
+ want(e.BM_FOUNDER_STAGE_APPROVED==='aivqbmgecuwrhwqstnbz'&&e.BM_FOUNDER_FIXTURE_EGRESS==='staging'&&e.NEXT_PUBLIC_SUPABASE_URL===STAGE,'STAGE');
+ want(/^sb_publishable_[A-Za-z0-9_-]+$/.test(e.NEXT_PUBLIC_SUPABASE_ANON_KEY??'')&&/^sb_secret_[A-Za-z0-9_-]+$/.test(e.BM_STAGING_TEMP_SECRET??''),'KEY_FORMAT');
+ const forbidden=/^(?:SUPABASE_SERVICE_ROLE_KEY|GITHUB_TOKEN|GROQ_API_KEY|OPENAI_API_KEY|CEREBRAS_API_KEY|GEMINI_API_KEY|OPENROUTER_API_KEY|MISTRAL_API_KEY|PAYSTACK_SECRET_KEY|POLAR_ACCESS_TOKEN|RESEND_API_KEY|TAVILY_API_KEY|BRAVE_API_KEY|SERPER_API_KEY|SENTRY_DSN|DATABASE_URL|CRON_SECRET|INTEGRATIONS_KEY|NEXT_PUBLIC_POSTHOG_KEY)$/;
+ want(!Object.keys(e).some(k=>forbidden.test(k)&&e[k]),'INHERITED_SECRET');
+ return true;
+}
+// API cleanup only for reviewed owner-scoped tables whose service_role DELETE
+// rights and FK order were independently checked before trigger. Receipt tables
+// are cascade-deleted by Auth/project foreign key; final independent SQL audit
+// must verify every exact fixture category, including private reservations.
+const scopedFetch=(input,init)=>{let u=new URL(input instanceof Request?input.url:input);want(u.origin===STAGE&&/^\/(auth|rest)\/v1\//.test(u.pathname),'FETCH_SCOPE');return fetch(input,{...init,redirect:'error',signal:AbortSignal.timeout(15_000)});};
+export async function runHosted(env=process.env){
+ validateHosted(env);const service=env.BM_STAGING_TEMP_SECRET,anon=env.NEXT_PUBLIC_SUPABASE_ANON_KEY;const db=createClient(STAGE,service,{global:{fetch:scopedFetch},auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});
+ let started=false,app,phase='PREFLIGHT',failure=false;const attempted=new Map(),owners=Object.values(actors).map(x=>x.user);
+ const safe=r=>want(!r.error,'STAGING_API_FAILED');
+ async function count(t,ids){return exactOwnerCount(db,t,ids);}
+ try{
+  await runReadOnlyPreflight(db,actors,label=>console.log('PREFLIGHT_CHECK '+label));
+  // All specific table columns/constraints/trigger/ACL/ledger, exact owner email
+  // collision and missing/optional tables must additionally be checked in the
+  // independent read-only SQL metadata audit. No stage mutation before that.
+  want(env.BM_FOUNDER_PREFLIGHT_CONFIRMED==='yes','CATALOG_GATE');started=true;phase='AUTH_CREATE';
+  const cookies={},clients={};
+  for(const [who,a] of Object.entries(actors)){
+   const password=randomBytes(36).toString('base64url')+'!1aA';attempted.set(a.user,email(who));
+   const r=await db.auth.admin.createUser({id:a.user,email:email(who),password,email_confirm:true,app_metadata:{buildmind_staging_fixture:MARKER}});
+   const u=r.data?.user;if(u?.id&&u.id!==a.user&&/^[a-f0-9-]{36}$/i.test(u.id)&&u.email===email(who)&&u.app_metadata?.buildmind_staging_fixture===MARKER)attempted.set(u.id,email(who));want(!r.error&&u?.id===a.user&&u.email===email(who)&&u.app_metadata?.buildmind_staging_fixture===MARKER,'AUTH_IDENTITY');
+   // No ordinary signup confirmation email. Exact actual Auth session via SSR.
+   const signed=await loginFixture({stage:STAGE,anonKey:anon,email:email(who),password,expectedId:a.user,createServerClient,fetcher:scopedFetch,includeClient:true});cookies[who]=signed.cookie;clients[who]=signed.client;
+  }
+  console.log('PASS exact two real GoTrue fixture sign-ins');phase='SEED';
+  const date=day(),now=new Date().toISOString();
+  await runSeed({db,clients,date,now,count,checkpoint:label=>console.log('SEED_CHECK '+label)});
+  console.log('PASS exact owner-scoped seed, Free entitlement, real PostgREST owner RLS and direct Work ACL');phase='DEFAULT_OFF';
+  console.log('DEFAULT_OFF_CHECK_START');app=await startApp({dbUrl:STAGE,publicKey:anon,serviceKey:service,actors,enabled:false});
+  let call=appTransport({origin:app.origin,ca:app.ca,cookies});const request={who:'A',path:'/api/work/interview-starter',method:'POST',body:{projectId:actors.A.project,audience:'Café operators',learn:'Booking workflow'}};
+  console.log('DEFAULT_OFF_CHECK_INTERVIEW');want((await call(request)).status===404,'DEFAULT_OFF_INTERVIEW');console.log('DEFAULT_OFF_CHECK_SURVEY');want((await call({who:'A',path:'/api/work/survey-evidence?projectId='+actors.A.project+'&workId='+actors.A.recommendation})).status===404,'DEFAULT_OFF_SURVEY');console.log('DEFAULT_OFF_CHECK_MCP');want((await call({who:null,path:'/api/mcp'})).status===404,'DEFAULT_OFF_MCP');want((await call({who:null,path:'/api/mcp-issuer/jwks'})).status===404,'DEFAULT_OFF_ISSUER');console.log('DEFAULT_OFF_CHECK_ZERO');want(await count('work_items',owners)===0,'DEFAULT_OFF_WROTE');want(app.verifyEgress()===0,'DEFAULT_OFF_PROVIDER');await app.shutdown();app=null;
+  console.log('PASS real built default-off routes without effects; shared daily AI budget and MCP disabled only for isolated app runtime');phase='HTTP_JOURNEY';
+  app=await startApp({dbUrl:STAGE,publicKey:anon,serviceKey:service,actors,enabled:true});call=appTransport({origin:app.origin,ca:app.ca,cookies});
+  const r=await runJourney({call,inspect:inspectionTransport({stage:STAGE,serviceKey:service,fetcher:scopedFetch}),date,checkpoint:label=>console.log('JOURNEY_CHECK '+label)});const blocked=app.verifyEgress();want(blocked>0,'EXPECTED_REFLECTION_FALLBACK_NOT_OBSERVED');console.log('PASS real authenticated founder HTTP assertions: '+r.checks+'; fake Groq blocked before egress: '+blocked);
+ } catch(e) {failure=true;console.error('FAIL founder hosted phase: '+phase+(phase==='PREFLIGHT'?' '+redactPreflightFailure(e):phase==='SEED'?' '+redactSeedFailure(e):''));}
+ finally{
+  // App is stopped first so no late background write can race cleanup.
+  let childStopped=true; if(app){try{await app.shutdown();}catch{failure=true;childStopped=false;console.error('FAIL isolated child stop; independent cleanup after runner termination required');}try{app.verifyEgress();}catch{failure=true;console.error('FAIL unexpected egress guard');}}
+  if(started&&childStopped){const owned=[];
+   for(const [id,expectedEmail] of attempted){try{const r=await db.auth.admin.getUserById(id);if(absent(r))continue;const u=r.data?.user;want(!r.error&&u?.id===id&&u.email===expectedEmail&&u.app_metadata?.buildmind_staging_fixture===MARKER,'CLEANUP_IDENTITY');owned.push(id);}catch{failure=true;console.error('FAIL fixture identity cleanup gate');}}
+   if(owned.length){for(const t of cleanupTables)try{const r=await db.from(t).delete().in('user_id',owned);safe(r);}catch{failure=true;console.error('FAIL scoped cleanup: '+t);}
+    for(const id of owned)try{safe(await db.auth.admin.deleteUser(id));want(absent(await db.auth.admin.getUserById(id)),'AUTH_STILL_EXISTS');}catch{failure=true;console.error('FAIL exact fixture Auth cleanup');}
+   }
+   for(const t of [...cleanupTables,...checkTables])try{const n=await count(t,owners);want(n===0,'REMAINS');}catch{failure=true;console.error('FAIL scoped post-cleanup: '+t);}
+   console.log('Independent owner SQL zero audit REQUIRED, including no-read private reservation table; revoke temporary secret even on failure');
+  }
+ }
+ return !failure;
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){try{const ok=await runHosted();process.exitCode=ok?0:1;}catch{console.error('FAIL: protected founder preflight');process.exitCode=1;}}

@@ -1,0 +1,83 @@
+# One-time exact test branch; requires owner-protected environment review before secrets.
+# After separate owner approval, protect this exact unique branch and environment.
+name: Protected founder HTTP staging qualification
+on:
+  push:
+    branches: ['test/founder-hosted-http-growth-20261231']
+permissions:
+  contents: read
+concurrency:
+  group: protected-founder-staging-one-time
+  cancel-in-progress: false
+jobs:
+  founder-hosted:
+    if: github.repository == 'eabemp1/BuildMind' && github.ref == 'refs/heads/test/founder-hosted-http-growth-20261231' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    environment: founder-stage-http-20261230
+    env:
+      BM_APPROVED_BASE: '02d3f416fa26f5916faed24c3be7be74847d1f30'
+      BM_APPROVED_TEST_SHA: ${{ vars.BM_APPROVED_TEST_SHA }}
+      BM_FOUNDER_ENVIRONMENT: founder-stage-http-20261230
+      BM_FOUNDER_STAGE_APPROVED: 'aivqbmgecuwrhwqstnbz'
+      BM_FOUNDER_PREFLIGHT_CONFIRMED: 'yes'
+      NEXT_PUBLIC_SUPABASE_URL: https://aivqbmgecuwrhwqstnbz.supabase.co
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.BM_STAGING_PUBLISHABLE_KEY }}
+      NEXT_PUBLIC_APP_URL: https://localhost:38445
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify owner-approved exact test ref and unchanged app source
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/founder-http-private/approved-sha.mjs
+          test "$BM_FOUNDER_STAGE_APPROVED" = aivqbmgecuwrhwqstnbz
+          test "$BM_FOUNDER_PREFLIGHT_CONFIRMED" = yes
+          [[ "$NEXT_PUBLIC_SUPABASE_ANON_KEY" =~ ^sb_publishable_[A-Za-z0-9_-]+$ ]]
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$(git merge-base "$BM_APPROVED_BASE" "$GITHUB_SHA")" = "$BM_APPROVED_BASE"
+          git diff --name-only "$BM_APPROVED_BASE" "$GITHUB_SHA" | while IFS= read -r path; do
+            case "$path" in scripts/founder-http-private/*|.github/workflows/founder-hosted-http.yml) ;; *) echo 'App source changed; refuse'; exit 1;; esac
+          done
+          test ! -e .env.local && test ! -e .env.production.local && test ! -e .env
+          test -z "${BM_STAGING_TEMP_SECRET:-}${SUPABASE_SERVICE_ROLE_KEY:-}${OPENAI_API_KEY:-}${GROQ_API_KEY:-}"
+      - name: Locked dependencies and private guard tests without credentials
+        run: |
+          npm ci --no-audit --no-fund
+          node --test scripts/founder-http-private/*.test.mjs
+      - name: Build exact application with public stage config and no admin credential
+        shell: bash
+        env:
+          SUPABASE_SERVICE_ROLE_KEY: build-only-no-access
+          GROQ_API_KEY: fixture-never-used
+          BM_FOUNDER_FIXTURE_EGRESS: loopback
+          BROWSERSLIST_IGNORE_OLD_DATA: '1'
+          npm_config_update_notifier: 'false'
+        run: |
+          set -euo pipefail
+          export NODE_OPTIONS="--require=$PWD/scripts/founder-http-private/provider-egress.cjs --max-old-space-size=4096"
+          node scripts/copy-ocr-assets.mjs
+          node -r ./scripts/disable-next-trace.js node_modules/next/dist/bin/next build > "$RUNNER_TEMP/founder-build.log" 2>&1 || { echo 'Build failed (private log not emitted)'; exit 1; }
+          ! grep -q BM_FIXTURE_EGRESS_BLOCKED "$RUNNER_TEMP/founder-build.log"
+          rm -f "$RUNNER_TEMP/founder-build.log"
+          test -f public/ocr/worker.min.js
+      - name: One-time exact synthetic Auth and founder mutation journey
+        shell: bash
+        env:
+          BM_STAGING_TEMP_SECRET: ${{ secrets.BM_STAGING_TEMP_SECRET }}
+          BM_FOUNDER_FIXTURE_EGRESS: staging
+        run: |
+          set -euo pipefail
+          # Pre-approved exact fixture only. Process logs static checkpoints.
+          node -r ./scripts/founder-http-private/provider-egress.cjs scripts/founder-http-private/hosted-run.mjs
+      - name: Cleanup reminder
+        if: always()
+        run: echo 'Independent exact-fixture SQL zero audit and temporary key revocation REQUIRED before claiming completion.'
