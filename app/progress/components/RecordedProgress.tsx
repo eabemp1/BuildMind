@@ -86,6 +86,12 @@ function ProjectProgress({ projectId }: { projectId: string }) {
 }
 
 export function RecordedProgress({ projectId }: { projectId: string | null }) {
+  // The active project can be initialized from browser storage; its server
+  // value is null. Hydrate the same neutral placeholder on both sides before
+  // showing or fetching the scoped project. Do not hide mismatches with
+  // suppressHydrationWarning or change the shared active-project hook.
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
   return (
     <section aria-label="Recent recorded work" style={{
       color: "var(--bm-text)", background: "var(--bm-bg2)", border: "1px solid var(--bm-border)",
@@ -93,7 +99,8 @@ export function RecordedProgress({ projectId }: { projectId: string | null }) {
     }}>
       <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>Recent recorded work</h2>
       <p style={{ ...metaStyle, margin: "6px 0 10px" }}>Your saved check-ins and reflections, not independently verified business results.</p>
-      {projectId ? <ProjectProgress key={projectId} projectId={projectId} /> :
+      {!hydrated ? <p role="status" style={metaStyle}>Loading recorded work…</p> :
+        projectId ? <ProjectProgress key={projectId} projectId={projectId} /> :
         <p style={metaStyle}><a href="/projects" style={linkStyle}>Choose a project</a> to see its recorded work.</p>}
     </section>
   );
