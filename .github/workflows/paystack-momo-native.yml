@@ -1,0 +1,52 @@
+name: Mobile Money one-time native qualification
+on:
+  pull_request:
+    paths:
+      - 'supabase/migrations/20270101001000_paystack_momo_manual_period.sql'
+      - 'tests/billing/paystack-momo-*'
+      - '.github/workflows/paystack-momo-native.yml'
+permissions:
+  contents: read
+jobs:
+  disposable-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: fixture_password
+          POSTGRES_DB: buildmind_momo_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fixture -d buildmind_momo_fixture"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 15
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGDATABASE: buildmind_momo_fixture
+      PGUSER: fixture
+      PGPASSWORD: fixture_password
+      PGTZ: UTC
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Apply only disposable fixture and canonical billing migrations
+        run: |
+          set -euo pipefail
+          test "$PGHOST" = 127.0.0.1
+          test "$PGDATABASE" = buildmind_momo_fixture
+          psql -X -v ON_ERROR_STOP=1 -f tests/billing/paystack-fixture.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20260520000002_subscriptions_table.sql
+          for file in 20261218000100_polar_entitlement_projection 20261229011000_polar_terminal_revocation_order 20261230101500_paystack_receipt_integrity 20261231162000_joint_checkout_admission 20261231174000_polar_committed_first_order 20261231182000_polar_refund_receipts 20270101001000_paystack_momo_manual_period; do
+            psql -X -v ON_ERROR_STOP=1 -f "supabase/migrations/${file}.sql"
+          done
+      - name: Native exact receipts, role, cross-provider and refund isolation
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/billing/paystack-momo-projector.sql
+      - name: Native competing-owner reservation and refund races
+        run: python3 tests/billing/paystack-momo-concurrency.py

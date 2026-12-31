@@ -6,7 +6,7 @@ import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { effectiveStreak } from "@/lib/streak";
 import { completeAdminAuthUsers,completeAdminRows,optionalAdminRows,OWNER_DATA_UNAVAILABLE } from "@/lib/server/adminDashboardRead";
-import { recordedActivity,recordedRevenue,recordedQuality,countQuota,utcDay } from "@/lib/ownerDashboardMetrics";
+import { recordedActivity,recordedRevenue,verifiedMomoPayers,recordedQuality,countQuota,utcDay } from "@/lib/ownerDashboardMetrics";
 import { excludeConfigFromEnv,isQaAccount } from "@/lib/funnel/exclude";
 export const dynamic="force-dynamic";
 export const runtime="nodejs";
@@ -25,7 +25,8 @@ export async function GET(){
   if(!(await isAdminUser(user.id)))return json({error:"Admin access required."},403);
   const admin=createAdminClient(),now=Date.now(),month=utcDay(now).slice(0,7),since=new Date(now-36*DAY).toISOString();
   const read=(table:string,columns:string,keys:string[],filter?:(q:any)=>any)=>completeAdminRows(admin,table,columns,keys,filter);
-  const [auth,projects,contexts,subscriptions,qaRows,v2,activityRows,qualityRows,webhookRes]=await Promise.all([
+  const weekStart=new Date(now);weekStart.setUTCHours(0,0,0,0);weekStart.setUTCDate(weekStart.getUTCDate()-((weekStart.getUTCDay()+6)%7));
+  const [auth,projects,contexts,subscriptions,qaRows,v2,activityRows,qualityRows,webhookRes,momoRows]=await Promise.all([
    completeAdminAuthUsers(admin),read("projects","id,user_id",["id"]),
    read("founder_context","user_id,streak,last_checkin_date",["user_id"]),
    read("subscriptions","user_id,plan,status",["user_id"]),
@@ -34,6 +35,7 @@ export async function GET(){
    optionalAdminRows(()=>read("activity_log","id,user_id,occurred_at",["id"],q=>q.gte("occurred_at",since))),
    optionalAdminRows(()=>read("reflexion_quality_log","id,verdict,context,created_at",["id"],q=>q.gte("created_at",new Date(now-30*DAY).toISOString()))),
    Promise.resolve().then(()=>admin.from("paystack_events").select("id,event,status,received_at").order("received_at",{ascending:false}).order("id",{ascending:false}).limit(50)).catch(()=>null),
+   optionalAdminRows(()=>read("paystack_momo_receipts","mode,reference,user_id,currency,amount_minor,paid_at,revoked_at",["reference"],q=>q.eq("mode","live").gte("paid_at",weekStart.toISOString()).lte("paid_at",new Date(now).toISOString()))),
   ]);
   // Legacy counter schema varies; if neither source is readable, show unavailable.
   let legacy=await optionalAdminRows(()=>read("ai_usage","user_id,month,call_count",["user_id","month"],q=>q.eq("month",month)));
@@ -53,7 +55,7 @@ export async function GET(){
     streak,last_seen:[login,seen].filter((x):x is string=>!!x).sort().at(-1)??null,created_at:u.created_at,
     projects_count:projectCount.get(u.id)??0,ai_calls_this_month:usageAvailable?Math.max(quota?.get(u.id)??0,legacyMap?.get(u.id)??0):null};
   });
-  const mrr=recordedRevenue(subscriptions.filter(r=>typeof r.user_id==="string"&&ids.has(r.user_id)));
+  const mrr={...recordedRevenue(subscriptions.filter(r=>typeof r.user_id==="string"&&ids.has(r.user_id))),momo_verified_payers_this_week:verifiedMomoPayers(momoRows,new Set(users.filter(u=>!u.known_internal).map(u=>u.id)),now)};
   const activity=recordedActivity(activityRows,ids,now),quality=recordedQuality(qualityRows,now);
   const webhooksAvailable=Boolean(webhookRes&&!webhookRes.error&&Array.isArray(webhookRes.data));
   const webhooks=webhooksAvailable?(webhookRes!.data??[]).map(r=>({id:String(r.id),event:r.event??"",status:["success","failed","pending"].includes(String(r.status))?r.status:"unknown",received_at:date(r.received_at,now)})):[];

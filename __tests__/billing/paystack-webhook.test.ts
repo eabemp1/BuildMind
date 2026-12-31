@@ -295,3 +295,67 @@ describe("renewal reversal and fair recovery",()=>{
     expect(F.rows.paystack_entitlement_bindings).toHaveLength(7);
   });
 });
+
+describe("portable joint admission signed webhook ingress",()=>{
+ it("rejects an alternate host before any signed receipt lookup, even with a valid HMAC",async()=>{
+  F.portableJointEnv();F.seedCommitment();const r=await POST(F.signed("charge.success",F.transaction(),{...F.portableHostHeaders(),host:"evil.invalid"}));
+  expect(r.status).toBe(503);expect(F.admin).not.toHaveBeenCalled();expect(F.fetchMock).not.toHaveBeenCalled();
+ });
+ it("keeps signed accepted delivery retryable until Paystack is separately qualified",async()=>{
+  F.portableJointEnv();F.seedCommitment();vi.stubEnv("BUILDMIND_PAYSTACK_HOSTLESS_INGRESS_VERIFIED","0");
+  expect((await POST(F.signed("charge.success",F.transaction(),F.portableHostHeaders()))).status).toBe(503);expect(F.admin).not.toHaveBeenCalled();expect(F.fetchMock).not.toHaveBeenCalled();
+ });
+ it("requires valid HMAC even at the exact admitted host",async()=>{
+  F.portableJointEnv();F.seedCommitment();expect((await POST(F.signed("charge.success",F.transaction(),{...F.portableHostHeaders(),"x-paystack-signature":"bad"}))).status).toBe(401);
+  expect(F.admin).not.toHaveBeenCalled();expect(F.fetchMock).not.toHaveBeenCalled();
+ });
+ it("projects exact signed receipt once canonical portable ingress and all gates are qualified",async()=>{
+  F.portableJointEnv();F.seedCommitment();expect((await POST(F.signed("charge.success",F.transaction(),F.portableHostHeaders()))).status).toBe(200);
+  expect(F.rpc).toHaveBeenCalledWith("apply_paystack_paid",expect.objectContaining({p_mode:"live",p_reference:F.REF}));
+ });
+});
+
+describe("portable reconcile admission",()=>{
+ it("rejects foreign Hostless origin even with the valid cron secret",async()=>{
+  F.portableJointEnv();const r=await reconcile(F.req("/api/billing/reconcile",{},{...F.portableHostHeaders(),host:"evil.invalid","x-cron-secret":"fixture-cron"}) as NextRequest);
+  expect(r.status).toBe(403);expect(F.admin).not.toHaveBeenCalled();expect(F.fetchMock).not.toHaveBeenCalled();
+ });
+ it("canonical ingress cannot bypass cron authentication or Ghana release gates",async()=>{
+  F.portableJointEnv();expect((await reconcile(F.req("/api/billing/reconcile",{},F.portableHostHeaders()) as NextRequest)).status).toBe(401);
+  vi.stubEnv("BUILDMIND_PAYSTACK_LIFECYCLE_QUALIFIED","0");expect((await reconcile(F.req("/api/billing/reconcile",{},{...F.portableHostHeaders(),"x-cron-secret":"fixture-cron"}) as NextRequest)).status).toBe(503);
+  expect(F.admin).not.toHaveBeenCalled();expect(F.fetchMock).not.toHaveBeenCalled();
+ });
+});
+
+describe("independent Paystack existing-subscription processing",()=>{
+ it.each(["BUILDMIND_PAYSTACK_LIVE_CHECKOUT","POLAR_ACCESS_TOKEN","BUILDMIND_POLAR_PRODUCTION_MODE","BUILDMIND_POLAR_HOSTLESS_INGRESS_VERIFIED"])("retains signed receipt processing if %s changes",async(key)=>{
+  F.portableJointEnv();F.seedCommitment();vi.stubEnv(key,"");const signed=F.signed("charge.success",F.transaction(),F.portableHostHeaders());
+  const req=new Request("https://localhost:3000/api/billing/paystack/webhook",{method:"POST",body:await signed.text(),headers:signed.headers});
+  expect((await POST(req)).status).toBe(200);expect(F.rpc).toHaveBeenCalledWith("apply_paystack_paid",expect.objectContaining({p_mode:"live",p_reference:F.REF}));
+ });
+ it("explicit emergency pause remains retryable and does not project",async()=>{
+  F.portableJointEnv();F.seedCommitment();vi.stubEnv("PAYSTACK_PAYMENT_PAUSED","true");expect((await POST(F.signed("charge.success",F.transaction(),F.portableHostHeaders()))).status).toBe(503);noGrant();expect(F.fetchMock).not.toHaveBeenCalled();
+ });
+});
+
+describe("Paystack customer renewal cancellation remains available when safe",()=>{
+ it.each(["BUILDMIND_PAYSTACK_LIVE_CHECKOUT","POLAR_ACCESS_TOKEN","BUILDMIND_POLAR_PRODUCTION_MODE","BUILDMIND_POLAR_HOSTLESS_INGRESS_VERIFIED","PAYSTACK_PAYMENT_PAUSED"])("retains exact owned cancellation if %s is disabled",async(key)=>{
+  F.portableJointEnv();F.seedPaid();vi.stubEnv(key,key==="PAYSTACK_PAYMENT_PAUSED"?"true":"");
+  F.fetchMock.mockResolvedValueOnce(F.response(F.subscription())).mockResolvedValueOnce(F.response({})).mockResolvedValueOnce(F.response(F.subscription({status:"non-renewing"})));
+  const req=new Request("https://localhost:3000/api/billing/cancel",{method:"POST",body:JSON.stringify({mode:"cancel"}),headers:F.portableHostHeaders(true)});
+  expect((await cancel(req)).status).toBe(200);expect(F.fetchMock.mock.calls[1][0]).toBe("https://api.paystack.co/subscription/disable");
+  expect(F.rpc).toHaveBeenCalledWith("apply_paystack_lifecycle",expect.objectContaining({p_kind:"nonrenew",p_subscription_code:"SUB_fixture"}));
+ });
+});
+
+describe("actual Test Mode webhook qualified ingress fixture",()=>{
+ it("accepts a correctly signed ping without provider call, grant or notice",async()=>{
+  F.isolatedPaystackTestEnv();const signed=F.modern("ping",{});const headers=new Headers(signed.headers);headers.set("host","protected-staging.invalid");
+  const r=await POST(new Request(F.TEST_APP+"/api/billing/paystack/webhook",{method:"POST",headers,body:await signed.text()}));expect(r.status).toBe(200);expect(F.fetchMock).not.toHaveBeenCalled();expect(F.admin).not.toHaveBeenCalled();noGrant();
+ });
+ it("projects exact signed shadow receipt, not a live entitlement",async()=>{
+  F.isolatedPaystackTestEnv();F.seedCommitment({mode:"test"});const data=F.transaction({domain:"test"});const signed=F.modern("charge.success",data),headers=new Headers(signed.headers);headers.set("host","protected-staging.invalid");headers.set("x-forwarded-host","protected-staging.invalid");headers.set("x-forwarded-proto","https");
+  F.fetchMock.mockResolvedValueOnce(F.response(data)).mockResolvedValueOnce(F.response(F.subscription({domain:"test",customer:{domain:"test",customer_code:"CUS_fixture",email:F.EMAIL},plan:{domain:"test",plan_code:"PLN_fixture",interval:"monthly",amount:44500,currency:"GHS"}})));F.rpc.mockResolvedValue({data:"test_recorded",error:null});
+  const r=await POST(new Request("http://127.0.0.1:3000/api/billing/paystack/webhook",{method:"POST",headers,body:await signed.text()}));expect(r.status).toBe(200);expect(F.rpc).toHaveBeenCalledWith("apply_paystack_paid",expect.objectContaining({p_mode:"test",p_reference:F.REF}));expect(F.notify).not.toHaveBeenCalled();expect(F.persist).not.toHaveBeenCalled();
+ });
+});
