@@ -3,7 +3,7 @@
  *
  *   landing visitors -> signups -> first completed Today check-in -> back within 7 days
  *
- * Pure. Visitors are distinct browsers (not page loads) with a landing_view or teardown_view. Signups are accounts created in
+ * Pure. Visitors are distinct browsers (not page loads) with a landing_view, teardown_view, or action_preview_view. Signups are accounts created in
  * the window, from the auth list. A first completed check-in is a saved, explicitly completed Today
  * receipt. It is self-reported usage, not evidence of a customer action. A return is any activity on a later day, up to day 7 after signup; only accounts old enough to have had
  * 7 days count towards that rate. Known internal accounts are excluded from account-based counts. Browser traffic can include anonymous internal or bot traffic.

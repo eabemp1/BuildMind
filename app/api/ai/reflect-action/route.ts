@@ -3,6 +3,7 @@ import { sanitizeAvoidanceZones, sanitizeTopics } from "@/lib/avoidanceSanitize"
 import { NextResponse } from "next/server";
 import { logQualityEvent } from "@/lib/today/telemetry";
 import { resolveDayKey } from "@/lib/dayKey";
+import { REFLECTION_RECEIPT_COLUMNS, reflectionReceipt, type ReflectionReceipt } from "@/lib/reflectionReceipt";
 import { matchesDisplayedRecommendationReceipt } from "@/lib/today/checkInIdentity";
 import { checkOutcome, type CheckedOutcome } from "@/lib/today/outcomeCheck";
 import { AIUsageUnavailableError } from "@/lib/server/aiUsageStore";
@@ -269,7 +270,7 @@ export async function POST(request: Request) {
       }, { status: 503 });
       try {
         const { data: receipt, error: receiptError } = await createAdminClient().from("reflections")
-          .select("id")
+          .select(REFLECTION_RECEIPT_COLUMNS)
           .eq("user_id", routeUser.userId)
           .eq("project_id", body.projectId)
           .eq("idempotency_key", scopedKey)
@@ -278,7 +279,7 @@ export async function POST(request: Request) {
         if (typeof receipt?.id === "string" && receipt.id) {
           return NextResponse.json({
             success: true,
-            data: { ...FALLBACKS.learned, witnessed: "Your reflection was already saved.", reflectionId: receipt.id },
+            data: { witnessed: "Your reflection was already saved.", reflectionId: receipt.id, receipt: reflectionReceipt(receipt), replayed: true },
           });
         }
       } catch {
@@ -347,6 +348,7 @@ export async function POST(request: Request) {
     let reflectionSaved = false;
     let reflectionCreated = false;
     let savedReflectionId: string | undefined;
+    let savedReceipt: ReflectionReceipt | null = null;
 
     let projectContext = "";
     // Hoisted so the AI prompt below (outside the Supabase try/catch) can
@@ -433,18 +435,18 @@ Target users: ${project.target_users ?? "Not specified"}`;
         // Write reflection to Supabase for future personalisation
         // Double-submit guard (double tap, retry after a slow response): an identical
         // reflection from this user in the last 60s is the same reflection, not a new one.
-        let duplicateReflectionId: string | null = null;
+        let duplicateReflection: Record<string, unknown> | null = null;
         // A test run's reflections are marked on the record itself, so nothing downstream mistakes them for real evidence.
         const storedNote = (await loadTestMode(supabase, verifiedUserId).catch(() => false)) ? markTestRun(note ?? "") : (note ?? "");
         try {
           // A keyed save is matched by its exact scoped key only; the content match below is for clients that send no key.
           if (scopedKey) {
-            const { data: byKey, error: keyError } = await supabase.from("reflections").select("id").eq("user_id", verifiedUserId).eq("project_id", projectId).eq("idempotency_key", scopedKey).maybeSingle();
-            if (!keyError && typeof byKey?.id === "string" && byKey.id) duplicateReflectionId = byKey.id;
+            const { data: byKey, error: keyError } = await supabase.from("reflections").select(REFLECTION_RECEIPT_COLUMNS).eq("user_id", verifiedUserId).eq("project_id", projectId).eq("idempotency_key", scopedKey).maybeSingle();
+            if (!keyError && typeof byKey?.id === "string" && byKey.id) duplicateReflection = byKey;
           } else {
           const dupBase = supabase
             .from("reflections")
-            .select("id")
+            .select(REFLECTION_RECEIPT_COLUMNS)
             .eq("user_id", verifiedUserId)
             .eq("project_id", projectId) // same wording in another project is a different reflection
             .eq("day_key", reflectionDay) // and the same wording on another local day is a different reflection
@@ -456,7 +458,7 @@ Target users: ${project.target_users ?? "Not specified"}`;
             .limit(1);
           const dupQuery = taskId ? dupBase.eq("task_id", taskId) : dupBase.is("task_id", null);
           const { data: dup, error: duplicateError } = await dupQuery.maybeSingle();
-          if (!duplicateError && typeof dup?.id === "string" && dup.id) duplicateReflectionId = dup.id;
+          if (!duplicateError && typeof dup?.id === "string" && dup.id) duplicateReflection = dup;
           }
         } catch { /* best effort: fall through to a normal insert */ }
         const reflectionRowValues = {
@@ -477,22 +479,22 @@ Target users: ${project.target_users ?? "Not specified"}`;
           day_key:       reflectionDay,
           created_at:    new Date().toISOString(),
         };
-        let reflectionRow: { id?: unknown } | null = duplicateReflectionId ? { id: duplicateReflectionId } : null;
-        let isDuplicateSubmit = Boolean(duplicateReflectionId);
+        let reflectionRow: Record<string, unknown> | null = duplicateReflection;
+        let isDuplicateSubmit = Boolean(duplicateReflection);
         if (!reflectionRow) {
           // The idempotency key is the exact guard (unique index); the 60s match above covers old clients.
           const withKey = scopedKey ? { ...reflectionRowValues, idempotency_key: scopedKey } : reflectionRowValues;
-          let ins = await supabase.from("reflections").insert(withKey).select("id").maybeSingle();
+          let ins = await supabase.from("reflections").insert(withKey).select(REFLECTION_RECEIPT_COLUMNS).maybeSingle();
           // day_key arrives with its migration; until it is applied, a confirmed missing-column error retries without it.
           if (ins.error && ["42703", "PGRST204"].includes(String(ins.error.code ?? "")) && String(ins.error.message ?? "").includes("day_key")) {
             const { day_key: _omit, ...withoutDay } = withKey as Record<string, unknown>;
             void _omit;
-            ins = await supabase.from("reflections").insert(withoutDay).select("id").maybeSingle();
+            ins = await supabase.from("reflections").insert(withoutDay).select(REFLECTION_RECEIPT_COLUMNS).maybeSingle();
           }
           if (ins.error && scopedKey) {
             if ((ins.error as { code?: string }).code === "23505") {
               // Same key already saved: this is the same reflection, reuse it.
-              const { data: existing, error: lookupError } = await supabase.from("reflections").select("id").eq("user_id", verifiedUserId).eq("project_id", projectId).eq("idempotency_key", scopedKey).maybeSingle();
+              const { data: existing, error: lookupError } = await supabase.from("reflections").select(REFLECTION_RECEIPT_COLUMNS).eq("user_id", verifiedUserId).eq("project_id", projectId).eq("idempotency_key", scopedKey).maybeSingle();
               if (!lookupError && typeof existing?.id === "string" && existing.id) { ins = { data: existing, error: null } as unknown as typeof ins; isDuplicateSubmit = true; }
             } else if (
               ["42703", "PGRST204"].includes(String(ins.error.code ?? "")) &&
@@ -502,7 +504,7 @@ Target users: ${project.target_users ?? "Not specified"}`;
               // the key. A timeout/network error may have committed already.
               const { day_key: _d2, ...plain } = reflectionRowValues;
               void _d2;
-              ins = await supabase.from("reflections").insert(plain).select("id").maybeSingle();
+              ins = await supabase.from("reflections").insert(plain).select(REFLECTION_RECEIPT_COLUMNS).maybeSingle();
             }
           }
           reflectionRow = ins.error ? null : ins.data ?? null;
@@ -517,9 +519,14 @@ Target users: ${project.target_users ?? "Not specified"}`;
         reflectionSaved = Boolean(savedReflectionId);
         if (!reflectionSaved) throw new Error("reflection-not-saved");
         // The same reflection arriving twice must not run its side effects twice (momentum, streak,
-        // XP, task status, patterns, the learning comparison). Jump to the response; the catch
-        // below continues with local data, exactly as when the database is unavailable.
-        if (isDuplicateSubmit) throw new Error("duplicate-reflection");
+        // XP, task status, patterns, the learning comparison or AI coaching). Return the original stored report.
+        if (isDuplicateSubmit) {
+          return NextResponse.json({
+            success: true,
+            data: { witnessed: "Your reflection was already saved.", reflectionId: savedReflectionId, receipt: reflectionReceipt(reflectionRow), replayed: true },
+          });
+        }
+        savedReceipt = reflectionReceipt({ ...reflectionRowValues, ...reflectionRow, id: savedReflectionId });
         reflectionCreated = true;
 
         // Learn from swaps: if this was a swapped-in task, record how it went.
@@ -963,6 +970,11 @@ ${projectContext}`,
           : undefined,
         notSaved: !reflectionSaved || undefined,
         reflectionId: savedReflectionId,
+        receipt: savedReceipt ?? undefined,
+        replayed: reflectionSaved ? false : undefined,
+        // Distinguish a confirmed server recomputation from the client's
+        // streak fallback; only the former may be shown as earned activity.
+        confirmedStreak: reflectionCreated && typeof nextStreak === "number" ? nextStreak : undefined,
         confidenceAdjustment,
         autoSignalNote,
         signalTrustNote,

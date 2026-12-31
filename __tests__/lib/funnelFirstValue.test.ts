@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { buildFunnel, type FunnelInput } from "@/lib/funnel/report";
-import { firstTouch, trackTeardownStep } from "@/lib/funnel/source";
+import { firstTouch, trackTeardownStep, trackActionPreviewStep } from "@/lib/funnel/source";
 import { countsAsDone } from "@/lib/taskOutcome";
 
 const now = new Date("2026-12-17T10:00:00Z");
@@ -72,4 +72,21 @@ it("keeps one first touch through tagged landing and direct preview, without cou
     expect.objectContaining({ source: "linkedin", visitors: 1, signups: 1, firstAction: 0 }),
     expect.objectContaining({ source: "youtube", visitors: 1, signups: 1, firstAction: 1 }),
   ]);
+});
+
+it("attributes all sample steps to the existing anonymous first touch and excludes QA", () => {
+  history.replaceState({}, "", "/?utm_source=linkedin&utm_campaign=sample");
+  const t = firstTouch()!;
+  history.replaceState({}, "", "/try?utm_source=x");
+  trackActionPreviewStep("action_preview_view");
+  trackActionPreviewStep("action_preview_copy");
+  trackActionPreviewStep("action_preview_signup_click");
+  const events = emitted.mock.calls.map(([, init]) => JSON.parse(init.body));
+  expect(events).toEqual(["action_preview_view", "action_preview_copy", "action_preview_signup_click"].map(step =>
+    ({ step, vid: t.vid, source: "linkedin", medium: "tagged", campaign: "sample" })));
+  history.replaceState({}, "", "/try?qa=1");
+  trackActionPreviewStep("action_preview_view");
+  history.replaceState({}, "", "/try");
+  trackActionPreviewStep("action_preview_copy");
+  expect(emitted).toHaveBeenCalledTimes(3);
 });
