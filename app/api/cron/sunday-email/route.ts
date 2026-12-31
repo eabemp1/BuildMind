@@ -22,6 +22,7 @@
 
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { canonicalBuilderIds } from "@/lib/server/builderAudience";
 import { snapshotAllMomentumBaselines } from "@/lib/scorecard";
 import { filterByNotificationPref } from "@/lib/server/notificationPrefs";
 import { sanitizeAvoidanceZones } from "@/lib/avoidanceSanitize";
@@ -120,15 +121,10 @@ export async function GET(request: Request) {
     if (data.users.length < PAGE_SIZE) break;
   }
 
-  const { data: trialRows } = await supabase
-    .from("founder_context")
-    .select("user_id, trial_ends_at")
-    .gt("trial_ends_at", new Date().toISOString());
-
-  const trialIds = new Set((trialRows ?? []).map((r: { user_id: string }) => r.user_id));
-  const builderUsers = allUsers.filter(u =>
-    u.user_metadata?.plan === "builder" || trialIds.has(u.id)
-  );
+  let builderAudience: Set<string>;
+  try { builderAudience=await canonicalBuilderIds(supabase,allUsers.map(u=>u.id),new Date(nowIso)); }
+  catch { return NextResponse.json({success:false,error:"Builder access lookup unavailable"},{status:503}); }
+  const builderUsers=allUsers.filter(u=>builderAudience.has(u.id));
   // Honour the "Weekly Report" switch in Settings (it used to gate only the Friday push).
   const builderIds = await filterByNotificationPref(supabase, builderUsers.map(u => u.id), "weeklyReport");
   const optedIn = new Set(builderIds);

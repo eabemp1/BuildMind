@@ -9,6 +9,8 @@ import { ensureUserProfile } from "@/lib/buildmind";
 import { FEATURES } from "@/lib/features";
 import { PLAN_NAMES, setStoredPlan, fetchAndSyncStoredPlanFromBillingStatus } from "@/lib/plan";
 
+import BillingChangeNotice from "@/components/settings/BillingChangeNotice";
+import { parseBillingChangeResponse } from "@/lib/billing/changeResponse";
 import { formatAccessDate } from "@/lib/billing/cancellation";
 import { usePlan } from "@/lib/usePlan";
 import { TrialDetails } from "@/components/TrialDetails";
@@ -463,6 +465,7 @@ function BillingTab() {
   const [cancelReason, setCancelReason] = useState("");
   const [scheduled, setScheduled] = useState<{ until: string | null } | null>(null);
   const [doneMessage, setDoneMessage] = useState<string | null>(null);
+  const [projectionPending, setProjectionPending] = useState(false);
 
   async function loadBillingStatus() {
     try {
@@ -486,7 +489,7 @@ function BillingTab() {
   const untilLabel = scheduled?.until ? formatAccessDate(scheduled.until) : null;
 
   async function resumeSubscription() {
-    if (cancelLoading) return;
+    if (cancelLoading || projectionPending) return;
     setCancelLoading(true);
     setCancelError(null);
     try {
@@ -496,11 +499,12 @@ function BillingTab() {
         body: JSON.stringify({ mode: "resume" }),
       });
       const body = await res.json().catch(() => ({}));
-      if (!res.ok || !body.ok) throw new Error(body.error ?? "Couldn't keep your subscription. Try again.");
-      await fetchAndSyncStoredPlanFromBillingStatus();
-      await loadBillingStatus();
+      const result = parseBillingChangeResponse(res.status, body);
+      if (!result.ok) throw new Error(result.message);
+      setProjectionPending(result.pending);
+      setDoneMessage(result.message);
       setCancelStep("idle");
-      setDoneMessage(body.message ?? "Your subscription will renew as normal.");
+      await Promise.allSettled([fetchAndSyncStoredPlanFromBillingStatus(),loadBillingStatus()]);
     } catch (e) {
       setCancelError(e instanceof Error ? e.message : "Couldn't keep your subscription. Try again.");
     } finally {
@@ -509,7 +513,7 @@ function BillingTab() {
   }
 
   async function confirmCancel() {
-    if (cancelLoading) return;
+    if (cancelLoading || projectionPending) return;
     setCancelLoading(true);
     setCancelError(null);
     try {
@@ -519,11 +523,12 @@ function BillingTab() {
         body: JSON.stringify({ mode: "cancel", reason: cancelReason || undefined }),
       });
       const body = await res.json().catch(() => ({}));
-      if (!res.ok || !body.ok) throw new Error(body.error ?? "Cancellation failed");
-      await fetchAndSyncStoredPlanFromBillingStatus();
-      await loadBillingStatus();
-      setDoneMessage(body.message ?? "Cancelled. You won't be charged again.");
+      const result = parseBillingChangeResponse(res.status, body);
+      if (!result.ok) throw new Error(result.message);
+      setProjectionPending(result.pending);
+      setDoneMessage(result.message);
       setCancelStep("final");
+      await Promise.allSettled([fetchAndSyncStoredPlanFromBillingStatus(),loadBillingStatus()]);
     } catch (e) {
       setCancelError(e instanceof Error ? e.message : "Cancellation failed");
     } finally {
@@ -541,12 +546,12 @@ function BillingTab() {
             {trialOnly && <div style={{ fontSize: 12, color: "var(--bm-text3)" }}>{trialLine(facts.trialEndsAt)}</div>}
             {isPaid && (
               <div style={{ fontSize: 12, color: "var(--bm-text3)" }}>
-                {scheduled ? `Cancelled · Builder continues until ${untilLabel ?? "the end of your paid period"}` : <><Price /> · Renews monthly</>}
+                {projectionPending ? "Billing update pending · recorded access unchanged" : scheduled ? `Cancellation recorded · Builder continues until ${untilLabel ?? "the end of your paid period"}` : <><Price /> · Recorded as renewing monthly</>}
               </div>
             )}
           </div>
           {isPaid ? (
-            <span style={{ fontSize: 10, padding: "4px 12px", borderRadius: 20, background: "var(--bm-accent-dim)", color: "var(--bm-accent)", border: "1px solid var(--bm-accent-bd)", fontWeight: 700, letterSpacing: "0.06em" }}>{scheduled ? "ENDING" : "ACTIVE"}</span>
+            <span style={{ fontSize: 10, padding: "4px 12px", borderRadius: 20, background: "var(--bm-accent-dim)", color: "var(--bm-accent)", border: "1px solid var(--bm-accent-bd)", fontWeight: 700, letterSpacing: "0.06em" }}>{projectionPending ? "PENDING" : scheduled ? "ENDING" : "ACTIVE"}</span>
           ) : (
             <a href="/upgrade" style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 7, padding: "12px 18px", borderRadius: 11, border: "none", background: "var(--grad-primary)", color: "#fff", fontWeight: 700, fontSize: 13, textDecoration: "none", width: isMobile ? "100%" : "auto" }}>
               <Zap size={13} /> Upgrade to Builder
@@ -561,12 +566,12 @@ function BillingTab() {
         <div style={{ fontSize: 13, fontWeight: 600, color: "var(--bm-text2)", marginBottom: 4 }}>Manage subscription</div>
         <div style={{ fontSize: 12, color: "var(--bm-text3)", marginBottom: 16 }}>Cancel any time. You keep Builder until the end of the period you paid for.</div>
         {doneMessage && cancelStep === "idle" && (
-          <div style={{ fontSize: 13, color: "var(--bm-green)", lineHeight: 1.6, marginBottom: 12 }}>{doneMessage}</div>
+          <BillingChangeNotice message={doneMessage} pending={projectionPending} />
         )}
-        {scheduled && cancelStep !== "final" && (
+        {!projectionPending && scheduled && cancelStep !== "final" && (
           <div>
             <div style={{ fontSize: 13, color: "var(--bm-text2)", lineHeight: 1.6, marginBottom: 12 }}>
-              Your subscription is cancelled. You won't be charged again, and Builder access continues{untilLabel ? ` until ${untilLabel}` : " until your paid period ends"}.
+              BuildMind records renewal as stopped, and Builder access continues{untilLabel ? ` until ${untilLabel}` : " until your paid period ends"}.
             </div>
             <button onClick={resumeSubscription} disabled={cancelLoading}
               style={{ padding: "10px 18px", borderRadius: 10, border: "none", background: "var(--bm-accent)", color: "#0a0a0a", fontSize: 12, fontWeight: 700, cursor: cancelLoading ? "not-allowed" : "pointer", fontFamily: "inherit", opacity: cancelLoading ? 0.7 : 1 }}>
@@ -575,7 +580,7 @@ function BillingTab() {
             {cancelError && <div style={{ fontSize: 11, color: "var(--bm-red)", marginTop: 10 }}>{cancelError}</div>}
           </div>
         )}
-        {!scheduled && cancelStep === "idle" && isPaid && (
+        {!projectionPending && !scheduled && cancelStep === "idle" && isPaid && (
           <button onClick={() => { setDoneMessage(null); setCancelStep("confirm"); }}
             style={{ padding: "9px 18px", borderRadius: 10, border: "1px solid rgba(224,85,85,0.25)", background: "rgba(224,85,85,0.06)", color: "var(--bm-red)", fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: "inherit" }}>
             Cancel subscription
@@ -614,7 +619,7 @@ function BillingTab() {
         )}
         {cancelStep === "final" && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-            <div style={{ fontSize: 13, color: "var(--bm-text3)", lineHeight: 1.6 }}>{doneMessage ?? "Cancelled. You won't be charged again."}</div>
+            <BillingChangeNotice message={doneMessage} pending={projectionPending} />
           </motion.div>
         )}
       </div>}

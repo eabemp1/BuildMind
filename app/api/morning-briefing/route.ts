@@ -16,7 +16,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { generateMorningBriefing } from "@/lib/reflexion";
-import { planFromUserMetadata } from "@/lib/plan";
+import { canonicalBuilderIds } from "@/lib/server/builderAudience";
 import { getEffectivePlan, getFreshPlanForUser } from "@/lib/server/plan";
 import { hasAdminEnv } from "@/app/api/ai/_utils";
 import { buildTodayActionCacheFromBriefing, upsertTodayActionCache, commitBriefingActionCache } from "@/lib/todayActionCache";
@@ -47,18 +47,6 @@ function isCronRequest(req: Request): boolean {
   const bearer = authorization?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
   const secret = req.headers.get("x-cron-secret") ?? bearer;
   return Boolean(process.env.CRON_SECRET && secret === process.env.CRON_SECRET);
-}
-
-async function getPlanForUserId(admin: ReturnType<typeof createAdminClient>, userId: string): Promise<string> {
-  const { data, error } = await admin.auth.admin.getUserById(userId);
-  if (!error && data.user) return planFromUserMetadata(data.user);
-
-  const { data: profile } = await admin
-    .from("profiles")
-    .select("plan")
-    .eq("id", userId)
-    .maybeSingle();
-  return (profile?.plan as string) ?? "free";
 }
 
 export async function GET(req: Request) {
@@ -111,6 +99,9 @@ export async function GET(req: Request) {
       return NextResponse.json({ skipped: true, reason: "no records", processed: 0, durationMs: Date.now() - start });
     }
 
+    let builderAudience:Set<string>;
+    try { builderAudience=await canonicalBuilderIds(admin,[...usersWithProjects]); }
+    catch { return NextResponse.json({success:false,error:"Builder access lookup unavailable"},{status:503}); }
     let generated = 0;
     let skipped = 0;
     const errors: string[] = [];
@@ -139,9 +130,8 @@ export async function GET(req: Request) {
 
         if (existing) { skipped++; continue; }
 
-        // Check user's plan for free-tier day-of-week gate. Billing writes to
-        // auth user_metadata, so cron must read that same source.
-        const plan = await getPlanForUserId(admin, ctx.user_id);
+        // Canonical paid/trial feature access; editable metadata cannot unlock daily service.
+        const plan = builderAudience.has(ctx.user_id) ? "builder" : "free";
         if (!isBriefingDayForPlan(plan)) { skipped++; continue; }
 
         // The project this briefing is written for (most recently updated). It is recorded on the briefing.
