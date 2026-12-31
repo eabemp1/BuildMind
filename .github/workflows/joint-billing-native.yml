@@ -5,6 +5,7 @@ on:
       - 'supabase/migrations/20261218000100_polar_entitlement_projection.sql'
       - 'supabase/migrations/20261229011000_polar_terminal_revocation_order.sql'
       - 'supabase/migrations/20261230101500_paystack_receipt_integrity.sql'
+      - 'supabase/migrations/20261231162000_joint_checkout_admission.sql'
       - 'tests/billing/joint-provider-native.py'
       - '.github/workflows/joint-billing-native.yml'
 permissions:
@@ -50,3 +51,10 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261230101500_paystack_receipt_integrity.sql
       - name: Verify real cross-provider row races and receipt isolation
         run: python3 tests/billing/joint-provider-native.py original
+      - name: Apply and verify additive checkout admission candidate in the disposable database
+        run: |
+          set -euo pipefail
+          test "$PGHOST" = 127.0.0.1
+          test "$PGDATABASE" = buildmind_joint_billing_fixture
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261231162000_joint_checkout_admission.sql
+          python3 tests/billing/joint-provider-native.py admission
