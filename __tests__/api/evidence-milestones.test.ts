@@ -18,7 +18,7 @@ function query(result:Result) {
 const row={id,project_id:project,status:"decided",decision:"stop",decision_note:"A private lesson",updated_at:date};
 const event={id:"33333333-3333-4333-8333-333333333333",experiment_id:id,who:"Contact",detail:"Private detail",created_at:date,kind:"interview_completed",corrects_id:null,synthetic:false,work_item_id:null,conversation_person_id:null};
 function setup(overrides:Partial<Record<string,Result>>={}) {
- const values:Record<string,Result>={projects:{data:{name:"Real workspace",description:null,problem:null},error:null},user_behavior_state:{data:{value:{on:false}},error:null},
+ const values:Record<string,Result>={projects:{data:{id:project,user_id:owner,name:"Real workspace",description:null,problem:null},error:null},user_behavior_state:{data:{user_id:owner,key:"test_mode",value:{on:false}},error:null},
  customer_experiments:{data:[row],count:1,error:null},experiment_events:{data:[event],count:1,error:null},...overrides};
  const queries=Object.fromEntries(Object.entries(values).map(([key,value])=>[key,query(value)]));
  const from=vi.fn((table:string)=>queries[table]); mocks.admin.mockReturnValue({from});return{queries,from};
@@ -38,12 +38,18 @@ describe("evidence milestones route",()=>{
   setup({user_behavior_state:{data:null,error:"unavailable"}});
   expect((await GET(request())).status).toBe(503);
  });
- it("suppresses simulated or unconfirmed live mode",async()=>{
-  for(const value of [{on:true},null]) {
-    const {from}=setup({user_behavior_state:{data:{value},error:null}});
-    expect(await (await GET(request())).json()).toEqual({state:"inactive",interview:null,decision:null});
-    expect(from).not.toHaveBeenCalledWith("customer_experiments");
-  }
+ it("suppresses explicit test mode and simulated projects; malformed mode is unavailable",async()=>{
+  const {from}=setup({user_behavior_state:{data:{user_id:owner,key:"test_mode",value:{on:true}},error:null}});
+  expect(await (await GET(request())).json()).toEqual({state:"inactive",interview:null,decision:null});
+  expect(from).not.toHaveBeenCalledWith("customer_experiments");
+  setup({projects:{data:{id:project,user_id:owner,name:"Synthetic demonstration",description:null,problem:null},error:null}});
+  expect(await (await GET(request())).json()).toEqual({state:"inactive",interview:null,decision:null});
+  setup({user_behavior_state:{data:{user_id:owner,key:"test_mode",value:null},error:null}});
+  expect((await GET(request())).status).toBe(503);
+ });
+ it("a successful absent preference is the documented default off",async()=>{
+   setup({user_behavior_state:{data:null,error:null}});
+   expect((await (await GET(request())).json()).interview).toEqual({recordedAt:"2025-01-01T00:00:00.000Z"});
  });
  it("only returns fixed aggregate proof and uses bounded owner/project reads",async()=>{
   const {queries}=setup();const res=await GET(request());const body=await res.json();
