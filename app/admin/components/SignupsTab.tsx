@@ -6,7 +6,7 @@ import { C, Panel } from "./ui";
 interface Ev { id: number; kind: string; payload: { email?: string; provider?: string; founding?: boolean }; created_at: string }
 interface Info { channels: { ntfy: boolean; telegram: boolean; email: boolean }; instantLimit: number; events: Ev[] }
 
-const KIND: Record<string, { label: string; color: string }> = { signup: { label: "Signup", color: C.a }, upgrade: { label: "Upgrade", color: C.amber } };
+const KIND: Record<string, { label: string; color: string }> = { signup: { label: "Signup", color: C.a }, upgrade: { label: "Reported upgrade", color: C.amber } };
 const fmt = (s: string) => new Date(s).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
 export function SignupsTab() {
@@ -44,7 +44,7 @@ export function SignupsTab() {
               <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 600 }}>
                 <span style={{ width: 7, height: 7, borderRadius: "50%", background: c.on ? C.a : C.t4 }} />{c.name}
               </div>
-              <div style={{ fontSize: 11, color: C.t3, marginTop: 6 }}>{c.on ? "Connected" : <>Not set. Add <code style={{ color: C.t2 }}>{c.env}</code> in Vercel.</>}</div>
+              <div style={{ fontSize: 11, color: C.t3, marginTop: 6 }}>{c.on ? "Connected" : <>Not set. Add <code style={{ color: C.t2 }}>{c.env}</code> in the hosting environment.</>}</div>
               <div style={{ fontSize: 11, color: C.t4, marginTop: 4 }}>{c.hint}</div>
             </div>
           ))}
@@ -56,13 +56,13 @@ export function SignupsTab() {
         <div style={{ display: "flex", gap: 10, fontSize: 13, color: C.t2, lineHeight: 1.55 }}>
           <Bell size={15} color={C.a} style={{ flexShrink: 0, marginTop: 3 }} />
           <div>
-            Your first <b>{info.instantLimit}</b> signups each ping you instantly. After that you only get a ping at milestones (50, 100, 250, 500…), on every paid upgrade, and when something goes down. Everything else lands in one daily digest at 20:00 UTC, which is skipped on empty days. Change the instant count with <code>OWNER_INSTANT_SIGNUPS</code>.
+            Your first <b>{info.instantLimit}</b> signups each ping you instantly. After that you only get a ping at milestones (50, 100, 250, 500…), on reported upgrade events, and when something goes down. Everything else lands in one daily digest at 20:00 UTC, which is skipped on empty days. Change the instant count with <code>OWNER_INSTANT_SIGNUPS</code>.
           </div>
         </div>
       </Panel>
 
-      <Panel title="Event log" right={<span style={{ fontSize: 11, color: C.t3 }}>latest {info.events.length}</span>}>
-        {info.events.length === 0 && <div style={{ fontSize: 12, color: C.t3 }}>No events yet. Run the owner_events migration, then signups appear here.</div>}
+      <Panel title="Owner event log (not verified signup/payment counts)" right={<span style={{ fontSize: 11, color: C.t3 }}>latest {info.events.length}</span>}>
+        {info.events.length === 0 && <div style={{ fontSize: 12, color: C.t3 }}>No recorded events in this sample.</div>}
         {info.events.map((e, i) => {
           const k = KIND[e.kind] ?? { label: e.kind, color: C.t3 };
           return (

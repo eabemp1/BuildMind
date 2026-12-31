@@ -26,6 +26,7 @@ import { BriefingTab } from "./components/BriefingTab";
 import { SignupsTab } from "./components/SignupsTab";
 import { SystemTab } from "./components/SystemTab";
 import { OwnerTab } from "./components/OwnerTab";
+import { FunnelCard } from "./components/FunnelCard";
 import { adminCss } from "./components/ui";
 
 // ─── Tokens ───────────────────────────────────────────────────────────────────
@@ -41,27 +42,27 @@ const C = {
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 type Plan = "free" | "builder";
-type BillingStatus = "active" | "canceled" | "processing" | "free";
+type BillingStatus = "active" | "canceled" | "processing" | "free" | "grace" | "trialing" | "unknown";
 type MetricStatus = "on_track" | "watch" | "below_target" | "no_data";
 type DoneMap = Record<string, boolean>;
 type Tab = "overview" | "users" | "revenue" | "ai" | "engagement" | "growth" | "proof" | "testimonials" | "ventures" | "signups" | "system" | "owner";
 
-interface AdminUser { id: string; email: string; plan: Plan; billing_status: BillingStatus; billing_reference: string | null; subscription_id: string | null; streak: number; last_seen: string | null; created_at: string; projects_count: number; ai_calls_this_month: number; }
-interface MRRData { mrr: number; active_builders: number; new_this_month: number; churned_this_month: number; trend: { date: string; mrr: number }[]; }
-interface WebhookEvent { id: string; event: string; customer_email: string | null; amount: number | null; status: "success" | "failed" | "pending"; received_at: string; reference: string | null; }
+interface AdminUser { id: string; email: string; plan: Plan; billing_status: BillingStatus; known_internal: boolean; streak: number; last_seen: string | null; created_at: string; projects_count: number; ai_calls_this_month: number | null; }
+interface MRRData { mrr: number | null; active_builders: number; new_this_month: number | null; churned_this_month: number | null; trend: { date: string; mrr: number }[]; }
+interface WebhookEvent { id: string; event: string; status: "success" | "failed" | "pending" | "unknown"; received_at: string | null; }
 interface StreakBucket { label: string; min: number; max: number; count: number; }
 interface AIUsageRow { user_id: string; email: string; month: string; count: number; plan: Plan; }
 interface FunnelStep { step: string; label: string; count: number; drop_pct: number | null; }
 interface ActivityPoint { date: string; dau: number; wau: number; }
-interface QualitySummary { total: number; totalPass: number; totalFail: number; overallPassRate: number | null; recentPassRate: number | null; qualityAlert: string | null; dailyTrend: { date: string; pass: number; fail: number; total: number; passRate: number | null }[]; contextBreakdown: { context: string; pass: number; fail: number; total: number; passRate: number | null }[]; topRejectReasons: { reason: string; count: number }[]; }
+interface QualitySummary { available: boolean; unknownVerdicts: number; total: number; totalPass: number; totalFail: number; overallPassRate: number | null; recentPassRate: number | null; qualityAlert: string | null; dailyTrend: { date: string; pass: number; fail: number; total: number; passRate: number | null }[]; contextBreakdown: { context: string; pass: number; fail: number; total: number; passRate: number | null }[]; topRejectReasons: { reason: string; count: number }[]; }
 type GrowthData = import("@/lib/server/growthMetrics").GrowthMetricsPayload;
 interface Testimonial { id: string; user_id: string | null; display_name: string; avatar_url: string | null; streak: number; stage: string; quote: string; rating: number; is_public: boolean; source: string; created_at: string; approved_at: string | null; }
-interface DashboardPayload { users: AdminUser[]; mrr: MRRData; webhooks: WebhookEvent[]; streaks: StreakBucket[]; ai_usage: AIUsageRow[]; funnel: FunnelStep[]; activity: ActivityPoint[]; quality: QualitySummary; operator_gate: { briefing_open_rate: number; task_completion_rate: number; day: number }; last_updated: string; }
+interface DashboardPayload { users: AdminUser[]; mrr: MRRData; webhooks: WebhookEvent[]; streaks: StreakBucket[]; ai_usage: AIUsageRow[]; funnel: FunnelStep[]; activity: ActivityPoint[]; quality: QualitySummary; operator_gate: { briefing_open_rate: number | null; task_completion_rate: number | null; day: number | null }; sources: { activity: boolean; webhooks: boolean; aiUsage: boolean }; summary: { users: number; projects: number; signups_today: number; known_internal: number }; last_updated: string; }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
-const n = (v: number) => v.toLocaleString();
+const n = (v: number | null) => v === null ? "—" : v.toLocaleString();
 const ago = (s: string | null) => { if (!s) return "never"; const m = Math.floor((Date.now() - new Date(s).getTime()) / 60000); if (m < 60) return `${m}m`; const h = Math.floor(m / 60); if (h < 24) return `${h}h`; return `${Math.floor(h / 24)}d`; };
-const fmtDT = (s: string) => new Date(s).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const fmtDT = (s: string | null) => !s ? "Unknown" : new Date(s).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const statusColor = (s: MetricStatus) => ({ on_track: C.a, watch: C.amber, below_target: C.red, no_data: C.t3 })[s];
 const statusLabel = (s: MetricStatus) => ({ on_track: "On track", watch: "Watch", below_target: "Below", no_data: "—" })[s];
 
@@ -85,7 +86,7 @@ const PlanBadge = ({ plan }: { plan: Plan }) => (
 );
 
 const Dot = ({ status }: { status: BillingStatus }) => {
-  const col = { active: C.a, canceled: C.red, processing: C.amber, free: C.t4 }[status];
+  const col = { active: C.a, canceled: C.red, processing: C.amber, free: C.t4, grace: C.amber, trialing: C.blue, unknown: C.t3 }[status];
   return <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, color: C.t2 }}><span style={{ width: 6, height: 6, borderRadius: "50%", background: col, display: "inline-block", flexShrink: 0, boxShadow: status === "active" ? `0 0 6px ${col}` : "none" }} />{status}</span>;
 };
 
@@ -147,51 +148,15 @@ const NAV_GROUPS: { label: string; ids: Tab[] }[] = [
 // SECTION: OVERVIEW
 // ═══════════════════════════════════════════════════════════════════════════════
 function OverviewTab({ data, onTabChange }: { data: DashboardPayload; onTabChange: (t: Tab) => void }) {
-  const { operator_gate: gate, mrr, quality, streaks, activity } = data;
-  const briefOk = gate.briefing_open_rate >= 35;
-  const taskOk  = gate.task_completion_rate >= 55;
-  const allOk   = briefOk && taskOk;
-  const qRate   = quality.overallPassRate;
-  const qColor  = qRate === null ? C.t3 : qRate >= 80 ? C.a : qRate >= 60 ? C.amber : C.red;
-
+  const { streaks } = data;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-
-      {/* Operator gate */}
-      <Card style={{ padding: "20px 24px", borderColor: allOk ? C.ab : "rgba(232,160,32,0.3)" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 16 }}>
-          <div style={{ width: 32, height: 32, borderRadius: C.rMd, background: allOk ? C.ad : "rgba(232,160,32,0.1)", border: `1px solid ${allOk ? C.ab : "rgba(232,160,32,0.3)"}`, display: "flex", alignItems: "center", justifyContent: "center" }}>
-            <Shield size={15} color={allOk ? C.a : C.amber} />
-          </div>
-          <div>
-            <div style={{ fontSize: 14, fontWeight: 700, color: C.t }}>Operator Tier Gate</div>
-            <div style={{ fontSize: 12, color: C.t3 }}>Day {gate.day}/90 — {allOk ? "all thresholds met ✓" : `${[!briefOk && "briefing open rate", !taskOk && "task completion"].filter(Boolean).join(", ")} below target`}</div>
-          </div>
-          <span style={{ marginLeft: "auto", padding: "4px 12px", borderRadius: 99, fontSize: 11, fontWeight: 700, background: allOk ? C.ad : "rgba(232,160,32,0.1)", color: allOk ? C.a : C.amber, border: `1px solid ${allOk ? C.ab : "rgba(232,160,32,0.25)"}` }}>
-            {allOk ? "Unlocked" : `${Math.max(0, 90 - gate.day)}d left`}
-          </span>
-        </div>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-          {[
-            { label: "Briefing open rate", value: gate.briefing_open_rate, target: 35, ok: briefOk },
-            { label: "Task completion rate", value: gate.task_completion_rate, target: 55, ok: taskOk },
-          ].map(({ label, value, target, ok }) => (
-            <div key={label} style={{ background: C.bg3, borderRadius: C.rMd, padding: "14px 16px" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 10 }}>
-                <span style={{ fontSize: 12, color: C.t2 }}>{label}</span>
-                <span style={{ fontSize: 11, color: C.t3 }}>target {target}%</span>
-              </div>
-              <div style={{ fontSize: 28, fontWeight: 800, color: ok ? C.a : C.amber, letterSpacing: "-0.04em", marginBottom: 10 }}>{value}%</div>
-              <div style={{ height: 3, borderRadius: 99, background: C.bg4, overflow: "hidden" }}>
-                <div style={{ height: "100%", width: `${Math.min(100, (value / target) * 100)}%`, background: ok ? C.a : C.amber, borderRadius: 99, transition: "width 0.5s ease" }} />
-              </div>
-            </div>
-          ))}
-        </div>
+      <Card style={{ padding: "20px 24px" }}>
+        <Label>Operator Tier Gate</Label>
+        <p style={{ color: C.t2, fontSize: 13 }}>Unavailable until eligible-cohort completion and delivered briefing denominators are verified. Targets: 35% briefing opens, 55% task completion.</p>
       </Card>
-
       {/* Activity + streaks */}
-      <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 16 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 280px), 1fr))", gap: 16 }}>
         <MiniActivityChart data={data.activity} />
         <StreakHisto buckets={streaks} />
       </div>
@@ -200,12 +165,13 @@ function OverviewTab({ data, onTabChange }: { data: DashboardPayload; onTabChang
 }
 
 function MiniActivityChart({ data }: { data: ActivityPoint[] }) {
+  if (!data.length) return <Card style={{ padding: 20 }}><Label>Recorded activity unavailable</Label>No verified activity source was returned.</Card>;
   const maxVal = Math.max(...data.flatMap(d => [d.dau, d.wau]), 1);
   const H = 72;
   return (
     <Card style={{ padding: "20px 22px" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-        <Label>DAU / WAU — last 30 days</Label>
+        <Label>Recorded activity proxy — last 30 days (UTC)</Label>
         <div style={{ display: "flex", gap: 14 }}>
           {[{ c: C.a, l: "DAU" }, { c: C.blue, l: "WAU" }].map(({ c, l }) => (
             <div key={l} style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 11, color: C.t3 }}>
@@ -219,8 +185,8 @@ function MiniActivityChart({ data }: { data: ActivityPoint[] }) {
           {data.map((d, i) => (
             <div key={i} title={`${d.date}: DAU ${d.dau} / WAU ${d.wau}`} style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2, flex: "0 0 16px" }}>
               <div style={{ display: "flex", gap: 1, alignItems: "flex-end", height: H }}>
-                <div style={{ width: 7, background: C.a, borderRadius: "2px 2px 0 0", height: Math.max(2, (d.dau / maxVal) * H), opacity: 0.85 }} />
-                <div style={{ width: 7, background: C.blue, borderRadius: "2px 2px 0 0", height: Math.max(2, (d.wau / maxVal) * H), opacity: 0.65 }} />
+                <div style={{ width: 7, background: C.a, borderRadius: "2px 2px 0 0", height: (d.dau / maxVal) * H, opacity: 0.85 }} />
+                <div style={{ width: 7, background: C.blue, borderRadius: "2px 2px 0 0", height: (d.wau / maxVal) * H, opacity: 0.65 }} />
               </div>
               {i % 5 === 0 && <span style={{ fontSize: 8, color: C.t4, marginTop: 2 }}>{new Date(d.date).getDate()}</span>}
             </div>
@@ -235,11 +201,11 @@ function StreakHisto({ buckets }: { buckets: StreakBucket[] }) {
   const max = Math.max(...buckets.map(b => b.count), 1);
   return (
     <Card style={{ padding: "20px 22px" }}>
-      <Label>Streak distribution</Label>
+      <Label>Recorded streaks (all accounts)</Label>
       <div style={{ display: "flex", alignItems: "flex-end", gap: 6, height: 72 }}>
         {buckets.map(b => (
           <div key={b.label} title={`${b.label}: ${b.count} founders`} style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4, flex: 1 }}>
-            <div style={{ width: "100%", height: Math.max(4, (b.count / max) * 64), background: `linear-gradient(to top, ${C.a}, ${C.teal})`, borderRadius: "3px 3px 0 0", opacity: 0.8 }} />
+            <div style={{ width: "100%", height: (b.count / max) * 64, background: `linear-gradient(to top, ${C.a}, ${C.teal})`, borderRadius: "3px 3px 0 0", opacity: 0.8 }} />
             <span style={{ fontSize: 9, color: C.t4 }}>{b.label}</span>
             <span style={{ fontSize: 10, fontWeight: 700, color: C.t2 }}>{b.count}</span>
           </div>
@@ -263,7 +229,7 @@ function UsersTab({ users, onOverride }: { users: AdminUser[]; onOverride: (u: A
     .filter(u => (plan === "all" || u.plan === plan) && (!search || u.email.toLowerCase().includes(search.toLowerCase())))
     .sort((a, b) => {
       if (sort === "streak") return b.streak - a.streak;
-      if (sort === "ai_calls") return b.ai_calls_this_month - a.ai_calls_this_month;
+      if (sort === "ai_calls") return (b.ai_calls_this_month ?? -1) - (a.ai_calls_this_month ?? -1);
       const ta = a.last_seen ? new Date(a.last_seen).getTime() : 0;
       const tb = b.last_seen ? new Date(b.last_seen).getTime() : 0;
       return tb - ta;
@@ -278,11 +244,11 @@ function UsersTab({ users, onOverride }: { users: AdminUser[]; onOverride: (u: A
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       {/* Summary row */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 12 }}>
-        <Stat label="Total users" value={n(users.length)} color={C.t} />
-        <Stat label="Builders" value={n(builders)} color={C.a} />
-        <Stat label="Active 7d" value={n(active7d)} color={C.teal} />
-        <Stat label="Free tier" value={n(users.length - builders)} color={C.t3} />
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 12 }}>
+        <Stat label="Auth accounts (all)" value={n(users.length)} color={C.t} />
+        <Stat label="Builder plan records" value={n(builders)} color={C.a} />
+        <Stat label="Seen in records 7d" value={n(active7d)} color={C.teal} />
+        <Stat label="Other account records" value={n(users.length - builders)} color={C.t3} />
       </div>
 
       {/* Toolbar */}
@@ -323,7 +289,7 @@ function UsersTab({ users, onOverride }: { users: AdminUser[]; onOverride: (u: A
                 <tr key={u.id} style={{ borderBottom: `1px solid ${C.b}`, transition: "background 0.1s" }}
                   onMouseEnter={e => (e.currentTarget as HTMLElement).style.background = C.bg3}
                   onMouseLeave={e => (e.currentTarget as HTMLElement).style.background = "transparent"}>
-                  <td style={{ padding: "12px 14px", color: C.t2, maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{u.email}</td>
+                  <td style={{ padding: "12px 14px", color: C.t2, maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{u.email}{u.known_internal && <span style={{ display: "block", color: C.amber, fontSize: 10 }}>Known internal/QA</span>}</td>
                   <td style={{ padding: "12px 14px" }}><PlanBadge plan={u.plan} /></td>
                   <td style={{ padding: "12px 14px" }}><Dot status={u.billing_status} /></td>
                   <td style={{ padding: "12px 14px" }}>
@@ -334,15 +300,10 @@ function UsersTab({ users, onOverride }: { users: AdminUser[]; onOverride: (u: A
                   <td style={{ padding: "12px 14px", color: C.t3, fontSize: 11 }}>{ago(u.last_seen)}</td>
                   <td style={{ padding: "12px 14px", color: C.t2 }}>{u.projects_count}</td>
                   <td style={{ padding: "12px 14px" }}>
-                    <span style={{ color: u.ai_calls_this_month > 50 ? C.amber : C.t2 }}>{n(u.ai_calls_this_month)}</span>
+                    <span style={{ color: (u.ai_calls_this_month ?? 0) > 50 ? C.amber : C.t2 }}>{n(u.ai_calls_this_month)}</span>
                   </td>
                   <td style={{ padding: "12px 14px" }}>
-                    <button onClick={() => onOverride(u)}
-                      style={{ padding: "5px 10px", borderRadius: C.rSm, border: `1px solid ${C.b2}`, background: "transparent", color: C.t2, fontSize: 11, cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s" }}
-                      onMouseEnter={e => { (e.currentTarget as HTMLElement).style.borderColor = C.ab; (e.currentTarget as HTMLElement).style.color = C.a; }}
-                      onMouseLeave={e => { (e.currentTarget as HTMLElement).style.borderColor = C.b2; (e.currentTarget as HTMLElement).style.color = C.t2; }}>
-                      Override
-                    </button>
+                    <button disabled title="Held until a receipt-safe administrative workflow is available" style={{ color: C.t3, fontSize: 11, cursor: "not-allowed" }}>Override held</button>
                   </td>
                 </tr>
               ))}
@@ -414,7 +375,7 @@ function PlanOverrideModal({ user, onClose, onSuccess }: { user: AdminUser; onCl
 // ═══════════════════════════════════════════════════════════════════════════════
 // SECTION: REVENUE
 // ═══════════════════════════════════════════════════════════════════════════════
-function RevenueTab({ mrr, webhooks }: { mrr: MRRData; webhooks: WebhookEvent[] }) {
+function RevenueTab({ mrr, webhooks, available }: { mrr: MRRData; webhooks: WebhookEvent[]; available: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const visible = expanded ? webhooks : webhooks.slice(0, 8);
 
@@ -423,25 +384,25 @@ function RevenueTab({ mrr, webhooks }: { mrr: MRRData; webhooks: WebhookEvent[] 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 12 }}>
         <Card style={{ padding: "20px 22px", gridColumn: "span 1" }}>
           <div style={{ fontSize: 11, color: C.t3, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 8 }}>MRR</div>
-          <div style={{ fontSize: 32, fontWeight: 800, color: C.a, letterSpacing: "-0.04em", marginBottom: 12 }}>${n(mrr.mrr)}</div>
-          <Sparkline data={mrr.trend.map(d => d.mrr)} color={C.a} />
+          <div style={{ fontSize: 32, fontWeight: 800, color: C.a, letterSpacing: "-0.04em", marginBottom: 12 }}>{mrr.mrr === null ? "—" : `${n(mrr.mrr)}`}</div>
+          {mrr.trend.length ? <Sparkline data={mrr.trend.map(d => d.mrr)} color={C.a} /> : <p style={{ color: C.t3, fontSize: 12 }}>Verified receipt ledger unavailable.</p>}
         </Card>
-        <Stat label="Builder subscribers" value={n(mrr.active_builders)} color={C.teal} />
-        <Stat label="New this month" value={`+${mrr.new_this_month}`} color={C.a} />
-        <Stat label="Churned" value={mrr.churned_this_month} color={mrr.churned_this_month > 0 ? C.red : C.t3} />
+        <Stat label="Builder plan records" value={n(mrr.active_builders)} color={C.teal} />
+        <Stat label="New this month" value={n(mrr.new_this_month)} color={C.a} />
+        <Stat label="Churned" value={n(mrr.churned_this_month)} color={(mrr.churned_this_month ?? 0) > 0 ? C.red : C.t3} />
       </div>
 
       <Card>
         <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "18px 22px", borderBottom: `1px solid ${C.b}` }}>
           <Webhook size={14} color={C.t3} />
-          <span style={{ fontSize: 13, fontWeight: 600, color: C.t }}>Paystack webhook log</span>
-          <span style={{ marginLeft: "auto", fontSize: 11, color: C.t3 }}>{webhooks.length} events</span>
+          <span style={{ fontSize: 13, fontWeight: 600, color: C.t }}>Legacy Paystack event sample (not payment proof)</span>
+          <span style={{ marginLeft: "auto", fontSize: 11, color: C.t3 }}>{available ? `${webhooks.length} latest events` : "Unavailable"}</span>
         </div>
         <div style={{ overflowX: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
             <thead>
               <tr style={{ background: C.bg3 }}>
-                {["Event", "Email", "Amount", "Status", "Time"].map(h => (
+                {["Event", "Reported status", "Time"].map(h => (
                   <th key={h} style={{ padding: "10px 16px", textAlign: "left", fontSize: 10, fontWeight: 700, color: C.t3, textTransform: "uppercase", letterSpacing: "0.08em" }}>{h}</th>
                 ))}
               </tr>
@@ -452,8 +413,6 @@ function RevenueTab({ mrr, webhooks }: { mrr: MRRData; webhooks: WebhookEvent[] 
                   onMouseEnter={e => (e.currentTarget as HTMLElement).style.background = C.bg3}
                   onMouseLeave={e => (e.currentTarget as HTMLElement).style.background = "transparent"}>
                   <td style={{ padding: "11px 16px", color: C.t2, fontFamily: "monospace", fontSize: 11 }}>{ev.event}</td>
-                  <td style={{ padding: "11px 16px", color: C.t3, maxWidth: 180, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{ev.customer_email || "—"}</td>
-                  <td style={{ padding: "11px 16px", color: C.t }}>{ev.amount ? `₦${n(ev.amount)}` : "—"}</td>
                   <td style={{ padding: "11px 16px" }}>
                     <Badge label={ev.status}
                       color={ev.status === "success" ? C.a : ev.status === "failed" ? C.red : C.amber}
@@ -480,7 +439,7 @@ function RevenueTab({ mrr, webhooks }: { mrr: MRRData; webhooks: WebhookEvent[] 
 // ═══════════════════════════════════════════════════════════════════════════════
 // SECTION: AI & QUALITY
 // ═══════════════════════════════════════════════════════════════════════════════
-function AITab({ quality, aiUsage }: { quality: QualitySummary; aiUsage: AIUsageRow[] }) {
+function AITab({ quality, aiUsage, usageAvailable }: { quality: QualitySummary; aiUsage: AIUsageRow[]; usageAvailable: boolean }) {
   const sorted = [...aiUsage].sort((a, b) => b.count - a.count);
   const totalCalls = aiUsage.reduce((s, r) => s + r.count, 0);
   const maxCalls = Math.max(...aiUsage.map(r => r.count), 1);
@@ -490,11 +449,11 @@ function AITab({ quality, aiUsage }: { quality: QualitySummary; aiUsage: AIUsage
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       {/* Quality KPIs */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 12 }}>
-        <Stat label="Total evals" value={n(quality.total)} icon={BarChart2} />
-        <Stat label="Overall pass" value={quality.overallPassRate !== null ? `${quality.overallPassRate}%` : "—"} color={qc} icon={CheckCircle2} />
-        <Stat label="Last 7d pass" value={quality.recentPassRate !== null ? `${quality.recentPassRate}%` : "—"} color={(quality.recentPassRate ?? 0) >= 70 ? C.a : C.red} icon={TrendingUp} />
-        <Stat label="Total passed" value={n(quality.totalPass)} color={C.a} icon={CheckCircle2} />
-        <Stat label="Total failed" value={n(quality.totalFail)} color={C.red} icon={XCircle} />
+        <Stat label="Recorded evals (30d)" value={n(quality.available ? quality.total : null)} icon={BarChart2} />
+        <Stat label="Recorded pass (30d)" value={quality.overallPassRate !== null ? `${quality.overallPassRate}%` : "—"} color={qc} icon={CheckCircle2} />
+        <Stat label="Last 7d pass" value={quality.recentPassRate !== null ? `${quality.recentPassRate}%` : "—"} color={quality.recentPassRate === null ? C.t3 : quality.recentPassRate >= 70 ? C.a : C.red} icon={TrendingUp} />
+        <Stat label="Total passed" value={n(quality.available ? quality.totalPass : null)} color={C.a} icon={CheckCircle2} />
+        <Stat label="Total failed" value={n(quality.available ? quality.totalFail : null)} color={C.red} icon={XCircle} />
       </div>
 
       {quality.qualityAlert && (
@@ -527,11 +486,11 @@ function AITab({ quality, aiUsage }: { quality: QualitySummary; aiUsage: AIUsage
       )}
 
       {/* Context + reject reasons */}
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 280px), 1fr))", gap: 14 }}>
         <Card style={{ padding: "20px 22px" }}>
           <Label>Pass rate by context</Label>
           {!quality.contextBreakdown?.length
-            ? <p style={{ fontSize: 13, color: C.t3, margin: 0 }}>No data yet.</p>
+            ? <p style={{ fontSize: 13, color: C.t3, margin: 0 }}>{quality.available ? "No recorded evaluations." : "Source unavailable."}</p>
             : quality.contextBreakdown.map(ctx => {
               const col = ctx.passRate !== null ? (ctx.passRate >= 80 ? C.a : ctx.passRate >= 60 ? C.amber : C.red) : C.t3;
               return (
@@ -554,7 +513,7 @@ function AITab({ quality, aiUsage }: { quality: QualitySummary; aiUsage: AIUsage
         <Card style={{ padding: "20px 22px" }}>
           <Label>Top reject reasons</Label>
           {!quality.topRejectReasons?.length
-            ? <p style={{ fontSize: 13, color: C.t3, margin: 0 }}>No rejections recorded.</p>
+            ? <p style={{ fontSize: 13, color: C.t3, margin: 0 }}>Raw rejection text is not exposed in this dashboard.</p>
             : quality.topRejectReasons.map((r, i) => (
               <div key={i} style={{ display: "flex", gap: 10, marginBottom: 12, alignItems: "flex-start" }}>
                 <span style={{ fontSize: 11, fontWeight: 800, color: C.red, minWidth: 22, flexShrink: 0 }}>{r.count}×</span>
@@ -570,14 +529,14 @@ function AITab({ quality, aiUsage }: { quality: QualitySummary; aiUsage: AIUsage
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "18px 22px", borderBottom: `1px solid ${C.b}` }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <Zap size={14} color={C.amber} />
-            <span style={{ fontSize: 13, fontWeight: 600, color: C.t }}>Groq API usage — this month</span>
+            <span style={{ fontSize: 13, fontWeight: 600, color: C.t }}>Recorded quota counters — this UTC month</span>
           </div>
-          <span style={{ fontSize: 12, color: C.t3 }}>{n(totalCalls)} total calls</span>
+          <span style={{ fontSize: 12, color: C.t3 }}>{usageAvailable ? `${n(totalCalls)} tracked (lower bound)` : "Unavailable"}</span>
         </div>
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
           <thead>
             <tr style={{ background: C.bg3 }}>
-              {["Email", "Plan", "Calls", "Usage"].map(h => (
+              {["Email", "Plan", "Tracked count", "Relative count"].map(h => (
                 <th key={h} style={{ padding: "10px 16px", textAlign: "left", fontSize: 10, fontWeight: 700, color: C.t3, textTransform: "uppercase", letterSpacing: "0.08em" }}>{h}</th>
               ))}
             </tr>
@@ -922,30 +881,11 @@ function CleanupAvoidanceZonesCard() {
 // SECTION: ENGAGEMENT
 // ═══════════════════════════════════════════════════════════════════════════════
 function EngagementTab({ data }: { data: DashboardPayload }) {
-  const maxCount = Math.max(...data.funnel.map(s => s.count), 1);
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <MiniActivityChart data={data.activity} />
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
-        <Card style={{ padding: "20px 22px" }}>
-          <Label>Onboarding funnel</Label>
-          {data.funnel.map((s, i) => (
-            <div key={i} style={{ marginBottom: 14 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
-                <span style={{ fontSize: 12, color: C.t2 }}>{s.label}</span>
-                <span style={{ fontSize: 12, fontWeight: 600, color: C.t }}>{n(s.count)}</span>
-              </div>
-              <div style={{ height: 5, background: C.bg4, borderRadius: 99, overflow: "hidden" }}>
-                <div style={{ height: "100%", width: `${(s.count / maxCount) * 100}%`, background: s.drop_pct && s.drop_pct > 20 ? C.amber : C.a, borderRadius: 99, transition: "width 0.4s ease" }} />
-              </div>
-              {s.drop_pct !== null && <div style={{ fontSize: 10, color: C.t4, marginTop: 3 }}>↓ {s.drop_pct}% drop from previous</div>}
-            </div>
-          ))}
-        </Card>
-        <StreakHisto buckets={data.streaks} />
-      </div>
-    </div>
-  );
+  return <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+    <MiniActivityChart data={data.activity} />
+    <FunnelCard />
+    <StreakHisto buckets={data.streaks} />
+  </div>;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1325,7 +1265,7 @@ function VenturesTab() {
 // MAIN PAGE
 // ═══════════════════════════════════════════════════════════════════════════════
 async function fetchDashboard(): Promise<DashboardPayload> {
-  const r = await fetch("/api/admin/dashboard");
+  const r = await fetch("/api/admin/dashboard", { cache: "no-store" });
   if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j?.error ?? `HTTP ${r.status}`); }
   return r.json();
 }
@@ -1349,23 +1289,19 @@ export default function AdminPage() {
   const [tab, setTab]           = useState<Tab>("overview");
   const [override, setOverride] = useState<AdminUser | null>(null);
 
-  // Sync tab → URL hash so bookmarks and redirects work
   useEffect(() => {
-    if (typeof window !== "undefined") window.location.hash = tab;
-  }, [tab]);
-
-  // Read hash on first mount (for redirect URLs like /admin#growth)
-  useEffect(() => {
-    const h = window.location.hash.replace("#", "");
-    if (VALID_TABS.has(h) && h !== tab) setTab(h as Tab);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    const sync = () => { const h = window.location.hash.slice(1); if (VALID_TABS.has(h)) setTab(h as Tab); };
+    sync(); window.addEventListener("hashchange", sync);
+    return () => window.removeEventListener("hashchange", sync);
   }, []);
-
+  const chooseTab = (id: Tab) => { setTab(id); window.location.hash = id; };
+  const request = useRef(0);
   const load = useCallback(async () => {
-    setLoading(true); setError(null);
-    try { setData(await fetchDashboard()); }
-    catch (e) { setError(e instanceof Error ? e.message : "Unknown error"); }
-    finally { setLoading(false); }
+    const version = ++request.current;
+    setLoading(true); setError(null); setData(null);
+    try { const result = await fetchDashboard(); if (version === request.current) setData(result); }
+    catch (e) { if (version === request.current) setError(e instanceof Error ? e.message : "Unknown error"); }
+    finally { if (version === request.current) setLoading(false); }
   }, []);
 
   useEffect(() => { load(); }, [load]);
@@ -1375,7 +1311,7 @@ export default function AdminPage() {
   }
 
   // These tabs load their own data
-  const selfLoadingTabs: Tab[] = ["testimonials", "ventures", "growth", "proof", "signups", "system"];
+  const selfLoadingTabs: Tab[] = ["testimonials", "ventures", "growth", "proof", "signups", "system", "owner"];
   const briefing = React.useMemo(() => (data ? buildBriefing(data) : null), [data]);
 
   return (
@@ -1413,7 +1349,7 @@ export default function AdminPage() {
               const Icon = t.icon;
               const count = id === "overview" && briefing ? briefing.attention.filter(a => a.severity !== "info").length : 0;
               return (
-                <button key={id} className="adm-nav" aria-current={tab === id ? "page" : undefined} onClick={() => setTab(id)}>
+                <button key={id} className="adm-nav" aria-current={tab === id ? "page" : undefined} onClick={() => chooseTab(id)}>
                   <Icon size={14} />{t.label}{count > 0 && <span className="adm-cnt">{count}</span>}
                 </button>
               );
@@ -1439,7 +1375,7 @@ export default function AdminPage() {
         {tab === "proof"        && <ProofTab key="proof" />}
         {tab === "signups"      && <SignupsTab key="signups" />}
         {tab === "system"       && <SystemTab key="system" />}
-        {tab === "owner"        && <OwnerTab key="owner" />}
+        {tab === "owner"        && <OwnerTab key="owner" dbStats={data?.summary ?? null} />}
 
         {/* Dashboard-data tabs */}
         {!selfLoadingTabs.includes(tab) && (
@@ -1456,8 +1392,8 @@ export default function AdminPage() {
                 {tab === "overview" && (
                   <motion.div key="overview" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
                     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                      {briefing && <BriefingTab b={briefing} funnel={data.funnel} onTab={(t) => VALID_TABS.has(t) && setTab(t as Tab)} />}
-                      <OverviewTab data={data} onTabChange={setTab} />
+                      {briefing && <BriefingTab b={briefing} funnel={data.funnel} onTab={(t) => VALID_TABS.has(t) && chooseTab(t as Tab)} />}
+                      <OverviewTab data={data} onTabChange={chooseTab} />
                     </div>
                   </motion.div>
                 )}
@@ -1468,12 +1404,12 @@ export default function AdminPage() {
                 )}
                 {tab === "revenue" && (
                   <motion.div key="revenue" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
-                    <RevenueTab mrr={data.mrr} webhooks={data.webhooks} />
+                    <RevenueTab mrr={data.mrr} webhooks={data.webhooks} available={data.sources.webhooks} />
                   </motion.div>
                 )}
                 {tab === "ai" && (
                   <motion.div key="ai" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
-                    <AITab quality={data.quality} aiUsage={data.ai_usage} />
+                    <AITab quality={data.quality} aiUsage={data.ai_usage} usageAvailable={data.sources.aiUsage} />
                   </motion.div>
                 )}
                 {tab === "engagement" && (

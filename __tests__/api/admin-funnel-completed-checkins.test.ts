@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+vi.mock("server-only", () => ({}));
 const state = vi.hoisted(() => ({
   receiptError: false,
   query: [] as Array<[string, string, unknown]>,
@@ -12,7 +13,7 @@ vi.mock("@/lib/server/adminAuth", () => ({ isAdminUser: async () => true }));
 vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: () => ({
     auth: { admin: { listUsers: async () => ({
-      data: { users: state.users.map((id) => ({ id, email: `${id}@example.com`, created_at: state.signedUp })) },
+      data: { total: state.users.length, users: state.users.map((id) => ({ id, email: `${id}@example.com`, created_at: state.signedUp })) },
       error: null,
     }) } },
     from: (table: string) => {
@@ -23,7 +24,13 @@ vi.mock("@/lib/supabase/admin", () => ({
         in: () => q,
         is: () => q,
         gte: () => q,
-        limit: async () => {
+        order: () => q,
+        range: async () => {
+          const got=await getRows();
+          return {...got,count:got.data?.length ?? null,data:got.data?.map((r:any,i:number)=>({...r,id:i+1,operation_id:String(i+1)}))??null};
+        },
+      };
+      async function getRows() {
           if (table === "today_checkin_receipts") {
             if (state.receiptError) return { data: null, error: { message: "unavailable" } };
             return {
@@ -48,8 +55,7 @@ vi.mock("@/lib/supabase/admin", () => ({
             error: null,
           };
           return { data: [], error: null };
-        },
-      };
+      }
       return q;
     },
   }),
