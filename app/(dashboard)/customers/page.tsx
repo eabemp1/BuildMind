@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useProjectSummariesQuery } from "@/lib/queries";
 import { getActiveProjectId } from "@/lib/api";
+import { resolveCustomerProject } from "@/lib/leads/customerProjectScope";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -50,7 +51,7 @@ const inputCls = "min-h-[44px] w-full rounded-lg border border-[var(--bm-border2
 
 export default function CustomersPage() {
   const { data: summaries = [], isLoading: summariesLoading } = useProjectSummariesQuery();
-  const [projectId, setProjectId] = useState("");
+  const [projectId, setProjectId] = useState<string | null | undefined>();
   // A one-off product for this search only. Choosing it never changes the active project.
   const [oneoff, setOneoff] = useState<{ name: string; what: string } | null>(null);
   const [savedOneoffs, setSavedOneoffs] = useState<Array<{ name: string; what: string }>>([]);
@@ -116,11 +117,12 @@ export default function CustomersPage() {
     const [copyFailed, setCopyFailed] = useState<string | null>(null);
 
   useEffect(() => {
-    const id = getActiveProjectId();
-    if (id) setProjectId(id);
+    setProjectId(getActiveProjectId());
   }, []);
 
-  const project = useMemo(() => summaries.find((s) => s.id === projectId) ?? summaries[0], [summaries, projectId]);
+  const project = useMemo(() => resolveCustomerProject(summaries, projectId), [summaries, projectId]);
+  const waitingForSelection = projectId === undefined;
+  const missingSelectedProject = !!projectId && !project;
   useEffect(() => {
     if (project && !oneoff && !customer) setCustomer(project.target_users ?? "");
   }, [project]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -363,7 +365,7 @@ export default function CustomersPage() {
     <div className="mx-auto max-w-[760px] px-4 py-6 sm:px-6 sm:py-8">
       <PageHeader title="Find customers" subtitle="Real businesses, pages and groups in your own area, with a first message for each." />
 
-      {summariesLoading && summaries.length === 0 ? (
+      {(waitingForSelection || (summariesLoading && summaries.length === 0)) ? (
         <p role="status" className="mt-6 text-[14px] text-[var(--bm-text3)]">Loading your projects…</p>
       ) : summaries.length === 0 ? (
         <p className="mt-6 text-[14px] text-[var(--bm-text3)]">Create a project first, then come back. <Link href="/projects/new" className="underline">New project</Link></p>
@@ -375,7 +377,7 @@ export default function CustomersPage() {
             <label className="mt-3 block text-[12px] text-[var(--bm-text3)]">Product
               <select
                 className={`${inputCls} mt-1`}
-                value={oneoff ? (savedOneoffs.some((o) => o.name.toLowerCase() === oneoff.name.trim().toLowerCase()) ? `o:${oneoff.name.trim().toLowerCase()}` : "new") : `p:${project?.id ?? ""}`}
+                value={oneoff ? (savedOneoffs.some((o) => o.name.toLowerCase() === oneoff.name.trim().toLowerCase()) ? `o:${oneoff.name.trim().toLowerCase()}` : "new") : project ? `p:${project.id}` : ""}
                 onChange={(e) => {
                   const v = e.target.value;
                   websiteRequest.current?.abort();
@@ -387,11 +389,15 @@ export default function CustomersPage() {
                   setOneoff(null); setProjectId(v.slice(2)); setCustomer("");
                 }}
               >
+                {!project && <option value="" disabled>Choose a project</option>}
                 {summaries.map((s2) => <option key={s2.id} value={`p:${s2.id}`}>{s2.name ?? s2.title}</option>)}
                 {savedOneoffs.map((o) => <option key={o.name} value={`o:${o.name.toLowerCase()}`}>{o.name} (one-off)</option>)}
                 <option value="new">A different product (one-off)…</option>
               </select>
             </label>
+            {!oneoff && missingSelectedProject && (
+              <p role="status" className="mt-2 text-[12px] text-[var(--bm-text3)]">Your selected project isn’t available in this list yet. Wait for it or choose a different product.</p>
+            )}
             <div className="mt-3 grid gap-2">
               <label htmlFor="customer-website" className="text-[12px] text-[var(--bm-text3)]">Product website (optional)
                 <input id="customer-website" className={`${inputCls} mt-1`} value={website} onChange={(e) => { setWebsite(e.target.value); setWebsiteNote(""); }}

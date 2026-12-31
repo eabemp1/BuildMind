@@ -31,6 +31,7 @@ beforeEach(()=>{
 });
 afterEach(async()=>{await act(async()=>root.unmount());el.remove();vi.unstubAllGlobals();vi.unstubAllEnvs();});
 const mount=async(pilotEnabled=false)=>{await act(async()=>root.render(<WorkApp outcomePilotEnabled={pilotEnabled}/>));};
+const showProject=async(id:string)=>{await act(async()=>{switchTo(id);root.render(<WorkApp/>);});};
 const buttons=(q:string)=>Array.from(el.querySelectorAll("button")).filter(b=>b.textContent?.includes(q));
 describe("owned saved Work receipt context",()=>{
   it("shows outcome controls only for server-authorized same-project Work",async()=>{
@@ -91,5 +92,28 @@ describe("owned saved Work receipt context",()=>{
     await act(async()=>finish({ok:true,data:{item:item(wA,A,"Alpha stale request"),projectName:"Alpha"}}));
     expect(el.textContent).not.toContain("Alpha stale request");
     expect(el.textContent).toContain("Beta's receipt body");
+  });
+  it("does not call an in-flight or failed library empty, and retries explicitly", async () => {
+    let finish:(value:unknown)=>void=()=>{};
+    s.api.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+    await mount(); await act(async()=>buttons("Library")[0].click());
+    expect(el.textContent).toContain("Loading your saved work");
+    expect(el.textContent).not.toContain("Nothing saved yet");
+    await act(async()=>finish({ok:false,error:"offline"}));
+    expect(el.textContent).toContain("Could not load your saved work");
+    await act(async()=>buttons("Retry library")[0].click());
+    expect(buttons("Shared title")).toHaveLength(2);
+  });
+  it("keeps the last loaded rows through refresh and ignores a stale list response", async () => {
+    await mount(); await act(async()=>buttons("Library")[0].click());
+    let finish:(value:unknown)=>void=()=>{};
+    s.api.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+    await showProject(A);
+    expect(el.textContent).toContain("Refreshing your library");
+    expect(buttons("Shared title")).toHaveLength(2);
+    await showProject(B);
+    await act(async()=>finish({ok:true,data:{items:[],project:null}}));
+    expect(buttons("Shared title")).toHaveLength(2);
+    expect(el.textContent).not.toContain("Nothing saved yet");
   });
 });

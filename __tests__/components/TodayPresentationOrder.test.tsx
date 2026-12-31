@@ -15,9 +15,10 @@ describe("presentation-only Today order", () => {
       expect(page.indexOf(element, context)).toBeGreaterThan(context);
     }
   });
-  it("keeps the evening, debt and risk gates, action identity and receipt handling", () => {
-    expect(page).toContain("isEveningSurfaced && !taskPillExpanded");
-    expect(page).toContain("(!isEveningSurfaced || taskPillExpanded)");
+  it("keeps the full task visible in evening mode, debt/risk gates and receipt identity", () => {
+    expect(page).toContain('aria-label="Today\'s recommendation"');
+    expect(page.indexOf("<EveningCloseout")).toBeGreaterThan(page.indexOf('id="checkin"'));
+    expect(page).not.toContain("(!isEveningSurfaced || taskPillExpanded)");
     expect(page).toContain("debtSuppression && !aiAction");
     expect(page).toContain('uiMode === "pro" && criticalSignal');
     expect(page).toContain("action={linkifyChannels(sanitizeOutput(actionData.action))}");

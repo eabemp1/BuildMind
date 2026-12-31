@@ -9,7 +9,7 @@ describe("tracker to experiment evidence", () => {
   it("maps each state to what actually happened", () => {
     expect(eventForStatus(id, "Ama", "sent")?.kind).toBe("sent");
     expect(eventForStatus(id, "Ama", "replied")?.kind).toBe("replied");
-    expect(eventForStatus(id, "Ama", "booked")?.kind).toBe("replied");
+    expect(eventForStatus(id, "Ama", "booked")?.kind).toBe("booked");
     expect(eventForStatus(id, "Ama", "done")?.kind).toBe("conversation");
     expect(eventForStatus(id, "Ama", "no_reply")?.kind).toBe("no_reply");
   });

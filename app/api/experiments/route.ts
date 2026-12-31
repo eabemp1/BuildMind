@@ -8,9 +8,9 @@
 import { NextResponse } from "next/server";
 import { getRouteUser } from "@/app/api/ai/_planCheck";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { DECISIONS, parseNewExperiment, type ExperimentEvent } from "@/lib/experiments";
+import { DECISIONS, parseNewExperiment, contactFunnelReport, type ExperimentEvent } from "@/lib/experiments";
 import { LOOP_STAGES } from "@/lib/experimentLoop";
-import { EVENT_COLS, loadLoopRecords, loadMilestones, stageFor } from "@/lib/experimentsServer";
+import { EVENT_COLS, readCompleteExperimentEvents, loadLoopRecords, loadMilestones, stageFor } from "@/lib/experimentsServer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,19 +20,27 @@ const missing = (e: { code?: string; message?: string } | null) => !!e && (e.cod
 export async function GET(request: Request) {
   const u = await getRouteUser();
   if (!u) return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
-  const projectId = new URL(request.url).searchParams.get("projectId");
+  const params = new URL(request.url).searchParams;
+  const projectId = params.get("projectId");
+  if (projectId !== null && !UUID.test(projectId)) return NextResponse.json({ ok: false, error: "Invalid project id." }, { status: 400 });
   const admin = createAdminClient();
+  if (params.get("summary") === "weekly") {
+    if (!projectId) return NextResponse.json({ ok: false, error: "Project required." }, { status: 400 });
+    return weeklyFunnel(admin, u.userId, projectId);
+  }
   let q = admin.from("customer_experiments").select("*").eq("user_id", u.userId).neq("status", "archived").order("updated_at", { ascending: false }).limit(10);
-  if (projectId && UUID.test(projectId)) q = q.eq("project_id", projectId);
+  if (projectId) q = q.eq("project_id", projectId);
   const { data, error } = await q;
   if (missing(error)) return NextResponse.json({ ok: true, setup: true, experiments: [] });
   if (error) return NextResponse.json({ ok: false, error: "Could not load experiments." }, { status: 503 });
   const ids = (data ?? []).map((r) => r.id as string);
-  // Newer columns first; if the loop migration has not been run yet, fall back so existing experiments still load.
-  let evs: ExperimentEvent[] = [];
-  if (ids.length) {
-    const first = await admin.from("experiment_events").select(EVENT_COLS).in("experiment_id", ids).order("created_at", { ascending: true });
-    const rows = first.error ? (await admin.from("experiment_events").select("id, experiment_id, who, kind, detail, created_at").in("experiment_id", ids).order("created_at", { ascending: true })).data : first.data;
+  const proof = await readCompleteExperimentEvents(admin, u.userId, ids);
+  let evs: ExperimentEvent[] = proof.rows;
+  if (ids.length && proof.failed) {
+    // Legacy state display remains available but cannot substantiate a funnel.
+    const old = await admin.from("experiment_events").select(EVENT_COLS).eq("user_id", u.userId).in("experiment_id", ids).order("created_at", { ascending: true }).limit(1000);
+    const rows = old.error ? (await admin.from("experiment_events").select("id, experiment_id, who, kind, detail, created_at")
+      .eq("user_id", u.userId).in("experiment_id", ids).order("created_at", { ascending: true }).limit(1000)).data : old.data;
     evs = (rows ?? []) as unknown as ExperimentEvent[];
   }
   const { evidence, offers } = await loadLoopRecords(admin, ids);
@@ -45,9 +53,34 @@ export async function GET(request: Request) {
     const milestones = r.project_id ? msByProject.get(r.project_id as string) ?? [] : [];
     const milestone = r.milestone_id ? milestones.find((m) => m.id === r.milestone_id) ?? null : null;
     const { stage, projectStage } = await stageFor(admin, u.userId, r as { stage?: string | null; project_id?: string | null }, events, milestone?.stage);
-    return { ...r, events, milestones, milestone, evidence: evidence.filter((x) => x.experiment_id === r.id), offers: offers.filter((x) => x.experiment_id === r.id), loop_stage: stage, project_stage: projectStage };
+    return { ...r, events, funnelReport: proof.complete ? contactFunnelReport(events) : null, milestones, milestone, evidence: evidence.filter((x) => x.experiment_id === r.id), offers: offers.filter((x) => x.experiment_id === r.id), loop_stage: stage, project_stage: projectStage };
   }));
   return NextResponse.json({ ok: true, experiments });
+}
+
+// Read-only bounded project recap. Archived experiments remain in the
+// weekly view; do not hide activity when a founder archived an experiment.
+async function weeklyFunnel(admin: ReturnType<typeof createAdminClient>, userId: string, projectId: string) {
+  const unavailable = () => NextResponse.json({ ok: false, error: "Experiment history could not be verified.", projectId }, { status: 503 });
+  try {
+    const project = await admin.from("projects").select("id").eq("user_id", userId).eq("id", projectId).maybeSingle();
+    if (project.error) return unavailable();
+    if (!project.data) return NextResponse.json({ ok: false, error: "Project not found." }, { status: 404 });
+    const result = await admin.from("customer_experiments").select("id, goal, project_id", { count: "exact" })
+      .eq("user_id", userId).eq("project_id", projectId).order("updated_at", { ascending: false }).limit(21);
+    if (result.error || !Array.isArray(result.data) || result.count !== result.data.length || result.data.length > 20 ||
+        result.data.some(r => typeof r.id !== "string" || r.project_id !== projectId) ||
+        new Set(result.data.map(r => r.id)).size !== result.data.length) return unavailable();
+    const proof = await readCompleteExperimentEvents(admin, userId, result.data.map(r => r.id));
+    if (!proof.complete) return unavailable();
+    const now = Date.now();
+    const experiments = result.data.map(r => {
+      const report = contactFunnelReport(proof.rows.filter(e => e.experiment_id === r.id), now);
+      return { id: r.id, goal: r.goal, report };
+    });
+    if (experiments.some(e => !e.report)) return unavailable();
+    return NextResponse.json({ ok: true, projectId, experiments }, { headers: { "Cache-Control": "private, no-store" } });
+  } catch { return unavailable(); }
 }
 
 export async function POST(request: Request) {
@@ -58,9 +91,12 @@ export async function POST(request: Request) {
   if (!p.ok) return NextResponse.json({ ok: false, error: p.error }, { status: 400 });
   const admin = createAdminClient();
   let projectId: string | null = null;
-  if (typeof body.projectId === "string" && UUID.test(body.projectId)) {
-    const { data: proj } = await admin.from("projects").select("id").eq("id", body.projectId).eq("user_id", u.userId).maybeSingle();
-    if (proj) projectId = proj.id as string;
+  if (body.projectId !== null && body.projectId !== undefined) {
+    if (typeof body.projectId !== "string" || !UUID.test(body.projectId)) return NextResponse.json({ ok: false, error: "That project id is not valid." }, { status: 400 });
+    const { data: proj, error: projectError } = await admin.from("projects").select("id").eq("id", body.projectId).eq("user_id", u.userId).maybeSingle();
+    if (projectError) return NextResponse.json({ ok: false, error: "Could not check the experiment's project. Please retry." }, { status: 503 });
+    if (!proj) return NextResponse.json({ ok: false, error: "Project not found." }, { status: 404 });
+    projectId = proj.id as string;
   }
   // A milestone can be attached at the start, but only one of this founder's, in the same project.
   let milestoneId: string | null = null;

@@ -203,7 +203,7 @@ export default function TodayCommandCenter({ action, kicker, accent, rationale, 
     return () => window.removeEventListener("bm:focus-start", onStart);
   }, [minutes]);
 
-  const goToCheckIn = () => document.getElementById("today-action")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const goToCheckIn = () => document.getElementById("checkin")?.scrollIntoView({ behavior: "smooth", block: "start" });
   const arc = dayArc(now);
   const running = focus.mode === "running";
   const paused = focus.mode === "paused";
@@ -323,6 +323,7 @@ export default function TodayCommandCenter({ action, kicker, accent, rationale, 
               ))}
             </div>
             <span style={{ display: "inline-flex", gap: 14, flexWrap: "wrap", marginLeft: narrow ? 0 : "auto" }}>
+              <button type="button" className="bm-ink-link bm-readable-control" onClick={goToCheckIn} style={link()}>Check in</button>
               <button type="button" data-tour="today-why" className="bm-ink-link" onClick={showWhy} style={link()}>Why this</button>
               <button type="button" className="bm-ink-link" onClick={askCoach} style={link()}>Ask Coach</button>
             </span>

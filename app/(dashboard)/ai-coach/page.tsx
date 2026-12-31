@@ -17,7 +17,6 @@ import { fetchBehaviorState } from "@/lib/userBehaviorState";
 import AIUsageBadge from "@/components/AIUsageBadge";
 import { ConfidenceBadge } from "@/components/ConfidenceBadge";
 import { Send, Brain, Sparkles, Zap, ChevronRight, ArrowUpRight, PanelRight, X, Globe } from "lucide-react";
-import { needsWebResearch } from "@/lib/webResearchGate";
 import { withAIErrorBoundary } from "@/components/AIErrorBoundary";
 import { sanitizeOutput } from "@/lib/sanitizeOutput";
 import { CoachActionResultCard } from "@/components/coach/CoachActionResultCard";
@@ -49,31 +48,6 @@ type ChatMessage = {
   /** Web pages the coach actually retrieved for this reply (numbered to match [n] in the text). */
   sources?: Array<{ n: number; title: string; url: string; host: string; read: boolean }>;
 };
-
-function buildPlaceholderReasoning(message: string, projectTitle?: string, score?: number): string[] {
-  const msg = message.toLowerCase();
-  if (needsWebResearch(message)) {
-    return ["Searching the web for this...", "Reading the most relevant pages...", projectTitle ? `Connecting what I find to "${projectTitle}"...` : "Connecting what I find to your project..."];
-  }
-  const steps: string[] = [];
-  if (projectTitle) steps.push(`Pulling live data for "${projectTitle}"...`);
-  else steps.push("Reading your project state...");
-  if (msg.includes("stuck") || msg.includes("block")) {
-    steps.push("Identifying the specific blocker vs. avoidance pattern...");
-    steps.push("Checking execution history for context...");
-  } else if (msg.includes("user") || msg.includes("customer")) {
-    steps.push("Evaluating user acquisition approach vs. stage...");
-    steps.push("Cross-referencing validation data...");
-  } else if (msg.includes("today") || msg.includes("priority")) {
-    steps.push("Scanning open tasks for highest-leverage action...");
-    steps.push(score !== undefined ? `Score is ${score}/100 — weighing effort vs. impact...` : "Weighing effort vs. impact...");
-  } else {
-    steps.push("Reading between the lines of your question...");
-    steps.push(score !== undefined ? `Execution score ${score}/100 — calibrating directness level...` : "Calibrating response to your situation...");
-  }
-  steps.push("Drafting the most useful response...");
-  return steps;
-}
 
 const QUICK_PROMPTS = [
   "Am I avoiding the hardest work right now?",
@@ -172,7 +146,7 @@ function MessageBubble({ msg, projectId, onDraft, onOpen, onRunChip }: { msg: Ch
         )}
 
         {msg.phase === "thinking" ? (
-          <div className="py-1"><ThinkingDots /></div>
+          <div role="status" className="flex items-center gap-2 py-1 text-[var(--text-sm)] text-[var(--bm-text2)]"><ThinkingDots /> Preparing a reply…</div>
         ) : (
           <div className="text-[14.5px] leading-[1.7] sm:text-[15.5px] sm:leading-[1.75]" style={{ color: msg.error ? "var(--bm-red)" : "var(--bm-text)", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
             {sanitizeOutput(parsed.text)}
@@ -266,6 +240,7 @@ function AICoachPageInner() {
   const [notice, setNotice] = useState("");
   const [coachMessagesToday, setCoachMessagesToday] = useState(0);
   const [showContext, setShowContext] = useState(false);
+  const [showAllActions, setShowAllActions] = useState(false);
   const [activity, setActivity] = useState<{ projectId: string; events: Array<{ label: string; occurredAt: string }> } | null>(null);
   const activityEvents = activity && activity.projectId === activeProject?.id ? activity.events : [];
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -278,8 +253,7 @@ function AICoachPageInner() {
   // Rather than fix the inputs, the score widget itself is removed below —
   // a chat surface doesn't need a status widget, and deleting it is safer
   // than patching it: no more mismatch, no surface for a duplicate verdict
-  // to grow back. buildPlaceholderReasoning falls back to its non-numeric
-  // flavor text when score is undefined.
+  // to grow back.
   const limits = getLimits(plan);
   const coachLimit = plan === "free" ? FREE_COACH_MESSAGES_PER_DAY : limits.aiMessagesPerDay;
   const remaining = plan === "free" ? Math.max(0, coachLimit - coachMessagesToday) : Infinity;
@@ -354,8 +328,7 @@ function AICoachPageInner() {
     if (remaining <= 0 && !planLoading && plan === "free" && !isAction) { showLimitModal("aiCoach"); return; }
     setInput("");
     const userMsg: ChatMessage = { id: Date.now().toString(), role: "user", content: msg };
-    const placeholderReasoning = buildPlaceholderReasoning(msg, activeProject?.title);
-    const thinkingMsg: ChatMessage = { id: (Date.now() + 1).toString(), role: "assistant", content: "", phase: "thinking", reasoning: placeholderReasoning };
+    const thinkingMsg: ChatMessage = { id: (Date.now() + 1).toString(), role: "assistant", content: "", phase: "thinking" };
     setMessages(prev => [...prev, userMsg, thinkingMsg]);
     const discardPending = () => setMessages(prev => prev.filter(m => m.id !== userMsg.id && m.id !== thinkingMsg.id));
     signal.addEventListener("abort", discardPending, { once: true });
@@ -403,7 +376,7 @@ function AICoachPageInner() {
       const recommendedAction = ra && typeof ra.what_to_do === "string" && typeof ra.why_now === "string"
         ? { what_to_do: ra.what_to_do, why_now: ra.why_now, expected_evidence: typeof ra.expected_evidence === "string" ? ra.expected_evidence : undefined }
         : undefined;
-      setMessages(prev => prev.map(m => m.id === thinkingMsg.id ? { ...m, content: reply, reasoning: payload?.data?.reasoning ?? m.reasoning, phase: "done", confidence_score, recommendedAction, sources: Array.isArray(payload?.data?.sources) ? payload.data.sources : undefined } : m));
+      setMessages(prev => prev.map(m => m.id === thinkingMsg.id ? { ...m, content: reply, reasoning: payload?.data?.reasoning, phase: "done", confidence_score, recommendedAction, sources: Array.isArray(payload?.data?.sources) ? payload.data.sources : undefined } : m));
       recordCoachMessage();
       setCoachMessagesToday(getCoachMessagesToday());
       const stats = getAchievementStats();
@@ -497,22 +470,22 @@ function AICoachPageInner() {
     <div className="relative mx-auto flex w-full max-w-[860px] flex-col" style={{ minHeight: isMobile ? "calc(100dvh - 120px)" : "calc(100vh - 80px)", height: isMobile ? "auto" : "calc(100vh - 80px)" }}>
 
       {/* Slim header: the conversation is the page */}
-      <header className="flex shrink-0 items-center justify-between gap-2 px-3 py-2.5 sm:gap-3 sm:px-2 sm:py-3">
-        <div className="min-w-0">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-3 py-2.5 sm:gap-3 sm:px-2 sm:py-3">
+        <div className="min-w-0 flex-1 basis-40 bm-readable-copy">
           <h1 className="m-0 text-[18px] font-bold tracking-[-0.02em] text-[var(--bm-text)] sm:text-[20px]" style={{ fontFamily: "'Syne', sans-serif" }}>AI Coach</h1>
-          {activeProject && <div className="truncate text-[13px] text-[var(--bm-text3)]">{activeProject.title}</div>}
+          {activeProject && <div className="text-[var(--text-sm)] text-[var(--bm-text3)]">Project: {activeProject.title}</div>}
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <div role="group" aria-label="Coach tone" className="flex rounded-full border border-[var(--bm-border)] bg-[var(--bm-bg2)] p-0.5">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+          <div role="group" aria-label="Coach tone" className="flex min-w-0 max-w-full flex-wrap rounded-full border border-[var(--bm-border)] bg-[var(--bm-bg2)] p-0.5">
             {personalityOptions.map(opt => (
               <button key={opt.id} onClick={() => setPersonality(opt.id)} aria-pressed={personality === opt.id}
-                className={`cursor-pointer rounded-full border-0 px-2.5 py-1.5 text-[12px] sm:px-3 sm:text-[12.5px] ${personality === opt.id ? "bg-[var(--bm-intel-dim)] font-semibold text-[var(--bm-intel2)]" : "bg-transparent text-[var(--bm-text3)] hover:text-[var(--bm-text2)]"}`}>
+                className={`bm-readable-control cursor-pointer rounded-full border-0 px-2.5 py-1.5 text-[var(--text-sm)] sm:px-3 ${personality === opt.id ? "bg-[var(--bm-intel-dim)] font-semibold text-[var(--bm-intel)]" : "bg-transparent text-[var(--bm-text3)] hover:text-[var(--bm-text2)]"}`}>
                 {opt.label}
               </button>
             ))}
           </div>
           <button onClick={() => setShowContext(true)} aria-label="Show project context and coach memory"
-            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-[var(--bm-border)] bg-[var(--bm-bg2)] text-[var(--bm-text3)] hover:text-[var(--bm-text)]">
+            className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border border-[var(--bm-border)] bg-[var(--bm-bg2)] text-[var(--bm-text3)] hover:text-[var(--bm-text)]">
             <PanelRight size={16} />
           </button>
         </div>
@@ -528,7 +501,7 @@ function AICoachPageInner() {
               className="fixed bottom-0 right-0 top-0 z-50 w-[92vw] max-w-[380px] overflow-y-auto border-l border-[var(--bm-border)] bg-[var(--bm-bg)] p-4">
               <div className="mb-4 flex items-center justify-between">
                 <span className="text-[16px] font-semibold text-[var(--bm-text)]">Context</span>
-                <button onClick={() => setShowContext(false)} aria-label="Close" className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-[var(--bm-border)] bg-transparent text-[var(--bm-text3)]"><X size={16} /></button>
+                <button onClick={() => setShowContext(false)} aria-label="Close" className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border border-[var(--bm-border)] bg-transparent text-[var(--bm-text3)]"><X size={16} /></button>
               </div>
               {contextPanel}
             </motion.aside>
@@ -584,16 +557,19 @@ function AICoachPageInner() {
         <div className="mx-auto max-w-[760px]">
           {plan === "free" && <div className="mb-2"><AIUsageBadge /></div>}
           {lowOnMessages && <div className="mb-2 text-[13px] text-[var(--bm-amber)]">Last coaching message for today.</div>}
-          <div className="mb-2.5 flex items-center gap-2 overflow-x-auto pb-0.5" style={{ scrollbarWidth: "none" }}>
-            {COACH_ACTION_CHIPS.map(chip => (
+          <div className="mb-2.5 flex max-h-[32vh] flex-wrap items-center gap-2 overflow-y-auto pb-1" aria-label="Coach quick actions">
+            {(showAllActions ? COACH_ACTION_CHIPS : COACH_ACTION_CHIPS.slice(0, 2)).map(chip => (
               <button key={chip.label} type="button" disabled={loading}
                 onClick={() => sendMessage(chip.label, { action: { id: chip.id, params: chip.params } })}
-                className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-[var(--bm-border2)] bg-[var(--bm-bg2)] px-3 py-1.5 text-[12.5px] text-[var(--bm-text2)] sm:px-3.5 sm:py-2 sm:text-[13px] transition-colors hover:border-[var(--bm-intel-bd)] hover:text-[var(--bm-text)] disabled:cursor-not-allowed disabled:opacity-50">
-                <Zap size={13} color="var(--bm-intel2)" />
-                {chip.label}
+                className="bm-readable-control inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-full border border-[var(--bm-border2)] bg-[var(--bm-bg2)] px-3 py-1.5 text-left text-[var(--text-sm)] text-[var(--bm-text2)] sm:px-3.5 sm:py-2 transition-colors hover:border-[var(--bm-intel-bd)] hover:text-[var(--bm-text)] disabled:cursor-not-allowed disabled:opacity-50">
+                <Zap size={13} color="var(--bm-intel)" className="shrink-0" />
+                <span className="min-w-0 bm-readable-copy">{chip.label}</span>
                 {plan === "free" && chip.id === "draw_execution_intelligence" && <span className="rounded-full border border-[var(--bm-border2)] px-1.5 text-[10px] text-[var(--bm-text3)]">Builder</span>}
               </button>
             ))}
+            <button type="button" aria-expanded={showAllActions} onClick={() => setShowAllActions(v => !v)} className="bm-readable-control rounded-full border border-[var(--bm-border2)] bg-transparent px-3 py-1.5 text-[var(--text-sm)] text-[var(--bm-text2)]">
+              {showAllActions ? "Fewer actions" : `More actions (${COACH_ACTION_CHIPS.length - 2})`}
+            </button>
           </div>
           {notice && <p role="alert" className="text-[13px] text-[var(--bm-text)]">{notice}</p>}
           <div className="flex items-end gap-3 rounded-[22px] border border-[var(--bm-border2)] bg-[var(--bm-bg2)] py-2 pl-4 pr-2 sm:rounded-[24px] sm:py-3 sm:pl-5 sm:pr-3 shadow-[0_8px_30px_rgba(0,0,0,0.25)] transition-colors focus-within:border-[var(--bm-accent-bd)]">
@@ -601,10 +577,10 @@ function AICoachPageInner() {
               onChange={e => { setInput(e.target.value); const el = e.currentTarget; el.style.height = "auto"; el.style.height = Math.min(el.scrollHeight, 180) + "px"; }}
               onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); } }}
               placeholder="Ask anything about your startup" aria-label="Message the coach" rows={1} disabled={loading}
-              className="max-h-[180px] min-h-[28px] flex-1 resize-none border-0 bg-transparent py-1 text-[16px] leading-[1.6] text-[var(--bm-text)] outline-none placeholder:text-[var(--bm-text4)]" />
+              className="max-h-[180px] min-h-[28px] min-w-0 flex-1 resize-none border-0 bg-transparent py-1 text-[16px] leading-[1.6] text-[var(--bm-text)] outline-none placeholder:text-[var(--bm-text4)]" />
             <motion.button whileTap={{ scale: 0.94 }} onClick={() => sendMessage()} aria-label="Send message"
               disabled={!input.trim() || loading}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border-0 sm:h-11 sm:w-11"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-0"
               style={{ background: !input.trim() || loading ? "var(--bm-bg4)" : "var(--bm-accent)", color: !input.trim() || loading ? "var(--bm-text3)" : "#15130a", cursor: !input.trim() || loading ? "not-allowed" : "pointer" }}>
               <Send size={17} />
             </motion.button>

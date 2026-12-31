@@ -24,11 +24,35 @@ describe("nextMove", () => {
   const t = (events: ExperimentEvent[]) => nextMove(tally(events));
   it("starts with five people", () => expect(t([]).headline).toMatch(/five people/));
   it("prepared is not sent", () => expect(t([ev("A", "prepared", "1")]).why).toMatch(/Nothing has reached anyone/));
-  it("five silent contacts: change one thing, and silence is not read as no interest", () => {
-    const e = ["A", "B", "C", "D", "E"].map((w, i) => ev(w, "sent", `${i}`));
-    const m = t(e);
+  const five = (kind: ExperimentEvent["kind"]) => ["A", "B", "C", "D", "E"].map((w, i) => ev(w, kind, `${i}`));
+  it("does not treat five newly sent messages as a failed test", () => {
+    const m = t(five("sent"));
+    expect(m.headline).toMatch(/Wait for replies/);
+    expect(m.why).toMatch(/still awaiting an outcome/);
+  });
+  it("changes one thing only when five contacts were recorded as silent", () => {
+    const m = t(five("no_reply"));
     expect(m.headline).toMatch(/Change one thing/);
     expect(m.why).toMatch(/does not mean no interest/);
+  });
+  it("records explicit declines separately from unanswered messages", () => {
+    const m = t(five("declined"));
+    expect(m.headline).toMatch(/Review why people declined/);
+    expect(m.why).toMatch(/5 people said no/);
+    expect(m.why).not.toMatch(/no replies/i);
+  });
+  it("does not promote four silent contacts and one pending contact into five silent outcomes", () => {
+    const m = t([...five("no_reply").slice(0, 4), ev("E", "sent", "4")]);
+    expect(m.headline).toMatch(/Wait for replies/);
+    expect(m.why).toMatch(/1 still awaiting an outcome/);
+  });
+  it("does not let a synthetic or withdrawn decline trigger a pivot", () => {
+    const declined = { ...ev("E", "declined", "5"), id: "real-decline" };
+    const removed = { ...ev("E", "retracted", "6"), corrects_id: "real-decline" };
+    const synthetic = { ...ev("D", "declined", "7"), synthetic: true };
+    const m = t([...five("sent"), declined, removed, synthetic]);
+    expect(m.headline).toMatch(/Wait for replies/);
+    expect(m.why).not.toMatch(/said no/);
   });
   it("a reply beats everything", () => expect(t([ev("A", "sent", "1"), ev("A", "replied", "2")]).headline).toMatch(/replied/));
 });

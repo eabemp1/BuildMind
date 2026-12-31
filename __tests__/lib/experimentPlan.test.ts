@@ -25,6 +25,10 @@ describe("rollingPlan", () => {
     const p = rollingPlan(exp(["A", "B", "C", "D", "E"].map((w) => ev(w, "prepared", day(1)))), Date.parse(day(2)));
     expect(p.milestones.find((m) => m.id === "ask5")?.done).toBe(false);
   });
+  it("does not infer a sent invitation, reply, completed interview or willingness from a later result", () => {
+    const p=rollingPlan(exp(["A","B","C","D","E"].map(w=>ev(w,"booked",day(1))).concat([ev("A","paid",day(2))])),Date.parse(day(3)));
+    expect(p.milestones.filter(m=>m.done).map(m=>m.id)).toEqual(["paid"]);
+  });
   it("adapts: the next step changes when someone says they would pay", () => {
     const p = rollingPlan(exp([ev("A", "sent", day(1)), ev("A", "would_pay", day(2))]), Date.parse(day(3)));
     expect(p.next[0]).toMatch(/small pilot/);
@@ -56,5 +60,5 @@ describe("rollingPlan", () => {
 
 });
 describe("paid beats would-pay in nextMove", () => {
-  it("says so", () => expect(nextMove(tally([ev("A", "paid", day(1))])).headline).toMatch(/paid/));
+  it("says so", () => expect(nextMove(tally([ev("A", "paid", day(1))])).headline).toMatch(/reported as paying/));
 });

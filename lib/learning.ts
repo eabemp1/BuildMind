@@ -563,15 +563,15 @@ export async function recordActionShown(params: {
 }
 
 /**
- * One row per recommendation. The Founder Intelligence prediction row is created when the
- * decision is computed; the task actually shown is the same recommendation, so it is written
- * onto that row instead of creating a second one. Two rows per generation made every
- * completion count twice (Ghost Race, pulse, accuracy). Returns the row id, or null when
- * there is no prediction row to adopt (the caller then falls back to recordActionShown).
+ * Attach display metadata only when the display is exactly the recorded decision.
+ * A rewritten or fallback action is logged separately, without inheriting the
+ * original candidate or its predicted evidence. Compare in the update itself so
+ * concurrent candidate changes cannot race a separate identity check.
  */
 export async function adoptPredictionAsShown(params: {
   recommendationId: string | null | undefined;
   userId: string;
+  projectId: string | null | undefined;
   sessionId: string;
   stage: string;
   actionShown: string;
@@ -581,12 +581,11 @@ export async function adoptPredictionAsShown(params: {
   try {
     const supabase = createAdminClient();
     const now = new Date().toISOString();
-    const { data, error } = await supabase
+    const query = supabase
       .from("reflexion_learning_log")
       .update({
         session_id: params.sessionId,
         stage: params.stage,
-        action_shown: params.actionShown,
         action_type: inferActionType(params.actionShown),
         action_platform: inferActionPlatform(params.actionShown),
         critic_persona: params.criticPersona ?? null,
@@ -597,7 +596,11 @@ export async function adoptPredictionAsShown(params: {
       .eq("user_id", params.userId)
       .eq("prediction_source", "founder_intelligence")
       .eq("outcome", "pending")
-      .select("id");
+      .eq("action_shown", params.actionShown);
+    const scopedQuery = params.projectId
+      ? query.eq("project_id", params.projectId)
+      : query.is("project_id", null);
+    const { data, error } = await scopedQuery.select("id");
     if (error || !Array.isArray(data) || data.length === 0) return null;
     return String(data[0].id);
   } catch (err) {
@@ -616,11 +619,12 @@ export async function recordActionOutcome(params: {
   userId: string;
   outcome: ActionOutcome;
   outcomeNote?: string;
+  onlyUnscored?: boolean;
 }): Promise<boolean> {
   try {
     const supabase = createAdminClient();
 
-    const { data: updatedRows, error } = await supabase
+    const query = supabase
       .from("reflexion_learning_log")
       .update({
         outcome: params.outcome,
@@ -628,8 +632,10 @@ export async function recordActionOutcome(params: {
         outcome_recorded_at: new Date().toISOString(),
       })
       .eq("id", params.logRowId)
-      .eq("user_id", params.userId) // RLS double-check
-      .select("id");
+      .eq("user_id", params.userId); // RLS double-check
+    const { data: updatedRows, error } = await (params.onlyUnscored
+      ? query.is("evidence_match_score", null)
+      : query).select("id");
 
     // An update that matches no row is not an error to supabase-js. Reporting
     // it as success meant a stale or wrong id skipped the fallback insert and

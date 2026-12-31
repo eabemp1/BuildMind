@@ -27,6 +27,10 @@ import { describeSignal, isUnproven, UNPROVEN_SCORE, scoreStructuredOutcome, sig
 
 type SupabaseLike = { from: (table: string) => any };
 
+function meetsEvidenceMatchBar(score: number | null): boolean {
+  return score !== null && score >= 0.5;
+}
+
 export interface IntelligenceAccuracy {
   sample_size: number;
   average_match_score: number; // 0-1
@@ -344,7 +348,7 @@ export async function compareFounderIntelligenceOutcome(
 
     await updateIntelligenceAccuracy(supabase, params.userId);
 
-    return { matched: score >= 0.5, score, basis };
+    return { matched: meetsEvidenceMatchBar(score), score, basis };
   } catch (err) {
     logError("learningLoop/compareFounderIntelligenceOutcome", err, { userId: params.userId });
     return null;
@@ -371,8 +375,8 @@ export async function updateIntelligenceAccuracy(supabase: SupabaseLike, userId:
     if (error && isMissingSignalColumn(error)) ({ data: rows, error } = await load("evidence_match_score, outcome_recorded_at"));
 
     if (error) throw error;
-    // A claim nothing backs is not evidence either way, so it is left out of accuracy.
-    rows = (rows ?? []).filter((r: any) => !isUnprovenRow(r));
+    // Pending and inconclusive signals are observations, not accuracy failures.
+    rows = (rows ?? []).filter((r: ScoredSignalRow) => !isInconclusiveScoredSignal(r));
     const scores: number[] = (rows ?? []).map((r: any) => Number(r.evidence_match_score)).filter((n: number) => Number.isFinite(n));
     if (!scores.length) return DEFAULT_ACCURACY;
 
@@ -418,30 +422,41 @@ export async function getFounderIntelligenceAccuracy(supabase: SupabaseLike, use
   }
 }
 
-/**
- * A "success" is a completed recommendation that either produced real
- * evidence (structured references or a "strong" outcome_quality) or
- * clears the old text-overlap bar. Free-form outcomes like interviews and
- * outreach no longer count as failures just because the founder phrased the
- * reflection differently from the prediction.
- */
 /** A row whose only support is the founder typing a real-signal claim. Excluded from learning and accuracy. */
 export function isUnprovenRow(row: { signal_kind?: string | null; signal_trust?: string | null }): boolean {
   return Boolean(row.signal_kind && row.signal_kind !== "none" && row.signal_trust === "self");
 }
 
-export function isArchetypeSuccess(row: { outcome: string; evidence_match_score: number | null; outcome_quality?: string | null; evidence_references?: unknown; signal_kind?: string | null }): boolean {
-  if (row.outcome !== "completed") return false;
-  // A structured outcome is the founder's own report of what the task produced, and it outranks every
-  // proxy below: "none" is a failure even though a reflection (a reference) exists, and any real signal
-  // is a success.
-  if (row.signal_kind === "none") return false;
-  if (row.signal_kind) return true;
-  const hasRefs = Array.isArray(row.evidence_references) && row.evidence_references.length > 0;
-  // "useful" is the default stamped on EVERY completion without structured
-  // evidence, so only "strong" (structured evidence attached) counts.
-  const quality = row.outcome_quality === "strong";
-  return hasRefs || quality || (row.evidence_match_score ?? 0) >= 0.5;
+type ScoredSignalRow = { evidence_match_score: number | null; signal_kind?: string | null; signal_trust?: string | null };
+
+/** "Nothing yet" is not a closed observation; below-threshold visits do not establish a result. */
+function isInconclusiveScoredSignal(row: ScoredSignalRow): boolean {
+  return isUnprovenRow(row) || row.signal_kind === "none" ||
+    (row.signal_kind === "visit" && !meetsEvidenceMatchBar(row.evidence_match_score));
+}
+
+export type ArchetypeObservation = ScoredSignalRow & {
+  outcome: string;
+  score_basis?: string | null;
+  outcome_quality?: string | null;
+  evidence_references?: unknown;
+};
+
+/**
+ * One training policy for both archetype readers. null means no update, not
+ * failure. Text similarity remains a diagnostic metric, not business proof;
+ * legacy rows without a recorded basis keep the score rule that Today used.
+ */
+export function classifyArchetypeObservation(row: ArchetypeObservation): boolean | null {
+  if (row.outcome !== "completed" || row.evidence_match_score === null ||
+      !Number.isFinite(row.evidence_match_score) || row.score_basis === "text" ||
+      isInconclusiveScoredSignal(row)) return null;
+  // A reference to a persisted reflection is not independent verification.
+  return meetsEvidenceMatchBar(row.evidence_match_score);
+}
+
+export function isArchetypeSuccess(row: ArchetypeObservation): boolean {
+  return classifyArchetypeObservation(row) === true;
 }
 
 export interface ArchetypeStats {
@@ -461,15 +476,13 @@ export interface ArchetypeStats {
  * founder gets ranked higher over time, and one that hasn't gets tried less
  * — without any hand-tuned per-founder weights.
  *
- * A row counts as a success if outcome === "completed" AND
- * evidence_match_score >= 0.5 (the same bar compareFounderIntelligenceOutcome
- * uses to decide "matched" — kept identical on purpose so this function and
- * the dashboard accuracy number can never quietly disagree about what
- * counts as a hit).
+ * For structured observations, the comparison's match bar applies. Only a
+ * completed action can train business ranking. Supported observations of a
+ * partial action may still inform the diagnostic accuracy dashboard.
  */
 export async function getCandidateArchetypeStats(supabase: SupabaseLike, userId: string): Promise<ArchetypeStats> {
   try {
-    type Row = { candidate_id: string | null; outcome: string; evidence_match_score: number | null; outcome_quality?: string | null; evidence_references?: unknown; signal_kind?: string | null; signal_trust?: string | null };
+    type Row = ArchetypeObservation & { candidate_id: string | null };
     const build = (cols: string) => supabase
       .from("reflexion_learning_log")
       .select(cols)
@@ -483,18 +496,19 @@ export async function getCandidateArchetypeStats(supabase: SupabaseLike, userId:
     // Real-evidence signal first; if those columns don't exist in this
     // database yet, fall back to the original columns so learning never
     // silently stops (a failed select would otherwise return empty stats).
-    let res = await build("candidate_id, outcome, evidence_match_score, outcome_quality, evidence_references, signal_kind, signal_trust");
-    if (res.error) res = await build("candidate_id, outcome, evidence_match_score, outcome_quality, evidence_references, signal_kind");
-    if (res.error) res = await build("candidate_id, outcome, evidence_match_score, outcome_quality, evidence_references");
+    let res = await build("candidate_id, outcome, evidence_match_score, score_basis, signal_kind, signal_trust");
+    if (res.error) res = await build("candidate_id, outcome, evidence_match_score, score_basis, signal_kind");
+    if (res.error) res = await build("candidate_id, outcome, evidence_match_score, score_basis");
     if (res.error) res = await build("candidate_id, outcome, evidence_match_score");
     if (res.error) throw res.error;
     const stats: ArchetypeStats = {};
     for (const row of (res.data ?? []) as unknown as Row[]) {
       const id = row.candidate_id;
       if (!id) continue;
-      if (isUnprovenRow(row)) continue;
+      const success = classifyArchetypeObservation(row);
+      if (success === null) continue;
       if (!stats[id]) stats[id] = { successes: 0, failures: 0 };
-      stats[id][isArchetypeSuccess(row) ? "successes" : "failures"] += 1;
+      stats[id][success ? "successes" : "failures"] += 1;
     }
     return stats;
   } catch (err) {

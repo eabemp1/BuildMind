@@ -277,8 +277,13 @@ function StressTestView() {
   }
 
   async function deletePastRun(id: string) {
-    setPastRuns((runs) => runs.filter((r) => r.id !== id));
-    try { await fetch(`/api/break-runs?id=${encodeURIComponent(id)}`, { method: "DELETE" }); } catch {}
+    if (!window.confirm("Delete this saved stress test? This cannot be undone.")) return;
+    try {
+      const response = await fetch(`/api/break-runs?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+      const body = await response.json();
+      if (!response.ok || body?.ok !== true) throw new Error("Delete not confirmed");
+      setPastRuns((runs) => runs.filter((r) => r.id !== id));
+    } catch { setError("Could not confirm the deletion. The saved run is still shown."); }
   }
 
   function mapApiResult(data: BreakApiData, founderIdea = ""): BreakResult {
@@ -747,7 +752,7 @@ function StressTestView() {
       {!result && !loading && pastRuns.length > 0 && (
         <Card className="flex flex-col gap-1 p-4">
           <p className="text-[13px] font-medium text-[var(--bm-text)]">Past stress tests</p>
-          <p className="mb-2 text-[12px] text-[var(--bm-text-muted)]">Open one to read it again. It costs no AI usage.</p>
+          <p className="mb-2 text-[var(--text-sm)] text-[var(--bm-text3)]">Open one to read it again. It costs no AI usage.</p>
           <ul className="flex flex-col">
             {pastRuns.slice(0, 8).map((r) => (
               <li key={r.id} className="flex items-center gap-2 border-t border-[var(--bm-border)] py-2 first:border-t-0">
@@ -755,10 +760,10 @@ function StressTestView() {
                   type="button"
                   onClick={() => openPastRun(r.id)}
                   disabled={openingRun === r.id}
-                  className="flex min-w-0 flex-1 flex-col items-start text-left"
+                  className="bm-readable-control flex min-w-0 flex-1 flex-col items-start justify-center text-left"
                 >
-                  <span className="w-full truncate text-[13px] text-[var(--bm-text)]">{r.idea}</span>
-                  <span className="text-[11px] text-[var(--bm-text-muted)]">
+                  <span className="bm-readable-copy w-full text-[var(--text-base)] leading-relaxed text-[var(--bm-text)]">{r.idea}</span>
+                  <span className="text-[var(--text-xs)] text-[var(--bm-text3)]">
                     {new Date(r.created_at).toLocaleDateString(undefined, { day: "numeric", month: "short" })}
                     {typeof r.survival === "number" ? `, ${r.survival}% survival` : ""}
                     {openingRun === r.id ? ", opening…" : ""}
@@ -767,8 +772,8 @@ function StressTestView() {
                 <button
                   type="button"
                   onClick={() => deletePastRun(r.id)}
-                  aria-label="Delete this run"
-                  className="px-2 text-[12px] text-[var(--bm-text-muted)] hover:text-[var(--bm-red)]"
+                  aria-label={`Delete stress test: ${r.idea}`}
+                  className="bm-readable-control min-w-[44px] px-2 text-[var(--text-sm)] text-[var(--bm-text3)] hover:text-[var(--bm-red)]"
                 >
                   Delete
                 </button>

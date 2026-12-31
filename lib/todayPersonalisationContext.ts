@@ -1,6 +1,6 @@
 import { loadPostHogAdvice } from "@/lib/integrations/posthogAdvice";
 import { loadWorkOutcomePrompt } from "@/lib/work/outcomeServer";
-import { loadDecidedExperimentForToday } from "@/lib/experimentsServer";
+import { loadBookedExperimentForToday, loadDecidedExperimentForToday } from "@/lib/experimentsServer";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { factsBlock as sharedFactsBlock, loadFacts } from "@/lib/projectFacts";
 import { loadTestMode, testModeRule } from "@/lib/testMode";
@@ -204,7 +204,7 @@ export async function buildTodayPersonalisationContext(
     const testMode = await loadTestMode(supabase, userId);
     const posthogBlock = testMode ? "" : await loadPostHogAdvice(supabase, userId, projectId);
     const limitsBlock = [constraintsRule(await loadConstraints(supabase, userId)), testModeRule(testMode), sharedFactsBlock(await loadFacts(supabase, userId, projectId)), posthogBlock].filter(Boolean).join("\n\n");
-    const experimentDecisionPending = testMode ? Promise.resolve("") : loadDecidedExperimentForToday(supabase, userId, projectId);
+    const experimentDecisionPending = testMode ? Promise.resolve("") : Promise.all([loadDecidedExperimentForToday(supabase, userId, projectId), loadBookedExperimentForToday(supabase, userId, projectId)]).then(blocks => blocks.filter(Boolean).join("\n\n"));
     const workOutcomeBlock = testMode ? "" : await loadWorkOutcomePrompt(supabase, userId, projectId);
     const experimentDecisionBlock = await experimentDecisionPending;
     const factsBlock = [factsPromptBlock(ledger), loopsPromptBlock(dueLoops), radarBlock, experimentDecisionBlock, limitsBlock, workOutcomeBlock].filter(Boolean).join("\n\n");
