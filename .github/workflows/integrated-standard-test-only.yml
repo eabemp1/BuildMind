@@ -4,7 +4,7 @@ name: Integrated exact standard qualification
 
 on:
   push:
-    branches: ['test/founder-growth-qualification-20261231']
+    branches: ['test/qualified-morning-ui-20261231']
 
 concurrency:
   group: ci-${{ github.ref }}

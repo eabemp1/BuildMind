@@ -1,7 +1,7 @@
 name: Signed-in functional portable cgroup fixture
 on:
   push:
-    branches: ['test/founder-growth-qualification-20261231']
+    branches: ['test/qualified-morning-ui-20261231']
 permissions:
   contents: read
 jobs:
