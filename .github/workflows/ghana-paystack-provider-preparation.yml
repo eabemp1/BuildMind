@@ -1,0 +1,42 @@
+name: Ghana Paystack protected provider-session preparation (held)
+on:
+  workflow_dispatch:
+    inputs:
+      instrument:
+        type: choice
+        options: [card, momo]
+        required: true
+      confirmation:
+        type: string
+        required: true
+      expected_endpoints_sha256:
+        description: Owner-approved complete TEST endpoint inventory fingerprint
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: ghana-paystack-test-merchant-exclusive
+  cancel-in-progress: false
+jobs:
+  held-preflight:
+    if: github.repository == 'eabemp1/BuildMind' && github.ref_name == 'test/ghana-paystack-provider-preparation-20270101' && inputs.confirmation == 'GHANA TEST ONLY NO REAL MONEY' && vars.BM_PAYSTACK_TEST_APPROVED == '1'
+    environment: ghana-paystack-test-only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Offline guard tests
+        run: node --test scripts/qa/ghana-provider-{preflight,adapter,session,fixture-binding}.test.mjs
+      - name: Protected approval preflight (deliberate hold)
+        env:
+          BM_PAYSTACK_TEST_APPROVED: ${{ vars.BM_PAYSTACK_TEST_APPROVED }}
+          BM_CONFIRMATION: ${{ inputs.confirmation }}
+          BM_INSTRUMENT: ${{ inputs.instrument }}
+          BM_EXPECTED_ENDPOINTS_SHA256: ${{ inputs.expected_endpoints_sha256 }}
+        run: node scripts/qa/ghana-provider-preflight.mjs
