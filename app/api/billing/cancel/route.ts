@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { getSubscriptionSnapshot } from "@/lib/billing/server";
 import { getPolarClient } from "@/lib/billing/polar";
-import { hasPolarLiveBilling,isPolarSandboxContext,polarSandboxRequestAllowed,polarSandboxProductId } from "@/lib/billing/polarPreview";
+import { hasPolarLiveBilling,isPolarSandboxContext,polarSandboxRequestAllowed,polarSandboxProductId,portablePolarSandboxRequested,polarSandboxCheckoutOrigin,portablePolarRequestOriginAllowed } from "@/lib/billing/polarPreview";
 import { paystackPaymentsPaused } from "@/lib/billing/paystackPause";
 import { cancelPaystackAccount,uuid } from "@/lib/billing/paystackReceipts";
 import type { Subscription } from "@polar-sh/sdk/models/components/subscription";
@@ -57,7 +57,13 @@ async function changePolar(request:Request,userId:string,snap:Snapshot,mode:"can
 }
 export async function POST(request:Request) {
   const origin=request.headers.get("origin");
-  if(origin&&origin!==new URL(request.url).origin) return json({ok:false,error:"Invalid request origin."},403);
+  if(portablePolarSandboxRequested()) {
+    // A TLS-terminated Render request has an internal Request.url. Require the
+    // real browser Origin and the same pinned runtime/proxy guard as checkout.
+    const expected=polarSandboxCheckoutOrigin();
+    if(!expected||origin!==expected||!portablePolarRequestOriginAllowed(request,expected,true))
+      return json({ok:false,error:"Invalid request origin."},403);
+  } else if(origin&&origin!==new URL(request.url).origin) return json({ok:false,error:"Invalid request origin."},403);
   const supabase=await createClient();
   const {data:{user},error}=await supabase.auth.getUser();
   if(error||!user||!uuid(user.id)) return json({ok:false,error:"Unauthorized"},401);
