@@ -18,10 +18,19 @@ describe("portable Polar ingress uses independent deployment pins, not hosting m
     ["POLAR_PRODUCTION_SUPABASE_ORIGIN",""],["NEXT_PUBLIC_SUPABASE_URL",LIVE_DB],
     ["NEXT_PUBLIC_SUPABASE_URL","https://bbbbbbbbbbbbbbbbbbbb.supabase.co"],["NEXT_PUBLIC_SUPABASE_URL",STAGE_DB+"/rest/v1"],["NEXT_PUBLIC_SUPABASE_URL",STAGE_DB+"?key=x"],
     ["NEXT_PUBLIC_SUPABASE_URL","http://aaaaaaaaaaaaaaaaaaaa.supabase.co"],["NEXT_PUBLIC_SUPABASE_URL","https://user:pass@aaaaaaaaaaaaaaaaaaaa.supabase.co"],
-    ["POLAR_SANDBOX_QA_USER_ID","invalid"],["POLAR_SANDBOX_BUILDER_PRODUCT_ID","invalid"],["POLAR_SANDBOX_BUILDER_PRODUCT_ID",LIVE_PRODUCT],
-    ["POLAR_SANDBOX_ACCESS_TOKEN",""],["POLAR_SANDBOX_ACCESS_TOKEN",LIVE_TOKEN],["POLAR_SANDBOX_WEBHOOK_SECRET",""],["POLAR_SANDBOX_WEBHOOK_SECRET",LIVE_SIGNING],
-    ["POLAR_LIVE_BILLING","1"],["POLAR_LIVE_INGRESS_ENABLED","1"],
+    ["POLAR_SANDBOX_QA_USER_ID","invalid"],["POLAR_SANDBOX_BUILDER_PRODUCT_ID","invalid"],["POLAR_BUILDER_PRODUCT_ID",LIVE_PRODUCT],
+    ["POLAR_SANDBOX_ACCESS_TOKEN",""],["POLAR_ACCESS_TOKEN",LIVE_TOKEN],["POLAR_SANDBOX_WEBHOOK_SECRET",""],["POLAR_WEBHOOK_SECRET",LIVE_SIGNING],
+    ["POLAR_LIVE_BILLING","1"],["POLAR_LIVE_INGRESS_ENABLED","1"],["POLAR_LIVE_INGRESS_ENABLED","typo"],
+    ["PAYSTACK_SECRET_KEY","sk_live_fictitious"],["PAYSTACK_WEBHOOK_SECRET","fictitious"],["PAYSTACK_WEBHOOK_SIGNING_SECRET","fictitious"],
+    ["POLAR_AFRICA_PRODUCT_ID",LIVE_PRODUCT],["BUILDMIND_POLAR_SANDBOX_MODE","0"],["BUILDMIND_POLAR_SANDBOX_ORIGIN","https://foreign.invalid"],["BUILDMIND_POLAR_PRODUCTION_APP_ORIGIN","https://foreign.invalid"],
   ])("rejects misconfigured stage %s %s",(key,value)=>{vi.stubEnv(key,value);expect(polarSandboxConfig()).toBeNull();expect(polarSandboxRequested()).toBe(true);});
+  it("supports the other source configuration vocabulary with the same strict pins",()=>{
+    vi.stubEnv("POLAR_SANDBOX_ENABLED","");vi.stubEnv("POLAR_SANDBOX_APP_ORIGIN","");vi.stubEnv("POLAR_PRODUCTION_APP_ORIGIN","");
+    vi.stubEnv("BUILDMIND_POLAR_SANDBOX_MODE","1");vi.stubEnv("BUILDMIND_POLAR_SANDBOX_ORIGIN",STAGE_ORIGIN);vi.stubEnv("BUILDMIND_POLAR_PRODUCTION_APP_ORIGIN",LIVE_ORIGIN);
+    expect(polarSandboxConfig()).toEqual({appOrigin:STAGE_ORIGIN,qaUserId:QA_USER,productId:STAGE_PRODUCT});
+    vi.stubEnv("POLAR_SANDBOX_ENABLED","1");vi.stubEnv("POLAR_SANDBOX_APP_ORIGIN",STAGE_ORIGIN);vi.stubEnv("POLAR_PRODUCTION_APP_ORIGIN",LIVE_ORIGIN);
+    expect(polarSandboxConfig()).not.toBeNull();
+  });
   it("rejects matching stage pins pointed to known production DB even when declared production differs",()=>{
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL",LIVE_DB);vi.stubEnv("POLAR_SANDBOX_SUPABASE_ORIGIN",LIVE_DB);
     vi.stubEnv("POLAR_PRODUCTION_SUPABASE_ORIGIN","https://bbbbbbbbbbbbbbbbbbbb.supabase.co");

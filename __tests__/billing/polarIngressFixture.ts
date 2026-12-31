@@ -17,6 +17,9 @@ export function liveIngress(options:{product?:string;enabled?:boolean}={}) {
   vi.stubEnv("POLAR_LIVE_BILLING",options.enabled===false?"0":"1");
   vi.stubEnv("POLAR_LIVE_INGRESS_ENABLED",options.enabled===false?"0":"1");
   vi.stubEnv("POLAR_SANDBOX_ENABLED","0");
+  vi.stubEnv("BUILDMIND_POLAR_SANDBOX_MODE","");
+  vi.stubEnv("BUILDMIND_POLAR_SANDBOX_ORIGIN","");
+  vi.stubEnv("BUILDMIND_POLAR_PRODUCTION_APP_ORIGIN","");
   vi.stubEnv("APP_URL",LIVE_ORIGIN);
   vi.stubEnv("NEXT_PUBLIC_APP_URL",LIVE_ORIGIN);
   vi.stubEnv("POLAR_PRODUCTION_APP_ORIGIN",LIVE_ORIGIN);
@@ -35,6 +38,7 @@ export function liveIngress(options:{product?:string;enabled?:boolean}={}) {
 }
 export function sandboxIngress(options:{qa?:string;product?:string}={}) {
   liveIngress({enabled:false});
+  for(const name of ["POLAR_ACCESS_TOKEN","POLAR_WEBHOOK_SECRET","POLAR_BUILDER_PRODUCT_ID","POLAR_AFRICA_PRODUCT_ID","PAYSTACK_SECRET_KEY","PAYSTACK_WEBHOOK_SECRET","PAYSTACK_WEBHOOK_SIGNING_SECRET"]) vi.stubEnv(name,"");
   vi.stubEnv("POLAR_SERVER","sandbox");
   vi.stubEnv("POLAR_SANDBOX_ENABLED","1");
   vi.stubEnv("APP_URL",STAGE_ORIGIN);

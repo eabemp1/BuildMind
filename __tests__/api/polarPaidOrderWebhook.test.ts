@@ -33,7 +33,7 @@ const product = {
   prices: [], benefits: [], medias: [], attached_custom_fields: [],
 };
 const subscription = {
-  ...common, id: "synthetic-subscription", amount: 1900, currency: "usd",
+  ...common, id: "synthetic-subscription", amount: 3900, currency: "usd",
   recurring_interval: "month", recurring_interval_count: 1, status: "incomplete",
   current_period_start: created, current_period_end: "2030-02-01T00:00:00.000Z",
   trial_start: null, trial_end: null, cancel_at_period_end: false, canceled_at: null,
@@ -93,9 +93,9 @@ describe("Polar entitlement database boundary (signed synthetic fixtures)", () =
   it("rejects missing, reused or mismatched Preview configuration", async () => {
     preview();
     const { POST } = await import("@/app/api/billing/polar/webhook/route");
-    vi.stubEnv("POLAR_SANDBOX_WEBHOOK_SECRET", secret);
+    vi.stubEnv("POLAR_WEBHOOK_SECRET", secret);
     expect((await POST(delivery("order.paid", paidOrder))).status).toBe(503);
-    vi.stubEnv("POLAR_SANDBOX_WEBHOOK_SECRET", testSandboxSecret);
+    vi.stubEnv("POLAR_WEBHOOK_SECRET", "");
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://not-staging.example.invalid");
     expect((await POST(delivery("order.paid", paidOrder, testSandboxKey))).status).toBe(503);
     expect(rpc).not.toHaveBeenCalled();
@@ -209,6 +209,10 @@ describe("Polar entitlement database boundary (signed synthetic fixtures)", () =
       expect((await POST(delivery(kind,data,testSandboxKey,timestamp))).status).toBe(200);
       expect(rpc).toHaveBeenLastCalledWith("apply_polar_entitlement",expect.objectContaining({p_event_kind:kind,p_user_id:userId,p_subscription_id:subscription.id,p_occurred_at:timestamp}));
     }
+  });
+  it.each([{amount:1500},{currency:"ghs"},{recurring_interval:"year"},{recurring_interval_count:2}])("rejects validly signed wrong Sandbox amount/currency/cadence %j",async(over)=>{
+    preview();const {POST}=await import("@/app/api/billing/polar/webhook/route");
+    expect((await POST(delivery("order.paid",{...paidOrder,subscription:{...subscription,...over}},testSandboxKey))).status).toBe(204);expect(rpc).not.toHaveBeenCalled();
   });
   it("rejects stale signed header, wrong QA or product and missing signing header before RPC",async()=>{
     preview();const {POST}=await import("@/app/api/billing/polar/webhook/route");

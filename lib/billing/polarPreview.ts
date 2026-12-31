@@ -50,7 +50,7 @@ function sandboxToken(): string | null {
 }
 function sandboxSigningSecret(): string | null {
   const secret=process.env.POLAR_SANDBOX_WEBHOOK_SECRET?.trim()??"";
-  return /^whsec_[A-Za-z0-9+/=_-]+$/.test(secret)&&secret!==process.env.POLAR_WEBHOOK_SECRET?.trim()?secret:null;
+  return secret.length>=32&&/^whsec_[A-Za-z0-9+/=_-]+$/.test(secret)&&secret!==process.env.POLAR_WEBHOOK_SECRET?.trim()?secret:null;
 }
 
 /** Negative fence: an attempted sandbox deployment (even malformed) never
@@ -58,19 +58,35 @@ function sandboxSigningSecret(): string | null {
 export function polarSandboxRequested(): boolean {
   const enabled=process.env.POLAR_SANDBOX_ENABLED?.trim();
   const server=process.env.POLAR_SERVER?.trim();
+  const portable=process.env.BUILDMIND_POLAR_SANDBOX_MODE?.trim();
   return (!!server&&server!=="production") ||
     (enabled!==undefined && enabled!=="" && enabled!=="0") ||
+    (portable!==undefined && portable!=="" && portable!=="0") ||
+    !!process.env.BUILDMIND_POLAR_SANDBOX_ORIGIN?.trim() ||
     !!process.env.POLAR_SANDBOX_APP_ORIGIN?.trim() ||
     !!process.env.POLAR_SANDBOX_ACCESS_TOKEN?.trim() ||
     process.env.VERCEL_ENV==="preview";
 }
+function agreedSandboxOrigin(primary:string|undefined,alternate:string|undefined):string|null {
+  const a=primary?.trim(),b=alternate?.trim();
+  const first=a?canonicalHttpsOrigin(a):null,second=b?canonicalHttpsOrigin(b):null;
+  if((a&&!first)||(b&&!second)||(first&&second&&first!==second)) return null;
+  return first??second;
+}
 export function polarSandboxConfig(): Sandbox | null {
-  if(process.env.POLAR_SANDBOX_ENABLED!=="1" || process.env.POLAR_SERVER?.trim()!=="sandbox") return null;
+  // Both historical explicit configuration vocabularies are accepted only
+  // when all supplied values agree; never fall back to a contradictory pin.
+  const flags=[process.env.POLAR_SANDBOX_ENABLED,process.env.BUILDMIND_POLAR_SANDBOX_MODE].map(x=>x?.trim()).filter(Boolean);
+  if(!flags.length||flags.some(x=>x!=="1")||process.env.POLAR_SERVER?.trim()!=="sandbox") return null;
   // Both money-in and callbacks must be available in the same isolated test
   // configuration, not a mixed deployment with an active live admission gate.
-  if(process.env.POLAR_LIVE_BILLING==="1" || process.env.POLAR_LIVE_INGRESS_ENABLED==="1") return null;
-  const app=canonicalHttpsOrigin(process.env.POLAR_SANDBOX_APP_ORIGIN);
-  const prodApp=canonicalHttpsOrigin(process.env.POLAR_PRODUCTION_APP_ORIGIN);
+  if([process.env.POLAR_LIVE_BILLING,process.env.POLAR_LIVE_INGRESS_ENABLED].some(x=>x?.trim()&&x.trim()!=="0")) return null;
+  // Explicitly fail closed if production provider credentials/products were
+  // copied into staging. Dedicated Sandbox token is the only accepted token.
+  if(["POLAR_ACCESS_TOKEN","POLAR_WEBHOOK_SECRET","POLAR_BUILDER_PRODUCT_ID","POLAR_AFRICA_PRODUCT_ID",
+      "PAYSTACK_SECRET_KEY","PAYSTACK_WEBHOOK_SECRET","PAYSTACK_WEBHOOK_SIGNING_SECRET"].some(k=>process.env[k]?.trim())) return null;
+  const app=agreedSandboxOrigin(process.env.POLAR_SANDBOX_APP_ORIGIN,process.env.BUILDMIND_POLAR_SANDBOX_ORIGIN);
+  const prodApp=agreedSandboxOrigin(process.env.POLAR_PRODUCTION_APP_ORIGIN,process.env.BUILDMIND_POLAR_PRODUCTION_APP_ORIGIN);
   const database=managedSupabaseOrigin(process.env.NEXT_PUBLIC_SUPABASE_URL);
   const expected=managedSupabaseOrigin(process.env.POLAR_SANDBOX_SUPABASE_ORIGIN);
   const production=managedSupabaseOrigin(process.env.POLAR_PRODUCTION_SUPABASE_ORIGIN);

@@ -7,6 +7,7 @@ import { WebhookSubscriptionCanceledPayload$inboundSchema } from "@polar-sh/sdk/
 import { WebhookSubscriptionUncanceledPayload$inboundSchema } from "@polar-sh/sdk/models/components/webhooksubscriptionuncanceledpayload";
 import { WebhookSubscriptionRevokedPayload$inboundSchema } from "@polar-sh/sdk/models/components/webhooksubscriptionrevokedpayload";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { tierPriceCents } from "@/lib/billing/regionalPricing";
 import { polarSandboxRequested, polarSandboxConfig, polarSandboxWebhookSecret, polarLiveConfig, matchesPolarIngress } from "@/lib/billing/polarPreview";
 import { logError } from "@/lib/server/logger";
 
@@ -113,6 +114,9 @@ export async function POST(request: NextRequest) {
       !(time >= sub.currentPeriodStart.getTime() && time < sub.currentPeriodEnd.getTime())) {
       return new Response(null, { status: 204 });
     }
+    if(sandbox && (sub.amount!==tierPriceCents("standard",false,"builder") ||
+      sub.currency.toUpperCase()!=="USD" || sub.recurringInterval!=="month" ||
+      sub.recurringIntervalCount!==1)) return new Response(null,{status:204});
     return project({
       ...base, p_order_id: order.id, p_reason: order.billingReason,
       p_subscription_id: sub.id, p_period_start: sub.currentPeriodStart.toISOString(),

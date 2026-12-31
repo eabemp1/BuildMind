@@ -1,4 +1,5 @@
 import { Polar } from "@polar-sh/sdk";
+import { tierPriceCents } from "./regionalPricing";
 import { polarSandboxRequested, polarSandboxConfig, polarSandboxAccessToken, isPolarSandboxCheckoutUrl } from "./polarPreview";
 
 /**
@@ -46,74 +47,32 @@ export type CreatePolarCheckoutParams = {
   priceTier?: "standard" | "africa";
 };
 
-/**
- * createPolarCheckout — creates a checkout session for the Builder plan.
- *
- * FOUNDING DISCOUNT: uses Polar's ad-hoc price override at checkout time
- * (the `prices` param) instead of needing a second, separately-created
- * "founding" Product like Paystack required. This sets the price for THIS
- * checkout only.
- *
- * ⚠️ UNVERIFIED FOR RENEWALS: Polar's docs describe ad-hoc prices as
- * "temporary and specific to the checkout session," which is clear for the
- * FIRST charge, but I could not confirm from current docs whether a
- * recurring subscription's later renewals continue billing at that ad-hoc
- * amount or revert to the product's catalog price. This is the exact same
- * risk flagged for Paystack's plan codes. Recommend testing a founding
- * checkout in Polar's sandbox and watching what a simulated renewal charges
- * before your first real founding member converts through this path — if
- * renewals revert to full price, create a second, permanently-discounted
- * Product in the Polar dashboard instead (mirroring the Paystack approach)
- * and swap POLAR_BUILDER_PRODUCT_ID logic below to select between them.
- */
+/** Sandbox-only paid-first checkout. The provider's actual fixed CADENCE and
+ * price must agree with BuildMind's standard quote; never send an ad-hoc
+ * override or open a live checkout through this helper. */
 export async function createPolarCheckout(params: CreatePolarCheckoutParams) {
-  const sandbox=polarSandboxRequested();
-  // The shared one-outstanding-payable-checkout rule is not yet qualified.
-  // Live cancellation can use getPolarClient, but no live checkout may call it.
-  if(!sandbox) throw new Error("[polar] Live checkout remains held");
-  const cfg=sandbox?polarSandboxConfig():null;
-  if(sandbox && (!cfg||params.userId!==cfg.qaUserId||params.successUrl!==cfg.appOrigin+"/upgrade" ||
-     params.plan!=="builder"||params.isFoundingMember||params.priceTier==="africa"))
-    throw new Error("[polar] Sandbox checkout owner, origin or product mismatch");
-  const polar = getPolarClient();
-  // Regional tier: a dedicated Polar product keeps renewals at the regional
-  // price (the safe, "big company" way). If it isn't configured we fall back
-  // to a per-checkout price override on the main product (renewal behaviour
-  // unverified, see note above) rather than failing the sale.
-  const africaProductId = !sandbox && params.priceTier === "africa" ? process.env.POLAR_AFRICA_PRODUCT_ID?.trim() : undefined;
-  const productId = sandbox ? cfg?.productId : africaProductId || process.env.POLAR_BUILDER_PRODUCT_ID?.trim();
-  const needsOverride = !sandbox && (params.isFoundingMember || (params.priceTier === "africa" && !africaProductId));
-  if (!productId) {
-    throw new Error("[polar] POLAR_BUILDER_PRODUCT_ID is not set");
-  }
-
-  const checkout = await polar.checkouts.create({
-    products: [productId],
-    ...(needsOverride
-      ? {
-          prices: {
-            [productId]: [
-              {
-                amountType: "fixed" as const,
-                priceAmount: params.amountCents,
-                priceCurrency: "usd",
-              },
-            ],
-          },
-        }
-      : {}),
-    ...(sandbox ? { allowTrial: false } : {}),
-    customerEmail: params.email,
-    externalCustomerId: params.userId,
-    successUrl: `${params.successUrl}?checkout_id={CHECKOUT_ID}`,
-    metadata: {
-      user_id: params.userId,
-      plan: params.plan,
-      founding_member: params.isFoundingMember,
-      price_tier: params.priceTier ?? "standard",
-    },
+  if(!polarSandboxRequested()) throw new Error("[polar] Live checkout remains held");
+  const cfg=polarSandboxConfig();
+  const expected=tierPriceCents("standard",false,"builder");
+  if(!cfg||params.userId!==cfg.qaUserId||params.successUrl!==cfg.appOrigin+"/upgrade"||
+     params.amountCents!==expected||params.plan!=="builder"||params.isFoundingMember||params.priceTier!=="standard")
+    throw new Error("[polar] Sandbox checkout owner, origin, quote or product mismatch");
+  const polar=getPolarClient();
+  const product=await polar.products.get({id:cfg.productId});
+  const record=product as unknown as Record<string,unknown>;
+  const prices=Array.isArray(record.prices)?record.prices:[];
+  const active=prices.filter((price:unknown)=>price&&typeof price==="object"&&(price as Record<string,unknown>).isArchived===false);
+  const price=active[0] as Record<string,unknown>|undefined;
+  if(record.id!==cfg.productId||record.isArchived!==false||record.isRecurring!==true||
+     record.recurringInterval!=="month"||record.recurringIntervalCount!==1||
+     active.length!==1||prices.some((v:unknown)=>!v||typeof v!=="object"||typeof(v as Record<string,unknown>).isArchived!=="boolean")||
+     price?.amountType!=="fixed"||price.priceAmount!==expected||price.priceCurrency!=="usd")
+    throw new Error("[polar] Sandbox catalog price is not verified");
+  const checkout=await polar.checkouts.create({
+    products:[cfg.productId],allowTrial:false,allowDiscountCodes:false,customerEmail:params.email,
+    externalCustomerId:params.userId,successUrl:params.successUrl+"?checkout_id={CHECKOUT_ID}",
+    metadata:{user_id:params.userId,plan:"builder",founding_member:false,price_tier:"standard"},
   });
-
-  if(sandbox && !isPolarSandboxCheckoutUrl(checkout.url)) throw new Error("[polar] Unverified Sandbox checkout URL");
+  if(!isPolarSandboxCheckoutUrl(checkout.url)) throw new Error("[polar] Unverified Sandbox checkout URL");
   return checkout;
 }
