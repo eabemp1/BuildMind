@@ -10,6 +10,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { hasCanonicalBillingHistory } from "@/lib/server/builderAudience";
 import { TRIAL_DURATION_DAYS } from "@/lib/plan";
 import { claimTrial, spentTrialRow } from "@/lib/server/trialGuard";
 
@@ -46,6 +47,9 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, skipped: true });
   }
 
+  try {
+    if (await hasCanonicalBillingHistory(admin,user.id)) return NextResponse.json({ok:true,skipped:true,trial:"unavailable"});
+  } catch { return NextResponse.json({ok:false,error:"Billing history could not be verified"},{status:503}); }
   // One trial per real person (verified, non-disposable, normalised email).
   const decision = await claimTrial(admin, user);
   if (decision.action === "wait") {

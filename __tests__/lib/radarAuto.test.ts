@@ -52,6 +52,9 @@ describe("isPaidSubscription", () => {
     expect(isPaidSubscription({ plan: "builder", status: "active", current_period_end: future }, now)).toBe(true);
     expect(isPaidSubscription({ plan: "builder", status: "active" }, now)).toBe(true); // legacy row without a period end
     expect(isPaidSubscription({ plan: "builder", status: "active", current_period_end: past }, now)).toBe(false);
+    expect(isPaidSubscription({ plan: "builder", status: "active", current_period_end: "malformed" }, now)).toBe(false);
+    expect(isPaidSubscription({ plan: "builder", status: "active", current_period_end: "" }, now)).toBe(false);
+    expect(isPaidSubscription({ plan: "builder", status: "grace", grace_period_ends_at: "malformed" }, now)).toBe(false);
     expect(isPaidSubscription({ plan: "builder", status: "grace", grace_period_ends_at: future }, now)).toBe(true);
     expect(isPaidSubscription({ plan: "builder", status: "grace", grace_period_ends_at: past }, now)).toBe(false);
     expect(isPaidSubscription({ plan: "builder", status: "trialing" }, now)).toBe(false);

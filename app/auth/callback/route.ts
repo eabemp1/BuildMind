@@ -2,6 +2,7 @@ import { claimTrial, spentTrialRow } from "@/lib/server/trialGuard";
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { hasCanonicalBillingHistory } from "@/lib/server/builderAudience";
 import { TRIAL_DURATION_DAYS } from "@/lib/plan";
 import { markFoundingEligible } from "@/lib/billing/server";
 import { logError } from "@/lib/server/logger";
@@ -97,9 +98,10 @@ async function maybeStartTrial(supabase: Awaited<ReturnType<typeof createClient>
   // We use the admin client so this works for both OAuth and email signups.
   try {
     const { data: { user } } = await supabase.auth.getUser();
-    if (user && !user.user_metadata?.billing_status) {
-      // Only start trial for users who have never paid (no billing_status set)
+    if (user) {
       const admin = createAdminClient();
+      // Do not create a second free trial for an account with protected billing history.
+      if (await hasCanonicalBillingHistory(admin,user.id)) return;
       const { data: existing } = await admin
         .from("founder_context")
         .select("trial_started_at")

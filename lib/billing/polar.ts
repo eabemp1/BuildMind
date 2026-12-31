@@ -1,33 +1,37 @@
 import { Polar } from "@polar-sh/sdk";
+import { polarSandboxRequested, polarSandboxConfig, polarSandboxAccessToken, isPolarSandboxCheckoutUrl } from "./polarPreview";
 
 /**
  * lib/billing/polar.ts — Polar.sh client (Merchant of Record)
  *
- * Used for ALL non-Ghana checkout, replacing the previously-blocked
- * Paystack-USD path (Paystack has not approved international payments on
- * this account — see app/api/billing/checkout/route.ts). Ghana/GHS traffic
- * stays on Paystack unchanged.
+ * Live checkout remains held. Only explicit isolated Sandbox checkout is
+ * admitted. Existing verified production cancellation uses the live client;
+ * Ghana/GHS stays on its separately held Paystack path.
  *
  * Env vars required (already set up per your Polar dashboard):
- *   POLAR_ACCESS_TOKEN      — Organization Access Token
- *   POLAR_WEBHOOK_SECRET    — from the webhook you configured
- *   POLAR_BUILDER_PRODUCT_ID — Product ID for the Builder plan (from Polar dashboard → Products → copy Product ID)
- *   POLAR_SERVER            — "sandbox" while testing, "production" when live (defaults to production)
+ *   POLAR_ACCESS_TOKEN — existing production organization token (cancel only)
+ *   POLAR_SERVER — explicit sandbox or production; legacy missing = production cancel
+ *   Sandbox uses dedicated POLAR_SANDBOX_* credentials and independent pins; see
+ *   polarPreview.ts and docs/polar-entitlement-rollout.md.
  */
 
-let _polar: Polar | null = null;
+let _polar: { client: Polar; server: "sandbox"|"production"; token: string } | null = null;
 
 export function getPolarClient(): Polar {
-  if (_polar) return _polar;
-  const accessToken = process.env.POLAR_ACCESS_TOKEN;
-  if (!accessToken) {
-    throw new Error("[polar] POLAR_ACCESS_TOKEN is not set");
-  }
-  _polar = new Polar({
-    accessToken,
-    server: (process.env.POLAR_SERVER as "sandbox" | "production") ?? "production",
-  });
-  return _polar;
+  const server=process.env.POLAR_SERVER?.trim();
+  const sandbox=polarSandboxRequested();
+  if(sandbox && !polarSandboxConfig())
+    throw new Error("[polar] Polar Sandbox must be explicit and use the pinned staging origins and dedicated credentials");
+  if(!sandbox && server && server!=="production")
+    throw new Error("[polar] Unrecognized billing server");
+  const target=sandbox?"sandbox":"production";
+  const accessToken=sandbox?polarSandboxAccessToken():process.env.POLAR_ACCESS_TOKEN?.trim();
+  if(!accessToken) throw new Error("[polar] Required access token is not configured");
+  // Never reuse a cached live client after switching a test environment.
+  if(_polar?.server===target&&_polar.token===accessToken) return _polar.client;
+  const client=new Polar({accessToken,server:target});
+  _polar={client,server:target,token:accessToken};
+  return client;
 }
 
 export type CreatePolarCheckoutParams = {
@@ -63,14 +67,22 @@ export type CreatePolarCheckoutParams = {
  * and swap POLAR_BUILDER_PRODUCT_ID logic below to select between them.
  */
 export async function createPolarCheckout(params: CreatePolarCheckoutParams) {
+  const sandbox=polarSandboxRequested();
+  // The shared one-outstanding-payable-checkout rule is not yet qualified.
+  // Live cancellation can use getPolarClient, but no live checkout may call it.
+  if(!sandbox) throw new Error("[polar] Live checkout remains held");
+  const cfg=sandbox?polarSandboxConfig():null;
+  if(sandbox && (!cfg||params.userId!==cfg.qaUserId||params.successUrl!==cfg.appOrigin+"/upgrade" ||
+     params.plan!=="builder"||params.isFoundingMember||params.priceTier==="africa"))
+    throw new Error("[polar] Sandbox checkout owner, origin or product mismatch");
   const polar = getPolarClient();
   // Regional tier: a dedicated Polar product keeps renewals at the regional
   // price (the safe, "big company" way). If it isn't configured we fall back
   // to a per-checkout price override on the main product (renewal behaviour
   // unverified, see note above) rather than failing the sale.
-  const africaProductId = params.priceTier === "africa" ? process.env.POLAR_AFRICA_PRODUCT_ID?.trim() : undefined;
-  const productId = africaProductId || process.env.POLAR_BUILDER_PRODUCT_ID?.trim();
-  const needsOverride = params.isFoundingMember || (params.priceTier === "africa" && !africaProductId);
+  const africaProductId = !sandbox && params.priceTier === "africa" ? process.env.POLAR_AFRICA_PRODUCT_ID?.trim() : undefined;
+  const productId = sandbox ? cfg?.productId : africaProductId || process.env.POLAR_BUILDER_PRODUCT_ID?.trim();
+  const needsOverride = !sandbox && (params.isFoundingMember || (params.priceTier === "africa" && !africaProductId));
   if (!productId) {
     throw new Error("[polar] POLAR_BUILDER_PRODUCT_ID is not set");
   }
@@ -90,6 +102,7 @@ export async function createPolarCheckout(params: CreatePolarCheckoutParams) {
           },
         }
       : {}),
+    ...(sandbox ? { allowTrial: false } : {}),
     customerEmail: params.email,
     externalCustomerId: params.userId,
     successUrl: `${params.successUrl}?checkout_id={CHECKOUT_ID}`,
@@ -101,5 +114,6 @@ export async function createPolarCheckout(params: CreatePolarCheckoutParams) {
     },
   });
 
+  if(sandbox && !isPolarSandboxCheckoutUrl(checkout.url)) throw new Error("[polar] Unverified Sandbox checkout URL");
   return checkout;
 }

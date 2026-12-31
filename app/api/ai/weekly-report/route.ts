@@ -3,6 +3,7 @@ import { isTodayFlowSession } from "@/lib/todayFlowSessions";
 import { NextResponse } from "next/server";
 import { groqJSON, hasAdminEnv } from "@/app/api/ai/_utils";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { canonicalBuilderIds } from "@/lib/server/builderAudience";
 import { checkPlanAccess } from "@/app/api/ai/_planCheck";
 import { getPulseWeekSummary, getPulseMetrics, emitPulse } from "@/lib/pulse";
 import { getFounderScorecard } from "@/lib/scorecard";
@@ -574,7 +575,9 @@ export async function GET(request: Request) {
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });
   }
 
-  const builderCount = builderUsers.users.filter((user) => user.user_metadata?.plan === "builder").length;
+  let builderCount:number;
+  try { builderCount=(await canonicalBuilderIds(supabase,builderUsers.users.map(user=>user.id))).size; }
+  catch { return NextResponse.json({success:false,error:"Builder access lookup unavailable"},{status:503}); }
 
   return NextResponse.json({
     success: true,

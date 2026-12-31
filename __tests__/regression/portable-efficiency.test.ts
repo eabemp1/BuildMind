@@ -91,6 +91,7 @@ describe("request work", () => {
         limit: () => q, insert: () => q, update: () => q,
         then(resolve: (r: unknown) => void) {
           let data: unknown[] = [];
+          if (table === "subscriptions" && !head) data = ["a","b"].map(user_id=>({user_id,plan:"builder",status:"active",current_period_end:"2099-01-01T00:00:00Z"}));
           if (table === "push_subscriptions") {
             if (deleting) deleted.push({ user, subscription });
             else data = ["a","a","b"].map((id, i) => ({ user_id: id, subscription: subscriptions[i] }));

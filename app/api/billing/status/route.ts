@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { type Plan, TRIAL_DURATION_DAYS } from "@/lib/plan";
 import { getEffectivePlan } from "@/lib/server/plan";
+import { subscriptionAllowsBuilder } from "@/lib/server/subscriptionAccess";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { claimTrial, spentTrialRow } from "@/lib/server/trialGuard";
 
@@ -46,12 +47,8 @@ export async function GET() {
       .maybeSingle();
 
     if (subError) throw subError; // A read failure must not look like trial eligibility.
-    const status = String(sub?.status ?? "").toLowerCase();
-    const periodValid = !sub?.current_period_end || new Date(sub.current_period_end).getTime() > Date.now();
-    const graceValid = sub?.grace_period_ends_at ? new Date(sub.grace_period_ends_at).getTime() > Date.now() : false;
-    payingSubscriber = sub?.plan === "builder" && (
-      (status === "active" && periodValid) || (status === "grace" && graceValid)
-    );
+    // Canonical feature access is not a verified paid-receipt/revenue metric.
+    payingSubscriber = subscriptionAllowsBuilder(sub,new Date());
     basePlan = payingSubscriber ? "builder" : "free";
     subscriptionUpdatedAt = typeof sub?.updated_at === "string" ? sub.updated_at : null;
     subscriptionStatus = typeof sub?.status === "string" ? sub.status : null;
@@ -174,7 +171,7 @@ export async function GET() {
     currentPeriodEnd: subscriptionPeriodEnd,
     // True when the customer has cancelled but is still inside the period they paid for.
     cancelAtPeriodEnd:
-      effectivePlan === "builder" &&
+      payingSubscriber &&
       Boolean(subscriptionCanceledAt) &&
       Boolean(subscriptionPeriodEnd) &&
       new Date(subscriptionPeriodEnd as string).getTime() > Date.now(),
