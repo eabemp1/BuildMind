@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { getGrowthMetrics } from "@/lib/server/growthMetrics";
+import { getGrowthMetrics, GROWTH_METRICS_UNAVAILABLE } from "@/lib/server/growthMetrics";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -25,10 +25,10 @@ export async function GET() {
   try {
     const data = await getGrowthMetrics();
     return NextResponse.json({ ok: true, data });
-  } catch (err) {
+  } catch {
     return NextResponse.json(
-      { ok: false, error: err instanceof Error ? err.message : String(err) },
-      { status: 500 },
+      { ok: false, error: GROWTH_METRICS_UNAVAILABLE },
+      { status: 503 },
     );
   }
 }
