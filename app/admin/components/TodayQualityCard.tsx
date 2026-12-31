@@ -20,6 +20,7 @@ export function TodayQualityCard() {
   const [failed, setFailed] = React.useState(false);
   const [rp, setRp] = React.useState<Replay | null>(null);
   const [rpBusy, setRpBusy] = React.useState(false);
+  const [rpError, setRpError] = React.useState(false);
 
   React.useEffect(() => {
     let live = true;
@@ -31,21 +32,22 @@ export function TodayQualityCard() {
   }, []);
 
   async function runReplay() {
-    setRpBusy(true);
+    setRpBusy(true); setRp(null); setRpError(false);
     try {
       const r = await fetch("/api/admin/today-quality?replay=1&days=21");
-      if (r.ok) setRp(await r.json());
-    } finally { setRpBusy(false); }
+      if (!r.ok) throw Error(); setRp(await r.json());
+    } catch {setRpError(true);} finally { setRpBusy(false); }
   }
 
   const btn: React.CSSProperties = { background: "transparent", border: `1px solid ${C.b}`, borderRadius: 6, color: C.t2, fontSize: 11, padding: "3px 8px", cursor: "pointer", fontFamily: "inherit" };
 
   return (
     <Panel
-      title="Today quality"
+      title="Today quality (recorded telemetry)"
       right={d ? <span style={{ fontSize: 11, fontWeight: 600, color: COLOR[d.overall] }}>{WORD[d.overall]}</span> : undefined}
     >
-      {failed && <div style={{ fontSize: 12, color: C.t3 }}>Could not load Today quality. Apply migration 20261016000000.</div>}
+      {rpError && <p role="alert" style={{color:C.red}}>Replay source unavailable.</p>}
+      {failed && <div style={{ fontSize: 12, color: C.t3 }}>Today quality data unavailable or incomplete.</div>}
       {!failed && !d && <div style={{ fontSize: 12, color: C.t3 }}>Loading…</div>}
       {d && (
         <>
