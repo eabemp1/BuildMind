@@ -1,0 +1,32 @@
+name: Isolated admin growth integrity acceptance
+on:
+  push:
+    branches: ['test/admin-growth-live7245-qualification-20261230']
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: node --test deploy/portable/*.test.mjs
+      - name: Build with synthetic runtime values
+        run: npm run build
+        env:
+          NEXT_PUBLIC_APP_URL: http://localhost:39444
+          NEXT_PUBLIC_SUPABASE_URL: https://localhost:39443
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: fixture-public
+          SUPABASE_SERVICE_ROLE_KEY: fixture-service
+          GROQ_API_KEY: fixture-no-provider
+          NEXT_TELEMETRY_DISABLED: '1'
+      - name: Actual signed-in admin growth API and browser acceptance
+        run: node scripts/qa-admin-growth-next-local.mjs
