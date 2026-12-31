@@ -6,11 +6,11 @@
 export interface BUser { id: string; email: string; plan: "free" | "builder"; created_at: string; last_seen: string | null; projects_count: number }
 export interface BInput {
   users: BUser[];
-  mrr: { mrr: number; active_builders: number; new_this_month: number; churned_this_month: number };
-  webhooks: { status: "success" | "failed" | "pending"; received_at: string; event: string; customer_email: string | null }[];
+  mrr: { mrr: number | null; active_builders: number; new_this_month: number | null; churned_this_month: number | null };
+  webhooks: { status: "success" | "failed" | "pending" | "unknown"; received_at: string | null; event: string; customer_email?: string | null }[];
   activity: { date: string; dau: number; wau: number }[];
   quality: { qualityAlert: string | null };
-  operator_gate: { briefing_open_rate: number; task_completion_rate: number };
+  operator_gate: { briefing_open_rate: number | null; task_completion_rate: number | null };
 }
 
 export interface Kpi { key: string; label: string; value: string; delta: number | null; deltaLabel: string; spark: number[]; good: "up" | "down" }
@@ -34,7 +34,7 @@ export function pctDelta(cur: number, prev: number): number | null {
 
 export function signupSeries(users: BUser[], days: number, now: number): { date: string; count: number }[] {
   const m = new Map<string, number>();
-  for (const u of users) m.set(u.created_at.slice(0, 10), (m.get(u.created_at.slice(0, 10)) ?? 0) + 1);
+  for (const u of users) { const t = Date.parse(u.created_at); if (!Number.isFinite(t) || t > now) continue; const d = dayKey(t); m.set(d, (m.get(d) ?? 0) + 1); }
   return Array.from({ length: days }, (_, i) => {
     const date = dayKey(now - (days - 1 - i) * DAY);
     return { date, count: m.get(date) ?? 0 };
@@ -54,25 +54,20 @@ export function buildBriefing(d: BInput, now = Date.now()): Briefing {
   const dau = d.activity.map((a) => a.dau);
 
   const kpis: Kpi[] = [
-    { key: "signups", label: "Signups (7d)", value: String(cur7), delta: pctDelta(cur7, prev7), deltaLabel: "vs prior 7d", spark: series.slice(-14).map((x) => x.count), good: "up" },
-    { key: "wau", label: "Weekly active", value: String(wauNow), delta: pctDelta(wauNow, wauPrev), deltaLabel: "vs 7d ago", spark: wau.slice(-14), good: "up" },
-    { key: "dau", label: "Active today", value: String(dau.at(-1) ?? 0), delta: null, deltaLabel: "today", spark: dau.slice(-14), good: "up" },
-    { key: "mrr", label: "MRR", value: `$${d.mrr.mrr.toLocaleString()}`, delta: null, deltaLabel: `${d.mrr.active_builders} builders`, spark: [], good: "up" },
-    { key: "conv", label: "Free → Builder", value: `${conversion}%`, delta: null, deltaLabel: `${builders} of ${total}`, spark: [], good: "up" },
+    { key: "signups", label: "Auth registrations (7d)", value: String(cur7), delta: pctDelta(cur7, prev7), deltaLabel: "vs prior 7d", spark: series.slice(-14).map((x) => x.count), good: "up" },
+    { key: "wau", label: "7d recorded activity", value: wau.length ? String(wauNow) : "—", delta: wau.length ? pctDelta(wauNow, wauPrev) : null, deltaLabel: "vs 7d ago", spark: wau.slice(-14), good: "up" },
+    { key: "dau", label: "Recorded today", value: dau.length ? String(dau.at(-1)) : "—", delta: null, deltaLabel: "today", spark: dau.slice(-14), good: "up" },
+    { key: "mrr", label: "MRR", value: d.mrr.mrr === null ? "—" : `${d.mrr.mrr.toLocaleString()}`, delta: null, deltaLabel: `${d.mrr.active_builders} Builder plan records`, spark: [], good: "up" },
+    { key: "conv", label: "Builder plan share", value: `${conversion}%`, delta: null, deltaLabel: `${builders} of ${total}`, spark: [], good: "up" },
   ];
 
   const attention: Attention[] = [];
-  const failed = d.webhooks.filter((w) => w.status === "failed" && now - new Date(w.received_at).getTime() < 7 * DAY);
-  if (failed.length) attention.push({ id: "failed-pay", severity: "critical", title: `${failed.length} failed payment event${failed.length > 1 ? "s" : ""}`, detail: "Last 7 days. Check whether those founders lost access.", tab: "revenue" });
+  const failed = d.webhooks.filter((w) => w.status === "failed" && w.received_at && Date.parse(w.received_at) <= now && now - Date.parse(w.received_at) < 7 * DAY);
+  if (failed.length) attention.push({ id: "failed-pay", severity: "critical", title: `${failed.length} reported failed webhook event${failed.length > 1 ? "s" : ""}`, detail: "Latest event sample, not proof of payment or access.", tab: "revenue" });
   if (d.quality.qualityAlert) attention.push({ id: "quality", severity: "warning", title: "AI quality alert", detail: d.quality.qualityAlert, tab: "ai" });
   const lastSignup = d.users.reduce((m, u) => Math.max(m, new Date(u.created_at).getTime()), 0);
-  if (total > 0 && now - lastSignup > 3 * DAY) attention.push({ id: "quiet", severity: "warning", title: "No signups in 3+ days", detail: "Acquisition has gone quiet.", tab: "growth" });
+  if (total > 0 && now - lastSignup > 3 * DAY) attention.push({ id: "quiet", severity: "warning", title: "No signups in 3+ days", detail: "No new auth account recorded. Not a verified acquisition count.", tab: "growth" });
   else if (prev7 >= 4 && cur7 < prev7 * 0.5) attention.push({ id: "drop", severity: "warning", title: "Signups halved week over week", detail: `${cur7} this week vs ${prev7} the week before.`, tab: "growth" });
-  const atRisk = d.users.filter((u) => u.plan === "builder" && (!u.last_seen || now - new Date(u.last_seen).getTime() > 7 * DAY));
-  if (atRisk.length) attention.push({ id: "churn", severity: "warning", title: `${atRisk.length} paying builder${atRisk.length > 1 ? "s" : ""} inactive 7d+`, detail: "Churn risk. A personal note now is cheap.", tab: "users" });
-  if (d.mrr.churned_this_month > 0) attention.push({ id: "churned", severity: "info", title: `${d.mrr.churned_this_month} churned this month`, detail: "Cancelled subscriptions.", tab: "revenue" });
-  if (d.operator_gate.briefing_open_rate < 35) attention.push({ id: "open", severity: "info", title: `Briefing open rate ${d.operator_gate.briefing_open_rate}%`, detail: "Target is 35%+.", tab: "engagement" });
-  if (d.operator_gate.task_completion_rate < 55) attention.push({ id: "tasks", severity: "info", title: `Task completion ${d.operator_gate.task_completion_rate}%`, detail: "Target is 55%+.", tab: "engagement" });
   const order = { critical: 0, warning: 1, info: 2 } as const;
   attention.sort((a, b) => order[a.severity] - order[b.severity]);
 

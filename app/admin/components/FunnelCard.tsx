@@ -6,7 +6,7 @@ type Report = { days: number; total: Row; bySource: Row[]; excludedAccounts: num
 
 const pct = (a: number, b: number) => (b > 0 ? `${Math.round((a / b) * 100)}%` : "–");
 
-/** Where founders drop off: visitors, signups, first completed Today check-in, back within 7 days. QA left out. */
+/** Where founders drop off: visitors, signups, first completed Today check-in, back within 7 days. known excluded accounts. */
 export function FunnelCard() {
   const [r, setR] = React.useState<Report | null>(null);
   const [note, setNote] = React.useState(false);
@@ -38,7 +38,7 @@ export function FunnelCard() {
                   <tr key={x.source}>
                     <td style={{ ...td, textAlign: "left", fontWeight: i === 0 ? 600 : 400 }}>{x.source}</td>
                     <td style={td}>{x.visitors}</td>
-                    <td style={td}>{x.signups} <span style={{ color: C.t3 }}>{pct(x.signups, x.visitors)}</span></td>
+                    <td style={td}>{x.signups}</td>
                     <td style={td}>{x.firstAction === null ? "Unavailable" : <>{x.firstAction} <span style={{ color: C.t3 }}>{pct(x.firstAction, x.signups)}</span></>}</td>
                     <td style={td}>{x.returned}/{x.returnEligible} <span style={{ color: C.t3 }}>{pct(x.returned, x.returnEligible)}</span></td>
                   </tr>
@@ -47,7 +47,7 @@ export function FunnelCard() {
             </table>
           </div>
           <div style={{ fontSize: 11, color: C.t3, marginTop: 8, lineHeight: 1.5 }}>
-            Visitors are distinct browsers that loaded the landing or free preview page after this tracking went live. Signups with no recorded source show as “unknown”.
+            Visits and registrations are not linked person-by-person; no signup conversion rate is asserted. Visitors are distinct browsers that loaded the landing or free preview page after this tracking went live. Signups with no recorded source show as “unknown”.
             Completed check-ins are saved Today reports, not verified customer actions.
             Back in 7 days counts recorded activity from accounts at least 7 days old; it is not an independent day-7 cohort measure.
             {note && " FUNNEL_EXCLUDE_EMAILS is not set, so only admins and +qa addresses are left out."}

@@ -28,6 +28,7 @@ export async function GET() {
     admin.from("activity_log").select("event_type, occurred_at").order("occurred_at", { ascending: false }).limit(100),
   ]);
 
+  if ([retention, advancement, trajectory, activity].some(r=>r.status==="rejected" || r.value.error || !Array.isArray(r.value.data))) return NextResponse.json({error:"Proof data unavailable."},{status:503,headers:{"Cache-Control":"private, no-store"}});
   return NextResponse.json({
     success: true,
     data: {
@@ -36,5 +37,5 @@ export async function GET() {
       behaviour_trajectory: trajectory.status === "fulfilled" && !trajectory.value.error ? trajectory.value.data : [],
       recent_activity: activity.status === "fulfilled" && !activity.value.error ? activity.value.data : [],
     },
-  });
+  }, {headers:{"Cache-Control":"private, no-store"}});
 }

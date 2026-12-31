@@ -24,9 +24,9 @@ const bad = (error: string, status: number) => NextResponse.json({ ok: false, er
 export async function list(s: Scope, kind: string) {
   const admin = createAdminClient();
   const load = async (k: Kind) => {
-    const { data, error } = await scoped(admin.from(TABLE[k]).select("*"), s).order("updated_at", { ascending: false }).limit(300);
-    if (error) throw new Error(error.message);
-    return data ?? [];
+    const { data, error, count } = await scoped(admin.from(TABLE[k]).select("*",{count:"exact"}), s).order("updated_at", { ascending: false }).order("id",{ascending:true}).limit(300);
+    if (error || !Array.isArray(data) || count===null || count!==data.length) throw new Error("Source unavailable or incomplete.");
+    return data;
   };
   try {
     if (kind === "all") {
@@ -36,8 +36,7 @@ export async function list(s: Scope, kind: string) {
     if (!isKind(kind)) return bad("Unknown kind", 404);
     return NextResponse.json({ ok: true, items: await load(kind) });
   } catch (e) {
-    const missing = /does not exist|relation|column/i.test(e instanceof Error ? e.message : "");
-    return bad(missing ? "Run the distribution_studio migrations first." : "Could not load.", missing ? 503 : 500);
+    return bad("Distribution records unavailable or incomplete. Dashboard totals are not inferred from partial records.",503);
   }
 }
 

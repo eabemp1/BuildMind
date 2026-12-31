@@ -251,17 +251,18 @@ export default function WorkApp({ outcomePilotEnabled = false, surveyEvidenceEna
       )}
       {error && (home || view.name === "result") && <p role="alert" style={{ ...muted, color: "var(--bm-red)" }}>{error}</p>}
 
+      {home && (
+        <button type="button" className="wk-hero" style={{width:"100%",textAlign:"left",fontFamily:"inherit",cursor:"pointer"}} onClick={()=>{openVersion.current++;setError("");setView({name:"interview"});}}>
+          <span style={{display:"block",fontSize:13,fontWeight:600,color:"var(--bm-text2)",marginBottom:4}}>Interactive workspace · Free</span>
+          <span style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:12,fontFamily:"'Syne', sans-serif",fontSize:18,fontWeight:700,color:"var(--bm-text)"}}>Start a customer interview <span aria-hidden="true" className="wk-go">›</span></span>
+          <span style={{display:"block",...muted,fontSize:13.5,marginTop:4}}>Six private questions you can answer as you go. No AI generation.</span>
+        </button>
+      )}
       {home && tab === "new" && (
         <Link href="/work/conversations" className="wk-hero">
           <span style={{ display: "block", fontFamily: "'Syne', sans-serif", fontSize: 18, fontWeight: 700, color: "var(--bm-text)" }}>Get 5 customer conversations</span>
           <span style={{ display: "block", ...muted, fontSize: 13.5, marginTop: 4 }}>Add people, write to them, track replies.</span>
         </Link>
-      )}
-      {home && tab === "new" && (
-        <button type="button" className="wk-row wk-list" onClick={()=>{openVersion.current++;setError("");setView({name:"interview"});}}>
-          <span><strong style={{display:"block"}}>Start a customer interview</strong><span style={muted}>A ready-to-use private question guide. No AI generation.</span></span>
-          <span aria-hidden="true" className="wk-go">›</span>
-        </button>
       )}
       {home && tab === "new" && (
         <Catalog entries={entries} recommended={recommended} recent={rows.slice(0, 3).map((r) => ({ id: r.id, title: r.title, kind: r.kind }))} onPick={pick} onOpenItem={(id) => void openItem(id)} />

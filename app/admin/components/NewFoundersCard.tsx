@@ -22,20 +22,20 @@ export function NewFoundersCard() {
   }, []);
 
   return (
-    <Panel title="New founders: first tasks" right={rows ? <span style={{ fontSize: 11, color: C.t3 }}>{rows.length} in the last 7 days</span> : undefined}>
+    <Panel title="Recent first-project cohort: recorded tasks" right={rows ? <span style={{ fontSize: 11, color: C.t3 }}>{rows.length} in the last 7 days</span> : undefined}>
       {failed && <div style={{ fontSize: 12, color: C.t3 }}>Could not load new founders.</div>}
       {!failed && !rows && <div style={{ fontSize: 12, color: C.t3 }}>Loading…</div>}
-      {rows && rows.length === 0 && <div style={{ fontSize: 12, color: C.t3 }}>No new founders in the last 7 days.</div>}
+      {rows && rows.length === 0 && <div style={{ fontSize: 12, color: C.t3 }}>No qualifying first-project accounts recorded in the last 7 days.</div>}
       {rows?.map((f) => (
         <div key={f.label} style={{ borderTop: `1px solid ${C.b}`, padding: "8px 0" }}>
           <div style={{ fontSize: 12, color: C.t, fontWeight: 600 }}>
             {f.label} · {f.project || "Unnamed"} · {f.stage ?? "no stage"} · day {f.daysSince}
           </div>
-          {f.status && <div style={{ fontSize: 11, fontWeight: 600, color: f.status.level === "risk" ? C.red : f.status.level === "watch" ? C.amber : C.t3 }}>{f.status.text} · seen on {f.activeDays ?? 0} day{f.activeDays === 1 ? "" : "s"}</div>}
+          {f.status && <div style={{ fontSize: 11, fontWeight: 600, color: f.status.level === "risk" ? C.red : f.status.level === "watch" ? C.amber : C.t3 }}>{f.status.text} · Today log on {f.activeDays ?? 0} day{f.activeDays === 1 ? "" : "s"}</div>}
           <div style={{ fontSize: 11, color: f.saidWhoFor ? C.t3 : C.amber, marginBottom: 4 }}>
-            {f.saidWhoFor ? "Said who they build for" : "Did not say who they build for"} · {f.finished} of {f.tasks.length} tasks finished
+            {f.saidWhoFor ? "Said who they build for" : "Did not say who they build for"} · {f.finished} of {f.tasks.length} recorded tasks completed
           </div>
-          {f.tasks.length === 0 && <div style={{ fontSize: 11, color: C.t3 }}>No task shown yet.</div>}
+          {f.tasks.length === 0 && <div style={{ fontSize: 11, color: C.t3 }}>No task recorded since the first project.</div>}
           {f.tasks.map((t, i) => (
             <div key={i} style={{ fontSize: 11, color: C.t2, overflowWrap: "anywhere", padding: "2px 0" }}>
               {i + 1}. {t.task} <span style={{ color: C.t4 }}>· {t.outcome ?? "pending"}{t.curated ? " · curated" : ""}</span>

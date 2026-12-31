@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { isAdminUser } from "@/lib/server/adminAuth";
 import { getGrowthMetrics, GROWTH_METRICS_UNAVAILABLE } from "@/lib/server/growthMetrics";
 
 export const dynamic = "force-dynamic";
@@ -11,17 +11,7 @@ export async function GET() {
   const { data: { user }, error } = await supabase.auth.getUser();
   if (error || !user) return NextResponse.json({ ok: false }, { status: 401 });
 
-  const admin = createAdminClient();
-  const { data: profile } = await admin
-    .from("profiles")
-    .select("is_admin")
-    .eq("id", user.id)
-    .maybeSingle();
-
-  if (!profile?.is_admin) {
-    return NextResponse.json({ ok: false, error: "Admin only" }, { status: 403 });
-  }
-
+  if (!(await isAdminUser(user.id))) return NextResponse.json({ ok: false, error: "Admin only" }, { status: 403 });
   try {
     const data = await getGrowthMetrics();
     return NextResponse.json({ ok: true, data });

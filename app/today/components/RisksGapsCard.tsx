@@ -1,5 +1,7 @@
 "use client";
 
+import React from "react";
+
 /**
  * app/today/components/RisksGapsCard.tsx
  *
@@ -26,7 +28,7 @@ const severityLabel: Record<Signal["severity"], string> = {
   low: "Low",
 };
 
-export function RisksGapsCard({ signals }: { signals: Signal[] }) {
+export function RisksGapsCard({ signals, criticalShown = false }: { signals: Signal[]; criticalShown?: boolean }) {
   const risks = signals.filter((s) => s.severity !== "low");
 
   return (
@@ -45,7 +47,9 @@ export function RisksGapsCard({ signals }: { signals: Signal[] }) {
 
       {risks.length === 0 ? (
         <div style={{ marginTop: 10, color: "var(--bm-text3)", fontSize: 12.5, lineHeight: 1.55 }}>
-          No high-priority risks detected right now. BuildMind hasn't found enough behavioral data to flag a gap yet.
+          {criticalShown
+            ? "No other medium, high or critical risk signals in this brief. Review the critical risk above."
+            : "No medium, high or critical risk signals are reported in this brief."}
         </div>
       ) : (
         <div style={{ marginTop: 10 }}>

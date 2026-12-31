@@ -6,7 +6,7 @@
  * Pure. Visitors are distinct browsers (not page loads) with a landing_view or teardown_view. Signups are accounts created in
  * the window, from the auth list. A first completed check-in is a saved, explicitly completed Today
  * receipt. It is self-reported usage, not evidence of a customer action. A return is any activity on a later day, up to day 7 after signup; only accounts old enough to have had
- * 7 days count towards that rate. QA accounts and QA browsers are left out of every number.
+ * 7 days count towards that rate. Known internal accounts are excluded from account-based counts. Browser traffic can include anonymous internal or bot traffic.
  */
 export interface Visit { vid: string | null; source: string; at: string }
 export interface Account { id: string; email: string | null; createdAt: string }
@@ -37,9 +37,10 @@ export function buildFunnel(i: FunnelInput): FunnelReport {
 
   // A source is credited only when its signup event came within two days of the account being made.
   const byUser = new Map<string, string>();
+  const owners = new Map(kept.map(a=>[a.id,a]));
   for (const t of [...i.signupTouches].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) {
-    const a = kept.find((x) => x.id === t.userId);
-    if (a && !byUser.has(a.id) && Math.abs(Date.parse(t.at) - Date.parse(a.createdAt)) < 2 * DAY) byUser.set(a.id, t.source || "unknown");
+    const a = owners.get(t.userId);
+    if (a && Date.parse(t.at) <= i.now.getTime() && !byUser.has(a.id) && Math.abs(Date.parse(t.at) - Date.parse(a.createdAt)) < 2 * DAY) byUser.set(a.id, t.source || "unknown");
   }
 
   const acts = new Map<string, Activity[]>();
@@ -58,7 +59,7 @@ export function buildFunnel(i: FunnelInput): FunnelReport {
 
   const seen = new Set<string>();
   for (const v of i.visits) {
-    if (!v.vid || Date.parse(v.at) < since) continue;
+    if (!v.vid || !Number.isFinite(Date.parse(v.at)) || Date.parse(v.at) < since || Date.parse(v.at) > i.now.getTime()) continue;
     if (seen.has(v.vid)) continue;
     seen.add(v.vid);
     row(v.source || "direct").visitors++;
@@ -88,7 +89,6 @@ const pct = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 100) : null)
 export function diagnose(t: FunnelRow): string {
   if (t.visitors === 0 && t.signups === 0) return "No visits or signups in this window, so there is nothing to compare yet.";
   const stages = [
-    { name: "signup problem", text: "visitors are not creating accounts", rate: pct(t.signups, t.visitors), from: t.visitors },
     { name: "first-use problem", text: "new accounts are not saving a completed first check-in", rate: t.firstAction === null ? null : pct(t.firstAction, t.signups), from: t.signups },
     { name: "return problem", text: "eligible new accounts are not coming back within 7 days", rate: pct(t.returned, t.returnEligible), from: t.returnEligible },
   ].filter((s) => s.rate !== null);

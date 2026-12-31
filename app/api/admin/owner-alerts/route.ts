@@ -13,8 +13,9 @@ async function guard() {
 export async function GET() {
   if (!(await guard())) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   const admin = createAdminClient();
-  const { data } = await admin.from("owner_events").select("id, kind, payload, created_at").order("created_at", { ascending: false }).limit(40);
-  return NextResponse.json({ channels: ownerChannels(), instantLimit: instantLimit(), events: data ?? [] });
+  const { data, error } = await admin.from("owner_events").select("id, kind, payload, created_at").order("created_at", { ascending: false }).limit(40);
+  if (error || !data) return NextResponse.json({error:"Owner event log unavailable."},{status:503});
+  return NextResponse.json({ channels: ownerChannels(), instantLimit: instantLimit(), events: data.map(r=>({id:r.id,kind:r.kind,created_at:r.created_at,payload:{email:r.payload?.email,provider:r.payload?.provider}})) }, {headers:{"Cache-Control":"private, no-store"}});
 }
 
 export async function POST() {
