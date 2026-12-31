@@ -25,13 +25,14 @@ describe("exact committed Paystack checkout",()=>{
     expect(b).toMatchObject({url:"https://checkout.paystack.com/fixture",amount_minor:44500,currency:"GHS",plan:"builder",tier:"standard"});
     expect(F.rpc).toHaveBeenCalledWith("reserve_paystack_checkout",expect.objectContaining({p_user_id:F.USER,p_email:F.EMAIL,p_reference:b.reference,p_plan_code:"PLN_fixture",p_currency:"GHS",p_amount_minor:44500,p_mode:"live"}));
     const init=F.calls.find(c=>c.path==="/transaction/initialize")!;
-    expect(init.body).toMatchObject({email:F.EMAIL,amount:44500,currency:"GHS",plan:"PLN_fixture",reference:b.reference,callback_url:"https://buildmind.live/upgrade",metadata:{user_id:F.USER,plan:"builder",buildmind_commitment_reference:b.reference}});
+    expect(init.body).toMatchObject({email:F.EMAIL,amount:44500,currency:"GHS",plan:"PLN_fixture",channels:["card"],reference:b.reference,callback_url:"https://buildmind.live/upgrade",metadata:{user_id:F.USER,plan:"builder",buildmind_commitment_reference:b.reference}});
     expect(F.rpc.mock.invocationCallOrder[0]).toBeLessThan(F.fetchMock.mock.invocationCallOrder[1]);
   });
   it("does not trust client-supplied plan, price, discount or spoofed geo",async()=>{
-    const r=await POST(request({country:"GH",plan:"free",amount:100,founding_member:true},{"x-vercel-ip-country":"GH"}));
+    const r=await POST(request({country:"GH",plan:"free",amount:100,founding_member:true,channels:["mobile_money"]},{"x-vercel-ip-country":"GH"}));
     expect(r.status).toBe(200);
     expect(F.rpc.mock.calls[0][1]).toMatchObject({p_amount_minor:44500,p_plan_code:"PLN_fixture"});
+    expect(F.calls.find(c=>c.path==="/transaction/initialize")!.body.channels).toEqual(["card"]);
   });
   it("holds mismatching actual provider plan amount rather than price-floor validation",async()=>{
     F.fetchMock.mockResolvedValueOnce(F.response({domain:"live",plan_code:"PLN_fixture",currency:"GHS",interval:"monthly",amount:15000}));

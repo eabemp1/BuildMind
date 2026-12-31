@@ -243,7 +243,7 @@ export default function UpgradePage() {
             </span>
             <span style={{ fontSize: 14, color: "var(--bm-text3)" }}>/month</span>
           </div>
-          {payInGhs&&!quote?<p style={{fontSize:12,color:"var(--bm-text3)"}}>Your exact monthly cedi amount will be verified before payment. No estimated currency conversion.</p>:null}
+          {payInGhs&&!quote?<p style={{fontSize:12,color:"var(--bm-text3)"}}>Your exact monthly cedi card subscription amount will be verified before payment. Mobile money does not support automatic renewal.</p>:null}
           <p style={{ fontSize: 12, color: "var(--bm-text4)", marginBottom: "clamp(16px, 3vw, 20px)" }}>
             Cancel anytime. No contracts.
           </p>
@@ -259,7 +259,7 @@ export default function UpgradePage() {
           {!quote && !paymentHeld && !callbackRef && (
             <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "var(--bm-text2)", marginBottom: 12 }}>
               <input type="checkbox" checked={payInGhs} disabled={loading} onChange={(e) => setPayInGhs(e.target.checked)} />
-              Use Ghana cedi checkout (Paystack)
+              Use Ghana cedi recurring card checkout (Paystack)
             </label>
           )}
           {quote && (

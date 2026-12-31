@@ -92,7 +92,7 @@ export async function initializeCommittedCheckout(ctx:ProviderConfig,args:{userI
   let data:Obj;
   try {
     data=obj((await provider(ctx,"/transaction/initialize",{
-      email:args.email,amount:args.amount,currency:"GHS",plan:args.planCode,reference,callback_url:args.callback,
+      email:args.email,amount:args.amount,currency:"GHS",plan:args.planCode,channels:["card"],reference,callback_url:args.callback,
       metadata:{user_id:args.userId,plan:"builder",buildmind_commitment_reference:reference},
     })).data);
   } catch { return hold("initialize_ambiguous"); }
