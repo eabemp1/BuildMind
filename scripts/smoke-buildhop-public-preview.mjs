@@ -27,16 +27,26 @@ try {
     try {
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
       const blocked = [];
+      const frameOrigin = "https://buildmind-preview.invalid";
       let ctaDestination = "";
       await context.route("**/*", async route => {
         const u = new URL(route.request().url());
         if (u.origin === base) return route.continue();
+        // Browser CSP is tested against an HTTPS fixture origin using the
+        // exact bytes and response headers from the real local build. No
+        // mixed-content / private-network policy exceptions are needed.
+        if (u.origin === frameOrigin) {
+          const response = await request(u.pathname + u.search);
+          const headers = Object.fromEntries(response.headers);
+          for (const key of ["connection", "transfer-encoding", "content-encoding", "content-length"]) delete headers[key];
+          return route.fulfill({ status: response.status, headers, body: Buffer.from(await response.arrayBuffer()) });
+        }
         if (["https://buildhop.io", "https://not-buildhop.invalid"].includes(u.origin) && u.pathname === "/fixture") {
-          return route.fulfill({ status: 200, contentType: "text/html", body: `<!doctype html><html><body style="margin:0"><iframe title="Preview" src="${base}${preview}" style="border:0;width:100%;height:850px"></iframe></body></html>` });
+          return route.fulfill({ status: 200, contentType: "text/html", body: `<!doctype html><html><head><link rel="icon" href="data:,"></head><body style="margin:0"><iframe title="Preview" src="${frameOrigin}${preview}" style="border:0;width:100%;height:850px"></iframe></body></html>` });
         }
         if (u.origin === "https://buildmind.live" && u.pathname === "/try") {
           ctaDestination = u.href;
-          return route.fulfill({ status: 200, contentType: "text/html", body: "<html><title>Fixture CTA landing</title></html>" });
+          return route.fulfill({ status: 200, contentType: "text/html", body: '<html><title>Fixture CTA landing</title><link rel="icon" href="data:,"></html>' });
         }
         blocked.push(u.origin + u.pathname);
         return route.abort();
@@ -55,8 +65,9 @@ try {
       }
       await page.goto("https://buildhop.io/fixture");
       await page.frameLocator('iframe').getByRole("heading", {name:"Make your next move count."}).waitFor({timeout:10000});
+      await page.screenshot({ path: "buildhop-preview-embedded-360.png", fullPage: true });
       const link = page.frameLocator('iframe').getByRole("link", {name:"Try BuildMind free"});
-      const popupPromise = page.waitForEvent("popup");
+      const popupPromise = context.waitForEvent("page");
       await link.click();
       const popup = await popupPromise;
       await popup.waitForLoadState();
