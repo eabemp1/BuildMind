@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 import React, { act } from "react";
+import { renderToString } from "react-dom/server";
+import { RisksGapsCard } from "@/app/today/components/RisksGapsCard";
+import { WhatChangedCard } from "@/app/today/components/WhatChangedCard";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
@@ -32,6 +35,14 @@ describe("Founder Brief uses real current signals", () => {
     });
     expect(summary?.headline).toEqual({ label: "Critical risk", text: "Customer commitment failed", urgent: true });
     expect(summary?.secondary).toBe("1 reported change · 2 risk signals");
+  });
+  it("retains honest context labels for a separately surfaced critical risk and an unspecified change window", () => {
+    expect(renderToString(<RisksGapsCard signals={[]} criticalShown />)).toContain("Review the critical risk above");
+    expect(renderToString(<RisksGapsCard signals={[]} />)).toContain("reported in this brief");
+    expect(renderToString(<RisksGapsCard signals={[risk("critical","Second critical risk")]} criticalShown />)).toContain("Second critical risk");
+    const html = renderToString(<WhatChangedCard items={["Interview note"]} />);
+    expect(html).toContain("What changed recently");
+    expect(html).not.toContain("since yesterday");
   });
   it("surfaces a real change without implying a paying customer or task completion", () => {
     const summary = summarizeFounderBrief({ intelligence: intelligence(["   Reply received ", " ", "Quoted price"]) });
@@ -113,6 +124,8 @@ describe("Today integration and responsive intent", () => {
       expect(page.split(card)).toHaveLength(2);
     }
     expect(page).toContain('onSwap={swapStatus === "pending" ? undefined : handleSwapAlternative}');
+    expect(page).toContain("signal !== criticalSignal");
+    expect(page).toContain("criticalShown={Boolean(criticalSignal)}");
     expect(page).toContain("stageNudge");
     expect(page).toContain("transitionEligible");
     expect(page.indexOf('aria-label="Daily context"')).toBeGreaterThan(checkin);

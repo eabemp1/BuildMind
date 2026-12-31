@@ -1485,7 +1485,9 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
   // The old "Execution draft/script" card was a second text box for the same message, so it is gone.
   const hideLegacy = Boolean(actionData?.action);
   const criticalSignal = actionData?.intelligence?.top_signals.find((signal) => signal.severity === "critical");
-  const supportingSignals = actionData?.intelligence?.top_signals.filter((signal) => signal.severity !== "critical") ?? [];
+  // The first critical risk has its own alert; keep any additional critical
+  // signals in the detailed risks list rather than silently dropping them.
+  const supportingSignals = actionData?.intelligence?.top_signals.filter((signal) => signal !== criticalSignal) ?? [];
 
   // Hydrate draft with real project values on action change
   useEffect(() => {
@@ -2956,7 +2958,7 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
       {project && (
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 14, flexWrap: "wrap" }}>
           <span style={{ fontSize: 13, fontWeight: 600, color: "var(--bm-text2)", letterSpacing: "-0.01em" }}>
-            {project.name ?? "Your startup"}
+            {project.name ?? project.title ?? "Your startup"}
           </span>
           {project.startup_stage && (
             <span style={{
@@ -3110,7 +3112,7 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
           <WhatChangedCard items={actionData.intelligence.what_changed} />
           <IntelligencePanel data={actionData.intelligence} onSwap={swapStatus === "pending" ? undefined : handleSwapAlternative} recentOutcomes={recentOutcomes} />
           {swapStatus && <p role="status">{swapStatus === "pending" ? "Saving your alternative…" : "Couldn’t confirm the change. Your current action is still shown."}</p>}
-          <RisksGapsCard signals={supportingSignals} />
+          <RisksGapsCard signals={supportingSignals} criticalShown={Boolean(criticalSignal)} />
         </div>
       ) : null}
 
