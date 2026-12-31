@@ -62,8 +62,12 @@ export function rollingPlan(exp: Experiment, now: number = Date.now()): RollingP
 
   const windowOver = days(exp.created_at, now) >= WINDOW_DAYS;
   const doneCount = milestones.filter((m) => m.done).length;
-  const summary = windowOver
-    ? `Day ${WINDOW_DAYS} is over. ${doneCount} of ${milestones.length} milestones reached. Make a decision: keep going, change something, or stop.`
+  const progress = windowOver
+    ? `Day ${WINDOW_DAYS} is over. ${doneCount} of ${milestones.length} milestones reached.`
     : `Day ${day} of ${WINDOW_DAYS}. ${doneCount} of ${milestones.length} milestones reached.`;
+  // A completed calendar window must never reopen a founder-confirmed decision.
+  const summary = exp.status === "decided"
+    ? `${progress} Decision recorded.`
+    : windowOver ? `${progress} Make a decision: keep going, change something, or stop.` : progress;
   return { day, daysLeft: Math.max(0, WINDOW_DAYS - day), windowOver, milestones, next: next.slice(0, 3), quiet, summary };
 }
