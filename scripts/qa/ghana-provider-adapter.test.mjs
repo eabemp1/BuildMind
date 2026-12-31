@@ -32,7 +32,7 @@ function fixture({ambiguous=false,failPing=false,concurrent=false,duplicate=fals
  };
  return {rows,calls,adapter:createMerchantAdapter({env,request})};
 }
-const run=(adapter,extra={})=>adapter.withEndpoint({origin,legacyConfirmed:true,observePing:async send=>{await send();return true;},session:async()=>{},...extra});
+const run=(adapter,extra={})=>adapter.withEndpoint({origin,legacyConfirmed:true,observePing:async send=>{await send();return true;},session:async()=>{},seal:async()=>{},...extra});
 test('exact additive endpoint, ping, delete and prior restoration',async()=>{const f=fixture(),p=await run(f.adapter);assert.deepEqual(p,{mode:'test',instrument:'card',label,ping:true,cleaned:true,priorUnchanged:true,sessionCompleted:true});assert.deepEqual(f.rows,[old]);assert.equal(f.calls.filter(c=>c[0]==='POST'&&c[1]==='/endpoints').length,1);});
 test('ambiguous create never retried; exact cleanup and held result',async()=>{const f=fixture({ambiguous:true}),p=await run(f.adapter);assert.equal(p.cleaned,true);assert.equal(p.sessionCompleted,false);assert.equal(f.calls.filter(c=>c[0]==='POST').length,1);});
 test('failed ping and failed signed observation held with cleanup',async()=>{for(const f of [fixture({failPing:true}),fixture()]){const p=await run(f.adapter,{observePing:async send=>{await send();return false;}});assert.equal(p.ping,false);assert.equal(p.cleaned,true);}});

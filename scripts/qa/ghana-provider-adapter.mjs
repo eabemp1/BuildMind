@@ -61,8 +61,8 @@ export function createMerchantAdapter({env,request=fetch,clock=Date.now}){
  }
  // The independent previously approved legacy URL observation remains a human gate;
  // the modern API does not prove legacy URL state or identify merchant-country.
- async function withEndpoint({origin,legacyConfirmed=false,observePing,session}){
-  if(legacyConfirmed!==true||typeof observePing!=='function'||typeof session!=='function')fail('legacy-or-session-gate');
+ async function withEndpoint({origin,legacyConfirmed=false,observePing,session,seal}){
+  if(legacyConfirmed!==true||typeof observePing!=='function'||typeof session!=='function'||typeof seal!=='function')fail('legacy-or-session-gate');
   const url=exactOrigin(origin)+WEBHOOK;
   const start=clock(), before=await inventory(start+90000);
   if(fingerprint(before)!==plan.expectedFingerprint)fail('prior-inventory-mismatch');
@@ -95,6 +95,7 @@ export function createMerchantAdapter({env,request=fetch,clock=Date.now}){
   }catch{proof.sessionCompleted=false;}
   finally{
    if(attempted){
+    try{await seal();}catch{proof.sessionCompleted=false;}
     try{
      const deadline=clock()+90000;
      const current=await inventory(deadline);

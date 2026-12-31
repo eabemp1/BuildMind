@@ -75,6 +75,7 @@ export async function createRestrictedProxy({env,appPort,guardToken=randomBytes(
   setOrigin(v){if(origin)throw Error('origin-already-set');origin=exactOrigin(v);},
   setReference(v){if(ref||!/^bm-(?:momo-)?[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(v))throw Error('reference-invalid-or-already-set');ref=v;},
   async observePing(send){const before=pings;await send();return pings===before+1;},
+  freeze(){origin=null;ref=null;for(const s of sockets)s.destroy();},
   async close(){origin=null;ref=null;for(const s of sockets)s.destroy();await new Promise(resolve=>server.close(resolve));}
  });
 }
