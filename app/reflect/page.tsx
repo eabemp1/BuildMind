@@ -344,6 +344,7 @@ export default function ReflectPage() {
       let witness = "";
       let canonicalReceipt: ReflectionReceipt | null = null;
       let freshReceipt = false;
+      let replayedReceipt = false;
       let confirmedStreak: number | undefined;
       // Only true when the server confirmed the reflection reached the account.
       let savedToAccount = false;
@@ -383,6 +384,7 @@ export default function ReflectPage() {
           canonicalReceipt = candidate?.id === receiptId ? candidate : null;
           // Only a newly committed receipt may grant local rewards or request a new follow-up.
           // A replay may represent an earlier version of this form, never the current edits.
+          replayedReceipt = payload.replayed === true;
           freshReceipt = payload.replayed === false && Boolean(canonicalReceipt?.outcome);
           setReceipt(canonicalReceipt);
           if (canonicalReceipt && withinUndoWindow(canonicalReceipt.created_at)) setSavedId(receiptId);
@@ -430,7 +432,7 @@ export default function ReflectPage() {
       // write current draft contents into history, or schedule a second reminder.
       if (!freshReceipt || !canonicalReceipt?.outcome) {
         storage.set(`bm_reflect_done_${attemptDay}`, "1");
-        if (followUp.choice) setFollowUpReceipt({ status: "replayed" });
+        if (followUp.choice) setFollowUpReceipt({ status: replayedReceipt ? "replayed" : "unconfirmed" });
         broadcastTabEvent({ type: "reflection_done", date: attemptDay });
         setDone(true);
         return;

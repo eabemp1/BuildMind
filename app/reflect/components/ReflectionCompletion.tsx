@@ -28,7 +28,15 @@ export function ReflectionCompletion({
   footer?: ReactNode;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => { heading.current?.focus({ preventScroll: true }); window.scrollTo(0, 0); }, []);
+  useEffect(() => {
+    // The application shell scrolls its main pane, not the document. Return
+    // the founder to the top of the receipt after saving a long mobile form.
+    const target = heading.current;
+    const pane = target?.closest("main");
+    if (pane) pane.scrollTop = 0;
+    else window.scrollTo(0, 0);
+    target?.focus({ preventScroll: true });
+  }, []);
   const progress = receiptProgress(receipt);
   const suggestedNext = nextAction || progress?.suggestedStep;
   const trendIcon = confidenceAdjustment?.trend === "up" ? <TrendingUp size={12} /> : confidenceAdjustment?.trend === "down" ? <TrendingDown size={12} /> : <Minus size={12} />;

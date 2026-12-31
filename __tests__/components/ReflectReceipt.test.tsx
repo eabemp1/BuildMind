@@ -113,7 +113,12 @@ describe("saved reflection receipts", () => {
     expect(host.textContent).toContain("Choose a time if you want a follow-up");
     const noReminder = [...host.querySelectorAll("button")].find(button => button.textContent === "No reminder");
     expect(noReminder?.getAttribute("aria-pressed")).toBe("true");
+    const pane = document.createElement("main");
+    document.body.appendChild(pane); pane.appendChild(host); pane.scrollTop = 500;
     await clickSave();
+    expect(pane.scrollTop).toBe(0);
+    expect(document.activeElement?.textContent).toBe("Reflection saved");
+    document.body.appendChild(host); pane.remove();
     expect(loopRequests).toHaveLength(0);
     expect(host.textContent).toContain("Blocker recorded");
     expect(host.textContent).toContain("Still waiting for a reply");
