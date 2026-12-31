@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { completeAdminRows } from "@/lib/server/adminDashboardRead";
 import { isAdminUser } from "@/lib/server/adminAuth";
 import { createClient } from "@/lib/supabase/server";
 
@@ -13,13 +14,11 @@ export async function GET() {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
   const admin = createAdminClient();
-  const { data, error } = await admin
-    .from("testimonials")
-    .select("id, user_id, display_name, avatar_url, streak, stage, quote, rating, is_public, source, created_at, approved_at")
-    .order("created_at", { ascending: false });
-
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ testimonials: data ?? [] });
+  try {
+    const data=await completeAdminRows(admin,"testimonials","id,user_id,display_name,avatar_url,streak,stage,quote,rating,is_public,source,created_at,approved_at",["id"]);
+    data.sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at)));
+    return NextResponse.json({testimonials:data},{headers:{"Cache-Control":"private, no-store"}});
+  } catch { return NextResponse.json({error:"Testimonial data unavailable."},{status:503}); }
 }
 
 export async function PATCH(req: Request) {
@@ -29,14 +28,14 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
   const { id, approve } = await req.json();
-  if (!id) return NextResponse.json({ error: "Missing id" }, { status: 400 });
+  if (typeof id !== "string" || !id || typeof approve !== "boolean") return NextResponse.json({ error: "Missing id" }, { status: 400 });
 
   const admin = createAdminClient();
-  const { error } = await admin
+  const { data, error } = await admin
     .from("testimonials")
     .update({ approved_at: approve ? new Date().toISOString() : null })
-    .eq("id", id);
+    .eq("id", id).select("id").maybeSingle();
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error || !data) return NextResponse.json({ error: "Approval not confirmed." }, { status: 409 });
   return NextResponse.json({ ok: true });
 }

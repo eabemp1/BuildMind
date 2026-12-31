@@ -17,7 +17,7 @@ export async function completeAdminRows(admin:Admin,table:string,columns:string,
   total=count;
   for(const row of data as Row[]){const k=key(row,keys);if(seen.has(k))throw Error(OWNER_DATA_UNAVAILABLE);seen.add(k);out.push(row);}
   if(out.length===total)return out;
-  if(!data.length||out.length>total)throw Error(OWNER_DATA_UNAVAILABLE);
+  if(!data.length||total===null||out.length>total)throw Error(OWNER_DATA_UNAVAILABLE);
  }
  throw Error(OWNER_DATA_UNAVAILABLE);
 }

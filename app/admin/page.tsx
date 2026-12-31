@@ -218,7 +218,7 @@ function StreakHisto({ buckets }: { buckets: StreakBucket[] }) {
 // ═══════════════════════════════════════════════════════════════════════════════
 // SECTION: USERS
 // ═══════════════════════════════════════════════════════════════════════════════
-function UsersTab({ users, onOverride }: { users: AdminUser[]; onOverride: (u: AdminUser) => void }) {
+function UsersTab({ users }: { users: AdminUser[] }) {
   const [plan, setPlan] = useState<"all" | Plan>("all");
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<"last_seen" | "streak" | "ai_calls">("last_seen");
@@ -279,7 +279,7 @@ function UsersTab({ users, onOverride }: { users: AdminUser[]; onOverride: (u: A
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
             <thead>
               <tr style={{ background: C.bg3, borderBottom: `1px solid ${C.b}` }}>
-                {["Email", "Plan", "Billing", "Streak", "Last seen", "Projects", "AI calls", ""].map(h => (
+                {["Email", "Plan record", "Recorded billing status", "Streak", "Last seen in records", "Projects", "Tracked quota", ""].map(h => (
                   <th key={h} style={{ padding: "10px 14px", textAlign: "left", fontSize: 10, fontWeight: 700, color: C.t3, textTransform: "uppercase", letterSpacing: "0.08em", whiteSpace: "nowrap" }}>{h}</th>
                 ))}
               </tr>
@@ -323,51 +323,6 @@ function UsersTab({ users, onOverride }: { users: AdminUser[]; onOverride: (u: A
           </div>
         )}
       </Card>
-    </div>
-  );
-}
-
-// ─── Plan override modal ──────────────────────────────────────────────────────
-function PlanOverrideModal({ user, onClose, onSuccess }: { user: AdminUser; onClose: () => void; onSuccess: (id: string, plan: Plan) => void }) {
-  const [target, setTarget] = useState<Plan>(user.plan === "builder" ? "free" : "builder");
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-
-  async function submit() {
-    setLoading(true); setError("");
-    try {
-      const res = await fetch("/api/admin/plan-override", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ userId: user.id, plan: target }) });
-      const j = await res.json();
-      if (!res.ok) throw new Error(j?.error ?? `HTTP ${res.status}`);
-      onSuccess(user.id, target); onClose();
-    } catch (e) { setError(e instanceof Error ? e.message : "Failed"); }
-    finally { setLoading(false); }
-  }
-
-  return (
-    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.75)", zIndex: 999, display: "flex", alignItems: "center", justifyContent: "center", backdropFilter: "blur(4px)" }} onClick={onClose}>
-      <motion.div initial={{ opacity: 0, y: 12, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8 }}
-        style={{ background: C.bg2, border: `1px solid ${C.b2}`, borderRadius: C.rXl, padding: "28px", width: 380, boxShadow: "var(--shadow-lg)" }}
-        onClick={e => e.stopPropagation()}>
-        <div style={{ fontSize: 16, fontWeight: 700, color: C.t, marginBottom: 4 }}>Override plan</div>
-        <div style={{ fontSize: 12, color: C.t3, marginBottom: 20 }}>{user.email}</div>
-        <div style={{ fontSize: 11, fontWeight: 600, color: C.t3, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 10 }}>Set to</div>
-        <div style={{ display: "flex", gap: 10, marginBottom: 20 }}>
-          {(["free", "builder"] as Plan[]).map(p => (
-            <button key={p} onClick={() => setTarget(p)}
-              style={{ flex: 1, padding: "12px", borderRadius: C.rMd, border: `2px solid ${target === p ? C.a : C.b}`, background: target === p ? C.ad : C.bg3, color: target === p ? C.a : C.t2, fontSize: 13, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", transition: "all 0.15s", textTransform: "capitalize" }}>
-              {p}
-            </button>
-          ))}
-        </div>
-        {error && <div style={{ padding: "10px 12px", background: "rgba(224,85,85,0.1)", border: `1px solid ${C.red}`, borderRadius: C.rMd, color: C.red, fontSize: 12, marginBottom: 16 }}>{error}</div>}
-        <div style={{ display: "flex", gap: 10 }}>
-          <button onClick={onClose} style={{ flex: 1, padding: "11px", borderRadius: C.rMd, border: `1px solid ${C.b}`, background: "transparent", color: C.t2, fontSize: 13, fontWeight: 600, cursor: "pointer", fontFamily: "inherit" }}>Cancel</button>
-          <button onClick={submit} disabled={loading} style={{ flex: 1, padding: "11px", borderRadius: C.rMd, border: "none", background: C.a, color: "#0F0F10", fontSize: 13, fontWeight: 700, cursor: loading ? "default" : "pointer", fontFamily: "inherit", opacity: loading ? 0.7 : 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
-            {loading ? <><Spin /> Applying…</> : "Apply"}
-          </button>
-        </div>
-      </motion.div>
     </div>
   );
 }
@@ -447,6 +402,7 @@ function AITab({ quality, aiUsage, usageAvailable }: { quality: QualitySummary; 
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <p style={{color:C.t3,fontSize:12}}>Recorded evaluations for all sources, including internal traffic. Unknown verdicts: {quality.available ? quality.unknownVerdicts : "—"}. Quota counters are not provider calls or billed usage.</p>
       {/* Quality KPIs */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 12 }}>
         <Stat label="Recorded evals (30d)" value={n(quality.available ? quality.total : null)} icon={BarChart2} />
@@ -511,7 +467,7 @@ function AITab({ quality, aiUsage, usageAvailable }: { quality: QualitySummary; 
           }
         </Card>
         <Card style={{ padding: "20px 22px" }}>
-          <Label>Top reject reasons</Label>
+          <Label>Rejection reporting</Label>
           {!quality.topRejectReasons?.length
             ? <p style={{ fontSize: 13, color: C.t3, margin: 0 }}>Raw rejection text is not exposed in this dashboard.</p>
             : quality.topRejectReasons.map((r, i) => (
@@ -985,7 +941,7 @@ function ProofTab() {
   }, []);
 
   if (loading) return <Card style={{ padding: 24, color: C.t3 }}><Spin /> Loading proof metrics...</Card>;
-  if (!data) return <Card style={{ padding: 24, color: C.t3 }}>Proof metrics are unavailable until the migration is applied.</Card>;
+  if (!data) return <Card style={{ padding: 24, color: C.t3 }}>Proof source unavailable or incomplete. No evidence is inferred.</Card>;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -1017,21 +973,21 @@ const SRC_LABELS: Record<string, string> = { streak_7: "🔥 7d streak", streak_
 
 function TestimonialsTab() {
   const [all, setAll] = useState<Testimonial[]>([]);
+  const [reviewError, setReviewError] = useState("");
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<"all" | "pending" | "approved">("all");
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    setLoading(true);
-    try { const r = await fetch("/api/admin/testimonials"); const d = await r.json(); setAll(d.testimonials ?? []); }
-    catch {} finally { setLoading(false); }
+    setLoading(true); setReviewError(""); setAll([]);
+    try { const r = await fetch("/api/admin/testimonials", {cache:"no-store"}); const d = await r.json(); if(!r.ok || !Array.isArray(d.testimonials)) throw Error("Unavailable"); setAll(d.testimonials); }
+    catch { setReviewError("Testimonial data unavailable."); } finally { setLoading(false); }
   }, []);
 
   useEffect(() => { load(); }, [load]);
 
   async function toggle(id: string, approved: boolean) {
-    await fetch("/api/admin/testimonials", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, approve: !approved }) });
-    setAll(prev => prev.map(t => t.id === id ? { ...t, approved_at: approved ? null : new Date().toISOString() } : t));
+    try { const r = await fetch("/api/admin/testimonials", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, approve: !approved }) }); if(!r.ok) throw Error("Failed"); await load(); } catch { setReviewError("Approval was not confirmed; refresh before retrying."); }
   }
 
   function copy(t: Testimonial) {
@@ -1044,10 +1000,10 @@ function TestimonialsTab() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12 }}>
-        <Stat label="Total" value={all.length} />
-        <Stat label="Approved" value={approved} color={C.a} />
-        <Stat label="Public consent" value={all.filter(t => t.is_public).length} color={C.teal} />
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 12 }}>
+        <Stat label="Total" value={loading || reviewError ? "—" : all.length} />
+        <Stat label="Approved" value={loading || reviewError ? "—" : approved} color={C.a} />
+        <Stat label="Public consent" value={loading || reviewError ? "—" : all.filter(t => t.is_public).length} color={C.teal} />
       </div>
 
       <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
@@ -1064,7 +1020,8 @@ function TestimonialsTab() {
         </button>
       </div>
 
-      {!loading && filtered.length === 0 && (
+      {reviewError && <p role="alert" style={{color:C.red}}>{reviewError}</p>}
+      {!loading && !reviewError && filtered.length === 0 && (
         <div style={{ textAlign: "center", padding: "60px 0", color: C.t3, fontSize: 13 }}>No testimonials yet. They appear here after founders submit them in-product.</div>
       )}
 
@@ -1287,7 +1244,7 @@ export default function AdminPage() {
   const [loading, setLoading]   = useState(true);
   const [error, setError]       = useState<string | null>(null);
   const [tab, setTab]           = useState<Tab>("overview");
-  const [override, setOverride] = useState<AdminUser | null>(null);
+
 
   useEffect(() => {
     const sync = () => { const h = window.location.hash.slice(1); if (VALID_TABS.has(h)) setTab(h as Tab); };
@@ -1305,10 +1262,6 @@ export default function AdminPage() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
-
-  function handlePlanUpdated(userId: string, newPlan: Plan) {
-    setData(d => d ? ({ ...d, users: d.users.map(u => u.id === userId ? { ...u, plan: newPlan } : u) }) : d);
-  }
 
   // These tabs load their own data
   const selfLoadingTabs: Tab[] = ["testimonials", "ventures", "growth", "proof", "signups", "system", "owner"];
@@ -1399,7 +1352,7 @@ export default function AdminPage() {
                 )}
                 {tab === "users" && (
                   <motion.div key="users" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
-                    <UsersTab users={data.users} onOverride={setOverride} />
+                    <UsersTab users={data.users} />
                   </motion.div>
                 )}
                 {tab === "revenue" && (
@@ -1425,12 +1378,7 @@ export default function AdminPage() {
 
       </div>
 
-      {/* Plan override modal */}
-      <AnimatePresence>
-        {override && (
-          <PlanOverrideModal user={override} onClose={() => setOverride(null)} onSuccess={handlePlanUpdated} />
-        )}
-      </AnimatePresence>
+
 
       <style>{adminCss}</style>
     </div>
