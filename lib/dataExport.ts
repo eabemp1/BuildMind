@@ -118,6 +118,7 @@ export const EXCLUDED_TABLES: ReadonlyArray<{ table: string; reason: string }> =
   { table: "chatgpt_mcp_issuer_objects", reason: "Encrypted OAuth credential and interaction state; credentials and transient protocol records are not exported." },
   { table: "chatgpt_mcp_link_attempts", reason: "Temporary, single-use connection verification state; active grant and revocation metadata are exported separately." },
   { table: "integrations", reason: "Holds the access keys for apps you connected. Keys are never exported." },
+  { table: "polar_entitlement_receipts", reason: "Internal delivery receipts prevent duplicate billing events. Your subscription status is exported separately." },
   { table: "paystack_payment_notice_outbox", reason: "Internal delivery deduplication for verified payment notices. Your actual payment receipts and refund history are exported separately." },
   { table: "push_subscriptions", reason: "Holds your browser or phone's push-notification keys. Not useful as data and sensitive." },
   { table: "radar_feeds", reason: "Holds the private link to your Radar calendar feed." },

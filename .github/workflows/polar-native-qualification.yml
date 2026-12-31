@@ -1,0 +1,33 @@
+name: Polar native qualification
+
+on:
+  pull_request:
+    paths:
+      - 'supabase/migrations/20261218000100_polar_entitlement_projection.sql'
+      - 'supabase/migrations/20261229011000_polar_terminal_revocation_order.sql'
+      - 'scripts/smoke-polar-entitlement-native.sh'
+      - 'tests/billing/polar-projector.sql'
+      - '.github/workflows/polar-native-qualification.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  disposable-postgres:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'fix/polar-paid-order-entitlement'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify exact signed-order projector logic in disposable database
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          command -v initdb
+          command -v pg_ctl
+          command -v psql
+          postgres --version
+          bash scripts/smoke-polar-entitlement-native.sh

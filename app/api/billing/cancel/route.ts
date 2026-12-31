@@ -1,32 +1,36 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
-import { createAdminClient } from "@/lib/supabase/admin";
 import { getSubscriptionSnapshot } from "@/lib/billing/server";
 import { getPolarClient } from "@/lib/billing/polar";
+import { hasPolarLiveBilling,hasPolarSandboxPreview } from "@/lib/billing/polarPreview";
 import { paystackPaymentsPaused } from "@/lib/billing/paystackPause";
 import { cancelPaystackAccount,uuid } from "@/lib/billing/paystackReceipts";
 import type { Subscription } from "@polar-sh/sdk/models/components/subscription";
 
 const json=(body:object,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"no-store"}});
 const unknown=()=>json({ok:false,error:"No verified recurring subscription could be identified. Contact support; renewal has not been confirmed stopped."},503);
-function polarEnvironmentAllowed():boolean {
-  return (process.env.POLAR_SERVER?.trim()||"production")==="production";
+function polarEnvironmentAllowed(request:Request,userId:string,mode:"cancel"|"resume"):boolean {
+  if(process.env.VERCEL_ENV==="preview") {
+    const host=process.env.VERCEL_URL?.trim()??"";
+    return /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(host)&&new URL(request.url).origin===`https://${host}`&&hasPolarSandboxPreview()&&userId===process.env.POLAR_SANDBOX_QA_USER_ID?.trim();
+  }
+  return (process.env.POLAR_SERVER?.trim()||"production")==="production" && (mode==="cancel"||hasPolarLiveBilling());
 }
 const iso=(v:unknown)=>{const d=v instanceof Date?v:typeof v==="string"?new Date(v):null;return d&&Number.isFinite(d.getTime())?d.toISOString():null;};
 const held=()=>json({ok:false,error:"Subscription change could not be confirmed in BuildMind. Existing recorded paid access is unchanged; contact support to verify future billing. Do not assume renewal stopped or resumed."},503);
-function ownsPolar(s:Subscription,userId:string,subscriptionId:string,customerId:string):boolean {
-  const products=[process.env.POLAR_BUILDER_PRODUCT_ID,process.env.POLAR_AFRICA_PRODUCT_ID].filter((v):v is string=>!!v).map(v=>v.trim());
+function ownsPolar(s:Subscription,userId:string,subscriptionId:string,customerId:string,preview:boolean):boolean {
+  const products=[process.env.POLAR_BUILDER_PRODUCT_ID,...(preview?[]:[process.env.POLAR_AFRICA_PRODUCT_ID])].filter((v):v is string=>!!v).map(v=>v.trim());
   return s?.id===subscriptionId && s.customerId===customerId && s.customer?.id===customerId && s.customer.externalId===userId &&
     (s.metadata?.user_id===undefined||s.metadata.user_id===userId) && products.includes(s.productId);
 }
 type Snapshot=NonNullable<Awaited<ReturnType<typeof getSubscriptionSnapshot>>>;
-async function changePolar(userId:string,snap:Snapshot,mode:"cancel"|"resume",assertUnchanged:()=>Promise<void>) {
+async function changePolar(request:Request,userId:string,snap:Snapshot,mode:"cancel"|"resume",assertUnchanged:()=>Promise<void>) {
   const subscriptionId=snap.providerSubscriptionId,customerId=snap.providerCustomerId;
-  if(!uuid(subscriptionId)||!uuid(customerId)||!polarEnvironmentAllowed()) return unknown();
+  if(!uuid(subscriptionId)||!uuid(customerId)||!polarEnvironmentAllowed(request,userId,mode)) return unknown();
   try {
     const polar=getPolarClient();
     const owned=async()=>{const s=await polar.subscriptions.get({id:subscriptionId!});
-      if(!ownsPolar(s,userId,subscriptionId!,customerId!)) return null;return s;};
+      if(!ownsPolar(s,userId,subscriptionId!,customerId!,process.env.VERCEL_ENV==="preview")) return null;return s;};
     let actual=await owned();
     if(!actual) return unknown();
     if(mode==="resume") {
@@ -42,19 +46,16 @@ async function changePolar(userId:string,snap:Snapshot,mode:"cancel"|"resume",as
     }
     if(!actual||(desired?!(actual.cancelAtPeriodEnd===true||actual.status==="canceled"):
       !(actual.status==="active"&&actual.cancelAtPeriodEnd===false&&iso(actual.currentPeriodEnd)===iso(snap.periodEnd)))) return held();
-    // Marker-only conditional write. Provider scheduling must never grant new
-    // entitlement, change its paid interval, or overwrite a changed canonical row.
-    const canceledAt=desired?snap.canceledAt||new Date().toISOString():null;
-    if(canceledAt!==snap.canceledAt) {
-      const update=await createAdminClient().from("subscriptions").update({canceled_at:canceledAt})
-        .eq("user_id",userId).eq("provider","polar").eq("provider_subscription_id",subscriptionId)
-        .eq("provider_customer_id",customerId).eq("updated_at",snap.updatedAt)
-        .select("user_id").maybeSingle();
-      if(update.error||update.data?.user_id!==userId) return held();
-    } else await assertUnchanged();
-    return json({ok:true,mode,accessUntil:snap.periodEnd,message:desired
-      ?"Polar confirmed renewal stopped. Your existing recorded paid period is unchanged."
-      :"Polar confirmed renewal is scheduled. Your existing recorded paid period is unchanged."});
+    // Protected Polar rows are writable only by the signed-event projector.
+    // GET readback confirms the scheduling action, not a locally persisted
+    // lifecycle event; generic modifiedAt has no proven webhook ordering.
+    await assertUnchanged();
+    const alreadyProjected=desired?Boolean(snap.canceledAt):!snap.canceledAt;
+    if(alreadyProjected) return json({ok:true,mode,providerConfirmed:true,projectionPending:false,accessUntil:snap.periodEnd,
+      message:"Polar scheduling is confirmed and matches your existing recorded subscription. Your paid period is unchanged."});
+    return json({ok:true,mode,providerConfirmed:true,projectionPending:true,accessUntil:snap.periodEnd,
+      message:desired?"Polar confirmed that renewal is scheduled to stop. BuildMind's subscription record is awaiting authoritative confirmation. Your recorded paid access is unchanged; do not repeat this request."
+      :"Polar confirmed that renewal is scheduled. BuildMind's subscription record is awaiting authoritative confirmation. Your recorded paid access is unchanged; do not repeat this request."},202);
   } catch {return held();}
 }
 export async function POST(request:Request) {
@@ -78,7 +79,9 @@ export async function POST(request:Request) {
       fresh.providerSubscriptionId!==original.providerSubscriptionId||fresh.providerCustomerId!==original.providerCustomerId)
       throw Error("canonical subscription changed");};
   if(snap.provider==="paystack") {
-    if(mode==="resume") return json({ok:false,error:paystackPaymentsPaused()?"Paystack subscription renewal is temporarily paused.":"Paystack renewal reactivation requires verified payment reconciliation."},paystackPaymentsPaused()?503:409);
+    // Preview is a separate Polar Sandbox; never contact the live Ghana merchant.
+    if(process.env.VERCEL_ENV==="preview") return held();
+    if(mode==="resume") return json({ok:false,error:paystackPaymentsPaused()?"Paystack subscription renewal is temporarily paused.":"Paystack renewal reactivation requires verified payment reconciliation."},503);
     if(!user.email||!user.email_confirmed_at||!snap.providerCustomerId) return unknown();
     try {
       const result=await cancelPaystackAccount({userId:user.id,email:user.email.trim().toLowerCase(),subscriptionCode:snap.providerSubscriptionId,
@@ -88,6 +91,6 @@ export async function POST(request:Request) {
         :"Paystack confirmed renewal stopped. Contact support to verify your remaining paid period."});
     }catch{return json({ok:false,error:"Paystack cancellation could not be confirmed in BuildMind. Do not retry or assume renewal stopped; contact support."},503);}
   }
-  if(snap.provider==="polar") return changePolar(user.id,snap,mode,assertUnchanged);
+  if(snap.provider==="polar") return changePolar(request,user.id,snap,mode,assertUnchanged);
   return unknown();
 }

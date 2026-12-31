@@ -140,7 +140,7 @@ describe("emergency Paystack payment pause", () => {
     m.from.mockReturnValue({update:()=>q});
     expect((await cancellation(req("/api/billing/cancel",{mode:"resume"}))).status).toBe(503);
     expect(m.polarUpdate).not.toHaveBeenCalled();expect(m.resume).not.toHaveBeenCalled();
-    expect((await cancellation(req("/api/billing/cancel",{mode:"cancel"}))).status).toBe(200);
+    const response=await cancellation(req("/api/billing/cancel",{mode:"cancel"}));expect(response.status).toBe(202);expect(await response.json()).toMatchObject({providerConfirmed:true,projectionPending:true});
     expect(m.polarGet).toHaveBeenCalledWith({id});
     expect(m.polarUpdate).toHaveBeenCalledWith({id,subscriptionUpdate:{cancelAtPeriodEnd:true}});
     expect(m.fetch).not.toHaveBeenCalled();expect(m.cancel).not.toHaveBeenCalled();

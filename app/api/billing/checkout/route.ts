@@ -3,7 +3,9 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getClientIp,rateLimitAsync } from "@/lib/server/rateLimit";
 import { paystackPaymentsPaused,PAYSTACK_CHECKOUT_PAUSED_MESSAGE } from "@/lib/billing/paystackPause";
-import { effectiveTier,normalizeCountryCode } from "@/lib/billing/regionalPricing";
+import { effectiveTier,normalizeCountryCode,tierPriceCents } from "@/lib/billing/regionalPricing";
+import { createPolarCheckout } from "@/lib/billing/polar";
+import { hasPolarSandboxPreview } from "@/lib/billing/polarPreview";
 import { providerConfig,configuredQuote,initializeCommittedCheckout,PaymentHeld,uuid } from "@/lib/billing/paystackReceipts";
 
 const json=(body:object,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"no-store"}});
@@ -25,6 +27,17 @@ export async function POST(req:Request) {
     if(error||!user?.email||!user.id) return json({error:"Not authenticated"},401);
     const userLimit=await rateLimitAsync("checkout:user:"+user.id,10,15*60*1000,{failClosed:true});
     if(!userLimit.ok) return json({error:"Too many checkout attempts. Try again shortly."},429);
+    // Only the already explicitly isolated Preview fixture can choose Polar.
+    // Live international checkout stays held: no cross-provider checkout admission yet.
+    if(process.env.VERCEL_ENV==="preview") {
+      const host=process.env.VERCEL_URL?.trim()??"",origin=`https://${host}`;
+      if(!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(host)||new URL(req.url).origin!==origin||!hasPolarSandboxPreview()||user.id!==process.env.POLAR_SANDBOX_QA_USER_ID?.trim())
+        return json({error:"Sandbox checkout is not available on this preview."},503);
+      try {
+        const checkout=await createPolarCheckout({userId:user.id,email:user.email,successUrl:`${origin}/upgrade`,amountCents:tierPriceCents("standard",false,"builder"),plan:"builder",isFoundingMember:false,priceTier:"standard"});
+        return json({url:checkout.url,plan:"builder",recurring:true,currency:"USD",tier:"standard",test:true});
+      } catch { return json({error:"Could not create checkout session."},502); }
+    }
     const body=await req.json().catch(()=>({}));
     const header=req.headers.get("x-vercel-ip-country");
     // Preserve the existing emergency behavior before any quote, provider, or
@@ -36,6 +49,7 @@ export async function POST(req:Request) {
     // Do not award a regional discount using a client-spoofable proxy header.
     // On non-Vercel hosts the explicit flag is a release gate, never assumed.
     const trustedGeo=process.env.VERCEL==="1"||process.env.BUILDMIND_TRUSTED_VERCEL_GEO==="true";
+    if(!trustedGeo&&header&&normalizeCountryCode(header)!==normalizeCountryCode(body?.country)) return internationalHold();
     const country=trustedGeo&&header?normalizeCountryCode(header):normalizeCountryCode(body?.country);
     if(country!=="GH") return internationalHold();
     const cfg=providerConfig(),origin=callbackOrigin();
