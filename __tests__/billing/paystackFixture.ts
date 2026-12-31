@@ -101,3 +101,22 @@ export function reset() {
   vi.stubGlobal("fetch",fetchMock);
 }
 export function cleanup() { vi.unstubAllEnvs();vi.unstubAllGlobals(); }
+
+/** Fictional canonical portable live fixture; no provider or DB network. */
+export function portableJointEnv(){
+ const env={BUILDMIND_POLAR_PRODUCTION_MODE:"1",POLAR_SERVER:"production",VERCEL_ENV:"",RENDER:"",BUILDMIND_POLAR_SANDBOX_MODE:"",
+  APP_URL:"https://buildmind.live",NEXT_PUBLIC_APP_URL:"https://buildmind.live",BUILDMIND_POLAR_PRODUCTION_APP_ORIGIN:"https://buildmind.live",NEXT_PUBLIC_SUPABASE_URL:"https://dkzucweuzvutxmilpxbd.supabase.co",POLAR_PRODUCTION_SUPABASE_ORIGIN:"https://dkzucweuzvutxmilpxbd.supabase.co",POLAR_ACCESS_TOKEN:"fixture-no-live-token",POLAR_WEBHOOK_SECRET:"whsec_"+"a".repeat(40),POLAR_BUILDER_PRODUCT_ID:USER,BUILDMIND_POLAR_LIVE_WEBHOOK:"1",BUILDMIND_POLAR_REFUND_PROJECTION:"1",BUILDMIND_POLAR_LIVE_CHECKOUT:"1",BUILDMIND_POLAR_HOSTLESS_INGRESS_VERIFIED:"1",BUILDMIND_POLAR_LIFECYCLE_QUALIFIED:"1",PORT:"3000",POLAR_SANDBOX_ACCESS_TOKEN:"",POLAR_SANDBOX_WEBHOOK_SECRET:"",POLAR_SANDBOX_BUILDER_PRODUCT_ID:"",POLAR_SANDBOX_QA_USER_ID:"",
+  PAYSTACK_PAYMENT_PAUSED:"false",PAYSTACK_PROVIDER_MODE:"live",PAYSTACK_TEST_QA_USER_ID:"",BUILDMIND_PAYSTACK_PRODUCTION_MODE:"1",BUILDMIND_PAYSTACK_PRODUCTION_APP_ORIGIN:"https://buildmind.live",PAYSTACK_PRODUCTION_SUPABASE_ORIGIN:"https://dkzucweuzvutxmilpxbd.supabase.co",BUILDMIND_PAYSTACK_LIVE_PROCESSING:"1",BUILDMIND_PAYSTACK_LIVE_CHECKOUT:"1",BUILDMIND_PAYSTACK_HOSTLESS_INGRESS_VERIFIED:"1",BUILDMIND_PAYSTACK_LIFECYCLE_QUALIFIED:"1"};
+ for(const [k,v] of Object.entries(env))vi.stubEnv(k,v);
+}
+export function portableHostHeaders(browser=false){return {host:"buildmind.live","x-forwarded-host":"buildmind.live","x-forwarded-proto":"https",...(browser?{origin:"https://buildmind.live"}:{})};}
+
+export const TEST_APP="https://protected-staging.invalid",TEST_DB="https://isolated-db.invalid";
+export function isolatedPaystackTestEnv(){
+ for(const [k,v] of Object.entries({BUILDMIND_PAYSTACK_TEST_MODE:"1",PAYSTACK_PROVIDER_MODE:"test",PAYSTACK_SECRET_KEY:"sk_test_synthetic_test_only",PAYSTACK_TEST_QA_USER_ID:USER,
+  PAYSTACK_TEST_APP_ORIGIN:TEST_APP,APP_URL:TEST_APP,NEXT_PUBLIC_APP_URL:TEST_APP,PAYSTACK_TEST_SUPABASE_ORIGIN:TEST_DB,NEXT_PUBLIC_SUPABASE_URL:TEST_DB,
+  BUILDMIND_PAYSTACK_PRODUCTION_MODE:"",BUILDMIND_PAYSTACK_TEST_INGRESS_VERIFIED:"1",PORT:"3000",POLAR_ACCESS_TOKEN:"",POLAR_WEBHOOK_SECRET:"",POLAR_SANDBOX_ACCESS_TOKEN:"",POLAR_SANDBOX_WEBHOOK_SECRET:"",BUILDMIND_POLAR_PRODUCTION_MODE:"",BUILDMIND_POLAR_SANDBOX_MODE:"",POLAR_SERVER:"production"}))vi.stubEnv(k,v);
+}
+export function testBrowserRequest(path:string,body:Row={},overrides:Record<string,string>={}){
+ return new Request(TEST_APP+path,{method:"POST",headers:{host:new URL(TEST_APP).hostname,origin:TEST_APP,...overrides},body:JSON.stringify(body)});
+}

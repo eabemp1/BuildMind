@@ -38,6 +38,9 @@ interface PlanState {
   trialActive: boolean;
   trialExpired: boolean;
   trialDaysRemaining: number;
+  mobileMoneyAvailable?: boolean;
+  billingProvider?: string | null;
+  basePlan?: Plan;
 }
 
 const DEFAULT_STATE: PlanState = {
@@ -55,7 +58,7 @@ const DEFAULT_STATE: PlanState = {
 let cachedUserId: string | null = null;
 let cachedPlan: Plan = "free";
 
-async function fetchPlanFromServer(): Promise<{ plan: Plan; userId: string | null; trialActive: boolean; trialExpired: boolean; trialDaysRemaining: number }> {
+async function fetchPlanFromServer(): Promise<{ plan: Plan; userId: string | null; trialActive: boolean; trialExpired: boolean; trialDaysRemaining: number; mobileMoneyAvailable?:boolean; billingProvider?:string|null; basePlan?:Plan }> {
   try {
     // Get userId first from Supabase client (fast — uses local session)
     const supabase = createClient();
@@ -84,6 +87,7 @@ async function fetchPlanFromServer(): Promise<{ plan: Plan; userId: string | nul
       ok?: boolean;
       plan?: string;
       trial?: { active?: boolean; expired?: boolean; daysRemaining?: number };
+      authenticated?:boolean; paymentOptions?:{mobileMoney?:boolean}; billingProvider?:string|null; basePlan?:string;
     } | null;
 
     const plan = normalizePlan(payload?.ok ? (payload.plan ?? null) : null);
@@ -97,7 +101,8 @@ async function fetchPlanFromServer(): Promise<{ plan: Plan; userId: string | nul
       storage.setPlan(plan);
     }
 
-    return { plan, userId, trialActive, trialExpired, trialDaysRemaining };
+    return { plan, userId, trialActive, trialExpired, trialDaysRemaining, mobileMoneyAvailable:payload?.authenticated===true&&payload?.paymentOptions?.mobileMoney===true,
+      billingProvider:typeof payload?.billingProvider==="string"?payload.billingProvider:null,basePlan:normalizePlan(payload?.basePlan??null) };
   } catch {
     return { plan: "free", userId: null, trialActive: false, trialExpired: false, trialDaysRemaining: 0 };
   }
@@ -113,7 +118,7 @@ export function usePlan(): PlanState {
   });
 
   const refresh = useCallback(async () => {
-    const applyPlan = ({ plan, userId, trialActive, trialExpired, trialDaysRemaining }: { plan: Plan; userId: string | null; trialActive: boolean; trialExpired: boolean; trialDaysRemaining: number }) => {
+    const applyPlan = ({ plan, userId, trialActive, trialExpired, trialDaysRemaining, mobileMoneyAvailable, billingProvider, basePlan }: { plan: Plan; userId: string | null; trialActive: boolean; trialExpired: boolean; trialDaysRemaining: number; mobileMoneyAvailable?:boolean; billingProvider?:string|null; basePlan?:Plan }) => {
       cachedUserId = userId;
       cachedPlan = plan;
       setState({
@@ -124,6 +129,7 @@ export function usePlan(): PlanState {
         trialActive,
         trialExpired,
         trialDaysRemaining,
+        mobileMoneyAvailable:mobileMoneyAvailable===true,billingProvider:billingProvider??null,basePlan:basePlan??"free",
       });
     };
 
@@ -131,7 +137,7 @@ export function usePlan(): PlanState {
       const result = await fetchPlanFromServer();
       applyPlan(result);
     } catch {
-      setState(s => ({ ...s, isLoading: false, trialActive: false, trialExpired: false, trialDaysRemaining: 0 }));
+      setState(s => ({ ...s, isLoading: false, trialActive: false, trialExpired: false, trialDaysRemaining: 0, mobileMoneyAvailable:false,billingProvider:null,basePlan:"free" }));
     }
 
     return;

@@ -9,12 +9,14 @@ on:
       - 'supabase/migrations/20261231174000_polar_committed_first_order.sql'
       - 'supabase/migrations/20261231182000_polar_refund_receipts.sql'
       - 'tests/billing/joint-provider-native.py'
+      - 'lib/billing/paystackPause.ts'
+      - 'app/api/billing/checkout/route.ts'
       - '.github/workflows/joint-billing-native.yml'
 permissions:
   contents: read
 jobs:
   joint-disposable-postgres:
-    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'test/current-founder-billing-portable-20261231' || github.head_ref == 'test/current-payment-240-commitment-20261231' || github.head_ref == 'test/polar-hostless-live-20261231')
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'test/current-founder-billing-portable-20261231' || github.head_ref == 'test/current-payment-240-commitment-20261231' || github.head_ref == 'test/polar-hostless-live-20261231' || github.head_ref == 'test/paystack-hostless-coexistence-20261231' || github.head_ref == 'test/integrated-ghana-paystack-20270101')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     services:
