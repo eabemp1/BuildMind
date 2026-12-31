@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import React, { act } from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot, hydrateRoot } from "react-dom/client";
+import { renderToString } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import { RecordedProgress } from "@/app/progress/components/RecordedProgress";
 
@@ -38,6 +39,25 @@ it("shows the first saved check-in, never displays another project's work, and h
     expect(host.textContent).toContain("No saved check-ins or dated reflections");
   } finally {
     await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("hydrates safely when the browser already knows an active project but the server does not", async () => {
+  const project = "11111111-1111-4111-8111-111111111111";
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ checkins: [], reflections: [] }))));
+  const host = document.createElement("div");
+  const onRecoverableError = vi.fn();
+  host.innerHTML = renderToString(<RecordedProgress projectId={null} />);
+  expect(host.textContent).toContain("Loading recorded work");
+  expect(host.textContent).not.toContain("Choose a project");
+  let root: ReturnType<typeof hydrateRoot> | undefined;
+  try {
+    await act(async () => { root = hydrateRoot(host, <RecordedProgress projectId={project} />, { onRecoverableError }); });
+    expect(onRecoverableError).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("No saved check-ins or dated reflections");
+  } finally {
+    if (root) await act(async () => root!.unmount());
     vi.unstubAllGlobals();
   }
 });
