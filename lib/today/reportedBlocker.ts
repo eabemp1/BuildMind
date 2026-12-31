@@ -58,6 +58,7 @@ export function latestReportedBlocker(
   rows: readonly Record<string, unknown>[],
   scope: { userId?: string; projectId?: string | null },
   now: Date,
+  actionReports: readonly Record<string, unknown>[] = [],
 ): ReportedBlockerRecovery | null {
   if (!scope.userId || !scope.projectId || !Number.isFinite(now.getTime())) return null;
   const latest = rows
@@ -67,6 +68,12 @@ export function latestReportedBlocker(
     .map(r => ({ row: r, at: Date.parse(r.created_at as string) }))
     .sort((a, b) => b.at - a.at || String(b.row.id).localeCompare(String(a.row.id)))[0];
   if (!latest || now.getTime() - latest.at > MAX_AGE_MS || latest.row.outcome !== "blocked") return null;
+  // The already-read operational action logs also carry exact-project completed reports.
+  // A later completion supersedes this older guidance, but does not prove the blocker resolved.
+  // Partial is deliberately excluded here: historical action logs map blocked to "partial".
+  if (actionReports.some(r => r.user_id === scope.userId && r.project_id === scope.projectId &&
+      r.outcome === "completed" && typeof r.created_at === "string" &&
+      Date.parse(r.created_at) > latest.at && Date.parse(r.created_at) <= now.getTime())) return null;
   const blocker = typeof latest.row.blocker === "string" ? latest.row.blocker.trim() : "";
   if (!blocker || ["-", "none", "n/a", "unknown"].includes(blocker.toLowerCase())) return null;
   const kind = classifyReportedBlocker(blocker);

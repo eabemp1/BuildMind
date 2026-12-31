@@ -26,12 +26,12 @@ export async function GET(request: Request) {
     // Service-role reads are scoped to BOTH the authenticated founder and exact project.
     // Only committed receipts; minimal display fields, no score payload or operation ID.
     const [checkins, reflections] = await Promise.all([
-      admin.from("today_checkin_receipts").select("day_key, task_title, outcome")
+      admin.from("today_checkin_receipts").select("day_key, task_title, outcome, created_at")
         .eq("user_id", user.userId).eq("project_id", projectId)
         .not("score_result", "is", null).not("task_title", "is", null)
         .order("day_key", { ascending: false }).order("created_at", { ascending: false })
         .order("operation_id", { ascending: false }).limit(RECORDED_PROGRESS_LIMIT),
-      admin.from("reflections").select("id, day_key, outcome, today_action, what_tried, what_happened, what_learned, blocker")
+      admin.from("reflections").select("id, day_key, outcome, today_action, what_tried, what_happened, what_learned, blocker, created_at")
         .eq("user_id", user.userId).eq("project_id", projectId)
         .not("day_key", "is", null)
         .order("day_key", { ascending: false }).order("created_at", { ascending: false })

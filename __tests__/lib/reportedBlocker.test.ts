@@ -88,3 +88,15 @@ describe("personalized deterministic decision and fallback", () => {
     expect(result.done_when).toBe(candidate.expected_evidence);
   });
 });
+
+it("retires older recovery on a later same-project completion report, never on ambiguous partial or foreign history", () => {
+  const completed = {user_id: scope.userId, project_id: scope.projectId, outcome:"completed", created_at:"2026-12-31T12:00:00Z"};
+  for (const report of [{...completed,project_id:"other"},{...completed,user_id:"other"},{...completed,project_id:null},{...completed,outcome:"partial"},{...completed,created_at:"2027-01-01T00:00:00Z"}])
+    expect(latestReportedBlocker([first],scope,NOW,[report])?.kind).toBe("no_reply");
+  expect(latestReportedBlocker([first],scope,NOW,[completed])).toBeNull();
+  const blocked = buildFounderIntelligenceState({...base,reflections:[first]});
+  const newer = buildFounderIntelligenceState({...base,reflections:[first],actionLogs:[completed],cachedDecision:{date:"2026-12-31",decision:blocked.decision}});
+  expect(newer.reported_blocker).toBeNull();
+  expect(newer.decision.recovery_key).toBe("");
+  expect(newer.decision.candidates.some(c=>c.id===BLOCKER_RECOVERY_ID)).toBe(false);
+});

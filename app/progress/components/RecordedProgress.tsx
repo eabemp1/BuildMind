@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { RecordedProgress as ProgressData } from "@/lib/recordedProgress";
+import { suggestedRecordedStep, type RecordedProgress as ProgressData } from "@/lib/recordedProgress";
 
 const linkStyle = { color: "var(--bm-text)", textDecoration: "underline", textUnderlineOffset: 3 };
 const rowStyle = { borderTop: "1px solid var(--bm-border)", padding: "11px 0", overflowWrap: "anywhere" } as const;
@@ -53,10 +53,7 @@ function ProjectProgress({ projectId }: { projectId: string }) {
   );
   // These are separate records; a reflection and check-in can describe the same action.
   // Never sum them, infer a pairing, or present them as verified results.
-  const newestCheckin = checkins[0];
-  const newestReflection = reflections[0];
-  const suggestedStep = newestReflection && (!newestCheckin || newestReflection.day >= newestCheckin.day)
-    ? newestReflection.suggestedStep : newestCheckin?.suggestedStep;
+  const suggestedStep = suggestedRecordedStep(state.data);
   return (
     <>
       {checkins.length > 0 && <div>

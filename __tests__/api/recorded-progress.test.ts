@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { recordedCheckins, recordedReflections, RECORDED_PROGRESS_LIMIT } from "@/lib/recordedProgress";
+import { recordedCheckins, recordedReflections, suggestedRecordedStep, RECORDED_PROGRESS_LIMIT } from "@/lib/recordedProgress";
 import { GET } from "@/app/api/progress/recorded/route";
 
 const mocks = vi.hoisted(() => ({ getUser: vi.fn(), admin: vi.fn() }));
@@ -11,8 +11,8 @@ const reflection = "22222222-2222-4222-8222-222222222222";
 const owner = "founder";
 const date = "2026-12-31";
 const request = (id = project) => new Request(`https://example.invalid/api/progress/recorded?projectId=${id}`);
-const savedCheckin = { day_key: date, task_title: "Interview one customer", outcome: "completed", operation_id: "internal", score_result: { confidential: true } };
-const savedReflection = { id: reflection, day_key: date, outcome: "blocked", today_action: "Test onboarding", blocker: "Could not reach a customer" };
+const savedCheckin = { created_at: "2026-12-31T14:00:00Z", day_key: date, task_title: "Interview one customer", outcome: "completed", operation_id: "internal", score_result: { confidential: true } };
+const savedReflection = { created_at: "2026-12-31T09:00:00Z", id: reflection, day_key: date, outcome: "blocked", today_action: "Test onboarding", blocker: "Could not reach a customer" };
 
 type Result = { data: unknown; error: unknown };
 function query(result: Result) {
@@ -106,4 +106,14 @@ describe("recorded progress shaping", () => {
     expect(recordedReflections([{ ...savedReflection, id: "bad" }, { ...savedReflection, day_key: null }])).toEqual([]);
     expect(recordedReflections([{ ...savedReflection, blocker: "", outcome: "completed" }])[0].note).toBeNull();
   });
+});
+
+it("prioritizes the later same-day report and does not guess when the time is unknown", () => {
+  const checkins = recordedCheckins([savedCheckin]);
+  const reflections = recordedReflections([savedReflection]);
+  expect(checkins[0].recordedAt).toBe("2026-12-31T14:00:00.000Z");
+  expect(reflections[0].recordedAt).toBe("2026-12-31T09:00:00.000Z");
+  expect(suggestedRecordedStep({ checkins, reflections })).toBe(checkins[0].suggestedStep);
+  expect(suggestedRecordedStep({ checkins: [{...checkins[0], recordedAt:null}], reflections })).toContain("Review the saved records");
+  expect(suggestedRecordedStep({ checkins:[], reflections })).toBe(reflections[0].suggestedStep);
 });

@@ -978,7 +978,7 @@ export function buildFounderIntelligenceState(rawInput: FounderIntelligenceInput
   };
 
   const reportedBlocker = project.id === input.projectId && project.user_id === input.userId
-    ? latestReportedBlocker(reflections, input, now) : null;
+    ? latestReportedBlocker(reflections, input, now, actionLogs) : null;
   const stateWithoutDecision = {
     execution_state: executionState,
     founder,
