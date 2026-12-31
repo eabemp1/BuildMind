@@ -27,7 +27,7 @@ const metadata = (v:unknown):Obj => {
   return obj(v);
 };
 export class PaymentHeld extends Error {
-  constructor(public readonly reason: string) { super("Paystack payment requires verification"); }
+  constructor(public readonly reason: string,public readonly ownedReference?:string) { super("Paystack payment requires verification"); }
 }
 const hold = (reason:string):never => { throw new PaymentHeld(reason); };
 
@@ -104,25 +104,42 @@ export async function initializeCommittedCheckout(ctx:ProviderConfig,args:{userI
   return {url:url.href,reference,amount:args.amount};
 }
 
+const momoHostedUrl=(raw:unknown):string|null=>typeof raw==="string"&&/^https:\/\/checkout[.]paystack[.]com\/[A-Za-z0-9_-]{5,200}$/.test(raw)?raw:null;
+async function existingMomoSession(ctx:ProviderConfig,owner:string,emailAddress:string):Promise<{url:string;reference:string;amount:number;existing:true}|null>{
+ const {data,error}=await createAdminClient().from("paystack_momo_commitments").select("reference,user_id,mode,email,amount_minor,currency,hosted_url").eq("mode",ctx.mode).eq("user_id",owner).is("consumed_at",null).maybeSingle();
+ if(error)return hold("receipt_store_unavailable");
+ if(!data)return null;
+ if(data.user_id!==owner||data.mode!==ctx.mode||data.email!==emailAddress||data.currency!=="GHS"||!momoReference(data.reference)||!cents(data.amount_minor))return hold("momo_commitment_mismatch");
+ const url=momoHostedUrl(data.hosted_url);
+ if(!url)throw new PaymentHeld("momo_existing_unbound",data.reference);
+ // This is the exact original already-issued reference. No network call or
+ // initialize/release here; UI tells customers to check if already debited.
+ return {url,reference:data.reference,amount:data.amount_minor,existing:true};
+}
 /** One-time GHS offer priced from the same exact server-owned monthly catalog.
  * Read catalog plan only; deliberately omit plan, invoice_limit, and auth code
  * from initialize so this cannot create a recurring subscription. */
-export async function initializeMomoCheckout(ctx:ProviderConfig,args:{userId:string;email:string;catalogPlanCode:string;amount:number;callback:string}):Promise<{url:string;reference:string;amount:number}> {
+export async function initializeMomoCheckout(ctx:ProviderConfig,args:{userId:string;email:string;catalogPlanCode:string;amount:number;callback:string}):Promise<{url:string;reference:string;amount:number;existing?:boolean}> {
   if(!momoCheckoutAdmitted())return hold("momo_paused");
   allowOwner(ctx,args.userId);
+  const prior=await existingMomoSession(ctx,args.userId,args.email);if(prior)return prior;
   const plan=await get(ctx,"/plan/"+encodeURIComponent(args.catalogPlanCode));
   if(plan.domain!==ctx.mode||plan.plan_code!==args.catalogPlanCode||plan.interval!=="monthly"||plan.currency!=="GHS"||plan.amount!==args.amount)return hold("plan_price_mismatch");
   const reference="bm-momo-"+crypto.randomUUID();
   const result=await rpc("reserve_paystack_momo",{p_user_id:args.userId,p_reference:reference,p_email:args.email,p_mode:ctx.mode,p_catalog_plan_code:args.catalogPlanCode,p_amount_minor:args.amount,p_currency:"GHS"});
-  if(result!=="reserved")return hold(result);
+  if(result!=="reserved"){if(result==="existing_attempt"){const prior=await existingMomoSession(ctx,args.userId,args.email);if(prior)return prior;}return hold(result);}
   let data:Obj;
   try{
     data=obj((await provider(ctx,"/transaction/initialize",{email:args.email,amount:args.amount,currency:"GHS",channels:["mobile_money"],reference,
       callback_url:args.callback,metadata:{user_id:args.userId,plan:"builder",payment_kind:"builder_calendar_month_momo",buildmind_commitment_reference:reference}})).data);
-  }catch{return hold("initialize_ambiguous");}
-  let url:URL;try{url=new URL(String(data.authorization_url??""));}catch{return hold("initialize_ambiguous");}
-  if(data.reference!==reference||url.origin!=="https://checkout.paystack.com"||url.username||url.password)return hold("initialize_ambiguous");
-  return {url:url.href,reference,amount:args.amount};
+  }catch{throw new PaymentHeld("initialize_ambiguous",reference);}
+  const url=momoHostedUrl(data.authorization_url);
+  if(data.reference!==reference||!url)throw new PaymentHeld("initialize_ambiguous",reference);
+  try{
+    const bound=await rpc("bind_paystack_momo_checkout",{p_user_id:args.userId,p_reference:reference,p_mode:ctx.mode,p_hosted_url:url});
+    if(!["bound","duplicate"].includes(bound))throw new PaymentHeld("initialize_ambiguous",reference);
+  }catch{throw new PaymentHeld("initialize_ambiguous",reference);}
+  return {url,reference,amount:args.amount};
 }
 
 type Transaction = {reference:string;tx:string;amount:number;customerCode:string;customerEmail:string;planCode:string|null;subscriptionCode:string|null;paidAt:string;meta:Obj;status:string};

@@ -27,6 +27,7 @@ export async function POST(req:NextRequest) {
     if(!config) return json({ok:false,error:PAYSTACK_VERIFICATION_PAUSED_MESSAGE},503);
     const result=momoReference(reference)?await readMomoReceipt(config,reference,user.id):await settleReference(config,reference,user.id);
     if(result==="applied"||result==="duplicate_active") return json({ok:true,plan:"builder",reference});
+    if(result==="pending"&&momoReference(reference))return json({ok:false,reference,error:"Waiting for verified payment confirmation. If your wallet was debited, do not pay again. Check again or contact support with this reference."},503);
     if(result==="test_recorded") return json({ok:true,test:true,reference,plan:"free",message:"Test receipt recorded; no live entitlement granted."});
     if(["duplicate","historical","revoked"].includes(result)) return json({ok:false,reference,error:"Payment recorded, but this is not a current paid period. Contact support; do not pay again."},409);
     return json({ok:false,error:PAYSTACK_VERIFICATION_PAUSED_MESSAGE},503);

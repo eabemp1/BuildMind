@@ -68,7 +68,7 @@ async function committedPaystack(user:{id:string;email:string},origin:string|nul
     if(momo){
       if(!momoCheckoutAdmitted())return json({error:"Mobile Money checkout is temporarily unavailable."},503);
       const result=await initializeMomoCheckout(cfg,{userId:user.id,email:user.email.trim().toLowerCase(),catalogPlanCode:quote.planCode,amount:quote.amount,callback:origin+"/upgrade"});
-      return json({url:result.url,reference:result.reference,plan:"builder",recurring:false,payment_method:"mobile_money",period:"calendar_month_utc",currency:"GHS",amount_minor:result.amount,tier,...(cfg.mode==="test"?{test:true}:{})});
+      return json({url:result.url,reference:result.reference,plan:"builder",recurring:false,payment_method:"mobile_money",period:"calendar_month_utc",...(result.existing?{existing:true}:{}),currency:"GHS",amount_minor:result.amount,tier,...(cfg.mode==="test"?{test:true}:{})});
     }
     const result=await initializeCommittedCheckout(cfg,{
       userId:user.id,email:user.email.trim().toLowerCase(),planCode:quote.planCode,amount:quote.amount,callback:origin+"/upgrade",
@@ -151,6 +151,8 @@ export async function POST(req:Request) {
     if(country!=="GH") return internationalHold();
     return await committedPaystack({id:user.id,email:user.email},callbackOrigin(),trustedGeo?country:"");
   } catch(err) {
+    if(err instanceof PaymentHeld&&err.ownedReference)
+      return json({hold:true,reference:err.ownedReference,error:"Your Mobile Money checkout needs verification. If your wallet was debited, do not pay again. Contact support with this reference."},409);
     if(err instanceof PaymentHeld && ["existing_attempt","existing_subscription","legacy_or_other_provider"].includes(err.reason))
       return json({hold:true,error:"An existing payment attempt or subscription needs verification. Please contact support rather than starting another payment."},409);
     if(err instanceof PaymentHeld && ["plan_price_mismatch","provider_unavailable","test_account"].includes(err.reason))

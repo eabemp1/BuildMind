@@ -16,6 +16,23 @@ export function recordedRevenue(subscriptions:Row[]){
  const active_builders=new Set(subscriptions.filter(r=>r.plan==="builder"&&typeof r.user_id==="string").map(r=>r.user_id)).size;
  return {mrr:null,active_builders,new_this_month:null,churned_this_month:null,trend:[] as {date:string;mrr:number}[]};
 }
+/** Ghana Monday boundary. This counts only verified distinct MoMo purchasers,
+ * including manual renewals; not MRR, first-ever payer, or all-provider totals. */
+export function verifiedMomoPayers(rows:Row[]|null,eligible:Set<string>,now:number):number|null{
+ if(rows===null)return null;
+ const d=new Date(now),day=Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate());
+ const week=day-((d.getUTCDay()+6)%7)*DAY,owners=new Set<string>(),seen=new Set<string>();
+ for(const r of rows){
+   const paid=ts(r.paid_at);
+   if(r.mode!=="live"||r.currency!=="GHS"||typeof r.user_id!=="string"||typeof r.reference!=="string"||
+     !/^bm-momo-[0-9a-f-]{36}$/.test(r.reference)||seen.has(r.reference)||paid===null||paid<week||paid>now||
+     !Number.isSafeInteger(r.amount_minor)||Number(r.amount_minor)<=0||
+     (r.revoked_at!==null&&(ts(r.revoked_at)===null||Number(ts(r.revoked_at))<paid)))return null;
+   seen.add(r.reference);
+   if(r.revoked_at===null&&eligible.has(r.user_id))owners.add(r.user_id);
+ }
+ return owners.size;
+}
 export function recordedQuality(rows:Row[]|null,now:number){
  const eligible=(rows??[]).filter(r=>{const t=ts(r.created_at);return t!==null&&t<=now&&t>=now-30*DAY;});
  const entries=eligible.filter(r=>r.verdict==="pass"||r.verdict==="fail");

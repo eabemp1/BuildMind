@@ -28,7 +28,7 @@ migration application or charges were performed while developing this candidate.
   integer amount persisted before one initialization via `channels:["mobile_money"]`
   and no plan/authorization/invoice-limit parameters. Uncertain/abandoned
   initialization remains reserved until provider-verified irreversible expiry
-  is qualified; no risky automatic timeout release. Support must reconcile.
+  is qualified; no risky automatic timeout release. Support must reconcile. A strictly validated hosted URL is bound once to the exact owner/reference before disclosure. Reopening an existing bound checkout resumes only that session and exact price, never initializes a second payment. If its result is ambiguous/unbound, show the owner their support reference and keep the hold. Hosted URLs are omitted from data export.
 - No operation can create live access via callback or pending/failed response.
   Only authenticated signed charge.success plus same-reference verified provider
   response and immutable commitment project a month. Callback checks receipt and
@@ -62,9 +62,7 @@ migration application or charges were performed while developing this candidate.
   production or the existing Polar fixture. Use official test details and
   examine actual hosted payment instrument/channel shape, exact plan quote,
   provider signature, shadow receipt, duplicate, callback, pending/failure,
-  full refund, both refund orderings and expiry. If Paystack lacks a supported
-  Ghana MoMo Test Mode instrument, keep live disabled; do not pay real money
-  to compensate. No user financial credentials should enter logs.
+  full refund, both refund orderings and expiry. The official Ghana Test Mode guide documents an MTN MoMo test number without PIN/OTP: https://paystack.com/docs/v2/gh/developer-tools/integration/test-payments. Use only Test Mode; do not pay real money to compensate for a fixture failure. No user financial credentials should enter logs.
 - Actual live ingress, merchant product/pricing and MoMo-enabled channel must
   be verified. Only after these and real Test Mode lifecycle are verified:
   `BUILDMIND_PAYSTACK_MOMO_LIFECYCLE_QUALIFIED=1`, separate
@@ -72,8 +70,5 @@ migration application or charges were performed while developing this candidate.
   `BUILDMIND_PAYSTACK_MOMO_CHECKOUT=1` with separate owner approval.
   Existing qualified Paystack production processing and emergency gates from
   #247 must also be valid; recurring card checkout flag is independent.
-- A separate operator workflow must reconcile stranded unsuccessful checkout
-  references using provider-confirmed terminal evidence; automatic abandonment
-  release remains off. Genuine live paid-user growth metrics should count
-  net-positive verified MoMo receipts, never browser callback/test fixtures,
-  before calling this a revenue conversion.
+- Before live enablement, qualify an abandoned/failed checkout with a provider-confirmed, irreversible terminal outcome and operator recovery path. Paystack's transaction status and hosted checkout docs do not establish that an abandoned/failed reference cannot later be resumed or settle asynchronously. The merchant-level session timeout is configurable (and can be zero); timeout elapsed alone is not proof of the exact reference's irreversible final outcome. Do not infer cancellation from UI closure, timer, failed attempt, 404, or pending state. See https://paystack.com/docs/v2/payments/concepts/transaction-statuses and https://paystack.com/docs/v2/api/integration and https://docs-v2.paystack.com/api/errors/transaction/. Until an exact isolated provider evidence contract is proven, never automatically release an unpaid reference; users may resume the same bound session or contact support. A verified full refund already proves terminal paid reversal and can permit a new MoMo month.
+- The private revenue tab reports a separate, distinct count of eligible live MoMo payers this week (Ghana Monday UTC), including renewals and excluding QA/test/revoked receipts; any incomplete source stays unknown. It is not MRR, and not a cross-provider first-time payer metric. Total first-live payer/conversion remains unknown until complete historic, matched cross-provider ledger evidence exists. Account export contains own commitments (without hosted URL), receipts and adjustments; no payment authentication details are stored.

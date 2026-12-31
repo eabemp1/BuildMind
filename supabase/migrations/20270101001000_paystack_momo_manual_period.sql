@@ -14,7 +14,11 @@ CREATE TABLE public.paystack_momo_commitments (
   currency text NOT NULL CHECK(currency='GHS'),
   offer text NOT NULL DEFAULT 'builder_calendar_month' CHECK(offer='builder_calendar_month'),
   reserved_at timestamptz NOT NULL DEFAULT now(),
-  consumed_at timestamptz
+  consumed_at timestamptz,
+  hosted_url text CHECK(hosted_url ~ '^https://checkout[.]paystack[.]com/[A-Za-z0-9_-]{5,200}$'),
+  bound_at timestamptz,
+  UNIQUE(mode,hosted_url),
+  CHECK((hosted_url IS NULL)=(bound_at IS NULL))
 );
 CREATE UNIQUE INDEX paystack_momo_one_open ON public.paystack_momo_commitments(mode,user_id) WHERE consumed_at IS NULL;
 CREATE INDEX paystack_momo_commitments_owner ON public.paystack_momo_commitments(user_id);
@@ -111,6 +115,23 @@ BEGIN
   INSERT INTO public.paystack_momo_commitments(reference,user_id,mode,email,catalog_plan_code,amount_minor,currency)
   VALUES(p_reference,p_user_id,p_mode,p_email,p_catalog_plan_code,p_amount_minor,p_currency);
   RETURN 'reserved';
+END $$;
+
+-- Bind once before disclosing a hosted URL. A previously issued, unconsumed
+-- session may be resumed by the exact owner, never replaced by a new attempt.
+CREATE FUNCTION public.bind_paystack_momo_checkout(p_user_id uuid,p_reference text,p_mode text,p_hosted_url text)
+RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
+DECLARE c public.paystack_momo_commitments%ROWTYPE;
+BEGIN
+  IF p_user_id IS NULL OR p_reference IS NULL OR p_mode IS NULL OR p_mode NOT IN ('live','test')
+    OR p_hosted_url IS NULL OR p_hosted_url !~ '^https://checkout[.]paystack[.]com/[A-Za-z0-9_-]{5,200}$'
+    THEN RETURN 'invalid'; END IF;
+  PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('paystack-user:'||p_user_id::text,0));
+  SELECT * INTO c FROM public.paystack_momo_commitments WHERE mode=p_mode AND reference=p_reference FOR UPDATE;
+  IF c.user_id IS DISTINCT FROM p_user_id OR c.consumed_at IS NOT NULL THEN RETURN 'ownership_mismatch'; END IF;
+  IF c.hosted_url IS NOT NULL THEN RETURN CASE WHEN c.hosted_url=p_hosted_url THEN 'duplicate' ELSE 'ownership_mismatch' END; END IF;
+  UPDATE public.paystack_momo_commitments SET hosted_url=p_hosted_url,bound_at=now() WHERE reference=p_reference;
+  RETURN 'bound';
 END $$;
 
 -- Defense in depth for recurring receipt collisions: both paths share the
@@ -268,10 +289,12 @@ END $$;
 CREATE TRIGGER guard_momo_subscription_write BEFORE INSERT OR UPDATE ON public.subscriptions
   FOR EACH ROW EXECUTE FUNCTION public.guard_momo_subscription_write();
 REVOKE EXECUTE ON FUNCTION public.reserve_paystack_momo(uuid,text,text,text,text,integer,text),
+ public.bind_paystack_momo_checkout(uuid,text,text,text),
  public.apply_paystack_momo_event(text,text,text,text,text,integer,text,timestamptz,uuid,text,text,integer,timestamptz),
  public.guard_momo_against_other_checkout(),public.guard_momo_receipt_collision(),public.guard_momo_subscription_write()
  FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.reserve_paystack_momo(uuid,text,text,text,text,integer,text),
+ public.bind_paystack_momo_checkout(uuid,text,text,text),
  public.apply_paystack_momo_event(text,text,text,text,text,integer,text,timestamptz,uuid,text,text,integer,timestamptz)
  TO service_role;
 COMMIT;

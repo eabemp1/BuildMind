@@ -50,7 +50,7 @@ export default function UpgradePage() {
   const [payInGhs, setPayInGhs] = useState(false);
   const [useMomo,setUseMomo]=useState(false);
   const [momoAvailable,setMomoAvailable]=useState(false);
-  const [quote, setQuote] = useState<{ url: string; amount: number; test: boolean; currency:"GHS"|"USD"; momo?:boolean } | null>(null);
+  const [quote, setQuote] = useState<{ url: string; amount: number; test: boolean; currency:"GHS"|"USD"; momo?:boolean; existing?:boolean } | null>(null);
   const [polarReturn,setPolarReturn]=useState(false);
   const [callbackRef, setCallbackRef] = useState<string | null>(null);
   const [callbackChecked, setCallbackChecked] = useState(false);
@@ -139,7 +139,7 @@ export default function UpgradePage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ plan: "builder", ...(payInGhs ? { country: "GH" } : {}), ...(payInGhs&&useMomo ? {payment_method:"mobile_money"} : {}) }),
       });
-      const data = await res.json() as { url?: string; error?: string; hold?: boolean; amount_minor?: number; currency?: string; test?: boolean; recurring?:boolean; payment_method?:string; period?:string };
+      const data = await res.json() as { url?: string; error?: string; hold?: boolean; amount_minor?: number; currency?: string; test?: boolean; recurring?:boolean; payment_method?:string; period?:string; existing?:boolean; reference?:string };
       responseSeen = true;
       if (res.ok && data.url) {
         const destination = new URL(data.url);
@@ -149,7 +149,7 @@ export default function UpgradePage() {
             setPaymentHeld(true);
             throw new Error("Checkout price could not be confirmed. Do not start another payment; contact support.");
           }
-          setQuote({ url: destination.href, amount: data.amount_minor!, test: data.test === true,currency:"GHS",momo:useMomo });
+          setQuote({ url: destination.href, amount: data.amount_minor!, test: data.test === true,currency:"GHS",momo:useMomo,existing:data.existing===true });
         } else {
           const expected=data.test===true?"https://sandbox.polar.sh":"https://polar.sh";
           if(useMomo||destination.origin!==expected||destination.username||destination.password||
@@ -160,7 +160,7 @@ export default function UpgradePage() {
         }
       } else {
         if (res.status === 409 || data.hold) setPaymentHeld(true);
-        throw new Error(data.error ?? "Failed to start checkout");
+        throw new Error((data.error ?? "Failed to start checkout")+(typeof data.reference==="string"&&/^bm-momo-[0-9a-f-]{36}$/.test(data.reference)?` Reference: ${data.reference}`:""));
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Checkout could not be confirmed. Do not start another payment; contact support.");
@@ -280,7 +280,7 @@ export default function UpgradePage() {
           )}
           {quote && (
             <p role="status" style={{ fontSize: 13, color: "var(--bm-text2)", marginBottom: 12 }}>
-              {quote.test ? "Test checkout amount (no live entitlement):" : "Verified monthly catalog price:"} {quote.currency} {(quote.amount / 100).toFixed(2)}. {quote.currency==="USD"?"Applicable taxes are shown by Polar. ":""}{quote.momo?" One calendar month from verified payment (UTC); no automatic renewal. ":" "}Continue only if this amount is correct.
+              {quote.existing?"Your existing Mobile Money checkout:":quote.test ? "Test checkout amount (no live entitlement):" : "Verified monthly catalog price:"} {quote.currency} {(quote.amount / 100).toFixed(2)}. {quote.currency==="USD"?"Applicable taxes are shown by Polar. ":""}{quote.momo?" One calendar month from verified payment (UTC); no automatic renewal. ":" "}{quote.existing?"This is the same payment reference; do not pay again if your wallet was already debited. ":""}Continue only if this amount is correct.
             </p>
           )}
           <button
@@ -297,7 +297,7 @@ export default function UpgradePage() {
             {loading
               ? <><Loader2 size={16} className="animate-spin" /> {callbackRef||polarReturn ? "Verifying payment..." : "Preparing checkout..."}</>
               : callbackRef ? "Verify previous payment" : polarReturn ? "Check payment status" : paymentHeld ? "Payment held for verification"
-              : quote ? <>Continue to {quote.currency==="USD"?"Polar":"Paystack"} <ArrowRight size={14} /></> : <><Zap size={15} /> Upgrade to Builder <ArrowRight size={14} /></>}
+              : quote ? <>{quote.existing?"Resume same Paystack checkout":`Continue to ${quote.currency==="USD"?"Polar":"Paystack"}`} <ArrowRight size={14} /></> : <><Zap size={15} /> Upgrade to Builder <ArrowRight size={14} /></>}
           </button>
 
           <div style={{ display: "flex", alignItems: "center", justifyContent: "center",

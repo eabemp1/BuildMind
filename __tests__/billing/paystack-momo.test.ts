@@ -36,7 +36,7 @@ describe("one-time MoMo checkout independently fenced",()=>{
   F.getUser.mockResolvedValue({data:{user:null},error:null});expect((await pay()).status).toBe(401);expect(F.fetchMock).not.toHaveBeenCalled();
  });
  it("exact standard price, no plan or auth debit, shared reservation before initialize",async()=>{
-  F.rpc.mockResolvedValueOnce({data:"reserved",error:null});
+  F.rpc.mockResolvedValueOnce({data:"reserved",error:null}).mockResolvedValueOnce({data:"bound",error:null});
   const r=await pay();expect(r.status).toBe(200);expect(await r.json()).toMatchObject({currency:"GHS",amount_minor:44500,payment_method:"mobile_money",period:"calendar_month_utc",recurring:false});
   expect(F.rpc).toHaveBeenCalledWith("reserve_paystack_momo",expect.objectContaining({p_amount_minor:44500,p_mode:"live",p_catalog_plan_code:"PLN_fixture"}));
   expect(F.calls[1].body).toMatchObject({channels:["mobile_money"],currency:"GHS",amount:44500,metadata:{user_id:F.USER,plan:"builder",payment_kind:"builder_calendar_month_momo"}});
@@ -44,9 +44,23 @@ describe("one-time MoMo checkout independently fenced",()=>{
   expect(F.rpc.mock.invocationCallOrder[0]).toBeLessThan(F.fetchMock.mock.invocationCallOrder[1]);
  });
  it("card checkout stays closed independently, MoMo can be qualified separately",async()=>{
-  vi.stubEnv("BUILDMIND_PAYSTACK_LIVE_CHECKOUT","0");F.rpc.mockResolvedValueOnce({data:"reserved",error:null});
+  vi.stubEnv("BUILDMIND_PAYSTACK_LIVE_CHECKOUT","0");F.rpc.mockResolvedValueOnce({data:"reserved",error:null}).mockResolvedValueOnce({data:"bound",error:null});
   expect((await pay()).status).toBe(200);
   expect((await checkout(F.req("/api/billing/checkout",{country:"GH"},F.portableHostHeaders(true)))).status).toBe(503);
+ });
+ it("resumes only the identical bound reference and price, without provider calls",async()=>{
+  seed({hosted_url:"https://checkout.paystack.com/fixture"});
+  const r=await pay();expect(await r.json()).toMatchObject({existing:true,reference:REF,amount_minor:44500,url:"https://checkout.paystack.com/fixture",recurring:false});
+  expect(F.fetchMock).not.toHaveBeenCalled();expect(F.rpc).not.toHaveBeenCalled();
+ });
+ it("ambiguous unbound reference remains held and displays owned support reference",async()=>{
+  seed({hosted_url:null});const r=await pay();expect(r.status).toBe(409);expect(await r.json()).toMatchObject({hold:true,reference:REF});
+  expect(F.fetchMock).not.toHaveBeenCalled();expect(F.rpc).not.toHaveBeenCalled();
+ });
+ it("never exposes an unbound hosted URL, never initializes twice",async()=>{
+  F.rpc.mockResolvedValueOnce({data:"reserved",error:null}).mockResolvedValueOnce({data:null,error:{message:"fixture bind failed"}});
+  const r=await pay();expect(r.status).toBe(409);expect(await r.json()).not.toHaveProperty("url");
+  expect(F.calls.map(c=>c.path)).toEqual(["/plan/PLN_fixture","/transaction/initialize"]);
  });
  it("reservation failure holds without initialize, no retry",async()=>{
   F.rpc.mockResolvedValueOnce({data:"existing_attempt",error:null});expect((await pay()).status).toBe(409);expect(F.calls.map(c=>c.path)).toEqual(["/plan/PLN_fixture"]);
@@ -102,7 +116,7 @@ describe("one-time access isolation",()=>{
   F.isolatedPaystackTestEnv();vi.stubEnv("BUILDMIND_PAYSTACK_MOMO_TEST","0");
   const req=()=>F.testBrowserRequest("/api/billing/checkout",{country:"GH",payment_method:"mobile_money"});
   expect((await checkout(req())).status).toBe(503);expect(F.fetchMock).not.toHaveBeenCalled();
-  vi.stubEnv("BUILDMIND_PAYSTACK_MOMO_TEST","1");F.rpc.mockResolvedValueOnce({data:"reserved",error:null});
+  vi.stubEnv("BUILDMIND_PAYSTACK_MOMO_TEST","1");F.rpc.mockResolvedValueOnce({data:"reserved",error:null}).mockResolvedValueOnce({data:"bound",error:null});
   F.fetchMock.mockResolvedValueOnce(F.response({domain:"test",plan_code:"PLN_fixture",currency:"GHS",interval:"monthly",amount:44500}));
   const r=await checkout(req());expect(r.status).toBe(200);expect(await r.json()).toMatchObject({test:true,recurring:false,payment_method:"mobile_money"});
   expect(F.rpc).toHaveBeenCalledWith("reserve_paystack_momo",expect.objectContaining({p_mode:"test",p_user_id:F.USER}));

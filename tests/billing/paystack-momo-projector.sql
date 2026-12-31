@@ -13,6 +13,11 @@ CREATE FUNCTION pg_temp.event(n integer,r integer,tx integer,k text DEFAULT 'cha
 INSERT INTO auth.users(id,email) SELECT pg_temp.uid(n),'fixture'||n||'@example.invalid' FROM generate_series(1,15)n;
 SELECT pg_temp.eq(pg_temp.reserve(1,101),'reserved','first exact commitment');
 SELECT pg_temp.eq(pg_temp.reserve(1,102),'existing_attempt','one open commitment');
+SELECT pg_temp.eq(public.bind_paystack_momo_checkout(pg_temp.uid(2),pg_temp.ref(101),'live','https://checkout.paystack.com/fixture'),'ownership_mismatch','no cross-owner bind');
+SELECT pg_temp.eq(public.bind_paystack_momo_checkout(pg_temp.uid(1),pg_temp.ref(101),'live','https://evil.invalid/fixture'),'invalid','exact checkout URL only');
+SELECT pg_temp.eq(public.bind_paystack_momo_checkout(pg_temp.uid(1),pg_temp.ref(101),'live','https://checkout.paystack.com/fixture'),'bound','bind exact hosted session');
+SELECT pg_temp.eq(public.bind_paystack_momo_checkout(pg_temp.uid(1),pg_temp.ref(101),'live','https://checkout.paystack.com/fixture'),'duplicate','identical resume binding is idempotent');
+SELECT pg_temp.eq(public.bind_paystack_momo_checkout(pg_temp.uid(1),pg_temp.ref(101),'live','https://checkout.paystack.com/other'),'ownership_mismatch','cannot replace hosted session');
 -- Canonical existing reservations cannot race the pending MoMo.
 DO $$ BEGIN
   BEGIN PERFORM public.reserve_paystack_checkout(pg_temp.uid(1),'bm-'||pg_temp.uid(111),'fixture1@example.invalid','live','PLN_fixture',44500,'GHS');
@@ -72,6 +77,15 @@ INSERT INTO subscriptions(user_id,plan,status,provider) VALUES(pg_temp.uid(7),'b
 SELECT pg_temp.eq(pg_temp.reserve(7,701),'legacy_or_other_provider','legacy billing state untouched');
 INSERT INTO subscriptions(user_id,plan,status,provider) VALUES(pg_temp.uid(8),'builder','active','polar');
 SELECT pg_temp.eq(pg_temp.reserve(8,801),'legacy_or_other_provider','Polar state untouched');
+SELECT pg_temp.eq(pg_temp.reserve(10,1001),'reserved','paid expiry fixture');
+SELECT pg_temp.eq(pg_temp.event(10,1001,1001),'applied','first current paid month');
+-- Fixture clock advancement only: move exact canonical period and receipt
+-- into the past before attempting a second manual checkout.
+UPDATE paystack_momo_receipts SET paid_at=now()-interval '2 months',period_end=now()-interval '1 month' WHERE reference=pg_temp.ref(1001);
+UPDATE subscriptions s SET current_period_start=r.paid_at,current_period_end=r.period_end FROM paystack_momo_receipts r WHERE s.provider_reference=r.reference AND r.reference=pg_temp.ref(1001);
+SELECT pg_temp.eq(pg_temp.reserve(10,1002),'reserved','expired canonical MoMo permits renewal');
+SELECT pg_temp.eq(pg_temp.event(10,1002,1002),'applied','manual renewal after expiry projects new exact period');
+SELECT pg_temp.eq((SELECT provider_reference FROM subscriptions WHERE user_id=pg_temp.uid(10)),pg_temp.ref(1002),'canonical renewal points only to new receipt');
 SELECT pg_temp.eq(pg_temp.reserve(9,901),'reserved','collision candidate');
 SELECT pg_temp.eq(pg_temp.event(9,901,2),'ownership_mismatch','recorded transaction cannot bind a new owner');
 SELECT pg_temp.eq(has_function_privilege('authenticated','public.apply_paystack_momo_event(text,text,text,text,text,integer,text,timestamptz,uuid,text,text,integer,timestamptz)','EXECUTE')::text,'false','authenticated cannot invoke projector');
