@@ -23,7 +23,7 @@ for(const label of ["A","B"]){
   const user={id:userId,aud:"authenticated",role:"authenticated",email:label.toLowerCase()+"@fixture.invalid",app_metadata:{provider:"email"},user_metadata:{onboarding_completed:true,plan:"free"},created_at:at,updated_at:at,is_anonymous:false,identities:[]};
   const item={id:itemId,user_id:userId,project_id:projectId,kind:"survey",title:"Fixture "+label+" survey",status:"draft",updated_at:at,payload:{questions:["What did you learn?"]}};
   scopes.set(label,{userId,projectId,itemId,experimentId,demandId,milestoneId,action,user,reflectionId});
-  rows.projects.push({id:projectId,user_id:userId,name:"Fixture "+label+" project",title:"Fixture "+label+" project",description:"Synthetic isolated project",problem:"Confirm a customer need",target_users:"Independent café owners",startup_stage:"Validation",created_at:at,updated_at:at});
+  rows.projects.push({id:projectId,user_id:userId,name:"Fixture "+label+" project",title:"Fixture "+label+" project",description:"Independent booking workflow product",problem:"Confirm a customer need",target_users:"Independent café owners",startup_stage:"Validation",created_at:at,updated_at:at});
   rows.today_checkin_receipts.push(
     {user_id:userId,project_id:projectId,operation_id:randomUUID(),day_key:at.slice(0,10),created_at:at,task_title:"Fixture "+label+" saved customer action",outcome:"completed",score_result:{secret_stored_payload:"DO NOT DISPLAY"}},
     {user_id:userId,project_id:projectId,operation_id:randomUUID(),day_key:at.slice(0,10),created_at:at,task_title:"Fixture "+label+" uncommitted receipt",outcome:"completed",score_result:null}
@@ -31,8 +31,9 @@ for(const label of ["A","B"]){
   rows.reflections.push({id:reflectionId,user_id:userId,project_id:projectId,created_at:at,day_key:at.slice(0,10),outcome:"blocked",today_action:"Fixture "+label+" customer test",blocker:"Nobody replied",what_tried:"One question",what_happened:"",what_learned:""});
   rows.work_items.push(item);
   rows.prepared_work.push({id:randomUUID(),user_id:userId,project_id:projectId,kind:"outreach",task_text:"Fixture "+label+" draft",status:"prepared",outcome:null,updated_at:at,title:"Fixture "+label+" draft"});
-  rows.customer_experiments.push({id:experimentId,user_id:userId,project_id:projectId,milestone_id:milestoneId,status:"running",stage:"Validation",goal:"Fixture "+label+" experiment",created_at:at,updated_at:at});
-  rows.experiment_events.push({id:randomUUID(),experiment_id:experimentId,user_id:userId,who:"Fixture "+label+" interviewee",kind:"sent",detail:"Synthetic signed-in fixture",created_at:at,synthetic:false,corrects_id:null});
+  rows.customer_experiments.push({id:experimentId,user_id:userId,project_id:projectId,milestone_id:milestoneId,status:label==="A"?"decided":"running",decision:label==="A"?"stop":null,decision_note:label==="A"?"The private result did not support the hypothesis.":"",stage:"Validation",goal:"Fixture "+label+" experiment",created_at:at,updated_at:at});
+  rows.experiment_events.push({id:randomUUID(),experiment_id:experimentId,user_id:userId,who:"Fixture "+label+" interviewee",kind:"sent",detail:"Synthetic signed-in fixture",created_at:at,synthetic:false,corrects_id:null,work_item_id:null,conversation_person_id:null});
+  if(label==="A") rows.experiment_events.push({id:randomUUID(),experiment_id:experimentId,user_id:userId,who:"Fixture private interviewee",kind:"interview_completed",detail:"Fixture private interview note",created_at:at,synthetic:false,corrects_id:null,work_item_id:null,conversation_person_id:null});
   rows.milestones.push({id:milestoneId,user_id:userId,project_id:projectId,title:"Fixture "+label+" milestone",stage:"Validation",status:"in_progress",is_completed:false,order_index:1});
   rows.demand_runs.push({id:demandId,user_id:userId,project_id:projectId,status:"done",created_at:at,input:{country:"Ghana",city:"Accra",customer:"Independent café owners",problem:"Learn existing process"},result:{headline:"Fixture "+label+" demand",signals:[]},error:null});
   rows.user_behavior_state.push({user_id:userId,key:"active_project_id",value:projectId,updated_at:at},{user_id:userId,key:"today_action_cache",value:{projectId,date:at.slice(0,10),data:{action}},updated_at:at});
@@ -145,6 +146,17 @@ async function recorded(label){
   assert.equal((await call("/api/progress/recorded?projectId="+other.projectId,cookies[label],label+" foreign Progress")).status,404);
   assert.equal((await call("/api/progress/recorded?projectId=all",cookies[label],label+" invalid Progress")).status,400);
 }
+async function evidenceMilestones(label){
+  const own=scopes.get(label),other=scopes.get(label==="A"?"B":"A");
+  const path="/api/progress/milestones?projectId="+own.projectId;
+  const response=await call(path,cookies[label],label+" evidence milestones");
+  const result=ok(response,"evidence milestones");
+  assert.equal(response.headers["cache-control"],"private, no-store");
+  assert.deepEqual(result,label==="A"?{state:"available",interview:{recordedAt:at},decision:{decision:"stop"}}:{state:"available",interview:null,decision:null});
+  for(const secret of ["private interviewee","private interview note","private result","decision_note",other.experimentId,other.userId])assert.ok(!JSON.stringify(result).includes(secret));
+  assert.equal((await call("/api/progress/milestones?projectId="+other.projectId,cookies[label],label+" foreign evidence milestones")).status,404);
+  assert.equal((await call("/api/progress/milestones?projectId=all",cookies[label],label+" invalid evidence milestones")).status,400);
+}
 function call(path,cookieHeader,label,timeout=30000){
   assert.ok(path.startsWith("/")&&!path.startsWith("//"));
   return new Promise((resolve,reject)=>{
@@ -188,6 +200,8 @@ try{
   assert.equal((await call("/api/work/items",cookies.tampered,"bad signed cookie")).status,401);
   assert.equal((await call("/api/progress/recorded?projectId="+scopes.get("A").projectId,null,"anonymous Progress")).status,401);
   assert.equal((await call("/api/progress/recorded?projectId="+scopes.get("A").projectId,cookies.tampered,"tampered Progress")).status,401);
+  assert.equal((await call("/api/progress/milestones?projectId="+scopes.get("A").projectId,null,"anonymous milestone")).status,401);
+  assert.equal((await call("/api/progress/milestones?projectId="+scopes.get("A").projectId,cookies.tampered,"tampered milestone")).status,401);
   console.log("PASS anonymous and tampered cookie rejection");
   for(const label of ["A","B"]){
     const own=scopes.get(label),other=scopes.get(label==="A"?"B":"A");
@@ -195,12 +209,19 @@ try{
       const r=await call(path,cookies[label],label+" HTML "+path.split("/")[1],45000);
       assert.equal(r.status,200,"Signed-in page "+path.split("/")[1]);assert.ok(r.headers["content-type"]?.includes("text/html"));assert.ok(r.body.length>1000);
     }
-    await saved(label);await work(label);await experiment(label);await demand(label);await recorded(label);
+    await saved(label);await work(label);await experiment(label);await demand(label);await recorded(label);await evidenceMilestones(label);
     assert.equal((await call("/api/work/items?id="+other.itemId,cookies[label],label+" foreign Work")).status,404);
     assert.deepEqual(ok(await call("/api/experiments?projectId="+other.projectId,cookies[label],label+" foreign Experiment"),"foreign experiment").experiments,[]);
     assert.equal(ok(await call("/api/demand?projectId="+other.projectId,cookies[label],label+" foreign Demand"),"foreign demand").run,null);
   }
-  console.log("PASS two synthetic signed-in accounts, 14 real page HTML routes, owner/project-specific saved Today and Work/Experiment/Demand/Recorded Progress reads");
+  // Toggle only the in-memory fixture mode and correction chain; no app writes.
+  const a=scopes.get("A"),b=scopes.get("B");
+  rows.user_behavior_state.push({user_id:b.userId,key:"test_mode",value:{on:true},updated_at:at});
+  assert.deepEqual(ok(await call("/api/progress/milestones?projectId="+b.projectId,cookies.B,"test-mode milestone"),"test-mode milestone"),{state:"inactive",interview:null,decision:null});
+  const interview=rows.experiment_events.find(e=>e.experiment_id===a.experimentId&&e.kind==="interview_completed");
+  rows.experiment_events.push({...interview,id:randomUUID(),kind:"retracted",corrects_id:interview.id});
+  assert.deepEqual(ok(await call("/api/progress/milestones?projectId="+a.projectId,cookies.A,"retracted milestone"),"retracted milestone"),{state:"available",interview:null,decision:null});
+  console.log("PASS two synthetic signed-in accounts, 14 real page HTML routes; exact owner/project milestones, private/no-store, explicit test mode, effective retraction and no invented outcomes");
   for(let n=0;n<3;n++)await Promise.all([saved("A"),work("B"),experiment("A"),recorded("B")]);
   assert.ok(authSuccess>0,"Actual Auth endpoint was exercised");
   // The auth client may reject the bad JWT locally via JWKS or via GET /user;
