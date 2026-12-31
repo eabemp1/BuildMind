@@ -1,0 +1,37 @@
+name: Joint billing phased DDL safety only
+on:
+  push:
+    branches: [test/joint-billing-phased-ddl-20261231]
+permissions:
+  contents: read
+jobs:
+  phased-ddl:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: fixture_only
+          POSTGRES_DB: buildmind_joint_billing_fixture
+        ports: [5432:5432]
+        options: >-
+          --health-cmd "pg_isready -U fixture -d buildmind_joint_billing_fixture"
+          --health-interval 3s --health-timeout 3s --health-retries 15
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGDATABASE: buildmind_joint_billing_fixture
+      PGUSER: fixture
+      PGPASSWORD: fixture_only
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Disposable baseline and actual phased migrations with legacy marker and joint lock proof
+        run: |
+          test "$PGDATABASE" = buildmind_joint_billing_fixture
+          psql -X -v ON_ERROR_STOP=1 -f tests/billing/paystack-fixture.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20260520000002_subscriptions_table.sql
+          python3 tests/billing/phased-ddl-test-only.py
