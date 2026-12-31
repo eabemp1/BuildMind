@@ -74,8 +74,9 @@ export async function POST(req:Request) {
         if(!uuid(checkout.id)||checkout.productId!==productId||checkout.externalCustomerId!==user.id||
           checkout.metadata?.buildmind_attempt_id!==attemptId||checkout.amount!==amount||
           checkout.currency.toUpperCase()!=="USD"||checkout.allowTrial!==false||checkout.allowDiscountCodes!==false||
+          checkout.discountId!==null||checkout.discountAmount!==0||checkout.netAmount!==amount||
           checkout.status!=="open"||checkoutUrl.protocol!=="https:"||checkoutUrl.username||checkoutUrl.password||
-          !["sandbox.polar.sh","polar.sh","checkout.polar.sh"].includes(checkoutUrl.hostname)) return uncertain();
+          checkoutUrl.origin!=="https://sandbox.polar.sh"||!checkoutUrl.pathname.startsWith("/checkout/")) return uncertain();
         const {data:bound,error:bindError}=await admin.rpc("bind_polar_checkout",{
           p_user_id:user.id,p_attempt_id:attemptId,p_mode:"test",p_product_id:productId,p_checkout_id:checkout.id,
         });
