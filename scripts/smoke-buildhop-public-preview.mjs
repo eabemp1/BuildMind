@@ -7,7 +7,15 @@ const port = 3018;
 const base = `http://127.0.0.1:${port}`;
 const preview = "/launch/buildhop";
 const child = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", String(port)], {
-  env: { ...process.env, NEXT_PUBLIC_SUPABASE_URL: "https://example.invalid", NEXT_PUBLIC_SUPABASE_ANON_KEY: "fixture-anon", NEXT_TELEMETRY_DISABLED: "1" },
+  // Only explicit no-access fixtures. Never inherit live provider credentials.
+  env: {
+    PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR,
+    NODE_ENV: "production", NEXT_PUBLIC_APP_URL: base,
+    NEXT_PUBLIC_SUPABASE_URL: "https://example.invalid", NEXT_PUBLIC_SUPABASE_ANON_KEY: "fixture-anon",
+    SUPABASE_SERVICE_ROLE_KEY: "fixture-no-access", GROQ_API_KEY: "fixture-no-access",
+    CRON_SECRET: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    BM_JOBS: "off", NEXT_TELEMETRY_DISABLED: "1",
+  },
   stdio: "inherit",
 });
 const request = (path, options = {}) => fetch(base + path, { redirect: "manual", signal: AbortSignal.timeout(15000), ...options });
