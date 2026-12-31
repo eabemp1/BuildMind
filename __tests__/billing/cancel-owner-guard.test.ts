@@ -43,6 +43,7 @@ beforeEach(()=>{
   vi.stubGlobal("fetch",f.fetch);
   vi.stubEnv("PAYSTACK_PAYMENT_PAUSED","true");vi.stubEnv("PAYSTACK_SECRET_KEY","sk_live_fixture");
   vi.stubEnv("PAYSTACK_PROVIDER_MODE","live");vi.stubEnv("POLAR_SERVER","production");
+  vi.stubEnv("VERCEL_ENV","production");vi.stubEnv("POLAR_LIVE_BILLING","1");
   vi.stubEnv("POLAR_BUILDER_PRODUCT_ID",PRODUCT);vi.stubEnv("POLAR_AFRICA_PRODUCT_ID","");
 });
 afterEach(()=>{vi.unstubAllGlobals();vi.unstubAllEnvs();});
@@ -100,6 +101,43 @@ describe("emergency ownership guard - fixture provider calls only",()=>{
   it("no resume for expired/missing paid period",async()=>{
     f.row=polarRow({current_period_end:null,canceled_at:"2026-12-30T00:00:00Z"});f.getPolar.mockResolvedValueOnce(psub({cancelAtPeriodEnd:true}));
     expect((await POST(req({mode:"resume"}))).status).toBe(503);noMutation();
+  });
+  it("still allows a verified owner to cancel while Polar held, without rewriting entitlement",async()=>{
+    vi.stubEnv("POLAR_LIVE_BILLING","0");f.row=polarRow();
+    f.getPolar.mockResolvedValueOnce(psub()).mockResolvedValueOnce(psub({cancelAtPeriodEnd:true}));
+    expect((await POST(req())).status).toBe(200);
+    expect(f.polarUpdate).toHaveBeenCalledTimes(1);expect(f.write).toHaveBeenCalledWith({canceled_at:expect.any(String)});
+    expect(f.row).toMatchObject({plan:"builder",status:"active",provider:"polar",current_period_end:future});
+  });
+  it.each(["","preview","development"])("Hostless or unqualified %s cannot resume recurring charges",async(mode)=>{
+    vi.stubEnv("VERCEL_ENV",mode);f.row=polarRow({canceled_at:"2026-12-30T00:00:00Z"});
+    expect((await POST(req({mode:"resume"}))).status).toBe(503);
+    expect(f.getPolar).not.toHaveBeenCalled();noMutation();
+  });
+  it("holds live Polar resume when the live feature is off",async()=>{
+    vi.stubEnv("POLAR_LIVE_BILLING","0");f.row=polarRow({canceled_at:"2026-12-30T00:00:00Z"});
+    expect((await POST(req({mode:"resume"}))).status).toBe(503);
+    expect(f.getPolar).not.toHaveBeenCalled();noMutation();
+  });
+  it("checks exact Sandbox origin, QA identity and isolated DB before provider contact",async()=>{
+    vi.stubEnv("VERCEL_ENV","preview");vi.stubEnv("VERCEL_URL","example.invalid");vi.stubEnv("POLAR_SERVER","sandbox");
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL","https://staging.example.invalid");
+    vi.stubEnv("POLAR_SANDBOX_SUPABASE_ORIGIN","https://staging.example.invalid");
+    vi.stubEnv("POLAR_SANDBOX_QA_USER_ID",USER);
+    f.row=polarRow();f.getPolar.mockResolvedValueOnce(psub()).mockResolvedValueOnce(psub({cancelAtPeriodEnd:true}));
+    expect((await POST(req())).status).toBe(200);
+    expect(f.write).toHaveBeenCalledTimes(1);
+  });
+  it.each([["VERCEL_URL","other.example.invalid"],["POLAR_SANDBOX_QA_USER_ID",FOREIGN],["NEXT_PUBLIC_SUPABASE_URL","https://prod.example.invalid"],["POLAR_SERVER","production"]])(
+    "denies unqualified Sandbox %s before provider contact",async(name,value)=>{
+      vi.stubEnv("VERCEL_ENV","preview");vi.stubEnv("VERCEL_URL","example.invalid");vi.stubEnv("POLAR_SERVER","sandbox");
+      vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL","https://staging.example.invalid");
+      vi.stubEnv("POLAR_SANDBOX_SUPABASE_ORIGIN","https://staging.example.invalid");
+      vi.stubEnv("POLAR_SANDBOX_QA_USER_ID",USER);vi.stubEnv(name,value);
+      f.row=polarRow();expect((await POST(req())).status).toBe(503);expect(f.getPolar).not.toHaveBeenCalled();noMutation();
+  });
+  it("never reaches the live Paystack merchant from preview cancellation",async()=>{
+    vi.stubEnv("VERCEL_ENV","preview");expect((await POST(req())).status).toBe(503);expect(f.fetch).not.toHaveBeenCalled();noMutation();
   });
   it("concurrent canonical owner/provider change before provider mutation holds",async()=>{
     f.row=polarRow();f.getPolar.mockImplementationOnce(async()=>{f.row={...f.row,provider:"paystack",updated_at:"2026-12-30T02:00:00Z"};return psub();});

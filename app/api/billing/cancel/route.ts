@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getPolarClient } from "@/lib/billing/polar";
+import { hasPolarLiveBilling, hasPolarSandboxPreview } from "@/lib/billing/polarPreview";
 import { paystackPaymentsPaused } from "@/lib/billing/paystackPause";
 
 const json = (body: object, status = 200) =>
@@ -52,7 +53,10 @@ export async function POST(request: Request) {
         if (fresh[name] !== row[name]) throw new Error("canonical binding changed");
     };
     let providerConfirmed = false;
+    const preview = process.env.VERCEL_ENV === "preview";
     if (provider === "paystack") {
+      // A Sandbox preview must never contact the live Paystack merchant.
+      if (preview) return held();
       if (mode === "resume") {
         return json({ ok: false, error: paystackPaymentsPaused()
           ? "Paystack subscription renewal is temporarily paused."
@@ -92,8 +96,18 @@ export async function POST(request: Request) {
       }
       providerConfirmed = stopped(s.status);
     } else if (provider === "polar") {
-      if (!uuid(sid) || !uuid(cid) || (process.env.POLAR_SERVER && process.env.POLAR_SERVER !== "production")) return held();
-      const products = [process.env.POLAR_BUILDER_PRODUCT_ID, process.env.POLAR_AFRICA_PRODUCT_ID].filter(Boolean);
+      if (!uuid(sid) || !uuid(cid)) return held();
+      if (preview) {
+        const host = process.env.VERCEL_URL?.trim() ?? "";
+        if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(host) || new URL(request.url).origin !== `https://${host}` ||
+            !hasPolarSandboxPreview() || user.id !== process.env.POLAR_SANDBOX_QA_USER_ID?.trim()) return held();
+      } else {
+        if (process.env.POLAR_SERVER && process.env.POLAR_SERVER !== "production") return held();
+        // The live hold does not prevent a verified owner from stopping future charges.
+        // Resuming can restart charges; never permit it until the live webhook is qualified.
+        if (mode === "resume" && !hasPolarLiveBilling()) return held();
+      }
+      const products = [process.env.POLAR_BUILDER_PRODUCT_ID, ...(preview ? [] : [process.env.POLAR_AFRICA_PRODUCT_ID])].filter(Boolean);
       if (!products.length) return held();
       const polar = getPolarClient();
       const readOwned = async () => {

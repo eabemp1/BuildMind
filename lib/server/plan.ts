@@ -58,12 +58,20 @@ export async function getPlanContext(userId: string): Promise<{ plan: Plan; tria
     if (ctx?.trial_ends_at && new Date(ctx.trial_ends_at) > now) {
       // Trial access is Builder-level for features, but a trialist who has
       // actually paid is a paying customer and must not get trial AI limits.
-      const { data: paid } = await admin
+      const { data: paid, error: paymentLookupError } = await admin
         .from("subscriptions")
-        .select("plan, status")
+        .select("plan, status, current_period_end, grace_period_ends_at")
         .eq("user_id", userId)
         .maybeSingle();
-      const isPaying = paid?.plan === "builder" && ["active", "grace"].includes(String(paid?.status ?? "").toLowerCase());
+      // Match billing/status: a stale provider status is not proof of a current paid period.
+      // Preserve legacy active rows without a period end as before. A missing or
+      // expired grace end does not qualify. The existing trial remains available.
+      const paidStatus = String(paid?.status ?? "").toLowerCase();
+      const paidPeriodValid = !paid?.current_period_end || new Date(paid.current_period_end) > now;
+      const paidGraceValid = Boolean(paid?.grace_period_ends_at && new Date(paid.grace_period_ends_at) > now);
+      const isPaying = !paymentLookupError && paid?.plan === "builder" && (
+        (paidStatus === "active" && paidPeriodValid) || (paidStatus === "grace" && paidGraceValid)
+      );
       return { plan: "builder", trial: !isPaying };
     }
 
