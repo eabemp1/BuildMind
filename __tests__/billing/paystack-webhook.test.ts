@@ -140,11 +140,11 @@ describe("canonical Paystack reconciliation and cancellation",()=>{
   });
   it("unknown legacy cancellation cannot promise no further charge or change local state",async()=>{
     F.getSnapshot.mockResolvedValue(null);const r=await cancel(F.req("/api/billing/cancel",{mode:"cancel"}));
-    expect(r.status).toBe(409);expect(F.fetchMock).not.toHaveBeenCalled();noGrant();
+    expect(r.status).toBe(503);expect(F.fetchMock).not.toHaveBeenCalled();noGrant();
   });
   it("legacy Paystack subscription without protected customer identity remains held",async()=>{
     F.getSnapshot.mockResolvedValue({provider:"paystack",providerSubscriptionId:"SUB_fixture",providerCustomerId:null,periodEnd:F.END});
-    expect((await cancel(F.req("/api/billing/cancel",{mode:"cancel"}))).status).toBe(409);
+    expect((await cancel(F.req("/api/billing/cancel",{mode:"cancel"}))).status).toBe(503);
     expect(F.fetchMock).not.toHaveBeenCalled();noGrant();
   });
 });
@@ -162,11 +162,11 @@ describe("provider mutation authorization — canonical identity only",()=>{
   it("forged editable metadata cannot select foreign Polar or Paystack ID",async()=>{
     F.getSnapshot.mockResolvedValue(null);
     const r=await cancel(F.req("/api/billing/cancel",{mode:"cancel",provider:"polar",subscription_id:sub}));
-    expect(r.status).toBe(409);expect(F.polarGet).not.toHaveBeenCalled();expect(F.polarUpdate).not.toHaveBeenCalled();expect(F.fetchMock).not.toHaveBeenCalled();noGrant();
+    expect(r.status).toBe(503);expect(F.polarGet).not.toHaveBeenCalled();expect(F.polarUpdate).not.toHaveBeenCalled();expect(F.fetchMock).not.toHaveBeenCalled();noGrant();
   });
   it("unknown canonical provider cannot fall through to Paystack or Polar",async()=>{
     F.getSnapshot.mockResolvedValue({provider:"stripe",providerSubscriptionId:"SUB_foreign",providerCustomerId:"CUS_foreign"});
-    expect((await cancel(F.req("/api/billing/cancel",{mode:"cancel"}))).status).toBe(409);
+    expect((await cancel(F.req("/api/billing/cancel",{mode:"cancel"}))).status).toBe(503);
     expect(F.fetchMock).not.toHaveBeenCalled();expect(F.polarGet).not.toHaveBeenCalled();noGrant();
   });
   it("pause does not upsert Builder/processing or erase the provider even for signed-in accounts",async()=>{
@@ -176,12 +176,12 @@ describe("provider mutation authorization — canonical identity only",()=>{
     expect(F.getSnapshot).not.toHaveBeenCalled();expect(F.polarGet).not.toHaveBeenCalled();expect(F.fetchMock).not.toHaveBeenCalled();noGrant();
   });
   it.each([{customer:{id:cust,externalId:F.OTHER}},{customerId:"foreign"},{id:"foreign"},{productId:"foreign"},{metadata:{user_id:F.OTHER}}])("foreign Polar provider object cannot be mutated %j",async(overrides)=>{
-    polar(overrides);expect((await cancel(F.req("/api/billing/cancel",{mode:"cancel"}))).status).toBe(409);
+    polar(overrides);expect((await cancel(F.req("/api/billing/cancel",{mode:"cancel"}))).status).toBe(503);
     expect(F.polarGet).toHaveBeenCalledWith({id:sub});expect(F.polarUpdate).not.toHaveBeenCalled();noGrant();
   });
   it("missing canonical customer binding holds before provider API",async()=>{
     polar();F.getSnapshot.mockResolvedValue({provider:"polar",providerSubscriptionId:sub,providerCustomerId:null});
-    expect((await cancel(F.req("/api/billing/cancel",{mode:"cancel"}))).status).toBe(409);expect(F.polarGet).not.toHaveBeenCalled();noGrant();
+    expect((await cancel(F.req("/api/billing/cancel",{mode:"cancel"}))).status).toBe(503);expect(F.polarGet).not.toHaveBeenCalled();noGrant();
   });
   it("verified existing Polar owner can stop renewal; no local entitlement write",async()=>{
     polar();const r=await cancel(F.req("/api/billing/cancel",{mode:"cancel"}));expect(r.status).toBe(200);expect(await r.json()).toMatchObject({ok:true,accessUntil:F.END});
@@ -205,7 +205,7 @@ describe("provider mutation authorization — canonical identity only",()=>{
     expect(F.rows.subscriptions[0]).toMatchObject({plan:"builder",status:"active",current_period_end:end,canceled_at:null});noGrant();
   });
   it("does not resume a subscription without protected active paid evidence",async()=>{
-    polar();expect((await cancel(F.req("/api/billing/cancel",{mode:"resume"}))).status).toBe(409);expect(F.polarUpdate).not.toHaveBeenCalled();noGrant();
+    polar();expect((await cancel(F.req("/api/billing/cancel",{mode:"resume"}))).status).toBe(503);expect(F.polarUpdate).not.toHaveBeenCalled();noGrant();
   });
   it("canonical link changes during provider read prevent mutation",async()=>{
     polar();F.getSnapshot.mockResolvedValueOnce({provider:"polar",providerSubscriptionId:sub,providerCustomerId:cust,updatedAt:F.NOW,canceledAt:null});
@@ -223,7 +223,7 @@ describe("provider mutation authorization — canonical identity only",()=>{
   });
   it("unconfirmed Paystack email cannot trigger provider mutation",async()=>{
     F.getUser.mockResolvedValue({data:{user:{id:F.USER,email:F.EMAIL}},error:null});
-    expect((await cancel(F.req("/api/billing/cancel",{mode:"cancel"}))).status).toBe(409);expect(F.fetchMock).not.toHaveBeenCalled();noGrant();
+    expect((await cancel(F.req("/api/billing/cancel",{mode:"cancel"}))).status).toBe(503);expect(F.fetchMock).not.toHaveBeenCalled();noGrant();
   });
   it("Paystack changed canonical link during read blocks disable",async()=>{
     F.seedPaid();F.getSnapshot.mockResolvedValueOnce({provider:"paystack",providerSubscriptionId:"SUB_fixture",providerCustomerId:"CUS_fixture",periodEnd:F.END,updatedAt:F.NOW,canceledAt:null});
