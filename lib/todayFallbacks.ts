@@ -8,6 +8,7 @@
 import type { MissionKind } from "@/lib/todayMission";
 import type { Ledger } from "@/lib/today/facts";
 import { guardRules } from "@/lib/today/rules";
+import type { ReportedBlockerRecovery } from "@/lib/today/reportedBlocker";
 
 export interface FallbackInput {
   userType: string;
@@ -16,6 +17,8 @@ export interface FallbackInput {
   stage: string;
   /** What the founder said got in the way last time, when yesterday ended blocked. */
   blocker?: string;
+  /** Fresh, owner-scoped recovery selected by the decision engine. */
+  recovery?: ReportedBlockerRecovery | null;
 }
 
 export interface KindFallback {
@@ -319,6 +322,15 @@ function safeFallback(i: FallbackInput): KindFallback {
 }
 
 export function fallbackForKind(kind: MissionKind, input: FallbackInput, seed = "", ledger?: Ledger): KindFallback {
+  if ((kind === "unblock" || kind === "reset") && input.recovery) {
+    const r = input.recovery;
+    const candidate: KindFallback = {
+      action: r.action, platform: "", message: "", why: r.rationale,
+      time: "10 minutes", done_when: r.doneWhen, first_step: r.firstStep,
+    };
+    // The selected recovery still obeys the existing fact ledger/guardrails.
+    if (!ledger || guardRules(`${candidate.action} ${candidate.first_step}`, ledger, candidate.message).length === 0) return candidate;
+  }
   const variants = BANK[kind] ?? BANK.reset;
   const start = hash(seed || `${kind}:${input.stage}`) % variants.length;
   const noContact = !!input.blocker && NO_CONTACT.test(input.blocker);

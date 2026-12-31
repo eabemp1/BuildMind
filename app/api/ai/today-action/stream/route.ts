@@ -56,6 +56,7 @@ import { saysBuilt } from "@/lib/today/builtClaim";
 import { planTodayMission, parseRecentTasks, missionPromptBlock, assessTaskQuality, missionMeta } from "@/lib/todayMission";
 import { ALLOWED_PLATFORMS, composeConcreteTask, type StructuredAction } from "@/lib/today/compose";
 import { fallbackForKind, lacksContacts, assumesContact, changedBecause } from "@/lib/todayFallbacks";
+import { BLOCKER_RECOVERY_ID } from "@/lib/today/reportedBlocker";
 import { firstRunTask, isFirstRun } from "@/lib/todayFirstRun";
 import { loadSavedStrike } from "@/lib/server/savedStrike";
 import { applySwap, isSwapMode, isSwapReason, swapHistoryNote, swapProblems, swapPromptBlock, type SwapRequest } from "@/lib/today/swap";
@@ -521,10 +522,12 @@ export async function POST(request: Request) {
           swapPlan ? [swapPromptBlock(swapPlan, mission), swapHistoryNote(swapHistory)].filter(Boolean).join("\n") : "",
           personalisationCtx.recoveryBlock ?? "",
         ].filter(Boolean).join("\n\n");
-        const fallbackInput = { userType: inferProjectAudience(targetUsers, title, description, problem), problemDesc: inferProjectProblem(problem, title, description), productName: title?.trim() || "your product", stage, blocker: recentTasks[0]?.outcome === "blocked" ? personalisationCtx.recurringBlockers[0] : (lacksContacts(personalisationCtx.recurringBlockers) ?? undefined) };
+        const reportedRecovery = !excludeAction && !personalisationCtx.testMode && founderIntelligence?.decision.top_candidate?.id === BLOCKER_RECOVERY_ID
+          ? founderIntelligence.reported_blocker : null;
+        const fallbackInput = { userType: inferProjectAudience(targetUsers, title, description, problem), problemDesc: inferProjectProblem(problem, title, description), productName: title?.trim() || "your product", stage, recovery: reportedRecovery, blocker: recentTasks[0]?.outcome === "blocked" ? personalisationCtx.recurringBlockers[0] : (lacksContacts(personalisationCtx.recurringBlockers) ?? undefined) };
         const fallbackSeed = `${userId}:${new Date().toISOString().slice(0, 10)}`;
         // Use the first-run bank only when there is no confirmed Work or experiment outcome.
-        const curated = isFirstRun(recentTasks) && !fallbackInput.blocker && !personalisationCtx.workOutcomeBlock && !personalisationCtx.experimentDecisionBlock ? firstRunTask(stage, fallbackInput, fallbackSeed, personalisationCtx.ledger, excludeAction, await loadSavedStrike(userId)) : null;
+        const curated = isFirstRun(recentTasks) && !fallbackInput.blocker && !fallbackInput.recovery && !personalisationCtx.workOutcomeBlock && !personalisationCtx.experimentDecisionBlock ? firstRunTask(stage, fallbackInput, fallbackSeed, personalisationCtx.ledger, excludeAction, await loadSavedStrike(userId)) : null;
         const kindFallback = curated ?? fallbackForKind(mission.kind, fallbackInput, fallbackSeed, personalisationCtx.ledger);
         const qualityCtx = {
           ledger: personalisationCtx.ledger,
@@ -877,7 +880,7 @@ ${JSON.stringify(structuredA)}`,
           qualityScore: wasHardFallback ? undefined : finalQuality.score,
           groundedIn: grounding.map((g) => ({ title: g.title, url: g.url })),
           message: finalDraft,  // ← AI-written DRAFT, unless the hard pre-screen rejected it
-          why: [changedBecause(swapIssues, lacksContacts(personalisationCtx.recurringBlockers), founderLimits), curated ? kindFallback.why : decisionReason ? `${rationale} ${decisionReason}` : rationale].filter(Boolean).join(" "),
+          why: [changedBecause(swapIssues, lacksContacts(personalisationCtx.recurringBlockers), founderLimits), (curated || (wasHardFallback && fallbackInput.recovery?.action === kindFallback.action)) ? kindFallback.why : decisionReason ? `${rationale} ${decisionReason}` : rationale].filter(Boolean).join(" "),
           stage,
           isAI: true,
           // Confidence as a branch, not a hidden number — see the

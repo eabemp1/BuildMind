@@ -7,6 +7,7 @@ import { inferProjectProblem } from "@/lib/today/problemPhrase";
 import { saysBuilt } from "@/lib/today/builtClaim";
 import { planTodayMission, parseRecentTasks, missionPromptBlock, failsMissionPreScreen } from "@/lib/todayMission";
 import { fallbackForKind, lacksContacts, assumesContact } from "@/lib/todayFallbacks";
+import { BLOCKER_RECOVERY_ID } from "@/lib/today/reportedBlocker";
 import { firstRunTask, isFirstRun } from "@/lib/todayFirstRun";
 import { loadSavedStrike } from "@/lib/server/savedStrike";
 import { groundTargetUsers, groundingPromptBlock, wantsGrounding } from "@/lib/todayGrounding";
@@ -659,6 +660,7 @@ INSTRUCTION: Use what_tried and what_happened as the primary signal for today's 
       activeGoals: personalisationCtx.activeGoals,
       cognitiveLoad: (["fresh", "drained", "autopilot"] as string[]).includes(String(cognitionCognitiveLoad)) ? (cognitionCognitiveLoad as "fresh" | "drained" | "autopilot") : "fresh",
       momentum: cognitionMomentumScore,
+      candidateId: founderIntelligence?.decision.top_candidate?.id === BLOCKER_RECOVERY_ID ? BLOCKER_RECOVERY_ID : null,
       excludeAction,
     });
     // Importance-preserving swap (lib/today/swap.ts): a rejected task is
@@ -672,10 +674,12 @@ INSTRUCTION: Use what_tried and what_happened as the primary signal for today's 
     lastReflectionContext += `\n\n${missionPromptBlock(mission, { targetUsers, avoidance: personalisationCtx.testMode ? [] : cognitionAvoidanceSignals, blockers: personalisationCtx.recurringBlockers })}`;
     if (swapPlan) lastReflectionContext += `\n\n${[swapPromptBlock(swapPlan, mission), swapHistoryNote(swapHistory)].filter(Boolean).join("\n")}`;
     if (missionGrounding.length) lastReflectionContext += `\n\n${groundingPromptBlock(missionGrounding)}`;
-    const fallbackInput = { userType: inferProjectAudience(targetUsers, title, projectContext, problem), problemDesc: inferProjectProblem(problem, title, projectContext), productName: title?.trim() || "your product", stage, blocker: recentTasksParsed[0]?.outcome === "blocked" ? personalisationCtx.recurringBlockers[0] : (lacksContacts(personalisationCtx.recurringBlockers) ?? undefined) };
+    const reportedRecovery = !excludeAction && !personalisationCtx.testMode && founderIntelligence?.decision.top_candidate?.id === BLOCKER_RECOVERY_ID
+      ? founderIntelligence.reported_blocker : null;
+    const fallbackInput = { userType: inferProjectAudience(targetUsers, title, projectContext, problem), problemDesc: inferProjectProblem(problem, title, projectContext), productName: title?.trim() || "your product", stage, recovery: reportedRecovery, blocker: recentTasksParsed[0]?.outcome === "blocked" ? personalisationCtx.recurringBlockers[0] : (lacksContacts(personalisationCtx.recurringBlockers) ?? undefined) };
     const fallbackSeed = `${userId}:${new Date().toISOString().slice(0, 10)}`;
     // Use the first-run bank only when there is no confirmed Work or experiment outcome.
-    const curated = isFirstRun(recentTasksParsed) && !fallbackInput.blocker && !personalisationCtx.workOutcomeBlock && !personalisationCtx.experimentDecisionBlock ? firstRunTask(stage, fallbackInput, fallbackSeed, personalisationCtx.ledger, excludeAction, await loadSavedStrike(userId)) : null;
+    const curated = isFirstRun(recentTasksParsed) && !fallbackInput.blocker && !fallbackInput.recovery && !personalisationCtx.workOutcomeBlock && !personalisationCtx.experimentDecisionBlock ? firstRunTask(stage, fallbackInput, fallbackSeed, personalisationCtx.ledger, excludeAction, await loadSavedStrike(userId)) : null;
     const kindFallback = curated ?? fallbackForKind(mission.kind, fallbackInput, fallbackSeed, personalisationCtx.ledger);
 
     // NOTE: founderIntelligence loading + prediction recording already
@@ -1024,7 +1028,7 @@ INSTRUCTION: Use what_tried and what_happened as the primary signal for today's 
       void logQualityEvent(supabase, { userId, projectId, kind: "fallback", rules: preScreen.failed_checks, task: finalResult.action, missionKind: mission.kind, stage });
       finalResult.action = kindFallback.action;
       finalResult.message = kindFallback.message;
-      if (curated) { finalResult.why = kindFallback.why; finalResult.platform = kindFallback.platform; }
+      if (curated || fallbackInput.recovery?.action === kindFallback.action) { finalResult.why = kindFallback.why; finalResult.platform = kindFallback.platform; }
     } else if (!mission.requires.draft) {
       finalResult.message = "";
     }
