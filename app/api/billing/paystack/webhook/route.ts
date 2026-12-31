@@ -1,3 +1,4 @@
+import { portablePolarLiveRequested,portablePolarLiveRequestAllowed } from "@/lib/billing/polarLive";
 import { NextResponse } from "next/server";
 import { paystackPaymentsPaused, holdPaystackEvent } from "@/lib/billing/paystackPause";
 import { verifyPaystackSignature, boundedWebhookBody } from "@/lib/billing/paystackSignature";
@@ -8,6 +9,8 @@ const json=(body:object,status=200)=>NextResponse.json(body,{status,headers:{"Ca
 const held=()=>json({ok:false,error:"Paystack payment processing requires verification; retry later."},503);
 
 export async function POST(request:Request) {
+  // Authenticate the signed incoming envelope on the canonical Hostless ingress only.
+  if(portablePolarLiveRequested()&&!portablePolarLiveRequestAllowed(request,false)) return held();
   if(!process.env.PAYSTACK_SECRET_KEY && !process.env.PAYSTACK_WEBHOOK_SECRET && !process.env.PAYSTACK_WEBHOOK_SIGNING_SECRET)
     return json({ok:false,error:"Paystack signing is not configured."},500);
   const raw=await boundedWebhookBody(request);

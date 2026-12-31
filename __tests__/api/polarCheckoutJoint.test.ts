@@ -119,5 +119,44 @@ describe("pinned portable live admission stays separately gated",()=>{
   expect((await POST(liveReq({},"https://buildmind.live","buildmind.live",url))).status).toBe(200);
   expect(F.rpc).toHaveBeenCalledWith("bind_polar_checkout",expect.objectContaining({p_mode:"live"}));
  });
+ function jointEnv(){
+   liveEnv();
+   for(const [k,v] of Object.entries({PAYSTACK_PAYMENT_PAUSED:"false",PAYSTACK_PROVIDER_MODE:"live",PAYSTACK_SECRET_KEY:"sk_live_synthetic_fixture",PAYSTACK_TEST_QA_USER_ID:"",
+       BUILDMIND_PAYSTACK_LIVE_CHECKOUT:"1",BUILDMIND_PAYSTACK_HOSTLESS_INGRESS_VERIFIED:"1",BUILDMIND_PAYSTACK_LIFECYCLE_QUALIFIED:"1",
+       PAYSTACK_BUILDER_PLAN_CODE:"PLN_fixture",PAYSTACK_AMOUNT_BUILDER:"44300",PAYSTACK_AFRICA_PLAN_CODE:"PLN_discount",PAYSTACK_AMOUNT_AFRICA:"15000",
+       BUILDMIND_TRUSTED_VERCEL_GEO:"true"}))vi.stubEnv(k,v);
+   F.admin.mockReturnValue({rpc:F.rpc,from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{is_founding_member:false},error:null})})})})});
+   F.rpc.mockImplementation(async(name:string)=>({data:name.startsWith("reserve_")?"reserved":"bound",error:null}));
+   F.fetch.mockImplementation(async(input,init)=>{
+     if(String(input).endsWith("/plan/PLN_fixture"))return Response.json({status:true,data:{domain:"live",plan_code:"PLN_fixture",currency:"GHS",interval:"monthly",amount:44300}});
+     if(String(input).endsWith("/transaction/initialize")){const args=JSON.parse(String(init?.body));return Response.json({status:true,data:{reference:args.reference,authorization_url:"https://checkout.paystack.com/fixture"}});}
+     throw Error("Unexpected fixture provider request");
+   });
+ }
+ it.each(["PAYSTACK_PAYMENT_PAUSED","BUILDMIND_PAYSTACK_LIVE_CHECKOUT","BUILDMIND_PAYSTACK_HOSTLESS_INGRESS_VERIFIED","BUILDMIND_PAYSTACK_LIFECYCLE_QUALIFIED","PAYSTACK_PROVIDER_MODE","PAYSTACK_SECRET_KEY"])("holds Ghana when %s is not qualified, but keeps Polar available",async(key)=>{
+   jointEnv();vi.stubEnv(key,"");expect((await POST(liveReq({country:"GH"}))).status).toBe(503);noProvider();
+   expect((await POST(liveReq())).status).toBe(200);expect(F.fetch).not.toHaveBeenCalled();
+ });
+ it("admits only standard GHS catalog without trusting forwarded country or amount, and reserves before initialize",async()=>{
+   jointEnv();const r=await POST(liveReq({country:"GH",amount:1,founding_member:true,priceTier:"africa"}));
+   expect(r.status).toBe(200);expect(await r.json()).toMatchObject({currency:"GHS",amount_minor:44300,tier:"standard",recurring:true});
+   expect(F.createPolar).not.toHaveBeenCalled();expect(F.rpc).toHaveBeenCalledWith("reserve_paystack_checkout",expect.objectContaining({p_mode:"live",p_plan_code:"PLN_fixture",p_amount_minor:44300,p_currency:"GHS"}));
+   expect(F.fetch).toHaveBeenCalledTimes(2);
+   expect(F.rpc.mock.invocationCallOrder[0]).toBeLessThan(F.fetch.mock.invocationCallOrder[1]);
+ });
+ it("an existing Polar attempt holds Ghana before transaction initialize",async()=>{
+   jointEnv();F.rpc.mockResolvedValueOnce({data:"legacy_or_other_provider",error:null});
+   const r=await POST(liveReq({country:"GH"}));expect(r.status).toBe(409);expect(await r.json()).toMatchObject({hold:true});
+   expect(F.fetch).toHaveBeenCalledTimes(1);expect(F.createPolar).not.toHaveBeenCalled();
+ });
+ it("requires exact verified origin and confirmed email before Ghana catalog lookup",async()=>{
+   jointEnv();expect((await POST(liveReq({country:"GH"},"https://evil.invalid"))).status).toBe(503);noProvider();
+   F.getUser.mockResolvedValue({data:{user:{id:USER,email:"fixture@example.invalid"}},error:null});
+   expect((await POST(liveReq({country:"GH"}))).status).toBe(503);noProvider();
+ });
+ it("does not reroute or discount international checkout on a concurrent Ghana configuration",async()=>{
+   jointEnv();const r=await POST(liveReq({country:"NG",amount:1,priceTier:"africa"}));expect(r.status).toBe(200);
+   expect(await r.json()).toMatchObject({currency:"USD",amount_minor:3900,tier:"standard"});expect(F.fetch).not.toHaveBeenCalled();
+ });
  it("does not return Sandbox URL on live mode",async()=>{liveEnv();const original=F.createPolar.getMockImplementation()!;F.createPolar.mockImplementationOnce(async(p)=>({...await original(p),url:"https://sandbox.polar.sh/checkout/fixture"}));const r=await POST(liveReq());expect(r.status).toBe(503);expect(await r.json()).not.toHaveProperty("url");expect(F.rpc).toHaveBeenCalledTimes(1)});
 });

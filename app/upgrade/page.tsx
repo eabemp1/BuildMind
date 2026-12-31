@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { usePlan } from "@/lib/usePlan";
 import { Check, Loader2, ArrowRight, Zap, Shield } from "lucide-react";
-import { Price, RegionalNote } from "@/components/Price";
 
 
 const VALUE_MOMENTS = [
@@ -191,7 +190,7 @@ export default function UpgradePage() {
             letterSpacing: "-0.04em", color: "var(--bm-text)", lineHeight: 1.1,
             margin: "0 0 clamp(10px, 2vw, 14px)" }}>
             The full execution system.<br />
-            <span style={{ color: "var(--bm-accent)" }}>{payInGhs?<Price kind="month"/>:"$39/month"}.</span>
+            <span style={{ color: "var(--bm-accent)" }}>{payInGhs?"GHS catalog price confirmed before checkout":"$39/month"}.</span>
           </h1>
           <p style={{ fontSize: "clamp(13px, 2.5vw, 15px)", color: "var(--bm-text2)",
             lineHeight: 1.7, maxWidth: 420, margin: "0 auto" }}>
@@ -240,11 +239,11 @@ export default function UpgradePage() {
             <span style={{ fontFamily: "'Syne', sans-serif",
               fontSize: "clamp(32px, 8vw, 44px)", fontWeight: 900,
               color: "var(--bm-text)", letterSpacing: "-0.04em" }}>
-              {payInGhs?<Price kind="amount"/>:"$39"}
+              {payInGhs?(quote?.currency==="GHS"?`GH₵${(quote.amount/100).toFixed(2)}`:"GHS"):"$39"}
             </span>
             <span style={{ fontSize: 14, color: "var(--bm-text3)" }}>/month</span>
           </div>
-          {payInGhs?<RegionalNote/>:null}
+          {payInGhs&&!quote?<p style={{fontSize:12,color:"var(--bm-text3)"}}>Your exact monthly cedi amount will be verified before payment. No estimated currency conversion.</p>:null}
           <p style={{ fontSize: 12, color: "var(--bm-text4)", marginBottom: "clamp(16px, 3vw, 20px)" }}>
             Cancel anytime. No contracts.
           </p>
