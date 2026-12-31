@@ -1,0 +1,182 @@
+name: Joint billing founder and staging isolation qualification only
+on:
+  push:
+    branches: [test/joint-billing-founder-isolation-20261231]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Production build
+        run: npx next build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: http://placeholder.invalid
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder
+
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: fixture_password
+          POSTGRES_DB: buildmind_paystack_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fixture -d buildmind_paystack_fixture"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 15
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGDATABASE: buildmind_paystack_fixture
+      PGUSER: fixture
+      PGPASSWORD: fixture_password
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Apply only disposable fixture schema, canonical base and candidate migration
+        run: |
+          test "$PGDATABASE" = buildmind_paystack_fixture
+          psql -X -v ON_ERROR_STOP=1 -f tests/billing/paystack-fixture.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20260520000002_subscriptions_table.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261230101500_paystack_receipt_integrity.sql
+      - name: Exact receipt, lifecycle, rollback and access isolation
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/billing/paystack-projector.sql
+      - name: Native independent-session concurrency
+        run: python3 tests/billing/paystack-concurrency.py
+
+  disposable-postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify exact signed-order projector logic in disposable database
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          command -v initdb
+          command -v pg_ctl
+          command -v psql
+          postgres --version
+          bash scripts/smoke-polar-entitlement-native.sh
+
+  joint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: fixture_only
+          POSTGRES_DB: buildmind_joint_billing_fixture
+        ports: [5432:5432]
+        options: >-
+          --health-cmd "pg_isready -U fixture -d buildmind_joint_billing_fixture"
+          --health-interval 3s --health-timeout 3s --health-retries 15
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGDATABASE: buildmind_joint_billing_fixture
+      PGUSER: fixture
+      PGPASSWORD: fixture_only
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exact ordered original migrations and joint native ownership proof
+        run: |
+          test "$PGDATABASE" = buildmind_joint_billing_fixture
+          psql -X -v ON_ERROR_STOP=1 -f tests/billing/paystack-fixture.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20260520000002_subscriptions_table.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261218000100_polar_entitlement_projection.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261229011000_polar_terminal_revocation_order.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261230101500_paystack_receipt_integrity.sql
+          python3 tests/billing/joint-provider-native.py original
+
+  founder-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify native founder, Work and OpenAI budget ledgers without providers
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          for f in test_today_checkin_binding_native.py test_recovery_receipts_native.py test_experiment_contact_funnel_native.py test_recovery_skip_pilot_native.py test_survey_observation_native.py test_work_project_scope_native.py test_interview_starter_native.py; do python3 scripts/$f; done
+          BM_RLL_PROJECT_TYPE=text python3 scripts/test_today_checkin_binding_native.py
+          BM_RLL_PROJECT_TYPE=text python3 scripts/test_recovery_skip_pilot_native.py
+          bash scripts/smoke-openai-budget-native.sh
+          tmp="$(mktemp -d)"
+          trap 'pg_ctl -D "$tmp/data" -m immediate stop >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
+          npm install --prefix "$tmp" --no-audit --no-fund --ignore-scripts pg@8.16.3
+          mkdir "$tmp/socket"
+          initdb -D "$tmp/data" -U qa_owner -A trust --no-locale >/dev/null
+          pg_ctl -D "$tmp/data" -l "$tmp/pg.log" -o "-c listen_addresses='' -k $tmp/socket -p 18779" -w start
+          PGHOST="$tmp/socket" PGPORT=18779 PGUSER=qa_owner NODE_PATH="$tmp/node_modules" node scripts/test_work_document_reservations_native.cjs
+
+  phased-ddl:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: fixture_only
+          POSTGRES_DB: buildmind_joint_billing_fixture
+        ports: [5432:5432]
+        options: >-
+          --health-cmd "pg_isready -U fixture -d buildmind_joint_billing_fixture"
+          --health-interval 3s --health-timeout 3s --health-retries 15
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGDATABASE: buildmind_joint_billing_fixture
+      PGUSER: fixture
+      PGPASSWORD: fixture_only
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Disposable baseline and actual phased migrations with legacy marker and joint lock proof
+        run: |
+          test "$PGDATABASE" = buildmind_joint_billing_fixture
+          psql -X -v ON_ERROR_STOP=1 -f tests/billing/paystack-fixture.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20260520000002_subscriptions_table.sql
+          python3 tests/billing/phased-ddl-test-only.py
