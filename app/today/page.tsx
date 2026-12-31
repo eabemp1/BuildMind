@@ -83,6 +83,7 @@ import { UIModeToggle } from "@/components/ui/UIModeToggle";
 import { RadialGauge } from "@/components/charts/RadialGauge";
 import { FounderBrief, summarizeFounderBrief } from "./components/FounderBrief";
 import { EvidenceMilestonePanel } from "./components/EvidenceMilestonePanel";
+import { EVIDENCE_CUE_PREF } from "@/lib/evidenceCue";
 import { PendingCheckInReceipt, lookupCheckInReceipt, type PendingTodayCheckIn } from "./components/PendingCheckInReceipt";
 
 type Outcome = "completed" | "blocked" | "partial" | "learned";
@@ -469,6 +470,7 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
   const [selectedChannel, setSelectedChannel] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState(false);
+  const [evidenceCueEnabled,setEvidenceCueEnabled]=useState(false);
   const [saveError, setSaveError] = useState("");
   const [doneInfo, setDoneInfo] = useState<{ outcome: Outcome | null; first: boolean }>({ outcome: null, first: false });
   const [streak, setStreak] = useState(0);
@@ -847,6 +849,7 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
     supabase.auth.getUser().then(({ data }) => {
       const uid = data.user?.id ?? null;
       setUserId(uid);
+      setEvidenceCueEnabled(false);
       if (!uid) { setAiFailure(classifyAiFailure({ status: 401 })); setAiFetchFailed(true); setActionChecked(true); }
 
       // Resolve display name from user metadata
@@ -882,7 +885,9 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
           checkin_done_date: string;
           today_action: StoredReflection;
           today_action_cache: CachedTodayAction;
-        }>(["checkin_done_date", "today_action", "today_action_cache"]).then(values => {
+          in_app_evidence_cue: boolean;
+        }>(["checkin_done_date", "today_action", "today_action_cache", EVIDENCE_CUE_PREF]).then(values => {
+          setEvidenceCueEnabled(values.in_app_evidence_cue === true);
           if (values.checkin_done_date === today) {
             storage.set(checkinKey, today);
             storage.set("bm_checkin_done_date", today);
@@ -2941,7 +2946,7 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
         </div>
         <TrackedLinks projectId={project?.id} suggestedSource={inferSource(actionData?.action)} nudge={needsTrackedLink(actionData?.action)} />
       </motion.div>
-      {userId && activeProjectId && <EvidenceMilestonePanel userId={userId} projectId={activeProjectId} />}
+      {userId && activeProjectId && <EvidenceMilestonePanel userId={userId} projectId={activeProjectId} checkinDone={done && evidenceCueEnabled} />}
       </>} details={<>
       {/* Critical risks are named in the compact visible summary in both modes.
           The complete alert, evidence and recommended response are retained here. */}

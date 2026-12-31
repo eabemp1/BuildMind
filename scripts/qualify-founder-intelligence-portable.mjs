@@ -63,7 +63,8 @@ const cookie=(label,tamper=false)=>{
   secrets.add(value);return value;
 };
 const cookies={A:cookie("A"),B:cookie("B"),tampered:cookie("A",true)};
-let authSuccess=0,authRejected=0,jwksReads=0,writes=0;
+let authSuccess=0,authRejected=0,jwksReads=0,writes=0,dismissalWrites=0;
+let allowedDismissal=null;
 const unexpected=[],reads={};
 function subject(req){
   const bearer=req.headers.authorization?.match(/^Bearer (.+)$/)?.[1];
@@ -96,6 +97,24 @@ function filter(table,params,userId){
 }
 const db=createServer(tls,(req,res)=>{
   const u=new URL(req.url,dbUrl);
+  // The only allowed write is a separately authorized *synthetic in-memory*
+  // dismissal record. All other mutations fail the fixture. Mere render/GET
+  // must produce zero writes, and the provider network is absent.
+  if(req.method==="POST"&&u.pathname==="/rest/v1/user_behavior_state"&&allowedDismissal&&req.headers.authorization==="Bearer fixture-service"){
+    let chunks=[];req.on("data",d=>chunks.push(d));req.on("end",()=>{
+      try{
+        const body=JSON.parse(Buffer.concat(chunks).toString());
+        if(body.user_id!==allowedDismissal.owner||body.key!==allowedDismissal.key||body.value?.version!==1||
+           body.value?.dismissed?.length!==1||body.value.dismissed[0]!==allowedDismissal.evidenceId||!Number.isFinite(Date.parse(body.value.lastDismissedAt))||
+           rows.user_behavior_state.some(r=>r.user_id===body.user_id&&r.key===body.key)){
+          writes++;return send(res,403,{message:"Fixture dismissal scope refused"});
+        }
+        rows.user_behavior_state.push({...body,updated_at:new Date().toISOString()});dismissalWrites++;
+        const result={key:body.key};
+        return send(res,201,(req.headers.accept||"").includes("application/vnd.pgrst.object+json")?result:[result]);
+      }catch{writes++;return send(res,400,{message:"Fixture dismissal invalid"});}
+    });return;
+  }
   if(!["GET","HEAD"].includes(req.method)){writes++;return send(res,405,{message:"Read-only fixture"});}
   if(u.pathname==="/auth/v1/.well-known/jwks.json"){jwksReads++;return send(res,200,{keys:[jwk]});}
   if(u.pathname==="/auth/v1/user"){
@@ -157,15 +176,16 @@ async function evidenceMilestones(label){
   assert.equal((await call("/api/progress/milestones?projectId="+other.projectId,cookies[label],label+" foreign evidence milestones")).status,404);
   assert.equal((await call("/api/progress/milestones?projectId=all",cookies[label],label+" invalid evidence milestones")).status,400);
 }
-function call(path,cookieHeader,label,timeout=30000){
+function call(path,cookieHeader,label,timeout=30000,postBody=null){
   assert.ok(path.startsWith("/")&&!path.startsWith("//"));
   return new Promise((resolve,reject)=>{
     const t=performance.now();
-    const request=httpsRequest(new URL(path,origin),{ca:tls.cert,headers:cookieHeader?{cookie:cookieHeader}:{},timeout},res=>{
+    const headers=cookieHeader?{cookie:cookieHeader}:{};if(postBody){headers.origin=origin;headers["content-type"]="application/json";}
+    const request=httpsRequest(new URL(path,origin),{ca:tls.cert,headers,method:postBody?"POST":"GET",timeout},res=>{
       const chunks=[];res.on("data",d=>chunks.push(d));res.on("end",()=>{const body=Buffer.concat(chunks).toString(),ms=performance.now()-t;samples.push({label,status:res.statusCode,ms:Math.round(ms)});resolve({status:res.statusCode,headers:res.headers,body,json:()=>JSON.parse(body)});});
       res.on("error",reject);
     });
-    request.on("timeout",()=>request.destroy(Error("fixture timeout: "+label)));request.on("error",reject);request.end();
+    request.on("timeout",()=>request.destroy(Error("fixture timeout: "+label)));request.on("error",reject);request.end(postBody?JSON.stringify(postBody):undefined);
   });
 }
 function ok(res,label){assert.equal(res.status,200,label);return res.json();}
@@ -222,6 +242,35 @@ try{
   rows.experiment_events.push({...interview,id:randomUUID(),kind:"retracted",corrects_id:interview.id});
   assert.deepEqual(ok(await call("/api/progress/milestones?projectId="+a.projectId,cookies.A,"retracted milestone"),"retracted milestone"),{state:"available",interview:null,decision:null});
   console.log("PASS two synthetic signed-in accounts, 14 real page HTML routes; exact owner/project milestones, private/no-store, explicit test mode, effective retraction and no invented outcomes");
+  // A distinct project for the proactive cue: actual auth and routes, with
+  // explicit opt-in and only one authorized synthetic in-memory dismissal.
+  const cueProject=randomUUID(),cueExperiment=randomUUID(),cueEvidence=randomUUID(),cueKey="evidence_cue_v1:"+cueProject,day=at.slice(0,10);
+  const path="/api/progress/milestones/cue?projectId="+cueProject+"&dayKey="+day;
+  rows.projects.push({id:cueProject,user_id:a.userId,name:"Booking workflow",description:null,problem:null});
+  rows.founder_context.push({user_id:a.userId,quiet_days:[],days_inactive:0});
+  rows.customer_experiments.push({id:cueExperiment,user_id:a.userId,project_id:cueProject,status:"running",decision:null,updated_at:at});
+  rows.experiment_events.push({id:cueEvidence,user_id:a.userId,experiment_id:cueExperiment,kind:"interview_completed",who:"Fixture private cue person",detail:"Fixture private cue note",created_at:at,synthetic:false,corrects_id:null,work_item_id:null,conversation_person_id:null});
+  rows.today_checkin_receipts.push({user_id:a.userId,project_id:cueProject,day_key:day,created_at:at,operation_id:randomUUID(),score_result:{fixture:true}});
+  assert.deepEqual(ok(await call(path,cookies.A,"default-off cue"),"default-off cue"),{cue:null});
+  rows.user_behavior_state.push({user_id:a.userId,key:"in_app_evidence_cue",value:true,updated_at:at},{user_id:b.userId,key:"in_app_evidence_cue",value:true,updated_at:at});
+  rows.founder_context.push({user_id:b.userId,quiet_days:[],days_inactive:0});
+  const expected={cue:{evidenceId:cueEvidence,experimentId:cueExperiment,recordedAt:at}};
+  for(let i=0;i<2;i++){const r=await call(path,cookies.A,"read-only cue refresh");assert.equal(r.headers["cache-control"],"private, no-store");assert.deepEqual(ok(r,"cue"),expected);}
+  assert.equal(writes,0);assert.equal(dismissalWrites,0);
+  assert.equal((await call(path,cookies.B,"foreign cue")).status,404);
+  assert.equal((await call(path,null,"anonymous cue")).status,401);
+  const quietA=rows.founder_context.find(row=>row.user_id===a.userId);quietA.quiet_days=[day];
+  assert.deepEqual(ok(await call(path,cookies.A,"quiet-day cue"),"quiet day"),{cue:null});quietA.quiet_days=[];
+  const body={action:"dismiss",projectId:cueProject,dayKey:day,evidenceId:cueEvidence};
+  allowedDismissal={owner:a.userId,key:cueKey,evidenceId:cueEvidence};
+  assert.deepEqual(ok(await call("/api/progress/milestones/cue",cookies.A,"explicit synthetic dismissal",30000,body),"dismiss"),{dismissed:true});
+  allowedDismissal=null;
+  assert.equal(dismissalWrites,1);
+  assert.deepEqual(ok(await call(path,cookies.A,"refresh after dismissal"),"dismissed cue"),{cue:null});
+  assert.equal((await call("/api/progress/milestones/cue",cookies.A,"stale dismissal",30000,body)).status,409);
+  assert.equal(dismissalWrites,1);assert.equal(writes,0);
+  console.log("PASS opted-in free-owner read-only cue, repeat refresh, quiet day, isolation, one explicit synthetic in-memory dismissal, durable hide and stale no-op");
+
   for(let n=0;n<3;n++)await Promise.all([saved("A"),work("B"),experiment("A"),recorded("B")]);
   assert.ok(authSuccess>0,"Actual Auth endpoint was exercised");
   // The auth client may reject the bad JWT locally via JWKS or via GET /user;
@@ -231,7 +280,7 @@ try{
   const grouped={};for(const sample of samples){(grouped[sample.label]??=[]).push(sample.ms);}
   for(const [label,values] of Object.entries(grouped))console.log("LATENCY",label,JSON.stringify(values));
   const concurrent=samples.filter(s=>/work$|experiment$|demand$|saved Today$/.test(s.label)).map(s=>s.ms).sort((a,b)=>a-b);
-  console.log("PASS 3 batches x 4 concurrent read requests; "+JSON.stringify({authSuccess,authRejected,jwksReads,writes,reads,readP95Ms:concurrent[Math.ceil(concurrent.length*.95)-1]}));
+  console.log("PASS 3 batches x 4 concurrent read requests; "+JSON.stringify({authSuccess,authRejected,jwksReads,writes,dismissalWrites,reads,readP95Ms:concurrent[Math.ceil(concurrent.length*.95)-1]}));
 }finally{
   await close(proxy);await close(db);
 }

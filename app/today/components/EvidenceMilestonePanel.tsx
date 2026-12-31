@@ -3,6 +3,7 @@
 import React, { useEffect, useId, useState } from "react";
 import { DECISION_LABEL, DECISIONS } from "@/lib/experiments";
 import type { EvidenceMilestones } from "@/lib/evidenceMilestones";
+import {EvidenceFollowup} from "./EvidenceFollowup";
 
 type View = { state:"loading" } | { state:"unavailable" } | EvidenceMilestones;
 type ScopedView = { scope:string; view:View };
@@ -22,7 +23,7 @@ function parse(value:unknown): EvidenceMilestones | null {
 
 /** A quiet, read-only receipt of learning, not an achievement grant.
  * Key all visible data by current owner/project and ignore outdated results. */
-export function EvidenceMilestonePanel({ projectId, userId }: { projectId:string; userId:string }) {
+export function EvidenceMilestonePanel({ projectId, userId, checkinDone=false }: { projectId:string; userId:string; checkinDone?:boolean }) {
   const scope = userId+":"+projectId;
   const titleId = useId();
   const [saved,setSaved] = useState<ScopedView>({scope,view:{state:"loading"}});
@@ -53,6 +54,7 @@ export function EvidenceMilestonePanel({ projectId, userId }: { projectId:string
           {view.decision&&<li><strong style={{color:"var(--bm-text)"}}>Experiment decision recorded.</strong> {DECISION_LABEL[view.decision.decision]}. Learning what to stop matters, too.</li>}
         </ul>}
       {(view.interview||view.decision)&&<p style={{...text,margin:"4px 0 0"}}>Founder-reported evidence, not independently verified traction.</p>}
+      {checkinDone&&view.interview&&<EvidenceFollowup key={scope} projectId={projectId}/>}
       <a href="/experiments" style={link}>Review experiments →</a>
     </>}
   </section>;

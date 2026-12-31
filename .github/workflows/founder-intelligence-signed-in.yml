@@ -7,12 +7,13 @@ on:
       - 'app/api/progress/recorded/**'
       - 'app/api/progress/milestones/**'
       - 'lib/evidenceMilestones.ts'
+      - 'lib/evidenceCue.ts'
       - 'lib/founderIntelligence.ts'
 permissions:
   contents: read
 jobs:
   signed-in:
-    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'test/founder-intelligence-resume-20261231' || github.head_ref == 'test/evidence-milestones-231-20261231')
+    if: github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'test/founder-intelligence-resume-20261231' || github.head_ref == 'test/evidence-milestones-231-20261231' || github.head_ref == 'test/evidence-cue-231-20261231')
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:

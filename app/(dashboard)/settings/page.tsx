@@ -18,6 +18,7 @@ import { storage } from "@/lib/storage";
 import { clearFounderInsight } from "@/lib/founderMemory";
 import { fetchBehaviorState, persistBehaviorState } from "@/lib/userBehaviorState";
 import { DEFAULT_NOTIFICATION_PREFS, NOTIFICATION_PREFS_KEY, parseNotificationPrefs, type NotificationPrefs } from "@/lib/notificationPrefs";
+import { EVIDENCE_CUE_PREF } from "@/lib/evidenceCue";
 import PushNotificationToggle from "@/components/PushNotificationToggle";
 import AvatarUpload from "@/components/AvatarUpload";
 import { ProfileCompletenessBar } from "@/components/ProfileCompletenessBar";
@@ -652,6 +653,7 @@ function SettingsContent() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [notifs, setNotifs] = useState<NotificationPrefs>(DEFAULT_NOTIFICATION_PREFS);
+  const [evidenceCueOptIn, setEvidenceCueOptIn] = useState(false);
   const [notifState, setNotifState] = useState<"loading" | "ready" | "error" | "saving" | "saved" | "saveFailed">("loading");
   const [notifRetry, setNotifRetry] = useState(0);
   const notifBusy = useRef(false);
@@ -660,9 +662,9 @@ function SettingsContent() {
     if (!FEATURES.notifications) return;
     let alive = true;
     setNotifState("loading");
-    fetch(`/api/user/behavior-state?keys=${encodeURIComponent(NOTIFICATION_PREFS_KEY)}`, { cache: "no-store" })
+    fetch(`/api/user/behavior-state?keys=${encodeURIComponent(NOTIFICATION_PREFS_KEY+","+EVIDENCE_CUE_PREF)}`, { cache: "no-store" })
       .then(async r => { const body = await r.json(); if (!r.ok || body?.ok !== true) throw new Error("Preferences unavailable"); return body.values; })
-      .then(values => { if (alive) { setNotifs(parseNotificationPrefs(values?.[NOTIFICATION_PREFS_KEY])); setNotifState("ready"); } })
+      .then(values => { if (alive) { setNotifs(parseNotificationPrefs(values?.[NOTIFICATION_PREFS_KEY])); setEvidenceCueOptIn(values?.[EVIDENCE_CUE_PREF]===true); setNotifState("ready"); } })
       .catch(() => { if (alive) setNotifState("error"); });
     return () => { alive = false; };
   }, [notifRetry]);
@@ -678,6 +680,18 @@ function SettingsContent() {
       setNotifs(next); setNotifState("saved");
     } catch { setNotifState("saveFailed"); }
     finally { notifBusy.current = false; }
+  };
+  // Separate pref key: updating unrelated notification switches on a stale
+  // device cannot re-enable this explicitly opted-in, in-app-only cue.
+  const updateEvidenceCue = async (value:boolean) => {
+    if (notifState === "loading" || notifState === "error" || notifBusy.current) return;
+    notifBusy.current=true;setNotifState("saving");
+    try {
+      const response=await fetch("/api/user/behavior-state",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({values:{[EVIDENCE_CUE_PREF]:value}})});
+      const body=await response.json();
+      if(!response.ok||body?.ok!==true)throw Error("Save not confirmed");
+      setEvidenceCueOptIn(value);setNotifState("saved");
+    }catch{setNotifState("saveFailed");}finally{notifBusy.current=false;}
   };
   const [clearingMemory, setClearingMemory] = useState(false);
   const [memoryCleared, setMemoryCleared] = useState(false);
@@ -897,6 +911,13 @@ function SettingsContent() {
                         <Toggle label={label} checked={notifs[key as keyof typeof notifs]} disabled={notifState === "saving" || notifState === "saveFailed"} onChange={v => void updateNotif(key as keyof NotificationPrefs, v)} />
                       </div>
                     ))}
+                    <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:14,padding:isMobile?"18px 0":"16px 0",borderBottom:"1px solid var(--bm-border)"}}>
+                      <div>
+                        <div style={{fontSize:isMobile?14:13,fontWeight:500,color:"var(--bm-text2)"}}>In-app evidence follow-ups</div>
+                        <div style={{fontSize:isMobile?12:11,color:"var(--bm-text3)",lineHeight:1.45}}>A quiet next step after your completed daily check-in, based on a recent recorded interview. No email or push.</div>
+                      </div>
+                      <Toggle label="In-app evidence follow-ups" checked={evidenceCueOptIn} disabled={notifState==="saving"||notifState==="saveFailed"} onChange={v=>void updateEvidenceCue(v)}/>
+                    </div>
                   </div>}
                   {userId ? <div style={{ marginTop: 20 }}><PushNotificationToggle userId={userId} /></div> : null}
                 </div>
