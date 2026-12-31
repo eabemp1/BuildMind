@@ -31,7 +31,7 @@ export async function GET(request: Request) {
     const accounts: Account[] = all.filter(u => u.created_at >= since && Date.parse(u.created_at) <= now.getTime()).map(u => ({ id: u.id, email: u.email ?? null, createdAt: u.created_at }));
     const read = (table: string, cols: string, keys: string[], filter?: (q: any) => any) => completeAdminRows(admin, table, cols, keys, filter);
     const [visitRes, touchRes, adminRes, actRes, checkinRes] = await Promise.all([
-      read("funnel_events","id,session_id,meta,created_at",["id"],q=>q.in("step",["landing_view","teardown_view"]).is("user_id",null).gte("created_at",since)),
+      read("funnel_events","id,session_id,meta,created_at",["id"],q=>q.in("step",["landing_view","teardown_view","action_preview_view"]).is("user_id",null).gte("created_at",since)),
       read("funnel_events","id,user_id,meta,created_at",["id"],q=>q.eq("step","signup").gte("created_at",since)),
       read("profiles","id",["id"],q=>q.eq("is_admin",true)),
       read("activity_log","id,user_id,event_type,occurred_at",["id"],q=>q.gte("occurred_at",since)),

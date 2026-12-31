@@ -2347,14 +2347,15 @@ export default function LandingPageClient({ initialStats }: { initialStats?: Pub
                   Start free <ArrowRight size={16} />
                 </Button>
               </Link>
-              <Link href="/break" className="w-full sm:w-auto">
-                <Button size="lg" variant="secondary" className="html-btn-secondary w-full sm:w-auto">
-                  Try a free teardown, no signup
-                </Button>
+              <Link href="/try" className="html-btn-secondary inline-flex h-12 w-full items-center justify-center rounded-md border border-[var(--bm-border2)] px-6 text-sm font-medium text-[var(--bm-text2)] transition-colors hover:bg-[var(--bm-bg3)] hover:text-[var(--bm-text)] sm:w-auto">
+                Try an action, no signup
               </Link>
-              <button type="button" onClick={() => { track("demo_play"); setDemoOpen(true); }} className="inline-flex items-center gap-2 text-sm text-[var(--bm-text2)] underline-offset-4 hover:underline sm:ml-2">
-                <Play size={12} /> Watch the 30-second demo
-              </button>
+              <div className="flex w-full flex-wrap items-center gap-4 text-sm text-[var(--bm-text2)]">
+                <Link href="/break" className="underline-offset-4 hover:underline">Free startup stress-test</Link>
+                <button type="button" onClick={() => { track("demo_play"); setDemoOpen(true); }} className="inline-flex items-center gap-2 underline-offset-4 hover:underline">
+                  <Play size={12} /> Watch the 30-second demo
+                </button>
+              </div>
             </div>
 
             {showStats ? (
