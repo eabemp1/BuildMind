@@ -1,0 +1,72 @@
+name: Frozen first-value portable cgroup qualification
+on:
+  push:
+    branches: ['test/first-value-privacy-cgroup-v3-20261231']
+permissions:
+  contents: read
+jobs:
+  signed-in:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      SOURCE_SHA: e44dc6459151ebd789940819c4e9ef2fd952b59a
+      SOURCE_TREE: e51f047142b56497616e6427eb003b8fbc288adc
+      NEXT_PUBLIC_APP_URL: https://fixture-supabase:38445
+      NEXT_PUBLIC_SUPABASE_URL: https://fixture-supabase:38443
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: fixture-public
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Prove QA child and archive only the immutable candidate source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$SOURCE_SHA"
+          test "$(git rev-parse "$SOURCE_SHA^{tree}")" = "$SOURCE_TREE"
+          expected="$(printf '%s\n' .github/workflows/first-value-cgroup.yml scripts/qualify-first-value-portable.mjs | sort)"
+          test "$(git diff --name-only "$SOURCE_SHA" HEAD | sort)" = "$expected"
+          src="$RUNNER_TEMP/buildmind-exact-first-value-source"
+          mkdir -p "$src"
+          git archive "$SOURCE_SHA" | tar -xf - -C "$src"
+          test ! -e "$src/.github/workflows/first-value-cgroup.yml"
+          test ! -e "$src/scripts/qualify-first-value-portable.mjs"
+          node --check scripts/qualify-first-value-portable.mjs
+          echo "EXACT_SOURCE $SOURCE_SHA $SOURCE_TREE; QA-only files excluded from image"
+      - name: Build exact portable source without deployed credentials
+        run: |
+          docker build -t buildmind-first-value-fixture -f "$RUNNER_TEMP/buildmind-exact-first-value-source/deploy/portable/Dockerfile" \
+            --build-arg NEXT_PUBLIC_APP_URL --build-arg NEXT_PUBLIC_SUPABASE_URL --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY "$RUNNER_TEMP/buildmind-exact-first-value-source"
+      - name: Exercise public entry and real signed-in production route reads and receipt replay inside hard-isolated quota
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'docker rm -f bm-functional-fixture bm-functional-app >/dev/null 2>&1 || true; docker network rm bm-functional-internal >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=fixture-supabase' -addext 'subjectAltName=DNS:fixture-supabase' -keyout "$tmp/key.pem" -out "$tmp/cert.pem" >/dev/null 2>&1
+          chmod 644 "$tmp/cert.pem"
+          docker network create --internal bm-functional-internal
+          test "$(docker network inspect --format '{{.Internal}}' bm-functional-internal)" = true
+          docker run -d --name bm-functional-fixture --network bm-functional-internal --network-alias fixture-supabase \
+            --mount "type=bind,src=$tmp,dst=/tls,readonly" --mount "type=bind,src=$PWD/scripts/qualify-first-value-portable.mjs,dst=/fixture.mjs,readonly" \
+            node:22-bookworm-slim node /fixture.mjs
+          docker run -d --name bm-functional-app --network bm-functional-internal --cpus=0.3 --memory=512m --memory-swap=512m --restart=no \
+            --cap-drop=ALL --security-opt=no-new-privileges \
+            --mount "type=bind,src=$tmp/cert.pem,dst=/tmp/fixture-cert.pem,readonly" \
+            -e NEXT_PUBLIC_SUPABASE_URL -e NEXT_PUBLIC_SUPABASE_ANON_KEY -e NEXT_PUBLIC_APP_URL -e APP_URL="$NEXT_PUBLIC_APP_URL" \
+            -e SUPABASE_SERVICE_ROLE_KEY=fixture-service -e GROQ_API_KEY=fixture-never-used \
+            -e CRON_SECRET=fixture-only-secret-unused-0000000000 -e BM_JOBS=off -e PORT=38444 -e NODE_EXTRA_CA_CERTS=/tmp/fixture-cert.pem \
+            -e OPENAI_FIRST=off -e OPENAI_EMBEDDINGS=off -e OPENAI_REVIEW=off -e OPENAI_SEARCH=off \
+            -e POLAR_LIVE_BILLING=false -e PAYSTACK_PAYMENT_PAUSED=true -e BUILDMIND_MCP_ENABLED=0 -e WORK_INTERVIEW_STARTER_SAVE=0 -e WORK_SURVEY_EVIDENCE=0 -e RECOVERY_SKIP_PILOT_ENABLED=0 buildmind-first-value-fixture
+          docker inspect --format 'container CPU={{.HostConfig.NanoCpus}} memory={{.HostConfig.Memory}} swap={{.HostConfig.MemorySwap}}' bm-functional-app
+          test "$(docker inspect --format '{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}} {{.HostConfig.MemorySwap}}' bm-functional-app)" = '300000000 536870912 536870912'
+          result="$(timeout 360 docker wait bm-functional-fixture || echo timeout)"
+          docker logs bm-functional-fixture
+          if [ "$result" != 0 ]; then echo "Fixture exit: $result"; docker inspect --format 'app running={{.State.Running}} oom={{.State.OOMKilled}} restarts={{.RestartCount}}' bm-functional-app; exit 1; fi
+          docker exec bm-functional-app sh -c 'for f in cpu.max cpu.stat memory.max memory.swap.max memory.current memory.peak memory.events; do echo "$f"; cat "/sys/fs/cgroup/$f"; done'
+          docker exec bm-functional-app sh -c 'test "$(cat /sys/fs/cgroup/cpu.max)" = "30000 100000" && test "$(cat /sys/fs/cgroup/memory.max)" = 536870912 && test "$(cat /sys/fs/cgroup/memory.swap.max)" = 0 && test "$(cat /sys/fs/cgroup/memory.peak)" -lt 536870912 && test "$(awk "/^oom_kill /{print \$2}" /sys/fs/cgroup/memory.events)" = 0'
+          test "$(docker inspect --format '{{.State.Running}} {{.State.OOMKilled}} {{.RestartCount}}' bm-functional-app)" = 'true false 0'
+          docker stop --time 10 bm-functional-app
+          docker inspect --format 'exit={{.State.ExitCode}} oom={{.State.OOMKilled}} restarts={{.RestartCount}}' bm-functional-app
+          test "$(docker inspect --format '{{.State.ExitCode}} {{.State.OOMKilled}} {{.RestartCount}}' bm-functional-app)" = '0 false 0'
