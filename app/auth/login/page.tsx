@@ -920,10 +920,10 @@ function LoginContent() {
             )}
 
             <Button
-              type="submit" fullWidth loading={loading} disabled={!authReady} className="mt-1"
+              type="submit" fullWidth loading={loading || !authReady} disabled={!authReady} className="mt-1"
               style={{ background: "var(--bm-accent)", color: "var(--bm-text-inv)" }}
             >
-              {!authReady ? "Getting ready…" : tab === "signin" ? "Sign In" : "Create Account"}
+              {tab === "signin" ? "Sign In" : "Create Account"}
               {authReady && !loading && <ArrowRight size={14} />}
             </Button>
             </fieldset>
