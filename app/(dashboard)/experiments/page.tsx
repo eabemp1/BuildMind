@@ -49,6 +49,29 @@ function ProjectExperiments({ projectId }: { projectId?: string }) {
   const current = useRef(false);
   const [goal, setGoal] = useState(""); const [hyp, setHyp] = useState(""); const [aud, setAud] = useState("");
   const [busy, setBusy] = useState(false);
+  const [creationOpen, setCreationOpen] = useState(false);
+  const createToggle = useRef<HTMLButtonElement>(null);
+  const goalInput = useRef<HTMLInputElement>(null);
+  const returnFocus = useRef(false);
+  // The first experiment is immediately available for a confirmed empty list.
+  // Returning founders see their work first unless they explicitly open the form.
+  const empty = list !== null && list.length === 0 && !setup && !listError;
+  const showCreation = empty || creationOpen;
+  const ordered = list ? [...list.filter((e) => e.status === "running"), ...list.filter((e) => e.status !== "running")] : [];
+  useEffect(() => {
+    if (creationOpen) goalInput.current?.focus();
+  }, [creationOpen]);
+  useEffect(() => {
+    if (!showCreation && !busy && returnFocus.current) {
+      returnFocus.current = false;
+      createToggle.current?.focus();
+    }
+  }, [showCreation, busy]);
+  function closeCreation() {
+    if (busy) return;
+    returnFocus.current = true;
+    setCreationOpen(false);
+  }
 
   const load = useCallback(async () => {
     if (!current.current) return;
@@ -80,34 +103,69 @@ function ProjectExperiments({ projectId }: { projectId?: string }) {
     try {
       const r = await fetch("/api/experiments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ goal, hypothesis: hyp, audience: aud, projectId }) }).then((x) => x.json());
       if (!r.ok) { setErr(r.error ?? "Could not start that."); if (r.setup) setSetup(true); return; }
-      setGoal(""); setHyp(""); setAud(""); await load();
+      setGoal(""); setHyp(""); setAud("");
+      // Focus returns only after a successful explicit create and refresh.
+      returnFocus.current = true;
+      await load(); setCreationOpen(false);
     } catch { setErr("Could not reach the server."); } finally { setBusy(false); }
   }
 
   return (
-    <div className="flex flex-col gap-6 pb-10">
-      <PageHeader title="Experiments" subtitle="One question you are testing with real people, and what actually happened. Only what you confirm is counted." />
+    <div className="flex flex-col gap-4 pb-10 sm:gap-6">
+      <PageHeader
+        title="Experiments"
+        subtitle="Test one question with real people. Only what you confirm is counted."
+        action={!empty ? (
+          <Button
+            ref={createToggle}
+            type="button"
+            variant="secondary"
+            className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+            aria-expanded={creationOpen}
+            aria-controls="new-experiment-form"
+            disabled={busy}
+            style={{ minHeight: 44 }}
+            onClick={() => creationOpen ? closeCreation() : setCreationOpen(true)}
+          >
+            {creationOpen ? "Hide new experiment" : "New experiment"}
+          </Button>
+        ) : undefined}
+      />
       {err && <p role="alert" className="text-[13px] text-[var(--bm-red)]">{err}</p>}
       {setup && <Card className="p-4 text-[13px]">Experiments need one database step before they can save. Run <code>20261116000000_customer_experiments.sql</code> in Supabase, then reload. For evidence, offers and corrections, also run <code>20261117000000_experiment_loop.sql</code>, and for milestone links <code>20261117010000_experiment_milestone.sql</code>.</Card>}
 
-      <Card className="flex flex-col gap-3 p-4">
-        <h2 className="text-[15px] font-semibold">Start an experiment</h2>
-        <label className="flex flex-col gap-1 text-[13px]">What do you want to find out?
-          <input style={field} value={goal} maxLength={200} onChange={(e) => setGoal(e.target.value)} placeholder="Do independent repair shops care about missed bookings?" />
-        </label>
-        <label className="flex flex-col gap-1 text-[13px]">What do you expect? (optional)
-          <input style={field} value={hyp} maxLength={300} onChange={(e) => setHyp(e.target.value)} placeholder="Some owners will talk about it when asked." />
-        </label>
-        <label className="flex flex-col gap-1 text-[13px]">Who will you ask? (optional)
-          <input style={field} value={aud} maxLength={200} onChange={(e) => setAud(e.target.value)} placeholder="Five bike shops in Kumasi" />
-        </label>
-        <Button onClick={() => void create()} disabled={busy || goal.trim().length < 8} style={{ minHeight: 44 }}>{busy ? "Starting…" : "Start experiment"}</Button>
-      </Card>
+      <section id="new-experiment-form" aria-labelledby={showCreation ? "new-experiment-title" : undefined} hidden={!showCreation}>
+        {showCreation && (
+          <Card className="flex flex-col gap-3 p-4" onKeyDown={(event) => {
+            if (event.key === "Escape" && creationOpen && !busy) { event.preventDefault(); closeCreation(); }
+          }}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 id="new-experiment-title" className="text-[15px] font-semibold">{empty ? "Start your first experiment" : "Start an experiment"}</h2>
+              {!empty && <button type="button" disabled={busy} onClick={closeCreation} className="min-h-11 rounded-md px-2 text-[13px] text-[var(--bm-text2)] underline underline-offset-4 focus-visible:outline focus-visible:outline-2">Close</button>}
+            </div>
+            {empty && <p role="status" className="text-[13px] text-[var(--bm-text2)]">No experiments yet. Start with one question you can test with real people.</p>}
+            <label className="flex flex-col gap-1 text-[13px]">What do you want to find out?
+              <input ref={goalInput} style={field} value={goal} maxLength={200} onChange={(e) => setGoal(e.target.value)} placeholder="Do independent repair shops care about missed bookings?" />
+            </label>
+            <label className="flex flex-col gap-1 text-[13px]">What do you expect? (optional)
+              <input style={field} value={hyp} maxLength={300} onChange={(e) => setHyp(e.target.value)} placeholder="Some owners will talk about it when asked." />
+            </label>
+            <label className="flex flex-col gap-1 text-[13px]">Who will you ask? (optional)
+              <input style={field} value={aud} maxLength={200} onChange={(e) => setAud(e.target.value)} placeholder="Five bike shops in Kumasi" />
+            </label>
+            <Button onClick={() => void create()} disabled={busy || goal.trim().length < 8} style={{ minHeight: 44 }}>{busy ? "Starting…" : "Start experiment"}</Button>
+          </Card>
+        )}
+      </section>
 
       {listError ? <div role="status" className="text-[var(--text-base)] text-[var(--bm-text2)]">{list?.length ? "Could not refresh experiments. Showing the last loaded records." : "Could not load experiments."} <Button variant="secondary" className="bm-readable-control" onClick={() => void load()}>Retry</Button></div>
-        : list === null ? <p role="status" className="text-[var(--text-base)] text-[var(--bm-text3)]">Loading experiments…</p>
-        : list.length === 0 && !setup ? <p role="status" className="text-[var(--text-base)] text-[var(--bm-text3)]">No experiments yet. Start one above.</p> : null}
-      {list?.map((e) => <ExperimentCard key={e.id} exp={e} activeProjectId={projectId} onChange={load} />)}
+        : list === null ? <p role="status" className="text-[var(--text-base)] text-[var(--bm-text3)]">Loading experiments…</p> : null}
+      {ordered.length > 0 && (
+        <section aria-labelledby="your-experiments-title" className="flex flex-col gap-4">
+          <h2 id="your-experiments-title" className="text-[15px] font-semibold text-[var(--bm-text)]">Your experiments</h2>
+          {ordered.map((e) => <ExperimentCard key={e.id} exp={e} activeProjectId={projectId} onChange={load} />)}
+        </section>
+      )}
     </div>
   );
 }
@@ -124,6 +182,14 @@ function ExperimentCard({ exp, activeProjectId, onChange }: { exp: LoopExperimen
   const [correcting, setCorrecting] = useState<string | null>(null);
   const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
+  const decisionHeading = useRef<HTMLHeadingElement>(null);
+  const focusDecision = useRef(false);
+  useEffect(() => {
+    if (exp.status === "decided" && focusDecision.current) {
+      focusDecision.current = false;
+      decisionHeading.current?.focus();
+    }
+  }, [exp.status]);
   // One key per entry being written; it is replaced only after a save succeeds, so a retry cannot double-record.
   const eventKey = useRef(newKey());
   const [evKind, setEvKind] = useState<"conversation" | "enquiry" | "observation" | "assumption">("observation");
@@ -178,7 +244,8 @@ function ExperimentCard({ exp, activeProjectId, onChange }: { exp: LoopExperimen
   }
   async function decide(d: Decision) {
     const r = await fetch("/api/experiments", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: exp.id, decision: d, decision_note: note }) }).then((x) => x.json()).catch(() => null);
-    if (!r?.ok) setErr(r?.error ?? "Could not save that."); else onChange();
+    if (!r?.ok) setErr(r?.error ?? "Could not save that.");
+    else { focusDecision.current = true; onChange(); }
   }
   async function archive() {
     await fetch("/api/experiments", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: exp.id, status: "archived" }) }).catch(() => null);
@@ -188,15 +255,43 @@ function ExperimentCard({ exp, activeProjectId, onChange }: { exp: LoopExperimen
   return (
     <Card id={"experiment-"+exp.id} style={{scrollMarginTop:80}} className="flex flex-col gap-4 p-4">
       <div>
-        <h3 className="text-[15px] font-semibold">{exp.goal}</h3>
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <h3 className="min-w-0 text-[15px] font-semibold" style={{ overflowWrap: "anywhere" }}>{exp.goal}</h3>
+          <span className="rounded-full border border-[var(--bm-border2)] px-2 py-1 text-[12px] font-medium text-[var(--bm-text2)]">
+            {exp.status === "running" ? "In progress" : exp.status === "decided" ? "Decided" : "Archived"}
+          </span>
+        </div>
         {exp.hypothesis && <p className="mt-1 text-[13px] text-[var(--bm-text2)]">Expecting: {exp.hypothesis}</p>}
         {exp.audience && <p className="text-[13px] text-[var(--bm-text2)]">Asking: {exp.audience}</p>}
       </div>
 
+      <div
+        className="rounded-[10px] border p-3"
+        style={{ borderColor: exp.status === "running" ? "var(--bm-accent-bd)" : "var(--bm-border)", background: exp.status === "running" ? "var(--bm-accent-dim)" : "transparent" }}
+      >
+        {exp.status === "running" ? (
+          <>
+            <p className="mb-1 text-[12px] font-semibold uppercase tracking-wide text-[var(--bm-accent-text)]">Next action</p>
+            <h4 className="text-[15px] font-semibold leading-snug text-[var(--bm-text)]">{move.headline}</h4>
+            <p className="mt-1 text-[13px] leading-relaxed text-[var(--bm-text2)]">{move.why}</p>
+            <details className="mt-2 text-[12.5px] text-[var(--bm-text2)]">
+              <summary style={{ minHeight: 44, cursor: "pointer" }}>Why this next step</summary>
+              <ul className="m-0 mt-1 list-disc pl-5">{move.because.map((x) => <li key={x}>{x}</li>)}</ul>
+            </details>
+          </>
+        ) : exp.status === "decided" ? (
+          <>
+            <h4 ref={decisionHeading} tabIndex={-1} className="text-[15px] font-semibold focus-visible:outline focus-visible:outline-2">Decision recorded</h4>
+            {exp.decision ? <p className="mt-1 text-[13px] text-[var(--bm-text2)]"><span className="font-semibold">Decision:</span> {DECISION_LABEL[exp.decision]}{exp.decision_note ? `, ${exp.decision_note}` : ""}</p> : <p className="mt-1 text-[13px] text-[var(--bm-text2)]">Decision details are unavailable.</p>}
+          </>
+        ) : <h4 className="text-[15px] font-semibold">Archived experiment</h4>}
+        <p className="mt-2 text-[12px] leading-relaxed text-[var(--bm-text2)]">Recorded outcomes: {t.booked} booked · {t.interviewCompleted} interviews completed · {t.paid} reported paid · {t.people} contact {t.people === 1 ? "label" : "labels"} · {t.sent} awaiting an outcome · {t.replied + t.conversations} replied or talked · {t.wouldPay + t.pilotAgreed} interested · {t.delivered} delivered · {t.noReply} no reply · {t.declined} said no</p>
+      </div>
+
       <div className="flex flex-wrap items-center gap-2 text-[13px]">
         <span className="font-semibold">Stage: {LOOP_STAGE_LABEL[stage]}</span>
-        <label className="flex items-center gap-1 text-[12px] text-[var(--bm-text3)]">I am really at
-          <select style={{ ...field, width: "auto", maxWidth: "100%", minHeight: 44 }} value={exp.stage ?? ""} onChange={(e) => void setStage(e.target.value)} aria-label="Stage">
+        <label className="flex min-w-0 max-w-full flex-wrap items-center gap-1 text-[12px] text-[var(--bm-text3)]">I am really at
+          <select style={{ ...field, width: "auto", minWidth: 0, maxWidth: "100%", minHeight: 44 }} value={exp.stage ?? ""} onChange={(e) => void setStage(e.target.value)} aria-label="Stage">
             <option value="">{exp.project_stage ? `Use my project stage (${exp.project_stage})` : "Use my project stage"}</option>
             {LOOP_STAGES.map((st) => <option key={st} value={st}>{LOOP_STAGE_LABEL[st]}</option>)}
           </select>
@@ -212,16 +307,6 @@ function ExperimentCard({ exp, activeProjectId, onChange }: { exp: LoopExperimen
           <span className="text-[12px] text-[var(--bm-text3)]">{exp.milestone ? `${exp.milestone.done ? "This milestone is completed." : "This milestone is not completed."} ` : ""}Results here never complete a milestone. You do that yourself on the project page.</span>
         </label>
       )}
-
-      <div className="rounded-[10px] border border-[var(--bm-border)] p-3">
-        <p className="text-[13px] font-semibold">{move.headline}</p>
-        <p className="mt-1 text-[12px] text-[var(--bm-text3)]">{move.why}</p>
-        <details className="mt-2 text-[12px] text-[var(--bm-text3)]">
-          <summary style={{ minHeight: 32, cursor: "pointer" }}>Why this next step</summary>
-          <ul className="m-0 mt-1 list-disc pl-5">{move.because.map((x) => <li key={x}>{x}</li>)}</ul>
-        </details>
-        <p className="mt-2 text-[12px] text-[var(--bm-text3)]">Latest recorded states: {t.people} contact {t.people === 1 ? "label" : "labels"} · {t.sent} awaiting an outcome · {t.replied + t.conversations} replied or talked · {t.booked} booked · {t.interviewCompleted} interviews completed · {t.wouldPay + t.pilotAgreed} interested · {t.paid} reported paid · {t.delivered} delivered · {t.noReply} no reply · {t.declined} said no</p>
-      </div>
 
       <div className="rounded-[10px] border border-[var(--bm-border)] p-3">
         <p className="text-[13px] font-semibold">Known, assumed, unknown</p>
@@ -348,9 +433,7 @@ function ExperimentCard({ exp, activeProjectId, onChange }: { exp: LoopExperimen
         </div>
       )}
 
-      {exp.status === "decided" && exp.decision ? (
-        <p className="text-[13px]"><span className="font-semibold">Decision:</span> {DECISION_LABEL[exp.decision]}{exp.decision_note ? `, ${exp.decision_note}` : ""}</p>
-      ) : (
+      {!(exp.status === "decided" && exp.decision) && (
         <details>
           <summary style={{ minHeight: 32, cursor: "pointer", fontSize: 13, fontWeight: 600 }}>Make a decision</summary>
           <div className="mt-2 flex flex-col gap-2">

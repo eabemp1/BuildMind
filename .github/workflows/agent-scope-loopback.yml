@@ -1,0 +1,56 @@
+name: Agent explicit project scope loopback
+on:
+  pull_request:
+    paths:
+      - 'app/api/agents/run/route.ts'
+      - '__tests__/api/agent-run-project-scope.test.ts'
+      - 'scripts/qa/agent-scope-loopback-*.mjs'
+      - '.github/workflows/agent-scope-loopback.yml'
+permissions:
+  contents: read
+jobs:
+  negative-routes:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      NEXT_PUBLIC_APP_URL: https://fixture-agent-scope:38445
+      NEXT_PUBLIC_SUPABASE_URL: https://bm-agent-scope-fixture.supabase.co
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: fixture-public
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install exact fixture dependencies
+        run: npm ci
+      - name: Compile app with synthetic-only arguments
+        run: |
+          docker build -t bm-agent-scope-check -f deploy/portable/Dockerfile \
+            --build-arg NEXT_PUBLIC_APP_URL --build-arg NEXT_PUBLIC_SUPABASE_URL --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY .
+          docker pull node:22-bookworm-slim
+      - name: Run actual signed negative routes behind private listener at 0.3 CPU / 512 MiB
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'docker logs --tail 15 bm-agent-scope-fixture || true; docker logs --tail 20 bm-agent-scope-app || true; docker inspect --format "OOM={{.State.OOMKilled}} running={{.State.Running}}" bm-agent-scope-app || true; docker rm -f bm-agent-scope-fixture bm-agent-scope-app >/dev/null 2>&1 || true; docker network rm bm-agent-scope-internal >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=fixture-agent-scope' -addext 'subjectAltName=DNS:fixture-agent-scope,DNS:bm-agent-scope-fixture.supabase.co' -keyout "$tmp/key.pem" -out "$tmp/cert.pem" >/dev/null 2>&1
+          chmod 644 "$tmp/cert.pem"
+          docker network create --internal bm-agent-scope-internal
+          test "$(docker network inspect --format '{{.Internal}}' bm-agent-scope-internal)" = true
+          docker run -d --name bm-agent-scope-fixture --network bm-agent-scope-internal --network-alias fixture-agent-scope --network-alias bm-agent-scope-fixture.supabase.co \
+            --mount "type=bind,src=$tmp,dst=/tls,readonly" --mount "type=bind,src=$PWD,dst=/fixture,readonly" \
+            node:22-bookworm-slim node /fixture/scripts/qa/agent-scope-loopback-fixture.mjs
+          docker run -d --name bm-agent-scope-app --network bm-agent-scope-internal --cpus=0.3 --memory=512m --memory-swap=512m \
+            --mount "type=bind,src=$tmp/cert.pem,dst=/tmp/fixture-cert.pem,readonly" \
+            -e NEXT_PUBLIC_APP_URL -e APP_URL="$NEXT_PUBLIC_APP_URL" -e NEXT_PUBLIC_SUPABASE_URL -e NEXT_PUBLIC_SUPABASE_ANON_KEY \
+            -e SUPABASE_SERVICE_ROLE_KEY=fixture-service -e GROQ_API_KEY=fixture-never-used -e CRON_SECRET="$(openssl rand -hex 32)" -e BM_JOBS=off -e PORT=8000 \
+            -e NODE_EXTRA_CA_CERTS=/tmp/fixture-cert.pem -e OPENAI_FIRST=off -e OPENAI_EMBEDDINGS=off -e OPENAI_REVIEW=off -e OPENAI_SEARCH=off bm-agent-scope-check
+          docker run --rm --network bm-agent-scope-internal \
+            --mount "type=bind,src=$tmp/cert.pem,dst=/tmp/fixture-cert.pem,readonly" --mount "type=bind,src=$PWD,dst=/fixture,readonly" \
+            -e NODE_EXTRA_CA_CERTS=/tmp/fixture-cert.pem node:22-bookworm-slim node /fixture/scripts/qa/agent-scope-loopback-smoke.mjs
+          docker exec bm-agent-scope-app sh -c 'test "$(awk "/^oom_kill /{print \$2}" /sys/fs/cgroup/memory.events)" = 0; cat /sys/fs/cgroup/memory.peak'

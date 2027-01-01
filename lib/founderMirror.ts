@@ -359,7 +359,7 @@ function mayBeWrongAbout(state: FounderIntelligenceState, accuracy: Intelligence
     items.push(`Founder correction to retain: BuildMind believed "${correction.belief}", but the founder said "${correction.correction}".`);
   }
   if (!items.length) {
-    items.push("No unresolved contradictions detected right now; confidence in the beliefs above is as good as it currently gets.");
+    items.push("No additional contradictions were identified in the available evidence; that is not proof the model is correct.");
   }
   return items.slice(0, 4);
 }
