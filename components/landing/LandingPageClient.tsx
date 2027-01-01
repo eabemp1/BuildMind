@@ -2255,10 +2255,10 @@ export default function LandingPageClient() {
 
       {/* Hero: show a representative Today output and the no-account path before
           any lower-page social proof, animation or optional walkthrough. */}
-      <section aria-labelledby="landing-hero-title" className="html-section px-3 pb-10 pt-4 sm:px-8 sm:pb-14 sm:pt-10 lg:px-12">
-        <div className="bm-hero-window mx-auto w-full max-w-[1200px] p-4 sm:p-8 lg:p-10">
+      <section aria-labelledby="landing-hero-title" className="html-section px-3 pb-10 pt-4 max-[359px]:px-2 max-[359px]:pt-3 sm:px-8 sm:pb-14 sm:pt-10 lg:px-12">
+        <div className="bm-hero-window mx-auto w-full max-w-[1200px] p-4 max-[359px]:p-3 sm:p-8 lg:p-10">
           <div className="bm-hero-window-glow-line" />
-          <div className="relative z-[3] grid w-full min-w-0 items-center gap-5 sm:gap-7 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:gap-10">
+          <div className="relative z-[3] grid w-full min-w-0 items-center gap-5 max-[359px]:gap-3 sm:gap-7 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:gap-10">
             {/* SSR-first: no opacity/visibility gates, no API-dependent text. */}
             <div className="flex min-w-0 flex-col gap-3 sm:gap-5">
               <span className="bm-hero-badge self-start">For solo founders</span>
@@ -2270,7 +2270,7 @@ export default function LandingPageClient() {
               </h1>
 
               <p className="m-0 max-w-[470px] text-[15px] leading-[1.55] text-[var(--bm-text2)] sm:text-lg sm:leading-relaxed">
-                Tell BuildMind your goal: it recommends one task and explains why, prepares drafts, questions or plans, and adapts as you record what happened.
+                BuildMind recommends one task for your goal, explains why, prepares drafts, questions or plans, and adapts when you record results.
               </p>
 
               <div className="grid min-w-0 grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] gap-2 sm:flex sm:flex-wrap sm:gap-3">

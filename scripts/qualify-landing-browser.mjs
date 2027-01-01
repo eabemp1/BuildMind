@@ -134,8 +134,15 @@ async function visit({ width, height, dark, javascript = true, exercise = false 
         const panel=page.locator(".html-soft-panel.ph-no-capture").filter({has:page.getByRole("textbox",{name:"Your startup idea",exact:true})});
         const input=panel.getByRole("textbox",{name:"Your startup idea",exact:true});
         await input.scrollIntoViewIfNeeded();
-        await input.fill(demoIdea);
+        await page.waitForLoadState("networkidle",{timeout:15000}).catch(()=>{});
+        await input.click();
+        // Native key events after hydration exercise the real React input.
+        // An immediate fill/click on a fresh SSR document can race React.
+        await input.pressSequentially(demoIdea,{delay:40});
+        assert.equal(await input.inputValue(),demoIdea);
+        const response=page.waitForResponse(r=>new URL(r.url()).pathname==="/api/ai/break-public"&&r.request().method()==="POST",{timeout:15000});
         await panel.getByRole("button",{name:"Analyze idea"}).click();
+        await response;
         // The locator's has-filter no longer matches when input is replaced.
         const result=page.locator(".html-soft-panel.ph-no-capture").filter({hasText:"Idea stress-test · illustrative sequence"});
         if(mode==="preview"){
