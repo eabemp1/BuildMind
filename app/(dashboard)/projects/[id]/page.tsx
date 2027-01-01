@@ -527,6 +527,7 @@ export default function ProjectDetailPage() {
   }, [focusId, data]);
   const [newNoteDraft, setNewNoteDraft] = useState<Record<string, string>>({});
   const [regenerating, setRegenerating] = useState(false);
+  const [roadmapMessage, setRoadmapMessage] = useState<{text:string; error:boolean}|null>(null);
   const [showUpgrade, setShowUpgrade] = useState(false);
   // Streak — synced from server on mount so it reflects Today page completions
   const [liveStreak, setLiveStreak] = useState(() => getStoredStreak());
@@ -1063,26 +1064,29 @@ export default function ProjectDetailPage() {
   const progress = tasks.length ? Math.round((completedCount / tasks.length) * 100) : 0;
 
   async function handleRegenerateMilestones() {
-    if (!project) return;
+    if (!project || regenerating) return;
     setRegenerating(true);
+    setRoadmapMessage(null);
     try {
       const res = await fetch("/api/ai/generate-roadmap", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          projectId: id,
-          title: project.title,
-          idea_description: project.description,
-          target_users: project.target_users ?? "",
-          problem: project.problem ?? "",
-          startup_stage: project.startup_stage ?? "Idea",
-        }),
+        body: JSON.stringify({ projectId: id }),
       });
-      if (res.ok) {
-        void qc.invalidateQueries({ queryKey: queryKeys.project(id) });
+      const result = await res.json().catch(() => null);
+      const data = result?.data;
+      if (!res.ok || result?.success !== true || !data ||
+          !Number.isSafeInteger(data.milestones_added) || !Number.isSafeInteger(data.tasks_added)) {
+        setRoadmapMessage({text: typeof result?.error === "string" ? result.error : "Couldn’t fill the roadmap. Your existing tasks were kept.", error:true});
+        return;
       }
+      void qc.invalidateQueries({ queryKey: queryKeys.project(id) });
+      const text = data.milestones_added || data.tasks_added
+        ? `Added ${data.milestones_added} milestone${data.milestones_added === 1 ? "" : "s"} and ${data.tasks_added} task${data.tasks_added === 1 ? "" : "s"}. Your existing work was kept.`
+        : "Your current roadmap already has steps. Existing tasks and progress were kept.";
+      setRoadmapMessage({text,error:false});
     } catch {
-      // Non-fatal
+      setRoadmapMessage({text:"The roadmap update couldn’t be confirmed. Refresh to check before retrying; existing work is not deleted.",error:true});
     } finally {
       setRegenerating(false);
     }
@@ -1427,6 +1431,12 @@ export default function ProjectDetailPage() {
         <p role="alert" style={{ margin: "8px 0 0", fontSize: 13, color: "var(--bm-red)" }}>{stageGateMessage}</p>
       )}
 
+      {roadmapMessage && (
+        <p role={roadmapMessage.error ? "alert" : "status"} className="my-3 rounded-md border border-[var(--bm-border2)] px-3 py-2 text-sm leading-relaxed bm-text2">
+          {roadmapMessage.text}
+        </p>
+      )}
+
       {/* Tabs */}
       <div style={{ display: "flex", gap: 0, borderBottom: "1px solid var(--bm-border)", marginBottom: 24, overflowX: "auto" }}>
         {(["milestones", "tasks", "roadmap", "validation"] as Tab[]).map(t => (
@@ -1463,7 +1473,7 @@ export default function ProjectDetailPage() {
                     style={{ height: 4, flex: 1, borderRadius: 99, minWidth: 20, background: done ? "var(--bm-accent)" : partial ? "var(--grad-primary)" : "var(--bm-bg3)", transition: "background 0.4s" }} />;
                 })}
               </div>
-              {/* Fix #2: "Generate again" always visible — not just when 0 milestones */}
+              {/* Safe repair: fill only empty stages; existing work is never replaced. */}
               <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 8 }}>
                 <button
                   onClick={handleRegenerateMilestones}
@@ -1471,7 +1481,7 @@ export default function ProjectDetailPage() {
                   style={{ fontSize: 11, color: "var(--bm-text3)", background: "transparent", border: "1px solid var(--bm-border)", borderRadius: 8, padding: "5px 12px", cursor: regenerating ? "not-allowed" : "pointer", opacity: regenerating ? 0.55 : 1, fontFamily: "inherit", display: "flex", alignItems: "center", gap: 5 }}
                 >
                   <span style={{ fontSize: 13 }}>⚡</span>
-                  {regenerating ? "Generating…" : "Generate milestones & tasks again"}
+                  {regenerating ? "Generating…" : "Fill missing milestones & tasks"}
                 </button>
               </div>
             </>
