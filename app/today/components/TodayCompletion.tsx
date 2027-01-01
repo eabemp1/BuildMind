@@ -5,7 +5,7 @@ import { PROGRESS_UUID, RECORDED_PROGRESS_LIMIT, suggestedRecordedStep, type Rec
 import { sanitizeOutput } from "@/lib/sanitizeOutput";
 
 type Scope = { ownerId: string; projectId: string; dayKey: string };
-type View = { state: "loading" | "unavailable" } | { state: "ready"; data: RecordedProgress };
+type View = { state: "loading" } | { state: "unavailable" } | { state: "ready"; data: RecordedProgress };
 
 function parseProgress(value: unknown, scope: Scope): RecordedProgress | null {
   if (!value || typeof value !== "object") return null;
