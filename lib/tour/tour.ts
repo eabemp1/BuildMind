@@ -135,11 +135,9 @@ export function mergeTourState(a: TourState | null, b: TourState | null): TourSt
   return (a.at || "") >= (b.at || "") ? a : b;
 }
 
-/** First-timers only: no stored state, and no completed first task yet. */
-export function shouldAutoStart(state: TourState | null, opts: { firstTaskDone: boolean; pathname: string; disabled?: boolean }): boolean {
-  if (opts.disabled || state) return false;
-  if (opts.firstTaskDone) return false;
-  return opts.pathname === "/today";
+/** Called only after an explicit request. Reopen unfinished progress if available. */
+export function requestedTour(saved: TourState | null): TourState {
+  return saved?.status === "active" ? saved : nextState(null, "start");
 }
 
 export function nextState(state: TourState | null, action: "start" | "next" | "back" | "skip" | "finish", total = TOUR_STEPS.length, now = new Date()): TourState {

@@ -42,34 +42,38 @@ async function login(target,expected,keyboard=false){
  else await page.locator("form").getByRole("button",{name:"Sign In",exact:true}).click();
  try { await page.waitForURL(url=>url.origin===app&&url.pathname===expected,{timeout:45000,waitUntil:"domcontentloaded"}); } catch(e) {await diagnostics();throw e;}
 }
-async function logout(){
- // Dismissing a late overlay also dismisses an open account dropdown. Finish
- // first-run interactions before opening the menu, using only normal clicks.
+async function assertQuietEntry(){
+ await page.locator('[data-tour="today-task"]').first().waitFor({state:"visible",timeout:90000});
+ // The retired auto-start timer fired a second after the task mounted.
+ await page.waitForTimeout(1600);
+ assert.equal(await page.locator("[data-tour-ui]").count(),0);
+ assert.equal(await page.getByText("Install BuildMind for daily reminders",{exact:true}).count(),0);
  const account=page.getByRole("button",{name:"Account menu"});
- const install=page.getByText("Install BuildMind for daily reminders",{exact:true});
- const tour=page.getByRole("button",{name:"Skip tour",exact:true});
- if(new URL(page.url()).pathname==="/today"){
-   await page.locator('[data-tour="today-task"]').first().waitFor({state:"visible",timeout:90000});
-   await install.waitFor({state:"visible",timeout:8000}).catch(()=>{});
-   if(await install.isVisible()) await install.locator("..").getByRole("button",{name:"Not now",exact:true}).click();
-   await tour.waitFor({state:"visible",timeout:20000}).catch(()=>{});
-   if(await tour.isVisible()) await tour.click();
- }
- // A second document can also show the install prompt on storage reset.
- // A menu click that raced hydration or an intervening dismissal is safe
- // to repeat. Keep the actual Logout click and auth submissions single-shot.
- const logoutButton=page.getByRole("button",{name:"Logout",exact:true});
- for(let attempt=0;attempt<6;attempt++){
-   if(await install.isVisible()) await install.locator("..").getByRole("button",{name:"Not now",exact:true}).click();
-   if(await tour.isVisible()) await tour.click();
-   if(await account.getAttribute("aria-expanded",{timeout:45000})!=="true"){
-     await account.click({timeout:5000}).catch(e=>{if(e.name!=="TimeoutError")throw e;});
-   }
-   if(await logoutButton.isVisible())break;
-   await logoutButton.waitFor({state:"visible",timeout:1000}).catch(()=>{});
-   if(await logoutButton.isVisible())break;
- }
- await logoutButton.click();
+ await account.click();
+ // Model install support without invoking any real OS install dialog.
+ await page.evaluate(()=>{
+   const event=new Event("beforeinstallprompt",{cancelable:true});
+   event.prompt=async()=>{document.body.dataset.installAsked="yes";};
+   event.userChoice=Promise.resolve({outcome:"dismissed",platform:"web"});
+   window.dispatchEvent(event);
+ });
+ const install=page.getByRole("button",{name:"Install BuildMind",exact:true});
+ await install.waitFor();
+ assert.equal(await page.locator("body").getAttribute("data-install-asked"),null);
+ await install.click();
+ assert.equal(await page.locator("body").getAttribute("data-install-asked"),"yes");
+ await account.click();
+ assert.equal(await install.count(),0);
+ console.log("PASS installation offered only on request and consumed once");
+ await page.getByRole("button",{name:"Product tour",exact:true}).click();
+ await page.getByRole("button",{name:"Skip tour",exact:true}).click({timeout:30000});
+ await page.locator("[data-tour-ui]").first().waitFor({state:"detached"});
+ console.log("PASS unobstructed first Today, on-demand product tour and normal dismissal");
+}
+async function logout(){
+ const account=page.getByRole("button",{name:"Account menu"});
+ await account.click({timeout:60000});
+ await page.getByRole("button",{name:"Logout",exact:true}).click();
  await page.waitForURL(url=>url.origin===app&&url.pathname==="/auth/login",{timeout:90000});
  const auth=(await context.cookies(app)).filter(c=>c.name.includes("-auth-token")&&!c.name.includes("code-verifier"));
  assert.equal(auth.length,0,"Auth cookies must be removed on the document boundary");
@@ -97,9 +101,41 @@ try {
  if(await google.count()) assert.ok(await google.isDisabled());
  await noJs.close();
  console.log("PASS cold HTML cannot submit or launch OAuth without hydrated handlers");
+ // Hold the optional stylesheet until the form is readable at mobile width.
+ for (const theme of ["light","dark"]) {
+   const paint=await browser.newContext({ignoreHTTPSErrors:true,serviceWorkers:"block",viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+   await paint.addInitScript(value=>localStorage.setItem("bm_theme",value),theme);
+   let release,requested=false;
+   const gate=new Promise(resolve=>{release=resolve;});
+   await paint.route("**/*",async route=>{
+     const u=new URL(route.request().url());
+     if(u.origin===app)return route.continue();
+     if(u.hostname==="fonts.googleapis.com"){
+       requested=true;await gate;
+       return route.fulfill({contentType:"text/css",body:":root{--bm-test-font:ready}"});
+     }
+     return route.abort();
+   });
+   const probe=await paint.newPage();
+   try {
+     await probe.goto(app+"/auth/login",{waitUntil:"commit",timeout:60000});
+     await probe.waitForFunction(()=> {
+       const field=document.querySelector('input[type=email]');
+       return field && field.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) && !field.matches(":disabled");
+     },null,{timeout:45000});
+     if (!requested) await probe.waitForTimeout(500);
+     assert.ok(requested,"Optional stylesheet request should be pending");
+     assert.equal(await probe.evaluate(()=>document.documentElement.classList.contains("light-mode")),theme==="light");
+     assert.ok(await probe.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+     release();
+     await probe.waitForFunction(()=>getComputedStyle(document.documentElement).getPropertyValue("--bm-test-font").trim()==="ready");
+     console.log("PASS visible, enabled mobile sign-in before optional stylesheet and late activation",theme);
+   } finally {release();await paint.close();}
+ }
  await page.goto(app+"/today",{waitUntil:"domcontentloaded",timeout:60000});
  await page.waitForURL(url=>url.origin===app&&url.pathname==="/auth/login",{timeout:60000});
  await login("/auth/login","/today");console.log("PASS first password sign-in behind private listener");
+ await assertQuietEntry();
  await logout();console.log("PASS sign-out cleared cookies and reached same-origin login");
  await login("/auth/login?next="+encodeURIComponent("/settings?section=profile"),"/settings",true);
  assert.equal(new URL(page.url()).searchParams.get("section"),"profile");
