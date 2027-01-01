@@ -1,7 +1,8 @@
 "use client";
 
 import { Suspense, useState, useEffect, useRef } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
+import { safeAuthNextPath } from "@/lib/auth/redirect";
 import { motion, AnimatePresence } from "framer-motion";
 import { Eye, EyeOff, ArrowRight } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -615,8 +616,8 @@ function LeftPanel() {
 // ── Main login content ────────────────────────────────────────────────────────
 
 function LoginContent() {
-  const router       = useRouter();
   const searchParams = useSearchParams();
+  const returnPath = safeAuthNextPath(searchParams.get("next"), "/today");
   const supabase     = createClient();
   const { theme }    = useTheme();
 
@@ -648,23 +649,26 @@ function LoginContent() {
     setError(null); setSuccessMsg(null); setLoading(true);
     try {
       if (tab === "signin") {
-        const devAuth = await fetch("/api/dev-auth", {
+        // Local fixture credentials must not be sent to a second endpoint in production.
+        const devAuth = process.env.NODE_ENV !== "production" ? await fetch("/api/dev-auth", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ email, password }),
-        }).catch(() => null);
+        }).catch(() => null) : null;
         if (devAuth?.ok) {
           // bm_dev_auth / bm_dev_email are intentionally raw localStorage — written before
           // any Supabase session exists, so no user ID is available for scoping.
           // Read by lib/data/projects.ts and invite/page.tsx to simulate auth in dev.
           localStorage.setItem("bm_dev_auth", "1");
           localStorage.setItem("bm_dev_email", email.trim().toLowerCase());
-          router.replace("/onboarding");
+          window.location.replace("/onboarding");
           return;
         }
         const { error: err } = await supabase.auth.signInWithPassword({ email, password });
         if (err) throw err;
-        router.replace("/today");
+        // Start a fresh same-origin document after the browser session is set.
+        // App Router's prefetched unauthenticated flight response can be stale.
+        window.location.replace(returnPath);
       } else {
         const { data, error: err } = await supabase.auth.signUp({
           email, password,
@@ -678,8 +682,8 @@ function LoginContent() {
           // place that was starting the 14-day trial. Call the existing
           // (previously unused) fallback route directly so trial start
           // isn't silently skipped for this signup path.
-          fetch("/api/billing/start-trial", { method: "POST" }).catch(() => {});
-          router.replace("/onboarding");
+          fetch("/api/billing/start-trial", { method: "POST", keepalive: true }).catch(() => {});
+          window.location.replace("/onboarding");
           return;
         }
         // No session: Supabase is asking for email confirmation (or the address already has an account).
@@ -699,7 +703,7 @@ function LoginContent() {
     // Navigate to the server-side OAuth route.
     // The server writes the PKCE verifier into a Set-Cookie header so it
     // survives the Chrome Android Custom Tab isolation that broke document.cookie.
-    window.location.href = "/api/auth/google";
+    window.location.href = "/api/auth/google?next=" + encodeURIComponent(returnPath);
   }
 
   async function handleForgotPassword() {

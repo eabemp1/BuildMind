@@ -27,6 +27,7 @@ import { usePlan } from "@/lib/usePlan";
 import { useTheme } from "@/components/layout/theme-provider";
 import AIUsageBadge from "@/components/AIUsageBadge";
 import { createClient } from "@/lib/supabase/client";
+import { signOutToLogin } from "@/lib/auth/sessionNavigation";
 import {
   NAV, NAV_ANIM_CSS, hasPlanAccess, SectionLabel, SidebarLogo, NavItem, useRail,
 } from "@/components/layout/sidebar-nav";
@@ -400,13 +401,7 @@ export default function Sidebar() {
 
   useEffect(() => { setMobileOpen(false); }, [pathname]);
 
-  async function handleSignOut() {
-    const { storage } = await import("@/lib/storage");
-    storage.onSignOut();
-    const supabase = createClient();
-    await supabase.auth.signOut();
-    router.push("/auth/login");
-  }
+  async function handleSignOut() { await signOutToLogin(); }
 
   return (
     <>

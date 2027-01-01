@@ -1,17 +1,12 @@
 "use client";
 
 import { Suspense, useEffect, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
+import { safeAuthNextPath } from "@/lib/auth/redirect";
 import { createClient } from "@/lib/supabase/client";
 import { sanitizeOutput } from "@/lib/sanitizeOutput";
 
-function safeNextPath(value: string | null): string {
-  if (!value || !value.startsWith("/") || value.startsWith("//")) return "/today";
-  return value;
-}
-
 function ImplicitCallbackContent() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const [message, setMessage] = useState("Finishing sign-in...");
 
@@ -19,7 +14,7 @@ function ImplicitCallbackContent() {
     let cancelled = false;
 
     async function finishSignIn() {
-      const next = safeNextPath(searchParams.get("next"));
+      const next = safeAuthNextPath(searchParams.get("next"));
       const supabase = createClient();
 
       try {
@@ -31,7 +26,7 @@ function ImplicitCallbackContent() {
             searchParams.get("error_description") ??
             providerError;
           if (!cancelled) {
-            router.replace(
+            window.location.replace(
               `/auth/login?error=oauth_provider_failed&reason=${encodeURIComponent(reason)}`,
             );
           }
@@ -54,10 +49,10 @@ function ImplicitCallbackContent() {
           window.history.replaceState(
             null,
             "",
-            `${window.location.pathname}${searchParams.get("next") ? `?next=${searchParams.get("next")}` : ""}`,
+            `${window.location.pathname}?next=${encodeURIComponent(next)}`,
           );
           await fetch("/api/billing/status", { cache: "no-store" }).catch(() => null);
-          if (!cancelled) router.replace(next);
+          if (!cancelled) window.location.replace(next);
           return;
         }
 
@@ -71,7 +66,7 @@ function ImplicitCallbackContent() {
           if (error) throw error;
           window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
           await fetch("/api/billing/status", { cache: "no-store" }).catch(() => null);
-          if (!cancelled) router.replace(next);
+          if (!cancelled) window.location.replace(next);
           return;
         }
 
@@ -80,7 +75,7 @@ function ImplicitCallbackContent() {
 
         if (session) {
           await fetch("/api/billing/status", { cache: "no-store" }).catch(() => null);
-          if (!cancelled) router.replace(next);
+          if (!cancelled) window.location.replace(next);
           return;
         }
 
@@ -95,7 +90,7 @@ function ImplicitCallbackContent() {
           error instanceof Error ? error.message : "Google sign-in could not finish.";
         if (!cancelled) {
           setMessage("Sign-in could not finish — redirecting...");
-          router.replace(
+          window.location.replace(
             `/auth/login?error=auth_callback_failed&reason=${encodeURIComponent(reason)}`,
           );
         }
@@ -107,7 +102,7 @@ function ImplicitCallbackContent() {
     return () => {
       cancelled = true;
     };
-  }, [router, searchParams]);
+  }, [searchParams]);
 
   return (
     <main
