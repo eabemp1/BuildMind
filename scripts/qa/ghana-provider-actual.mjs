@@ -11,10 +11,11 @@ import {approval} from './ghana-provider-preflight.mjs';
 import {runPreparedSession} from './ghana-provider-session.mjs';
 import {validateLocalStack,createFreshOwner,buildEnvironment,runtimeEnvironment} from './ghana-provider-fixture-binding.mjs';
 import {FIXTURE_MARKER} from './ghana-local-schema.mjs';
+import holdClassifier from './checkout-hold-classification.cjs';
 const need=(x,label)=>{if(!x)throw Error(label);return x};
 const p=path.resolve(process.argv[2]??'');const config=path.join(p,'start.json'),ready=path.join(p,'handoff.enc'),done=path.join(p,'result.json');
 const appPort=3017,app='http://127.0.0.1:'+appPort,env={...process.env,PAYSTACK_PROVIDER_MODE:'test',PAYSTACK_SECRET_KEY:process.env.PAYSTACK_TEST_KEY,BM_QA_LEGACY_SIGNATURE:'1',BM_TEST_PLAN_CODE:'PLN_qfvtr25djo7sobv',BM_TEST_AMOUNT_MINOR:'200'};
-const result={stage:'start',failurePhase:null,failureReason:null,merchantDiagnostic:null,ingressDiagnostic:null,checkoutAttempted:false,checkoutResponseHttp:null,checkoutInitialized:false,signedReceipt:false,verified:false,canonicalFree:false,endpointCleanup:false,fixtureCleanup:false,success:false};
+const result={stage:'start',failurePhase:null,failureReason:null,merchantDiagnostic:null,ingressDiagnostic:null,checkoutAttempted:false,checkoutResponseHttp:null,checkoutHoldDiagnostic:null,providerInitDiagnostic:null,checkoutInitialized:false,signedReceipt:false,verified:false,canonicalFree:false,endpointCleanup:false,fixtureCleanup:false,success:false};
 function phase(s){result.stage=s;console.log('Ghana Test-only phase: '+s)}
 function setDone(){writeFileSync(done+'.tmp',JSON.stringify(result),{mode:0o600});renameSync(done+'.tmp',done);console.log(JSON.stringify(result));}
 let owner,closed=false;
@@ -74,7 +75,18 @@ async function main(){
    const anonymous=await local(origin,'/api/billing/checkout','POST',{country:'GH',plan:'builder',payment_method:'mobile_money'},false);result.failurePhase='anonymous-denial';need(anonymous.status===401,'anonymous-not-rejected');
    // Exactly one authenticated initialization; checkout link is encrypted to
    // an ephemeral offline public key because repo workflow artifacts are public.
-   result.failurePhase='checkout-admission';result.checkoutAttempted=true;const response=await local(origin,'/api/billing/checkout','POST',{country:'GH',plan:'builder',payment_method:'mobile_money'}),d=await response.json();result.checkoutResponseHttp=response.status;need(response.status===200&&d.test===true&&d.currency==='GHS'&&d.amount_minor===200&&d.recurring===false&&d.period==='calendar_month_utc'&&d.payment_method==='mobile_money'&&!d.existing&&/^bm-momo-[0-9a-f-]{36}$/.test(d.reference)&&/^https:\/\/checkout\.paystack\.com\/[A-Za-z0-9_-]{5,200}$/.test(d.url),'checkout-not-qualified');
+   result.failurePhase='checkout-admission';result.checkoutAttempted=true;const response=await local(origin,'/api/billing/checkout','POST',{country:'GH',plan:'builder',payment_method:'mobile_money'}),d=await response.json();result.checkoutResponseHttp=response.status;
+   // Aggregate only the fresh synthetic owner's rows before fixture teardown.
+   const heldRows=await admin.from('paystack_momo_commitments').select('hosted_url').eq('user_id',owner.id).eq('mode','test').limit(3);
+   result.checkoutHoldDiagnostic=holdClassifier.classifyAppHold(response.status,d,heldRows.error?null:heldRows.data);
+   try{
+    const raw=JSON.parse(readFileSync(path.join(bare.HOME,'momo-init-diagnostic.json'),'utf8'));
+    // Allow only exact phases and scalar types, never emit original payload.
+    const phases=['body-invalid','body-denied','provider-started','provider-transport-error','provider-response'];
+    const categories=['email-validation','metadata-validation','channel-unavailable','amount-or-currency','callback-validation','reference-rejected','authorization','other','absent'];
+    if(phases.includes(raw.phase)) result.providerInitDiagnostic={phase:raw.phase,...(raw.phase==='provider-response'?{httpStatus:Number.isInteger(raw.httpStatus)&&raw.httpStatus>=100&&raw.httpStatus<=599?raw.httpStatus:null,providerStatus:typeof raw.providerStatus==='boolean'?raw.providerStatus:null,category:categories.includes(raw.category)?raw.category:'other',referenceMatches:raw.referenceMatches===true,hostedUrlShape:raw.hostedUrlShape===true}:{})};
+   }catch{/* no provider response observation */}
+   need(response.status===200&&d.test===true&&d.currency==='GHS'&&d.amount_minor===200&&d.recurring===false&&d.period==='calendar_month_utc'&&d.payment_method==='mobile_money'&&!d.existing&&/^bm-momo-[0-9a-f-]{36}$/.test(d.reference)&&/^https:\/\/checkout\.paystack\.com\/[A-Za-z0-9_-]{5,200}$/.test(d.url),'checkout-not-qualified');
    result.failurePhase='checkout-binding';const row=await admin.from('paystack_momo_commitments').select('user_id,mode,currency,amount_minor,catalog_plan_code,hosted_url').eq('reference',d.reference).single();need(!row.error&&row.data.user_id===owner.id&&row.data.mode==='test'&&row.data.amount_minor===200&&row.data.currency==='GHS'&&row.data.catalog_plan_code===env.BM_TEST_PLAN_CODE&&row.data.hosted_url===d.url,'checkout-binding');
    setReference(d.reference);result.checkoutInitialized=true;result.failurePhase='hosted-test-payment';phase('awaiting-hosted-test-payment');
    const pem=readFileSync('scripts/qa/ghana-actual-handoff-public.pem');need(createHash('sha256').update(pem).digest('hex')==='366cdd8fa62f98adf4c2b73a1ec97a9678e0fad68723256ec95dab7803c7ca0d','handoff-key');
@@ -94,4 +106,5 @@ async function main(){
  }finally{await terminate();if(owner)try{await owner.cleanup()}catch{}}
 }
 main().catch(e=>{result.success=false;result.failurePhase=result.stage;const label=String(e?.message??'');result.failureReason=result.failureReason??(/^(?:credential-mode|scratch-scope|socket-check|schema-apply|fresh-owner-held|fixture-[a-z-]+|local-[a-z-]+|app-start-timeout|app-exited|approval-not-established)$/.test(label)?label:'isolated-prerequisite-failed');phase('held')}).finally(()=>{setDone();if(!result.success)process.exitCode=1});
+
 
