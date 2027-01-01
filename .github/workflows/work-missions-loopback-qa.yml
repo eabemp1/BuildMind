@@ -1,0 +1,68 @@
+name: Work missions enabled loopback QA
+on:
+  pull_request:
+    paths:
+      - 'scripts/qa/work-missions-loopback-*.sql'
+      - 'scripts/qa/work-missions-loopback-*.mjs'
+      - '.github/workflows/work-missions-loopback-qa.yml'
+permissions:
+  contents: read
+jobs:
+  signed-native:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/work-missions-loopback-20270101'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      NEXT_PUBLIC_APP_URL: https://fixture-mission:38445
+      NEXT_PUBLIC_SUPABASE_URL: https://bm-mission-auth-20270101.supabase.co
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: fixture-public
+      WORK_MISSIONS_TEST_USERS: aaaaaaaa-0000-4000-8000-000000000000,bbbbbbbb-0000-4000-8000-000000000000
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install exact package-lock dependencies for synthetic adapter/client
+        run: npm ci
+      - name: Compile exact source with synthetic public values only
+        run: |
+          docker build -t bm-mission-loopback-app -f deploy/portable/Dockerfile \
+            --build-arg NEXT_PUBLIC_APP_URL --build-arg NEXT_PUBLIC_SUPABASE_URL --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY .
+          docker pull postgres:16-bookworm
+          docker pull node:22-bookworm-slim
+      - name: Exercise enabled compiled owner/worker routes with actual disposable SQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'docker logs --tail 20 bm-mission-fixture || true; docker logs --tail 20 bm-mission-app || true; docker inspect --format "OOM={{.State.OOMKilled}} running={{.State.Running}}" bm-mission-app || true; docker rm -f bm-mission-fixture bm-mission-app bm-mission-db >/dev/null 2>&1 || true; docker network rm bm-mission-internal >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=fixture-mission' -addext 'subjectAltName=DNS:fixture-mission,DNS:bm-mission-auth-20270101.supabase.co' -keyout "$tmp/key.pem" -out "$tmp/cert.pem" >/dev/null 2>&1
+          chmod 644 "$tmp/cert.pem"
+          cron="$(openssl rand -hex 32)"
+          docker network create --internal bm-mission-internal
+          test "$(docker network inspect --format '{{.Internal}}' bm-mission-internal)" = true
+          docker run -d --name bm-mission-db --network bm-mission-internal --network-alias mission-db \
+            -e POSTGRES_PASSWORD=fixture-postgres-only \
+            --mount "type=bind,src=$PWD/scripts/qa/work-missions-loopback-base.sql,dst=/docker-entrypoint-initdb.d/01-base.sql,readonly" \
+            --mount "type=bind,src=$PWD/supabase/migrations/20270101040000_work_missions_test_foundation.sql,dst=/docker-entrypoint-initdb.d/02-mission.sql,readonly" postgres:16-bookworm
+          for i in $(seq 1 60); do
+            if docker exec bm-mission-db psql -U postgres -qAt -c 'select count(*) from work_missions' 2>/dev/null | grep -qx 0; then break; fi
+            sleep 1
+          done
+          docker exec bm-mission-db psql -U postgres -qAt -c 'select count(*) from work_missions' | grep -qx 0
+          docker run -d --name bm-mission-fixture --network bm-mission-internal --network-alias fixture-mission --network-alias bm-mission-auth-20270101.supabase.co \
+            --mount "type=bind,src=$tmp,dst=/tls,readonly" --mount "type=bind,src=$PWD,dst=/fixture,readonly" \
+            node:22-bookworm-slim node /fixture/scripts/qa/work-missions-loopback-fixture.mjs
+          docker run -d --name bm-mission-app --network bm-mission-internal --cpus=0.3 --memory=512m --memory-swap=512m \
+            --mount "type=bind,src=$tmp/cert.pem,dst=/tmp/fixture-cert.pem,readonly" \
+            -e NEXT_PUBLIC_APP_URL -e APP_URL="$NEXT_PUBLIC_APP_URL" -e NEXT_PUBLIC_SUPABASE_URL -e NEXT_PUBLIC_SUPABASE_ANON_KEY \
+            -e SUPABASE_SERVICE_ROLE_KEY=fixture-service -e GROQ_API_KEY=fixture-never-used -e CRON_SECRET="$cron" -e BM_JOBS=off -e PORT=8000 \
+            -e NODE_EXTRA_CA_CERTS=/tmp/fixture-cert.pem -e WORK_MISSIONS_TEST_ONLY=1 -e WORK_MISSIONS_WORKER_TEST_ONLY=1 -e WORK_MISSIONS_TEST_USERS \
+            -e OPENAI_FIRST=off -e OPENAI_EMBEDDINGS=off -e OPENAI_REVIEW=off -e OPENAI_SEARCH=off bm-mission-loopback-app
+          docker run --rm --network bm-mission-internal \
+            --mount "type=bind,src=$tmp/cert.pem,dst=/tmp/fixture-cert.pem,readonly" --mount "type=bind,src=$PWD,dst=/fixture,readonly" \
+            -e NODE_EXTRA_CA_CERTS=/tmp/fixture-cert.pem -e FIXTURE_CRON="$cron" node:22-bookworm-slim node /fixture/scripts/qa/work-missions-loopback-smoke.mjs
+          docker exec bm-mission-app sh -c 'test "$(awk "/^oom_kill /{print \$2}" /sys/fs/cgroup/memory.events)" = 0; cat /sys/fs/cgroup/memory.peak'
