@@ -9,7 +9,7 @@ type PaidRow = { plan?: unknown; status?: unknown; provider?: unknown;
 
 export function hasCurrentPaidPeriod(row: PaidRow | null | undefined, now = Date.now()): boolean {
   if (!row || row.plan !== "builder" || row.status !== "active" ||
-      (row.provider !== "paystack" && row.provider !== "polar") ||
+      (row.provider !== "paystack" && row.provider !== "polar" && row.provider !== "paystack_momo") ||
       typeof row.provider_reference !== "string" || !row.provider_reference.trim() ||
       typeof row.current_period_start !== "string" || typeof row.current_period_end !== "string") return false;
   const start = Date.parse(row.current_period_start);

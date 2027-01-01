@@ -9,6 +9,8 @@ on:
       - 'scripts/assert-buildhop-production-headers.mjs'
       - 'middleware.ts'
       - 'next.config.mjs'
+      - 'app/api/billing/checkout/route.ts'
+      - 'lib/billing/paystackTest.ts'
       - 'app/api/progress/recorded/**'
       - 'app/api/progress/milestones/**'
       - 'lib/evidenceMilestones.ts'
@@ -88,6 +90,20 @@ jobs:
           memory('startup');
           for(const path of ['/','/auth/login','/today','/ocr/worker.min.js']) await visit(path);
           for(let n=0;n<3;n++) await Promise.all(['/','/auth/login','/today','/'].map(visit));
+          // This container has no network or merchant credentials. Confirm no
+          // payment route returns success or a payable URL in its default state.
+          for (const [path,expected] of [
+            ['/api/billing/checkout',[401,429,503]],
+            ['/api/billing/paystack/verify',[503]],
+            ['/api/billing/paystack/webhook',[500]],
+            ['/api/billing/reconcile',[401]],
+          ]) {
+            const res=await fetch(base+path,{method:'POST',headers:{'content-type':'application/json'},body:'{}',redirect:'manual',signal:AbortSignal.timeout(30000)});
+            const body=await res.json();
+            console.log('billing-offline-probe',path,res.status);
+            assert.ok(expected.includes(res.status),path+' status '+res.status);
+            assert.equal(body.url,undefined);assert.notEqual(body.ok,true);
+          }
           memory('after');
           JS
           # Run the same fixture-only header/body checks in the exact constrained
