@@ -1,169 +1,113 @@
-/**
- * app/api/monthly-reckoning/route.ts
- *
- * GET  → returns (or detects + creates) this month's Reckoning for a
- *        project: a single stale goal surfaced for an explicit
- *        revive/kill decision. Returns { data: null } when nothing
- *        qualifies — that's a normal, good state, not an error.
- * POST → resolve the current month's pending Reckoning: { action: "revive" | "kill" }
- *
- * One row per (project_id, month_start) — see supabase/migrations/
- * 20260826000000_monthly_reckonings.sql for why this is a permanent ledger,
- * not a transient banner state.
- */
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { findStaleGoal, monthStart, type MilestoneActivityInput } from "@/lib/monthlyReckoning";
+import { normalizeStage, type StartupStage } from "@/lib/stages";
 
-const STALE_DAYS_THRESHOLD = 21;
-const REVIVE_EXTENSION_DAYS = 30;
+const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const STALE_DAYS_THRESHOLD=21;
+const json=(body:object,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"no-store"}});
+type M={id:string;title:string;stage:string|null;status:string;is_completed:boolean|null;created_at:string;updated_at:string;started_at:string|null};
+const isActive=(m:M,stage:StartupStage)=>!m.is_completed&&["pending","in_progress"].includes(m.status)&&
+  (m.stage?.trim()||m.title?.trim()||"").toLowerCase()===stage.toLowerCase();
 
-export async function GET(req: Request) {
-  const supabase = await createClient();
-  const { data: { user }, error } = await supabase.auth.getUser();
-  if (error || !user) return NextResponse.json({ ok: false }, { status: 401 });
-
-  const { searchParams } = new URL(req.url);
-  const projectId = searchParams.get("project_id");
-  if (!projectId) return NextResponse.json({ ok: false, error: "project_id required" }, { status: 400 });
-
-  const admin = createAdminClient();
-  const month = monthStart(new Date());
-
-  // A reckoning already detected this month stays exactly as it was —
-  // never recomputed mid-month, so the founder isn't shown a moving target.
-  const { data: existing, error: existingErr } = await admin
-    .from("monthly_reckonings")
-    .select("*")
-    .eq("project_id", projectId)
-    .eq("month_start", month)
-    .maybeSingle();
-
-  if (existingErr) return NextResponse.json({ ok: false, error: existingErr.message }, { status: 500 });
-  if (existing) return NextResponse.json({ ok: true, data: existing });
-
-  // Nothing detected yet this month — check now.
-  const { data: milestones, error: milestonesErr } = await admin
-    .from("milestones")
-    .select("id, title, status, created_at, updated_at")
-    .eq("project_id", projectId)
-    .in("status", ["pending", "in_progress"]);
-
-  if (milestonesErr) return NextResponse.json({ ok: false, error: milestonesErr.message }, { status: 500 });
-  if (!milestones || milestones.length === 0) return NextResponse.json({ ok: true, data: null });
-
-  const milestoneIds = milestones.map((m) => m.id as string);
-  const { data: completedTasks, error: tasksErr } = await admin
-    .from("tasks")
-    .select("milestone_id, completed_at, updated_at")
-    .in("milestone_id", milestoneIds)
-    .eq("is_completed", true);
-
-  if (tasksErr) return NextResponse.json({ ok: false, error: tasksErr.message }, { status: 500 });
-
-  const lastCompletedByMilestone = new Map<string, string>();
-  for (const t of completedTasks ?? []) {
-    const mid = t.milestone_id as string | null;
-    if (!mid) continue;
-    const at = (t.completed_at as string | null) ?? (t.updated_at as string | null);
-    if (!at) continue;
-    const current = lastCompletedByMilestone.get(mid);
-    if (!current || new Date(at).getTime() > new Date(current).getTime()) {
-      lastCompletedByMilestone.set(mid, at);
-    }
-  }
-
-  const inputs: MilestoneActivityInput[] = milestones.map((m) => ({
-    id: m.id as string,
-    title: m.title as string,
-    status: m.status as string,
-    createdAt: m.created_at as string,
-    updatedAt: m.updated_at as string,
-    lastTaskCompletedAt: lastCompletedByMilestone.get(m.id as string) ?? null,
-  }));
-
-  const stale = findStaleGoal(inputs, new Date(), STALE_DAYS_THRESHOLD);
-  if (!stale) return NextResponse.json({ ok: true, data: null });
-
-  const { data: created, error: insertErr } = await admin
-    .from("monthly_reckonings")
-    .insert({
-      user_id: user.id,
-      project_id: projectId,
-      milestone_id: stale.id,
-      month_start: month,
-      milestone_title_snapshot: stale.title,
-      days_stale_at_detection: stale.daysSinceActivity,
-      status: "pending",
-    })
-    .select()
-    .maybeSingle();
-
-  if (insertErr) return NextResponse.json({ ok: false, error: insertErr.message }, { status: 500 });
-  return NextResponse.json({ ok: true, data: created });
+async function owner(projectId:unknown) {
+  const supabase=await createClient();
+  const {data:{user},error}=await supabase.auth.getUser();
+  if(error||!user)return {error:json({ok:false},401)} as const;
+  if(typeof projectId!=="string"||!UUID.test(projectId))return {error:json({ok:false,error:"A valid project ID is required."},400)} as const;
+  const id=projectId.toLowerCase(),admin=createAdminClient();
+  const q=await admin.from("projects").select("id,user_id,startup_stage").eq("id",id).eq("user_id",user.id).maybeSingle();
+  if(q.error)return {error:json({ok:false,error:"Could not verify the project."},503)} as const;
+  if(!q.data||q.data.id!==id||q.data.user_id!==user.id)return {error:json({ok:false,error:"Project not found."},404)} as const;
+  return {admin,userId:user.id,projectId:id,stage:normalizeStage(q.data.startup_stage)} as const;
+}
+const existingRow=(o:{admin:ReturnType<typeof createAdminClient>;userId:string;projectId:string},month:string)=>o.admin
+  .from("monthly_reckonings").select("*").eq("project_id",o.projectId).eq("user_id",o.userId).eq("month_start",month).maybeSingle();
+const milestoneColumns="id,title,stage,status,is_completed,created_at,updated_at,started_at";
+type ReviewRow={id:string;user_id:string;project_id:string;milestone_id:string|null;status:string;created_at:string|null};
+async function verifiedPending(o:{admin:ReturnType<typeof createAdminClient>;userId:string;projectId:string;stage:StartupStage},row:ReviewRow){
+  if(!row||row.user_id!==o.userId||row.project_id!==o.projectId)return json({ok:false,error:"Could not verify the review."},503);
+  if(row.status!=="pending")return json({ok:true,data:row});
+  if(!row.milestone_id||!UUID.test(row.milestone_id))return json({ok:true,data:null});
+  const m=await o.admin.from("milestones").select(milestoneColumns).eq("id",row.milestone_id)
+    .eq("project_id",o.projectId).eq("user_id",o.userId).maybeSingle();
+  if(m.error)return json({ok:false,error:"Could not check the goal."},503);
+  const detected=Date.parse(row.created_at??"");
+  if(!m.data||!isActive(m.data,o.stage)||!Number.isFinite(detected)||Date.parse(m.data.updated_at)>detected)
+    return json({ok:true,data:null});
+  const t=await o.admin.from("tasks").select("completed_at,updated_at",{count:"exact"})
+    .eq("milestone_id",m.data.id).eq("user_id",o.userId).eq("is_completed",true).limit(1000);
+  if(t.error||!t.data||t.count!==t.data.length)return json({ok:false,error:"Could not verify goal activity."},503);
+  if(t.data.some(x=>Date.parse(x.completed_at??x.updated_at??"")>detected))return json({ok:true,data:null});
+  return json({ok:true,data:row});
 }
 
-export async function POST(req: Request) {
-  const supabase = await createClient();
-  const { data: { user }, error } = await supabase.auth.getUser();
-  if (error || !user) return NextResponse.json({ ok: false }, { status: 401 });
-
-  const body = await req.json().catch(() => ({})) as {
-    project_id?: string;
-    action?: "revive" | "kill";
-  };
-  const { project_id, action } = body;
-  if (!project_id || (action !== "revive" && action !== "kill")) {
-    return NextResponse.json({ ok: false, error: "project_id and action ('revive'|'kill') required" }, { status: 400 });
-  }
-
-  const admin = createAdminClient();
-  const month = monthStart(new Date());
-
-  const { data: reckoning, error: fetchErr } = await admin
-    .from("monthly_reckonings")
-    .select("*")
-    .eq("project_id", project_id)
-    .eq("month_start", month)
-    .maybeSingle();
-
-  if (fetchErr) return NextResponse.json({ ok: false, error: fetchErr.message }, { status: 500 });
-  if (!reckoning) return NextResponse.json({ ok: false, error: "No reckoning to resolve this month" }, { status: 404 });
-  if (reckoning.status !== "pending") {
-    return NextResponse.json({ ok: false, error: `Already resolved as '${reckoning.status}'` }, { status: 409 });
-  }
-
-  if (reckoning.milestone_id) {
-    if (action === "kill") {
-      await admin.from("milestones").update({ status: "abandoned" }).eq("id", reckoning.milestone_id);
-    } else {
-      // Revive: give it a real fresh deadline if it has one, and touch it
-      // regardless (the updated_at trigger fires on any UPDATE) so next
-      // month's staleness check starts counting from today, not from
-      // whenever it was last genuinely worked on.
-      const { data: milestone } = await admin
-        .from("milestones")
-        .select("target_date")
-        .eq("id", reckoning.milestone_id)
-        .maybeSingle();
-      const patch: Record<string, unknown> = { status: "in_progress" };
-      if (milestone?.target_date) {
-        const extended = new Date();
-        extended.setUTCDate(extended.getUTCDate() + REVIVE_EXTENSION_DAYS);
-        patch.target_date = extended.toISOString().slice(0, 10);
-      }
-      await admin.from("milestones").update(patch).eq("id", reckoning.milestone_id);
+export async function GET(req:Request){
+  try{
+    const o=await owner(new URL(req.url).searchParams.get("project_id"));
+    if("error" in o)return o.error;
+    const month=monthStart(new Date());
+    const existing=await existingRow(o,month);
+    if(existing.error)return json({ok:false,error:"Could not check this month's review."},503);
+    if(existing.data)return verifiedPending(o,existing.data);
+    const q=await o.admin.from("milestones").select(milestoneColumns,{count:"exact"}).eq("project_id",o.projectId)
+      .eq("user_id",o.userId).in("status",["pending","in_progress"]).limit(100);
+    if(q.error||!q.data||q.count!==q.data.length)return json({ok:false,error:"Could not check the roadmap."},503);
+    // Inactive historical/future placeholders must never generate a false stale-goal alert.
+    const milestones=(q.data as M[]).filter(m=>isActive(m,o.stage));
+    if(!milestones.length)return json({ok:true,data:null});
+    const tasks=await o.admin.from("tasks").select("milestone_id,completed_at,updated_at",{count:"exact"})
+      .in("milestone_id",milestones.map(m=>m.id)).eq("user_id",o.userId).eq("is_completed",true).limit(1000);
+    if(tasks.error||!tasks.data||tasks.count!==tasks.data.length)return json({ok:false,error:"Could not verify goal activity."},503);
+    const recent=new Map<string,string>();
+    for(const t of tasks.data){
+      const at=t.completed_at??t.updated_at,mid=t.milestone_id;
+      if(!mid||!at)continue;
+      const last=recent.get(mid);
+      if(!last||new Date(at)>new Date(last))recent.set(mid,at);
     }
-  }
+    const inputs:MilestoneActivityInput[]=milestones.filter(m=>m.started_at||m.status==="in_progress"||recent.has(m.id)).map(m=>({
+      id:m.id,title:m.title,status:m.status,createdAt:m.started_at??m.created_at,updatedAt:m.updated_at,
+      lastTaskCompletedAt:recent.get(m.id)??null,
+    }));
+    const stale=findStaleGoal(inputs,new Date(),STALE_DAYS_THRESHOLD);
+    if(!stale)return json({ok:true,data:null});
+    // Revalidate the candidate under the same project lock as a decision;
+    // a project or evidence change during this read cannot create a stale prompt.
+    const created=await o.admin.rpc("create_owned_monthly_reckoning",{
+      p_owner:o.userId,p_project:o.projectId,p_milestone:stale.id,p_month:month,
+    });
+    if(created.error||!created.data)return json({ok:false,error:"Could not save the review."},503);
+    if(created.data.status==="stale")return json({ok:true,data:null});
+    if(created.data.status!=="created"&&created.data.status!=="existing")
+      return json({ok:false,error:"Could not verify the review."},503);
+    if(created.data.data?.user_id!==o.userId||created.data.data?.project_id!==o.projectId)
+      return json({ok:false,error:"Could not verify the review."},503);
+    return created.data.status==="existing"?verifiedPending(o,created.data.data):json({ok:true,data:created.data.data});
 
-  const { data: resolved, error: updateErr } = await admin
-    .from("monthly_reckonings")
-    .update({ status: action === "kill" ? "killed" : "revived", resolved_at: new Date().toISOString() })
-    .eq("id", reckoning.id)
-    .select()
-    .maybeSingle();
+  }catch{return json({ok:false,error:"Monthly review is temporarily unavailable."},503);}
+}
 
-  if (updateErr) return NextResponse.json({ ok: false, error: updateErr.message }, { status: 500 });
-  return NextResponse.json({ ok: true, data: resolved });
-                              }
+export async function POST(req:Request){
+  try{
+    const body=await req.json().catch(()=>null);
+    const o=await owner(body?.project_id);
+    if("error" in o)return o.error;
+    if(typeof body?.reckoning_id!=="string"||!UUID.test(body.reckoning_id)||(body.action!=="revive"&&body.action!=="kill"))
+      return json({ok:false,error:"Choose an action for the review you are viewing."},400);
+    // Only the exact reviewed row may resolve. The database changes the
+    // milestone and ledger together, or neither, even on a concurrent retry.
+    const q=await o.admin.rpc("resolve_owned_monthly_reckoning",{
+      p_owner:o.userId,p_project:o.projectId,p_reckoning:body.reckoning_id.toLowerCase(),
+      p_month:monthStart(new Date()),p_action:body.action,
+    });
+    if(q.error||!q.data)return json({ok:false,error:"Could not save your decision."},503);
+    if(q.data.status==="not_found")return json({ok:false,error:"Review not found."},404);
+    if(q.data.status==="stale"||q.data.status==="resolved_other")return json({ok:false,error:"This goal or review changed. Reopen Today before deciding again."},409);
+    if((q.data.status!=="resolved"&&q.data.status!=="replayed")||q.data.data?.id!==body.reckoning_id.toLowerCase()
+       ||q.data.data?.project_id!==o.projectId||q.data.data?.user_id!==o.userId
+       ||q.data.data?.status!==(body.action==="kill"?"killed":"revived"))return json({ok:false,error:"Could not confirm your decision."},503);
+    return json({ok:true,data:q.data.data});
+  }catch{return json({ok:false,error:"Monthly review is temporarily unavailable."},503);}
+}

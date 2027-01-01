@@ -12,12 +12,13 @@
  * revive/kill decision.
  */
 
-import { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { AlertTriangle, X } from "lucide-react";
 
 interface Reckoning {
   id: string;
+  project_id: string;
   milestone_id: string;
   milestone_title_snapshot: string;
   days_stale_at_detection: number;
@@ -25,9 +26,14 @@ interface Reckoning {
 }
 
 export default function ReckoningPill({ projectId }: { projectId: string }) {
+  // A review and its confirmation modal belong to exactly the displayed project.
+  return <ScopedReckoningPill key={projectId} projectId={projectId} />;
+}
+function ScopedReckoningPill({ projectId }: { projectId: string }) {
   const [reckoning, setReckoning] = useState<Reckoning | null>(null);
   const [open, setOpen] = useState(false);
   const [resolving, setResolving] = useState<"revive" | "kill" | null>(null);
+  const [decisionError, setDecisionError] = useState("");
 
   useEffect(() => {
     if (!projectId) return;
@@ -39,7 +45,7 @@ export default function ReckoningPill({ projectId }: { projectId: string }) {
         // GET returns { data: null } on every normal day — that's the
         // expected, good state, not an error. Only a real pending row
         // renders anything.
-        if (json?.ok && json.data && json.data.status === "pending") {
+        if (json?.ok && json.data && json.data.status === "pending" && json.data.project_id === projectId) {
           setReckoning(json.data);
         }
       })
@@ -48,20 +54,25 @@ export default function ReckoningPill({ projectId }: { projectId: string }) {
   }, [projectId]);
 
   async function resolve(action: "revive" | "kill") {
-    if (!reckoning) return;
+    if (!reckoning || reckoning.project_id !== projectId || resolving) return;
     setResolving(action);
+    setDecisionError("");
     try {
       const res = await fetch("/api/monthly-reckoning", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ project_id: projectId, action }),
+        body: JSON.stringify({ project_id: projectId, reckoning_id: reckoning.id, action }),
       });
-      if (res.ok) {
+      const result=await res.json().catch(()=>null);
+      if (res.ok && result?.ok === true && result.data?.id === reckoning.id &&
+          result.data?.project_id === projectId && result.data?.status === (action === "kill" ? "killed" : "revived")) {
         setReckoning(null);
         setOpen(false);
+      } else {
+        setDecisionError(typeof result?.error === "string" ? result.error : "Couldn’t confirm your decision. Refresh Today before retrying.");
       }
     } catch {
-      // Non-fatal — leaves the pill up so the founder can retry.
+      setDecisionError("Couldn’t confirm your decision. Refresh Today before retrying.");
     } finally {
       setResolving(null);
     }
@@ -73,7 +84,7 @@ export default function ReckoningPill({ projectId }: { projectId: string }) {
   return (
     <>
       <button
-        onClick={() => setOpen(true)}
+        onClick={() => {setDecisionError("");setOpen(true);}}
         style={{
           display: "flex", alignItems: "center", gap: 5,
           padding: "3px 9px",
@@ -130,6 +141,7 @@ export default function ReckoningPill({ projectId }: { projectId: string }) {
                 intent, or kill it and free up the space.
               </p>
 
+              {decisionError && <p role="alert" style={{fontSize:12,lineHeight:1.5,color:"var(--bm-text2)",marginBottom:10}}>{decisionError}</p>}
               <div style={{ display: "flex", gap: 8 }}>
                 <button
                   onClick={() => void resolve("revive")}

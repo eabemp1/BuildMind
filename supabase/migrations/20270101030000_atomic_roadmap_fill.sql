@@ -1,5 +1,6 @@
 -- Owner-bound, atomic roadmap repair. Never delete or overwrite founder work.
 -- Add the estimate columns used by the existing UI on schema-drifted deployments.
+begin;
 alter table public.milestones
   add column if not exists difficulty integer,
   add column if not exists estimated_days integer,
@@ -171,3 +172,4 @@ with check (auth.uid()=user_id and (milestone_id is null or exists (
   select 1 from public.milestones m join public.projects p on p.id=m.project_id
     where m.id=tasks.milestone_id and m.user_id=auth.uid() and p.user_id=auth.uid()
 )));
+commit;

@@ -15,12 +15,13 @@ trap cleanup EXIT
 sql() { env -i PATH=/usr/bin:/bin HOME="$scratch" PGPASSWORD="$(cat "$scratch/password")" "$PG_BIN/psql" -X -qAt -h 127.0.0.1 -p "$port" -U roadmap_fixture -d postgres -v ON_ERROR_STOP=1 "$@"; }
 sql <<'SQL'
 create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;
-create schema auth; create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
+create schema auth; create table auth.users(id uuid primary key); create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
 grant usage on schema auth to anon,authenticated; grant execute on function auth.uid() to anon,authenticated;
 alter default privileges in schema public grant execute on functions to anon,authenticated,service_role;
 create table projects(id uuid primary key,user_id uuid not null,startup_stage text,updated_at timestamptz);
-create table milestones(id uuid primary key default gen_random_uuid(),project_id uuid references projects(id) on delete cascade,user_id uuid,title text,stage text,order_index int,status text,is_completed boolean,completed_at timestamptz);
-create table tasks(id uuid primary key default gen_random_uuid(),milestone_id uuid references milestones(id) on delete cascade,user_id uuid,title text,status text,is_completed boolean,notes text,completed_at timestamptz);
+create table milestones(id uuid primary key default gen_random_uuid(),project_id uuid references projects(id) on delete cascade,user_id uuid,title text,stage text,order_index int,status text,is_completed boolean,completed_at timestamptz,created_at timestamptz default now(),updated_at timestamptz default now(),target_date date);
+create table tasks(id uuid primary key default gen_random_uuid(),milestone_id uuid references milestones(id) on delete cascade,user_id uuid,title text,status text,is_completed boolean,notes text,completed_at timestamptz,updated_at timestamptz default now());
+insert into auth.users values('aaaaaaaa-0000-4000-8000-000000000001');
 insert into projects values('11111111-0000-4000-8000-000000000001','aaaaaaaa-0000-4000-8000-000000000001','Launch','2027-01-01T00:00:00Z');
 SQL
 sql -f "$root/supabase/migrations/20270101030000_atomic_roadmap_fill.sql" >/dev/null
@@ -48,3 +49,46 @@ PY
   test "$(sql -c "select count(*)||':'||count(distinct title) from public.tasks")" = "3:3"
   echo "Round $round: 12 concurrent callers, 1 fill, 11 no-ops, 6 unique milestones, 3 tasks."
 done
+
+# Qualify monthly review creation and competing decisions against the native
+# server in the same disposable database, with no provider calls.
+sql -f "$root/supabase/migrations/20270101030600_monthly_reckoning_integrity.sql" >/dev/null
+sql <<'SQL'
+truncate public.milestones cascade;
+insert into public.milestones(id,project_id,user_id,title,stage,status,is_completed,created_at,updated_at,started_at,target_date)
+values('33333333-0000-4000-8000-000000000001','11111111-0000-4000-8000-000000000001','aaaaaaaa-0000-4000-8000-000000000001','Active goal','Launch','pending',false,now()-interval '30 days',now()-interval '30 days',now()-interval '30 days',current_date-10);
+SQL
+cat > "$scratch/detect.sql" <<'SQL'
+select public.create_owned_monthly_reckoning('aaaaaaaa-0000-4000-8000-000000000001','11111111-0000-4000-8000-000000000001','33333333-0000-4000-8000-000000000001',date_trunc('month',now() at time zone 'UTC')::date);
+SQL
+pids=()
+for i in {1..12}; do sql -f "$scratch/detect.sql" >"$scratch/detect-$i" & pids+=("$!"); done
+for pid in "${pids[@]}"; do wait "$pid"; done
+python3 - "$scratch" <<'PY_NATIVE'
+import glob,json,sys
+rows=[json.load(open(f)) for f in glob.glob(sys.argv[1]+'/detect-*')]
+assert len(rows)==12 and sum(r["status"]=="created" for r in rows)==1 and sum(r["status"]=="existing" for r in rows)==11
+assert len({r["data"]["id"] for r in rows})==1
+PY_NATIVE
+echo "Monthly review: 12 concurrent detections, one owned row."
+# Both choices race on the same ledger identity. A competing choice must not
+# mutate the milestone after a winner's receipt has committed.
+cat > "$scratch/decide.sql" <<'SQL'
+select public.resolve_owned_monthly_reckoning('aaaaaaaa-0000-4000-8000-000000000001','11111111-0000-4000-8000-000000000001',(select id from public.monthly_reckonings),date_trunc('month',now() at time zone 'UTC')::date,:'action');
+SQL
+pids=()
+for i in {1..12}; do
+  if ((i%2==0)); then action=revive; else action=kill; fi
+  sql -v "action=$action" -f "$scratch/decide.sql" >"$scratch/decision-$i" & pids+=("$!")
+done
+for pid in "${pids[@]}"; do wait "$pid"; done
+python3 - "$scratch" <<'PY_NATIVE'
+import glob,json,sys
+rows=[json.load(open(f)) for f in glob.glob(sys.argv[1]+'/decision-*')]
+assert len(rows)==12
+assert sum(r["status"]=="resolved" for r in rows)==1
+assert sum(r["status"]=="replayed" for r in rows)==5
+assert sum(r["status"]=="resolved_other" for r in rows)==6
+PY_NATIVE
+test "$(sql -c "select count(*) from public.monthly_reckonings r join public.milestones m on m.id=r.milestone_id where (r.status='killed' and m.status='abandoned') or (r.status='revived' and m.status='in_progress')")" = 1
+echo "Monthly review: 12 competing decisions, one resolution, five replays, six incompatible choices held."
