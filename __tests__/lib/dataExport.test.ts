@@ -25,7 +25,7 @@ function fakeAdmin(by: Record<string, Behaviour> = {}) {
           if (b.error) return { data: null, error: b.error, count: null };
           const all = b.rows ?? [];
           const page = all.slice(from, to + 1);
-          const data = state.columns.startsWith("*,project_owner:") || state.columns === "*" ? page : page.map(row => Object.fromEntries(state.columns.split(",").map(key => [key, (row as Record<string, unknown>)[key]])));
+          const data = state.columns.startsWith("*,project_owner:") || state.columns === "*" ? page : page.map(row => Object.fromEntries(state.columns.split(",").map(key => { const name=key.startsWith("project_owner:")?"project_owner":key; return [name, (row as Record<string, unknown>)[name]]; })));
           return { data, error: null, count: b.total ?? all.length };
         },
       };
@@ -77,6 +77,16 @@ describe("buildDataExport: user isolation", () => {
     expect(out.manifest.find(m=>m.table==="project_goals")?.status).toBe("failed");
     expect(JSON.stringify(out)).not.toContain("foreign private data");
     for(const table of ["monthly_reckonings","project_goals"])expect(admin.calls).toContainEqual({table,col:"project_owner.user_id",val:"u"});
+  });
+  it("exports owner scoped mission packets without internal lease, operation or context snapshot",async()=>{
+    const row={id:"mission",user_id:"u",project_id:"p",goal:"first_customers",artifact:{testOnly:true,note:"prepared"},project_owner:{user_id:"u"},lease_token:"private-lease",finished_lease_token:"private-finish",operation_id:"private-operation",project_snapshot:{note:"duplicate-private-context"}};
+    const admin=fakeAdmin({work_missions:{rows:[row]}});const out=await buildDataExport(admin,{id:"u"});
+    expect(out.tables.work_missions[0]).toMatchObject({id:"mission",project_id:"p",artifact:row.artifact});
+    expect(admin.calls).toContainEqual({table:"work_missions",col:"project_owner.user_id",val:"u"});
+    expect(out.manifest.find(m=>m.table==="work_missions")).toMatchObject({status:"exported",contains_third_party_data:true});
+    expect(JSON.stringify(out)).not.toMatch(/private-lease|private-finish|private-operation|duplicate-private-context/);
+    const foreign=await buildDataExport(fakeAdmin({work_missions:{rows:[{...row,project_owner:{user_id:"other"}}]}}),{id:"u"});
+    expect(foreign.tables.work_missions).toBeUndefined();expect(foreign.manifest.find(m=>m.table==="work_missions")?.status).toBe("failed");
   });
   it("exports legacy and modern stored timestamps as-is using common stable order",async()=>{
     const legacy={user_id:"u",project_id:"p1",started_at:"2026-12-01T00:00:00Z",updated_at:"2027-01-01T00:00:00Z",project_owner:{user_id:"u"}};
