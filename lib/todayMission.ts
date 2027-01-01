@@ -506,7 +506,11 @@ export function assessTaskQuality(c: CandidateTask, mission: Mission, ctx: Quali
 
   const req = mission.requires;
   if (req.number && !/\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b/i.test(task)) hard.push("missing_number");
-  if (req.platform && !allNamedPlatforms(task).length && !allNamedPlatforms(c.platform ?? "").length) hard.push("missing_platform");
+  // Do not invent a channel when the available evidence says only that the
+  // founder already uses one app/group with this audience. This is a concrete
+  // route-selection step, not the generic "find relevant communities" task.
+  const existingChannelChoice = /\b(?:on|in|via)\s+(?:whichever|one|a)\s+(?:app|channel|group)\s+(?:you already use with them|where (?:they already talk|your target audience already spends time))\b/i.test(task);
+  if (req.platform && !allNamedPlatforms(task).length && !allNamedPlatforms(c.platform ?? "").length && !existingChannelChoice) hard.push("missing_platform");
   if (hasChannelConflict({ action: task, platform: c.platform, firstStep: c.first_step, doneWhen: c.done_when, message: c.draft, missionKind: mission.kind })) hard.push("channel_conflict");
   if (req.userType && !namesTargetUser(task, ctx.targetUsers)) hard.push("missing_user_type");
 

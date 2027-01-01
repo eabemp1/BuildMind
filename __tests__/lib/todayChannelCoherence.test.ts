@@ -59,6 +59,12 @@ describe("channel alias and exact screenshot regression",()=>{
     const ledger=buildLedger([{created_at:new Date().toISOString(),note:"I don't have access to Twitter."}]);
     expect(findContradictions(tweet,ledger).map(x=>x.fact)).toContain("no_access");
   });
+  it("permits an existing reachable app/group as a concrete choice, not a fabricated platform",()=>{
+    const q=assessTaskQuality({task:"Message 3 founders on whichever app you already use with them, asking about their latest problem",first_step:"List the 3 reachable founders",done_when:"Three messages sent",draft:"What happened the last time this problem came up?"},mission,qctx);
+    expect(q.hardFails).not.toContain("missing_platform");
+    const p=assessTaskQuality({task:"Publish one useful question in a group where they already talk",first_step:"Choose the known group where they talk",done_when:"One question posted",draft:"What did you do the last time this problem came up?"},publish,qctx);
+    expect(p.hardFails).not.toContain("missing_platform");
+  });
   it("does not append an unnecessary number for publishing",()=>{
     expect(composeConcreteTask({task:"Publish the short lesson on Twitter",rationale:"x"},publish).task).toBe("Publish the short lesson on Twitter");
   });

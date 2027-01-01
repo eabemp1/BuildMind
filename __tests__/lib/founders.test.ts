@@ -10,14 +10,14 @@ import { buildLedger } from "@/lib/today/facts";
 import { firstRunTask } from "@/lib/todayFirstRun";
 import { guardRules } from "@/lib/today/rules";
 import { ALLOWED_PLATFORMS, composeConcreteTask } from "@/lib/today/compose";
-import { namedPlatform } from "@/lib/today/platformInText";
+import { allNamedPlatforms } from "@/lib/today/platformInText";
 
 const ledgerOf = (f: TestFounder) =>
   buildLedger(f.said.map((t, i) => ({ created_at: new Date(Date.now() - i * 1000).toISOString(), outcome: "blocked", note: t })));
 const input = (f: TestFounder) => ({ userType: f.userType, problemDesc: f.problem, productName: f.product, stage: f.stage });
 const BUILD_WORDS = /\b(?:build|create|implement|code|develop|design)\s+(?:a|an|the|your)?\s*(?:simple\s+)?(?:page|dashboard|feature|ui|screen|app|api|endpoint|component)\b/i;
 const ASSUMES_USERS = /\b(?:your|the)\s+(?:last\s+\d+\s+|first\s+\d+\s+|existing\s+|current\s+)?(?:users|customers|subscribers)\b|\bpaying\s+customers\b/i;
-const NAMES_OF_CHANNELS = (t: string) => ALLOWED_PLATFORMS.filter((p) => namedPlatform(t, [p]) === p);
+const NAMES_OF_CHANNELS = (t: string) => allNamedPlatforms(t, ALLOWED_PLATFORMS);
 
 describe("test founders: the first task", () => {
   for (const f of FOUNDERS) {

@@ -246,7 +246,7 @@ const MORE: Partial<Record<MissionKind, Variant[]>> = {
       first_step: `Pick the one group where your customers are most active.`,
     }),
     ({ productName }) => ({
-      action: `Post a 30-second screen recording of ${productName} doing one thing, with a single sentence on what it replaces.`,
+      action: `Post a 30-second screen recording of ${productName} doing one thing on one channel where your target audience already spends time, with a single sentence on what it replaces.`,
       platform: "One channel where your target audience already spends time",
       message: `This is ${productName} doing one thing. It replaces the way you probably do it today. Does this look useful?`,
       why: `Showing it beats describing it, and the reactions tell you if the point lands.`,
