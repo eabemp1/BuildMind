@@ -9,6 +9,8 @@ const now="2026-12-31T12:00:00.000Z",day="2026-12-31",date="2026-12-31T11:00:00.
 const cookieUser={data:{user:{id:owner,user_metadata:{plan:"free"}}},error:null};
 const base="https://example.invalid/api/progress/milestones/cue";
 const get=(p=project,d=day)=>new Request(`${base}?projectId=${p}&dayKey=${d}`);
+const scopedGet=(p=project,u=owner,d=day)=>new Request(`${base}?projectId=${p}&dayKey=${d}&expectedOwner=${u}`);
+const scopedPost=(e=ev,p=project,u=owner)=>new Request(base,{method:"POST",headers:{"Origin":"https://example.invalid","Content-Type":"application/json"},body:JSON.stringify({action:"dismiss",evidenceId:e,projectId:p,dayKey:day,expectedOwner:u})});
 const post=(e=ev,p=project,origin="https://example.invalid")=>new Request(base,{method:"POST",headers:{"Origin":origin,"Content-Type":"application/json"},body:JSON.stringify({action:"dismiss",evidenceId:e,projectId:p,dayKey:day})});
 type Result={data:unknown;error:unknown;count?:number};
 const projectRow={id:project,user_id:owner,name:"Booking app",description:null,problem:null};
@@ -63,6 +65,29 @@ describe("opt-in read-only evidence follow-up",()=>{
     expect(q.events.eq).toHaveBeenCalledWith("user_id",owner);
     expect(q.write.update).not.toHaveBeenCalled();expect(q.write.insert).not.toHaveBeenCalled();
    }
+ });
+ it("new scoped clients can see booked guidance before any interview; old cached clients remain interview-only",async()=>{
+  let {q}=setup({events:ok([{...event,kind:"booked"}],1)});
+  expect(await (await GET(scopedGet())).json()).toEqual({scope:{ownerId:owner,projectId:project,dayKey:day},cue:{kind:"booked",evidenceId:ev,experimentId:exp,recordedAt:date}});
+  expect(q.write.insert).not.toHaveBeenCalled();
+  ({q}=setup({events:ok([{...event,kind:"booked"}],1)}));
+  expect(await (await GET(get())).json()).toEqual({cue:null});
+  ({q}=setup({events:ok([{...event,kind:"booked"}],1)}));
+  expect((await POST(post())).status).toBe(409);expect(q.write.insert).not.toHaveBeenCalled();
+  ({q}=setup({events:ok([{...event,kind:"booked"}],1)}));
+  expect(await (await POST(scopedPost())).json()).toEqual({dismissed:true});
+  expect(q.write.insert).toHaveBeenCalledTimes(1);
+  const {from}=setup();expect((await GET(scopedGet(project,foreign))).status).toBe(409);
+  expect((await POST(scopedPost(ev,project,foreign))).status).toBe(409);expect(from).not.toHaveBeenCalled();
+ });
+ it("a same-contact completion after dismissed prep is new evidence, not a repeated booking",async()=>{
+  const bookingDate="2026-12-31T09:00:00.000Z",dismissedAt="2026-12-31T10:00:00.000Z";
+  const before={...event,id:prior,kind:"booked",created_at:bookingDate};
+  const state=ok({user_id:owner,key:cueStateKey(project),value:{version:1,lastDismissedAt:dismissedAt,dismissed:[prior]},updated_at:dismissedAt});
+  setup({state,events:ok([before,event],2)});
+  expect((await (await GET(scopedGet())).json()).cue).toMatchObject({kind:"interview_completed",evidenceId:ev});
+  setup({state,events:ok([before,{...event,who:"different"}],2)});
+  expect((await (await GET(scopedGet())).json()).cue).toBeNull();
  });
  it("quiet, simulation, missing check-in, foreign or failed reads cannot produce a cue",async()=>{
    for(const patch of [

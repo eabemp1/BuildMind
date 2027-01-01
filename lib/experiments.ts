@@ -114,7 +114,7 @@ export interface ContactFunnelReport {
   pendingBooked: number;
 }
 const contactKey = (who: string) => who.trim().replace(/\s+/g, " ").toLowerCase();
-const stableContactKey=(e:ExperimentEvent)=>e.conversation_person_id?`tracker:${e.conversation_person_id}`:`label:${contactKey(e.who)}`;
+export const stableContactKey=(e:ExperimentEvent)=>e.conversation_person_id?`tracker:${e.conversation_person_id}`:`label:${contactKey(e.who)}`;
 const DAYS_7 = 7 * 86_400_000;
 
 /** A new projection requires complete, explicitly scoped history. Callers must
