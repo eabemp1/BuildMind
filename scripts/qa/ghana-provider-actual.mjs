@@ -12,7 +12,7 @@ import {FIXTURE_MARKER} from './ghana-local-schema.mjs';
 const need=(x,label)=>{if(!x)throw Error(label);return x};
 const p=path.resolve(process.argv[2]??'');const config=path.join(p,'start.json'),ready=path.join(p,'handoff.enc'),done=path.join(p,'result.json');
 const appPort=3017,app='http://127.0.0.1:'+appPort,env={...process.env,PAYSTACK_PROVIDER_MODE:'test',PAYSTACK_SECRET_KEY:process.env.PAYSTACK_TEST_KEY,BM_QA_LEGACY_SIGNATURE:'1',BM_TEST_PLAN_CODE:'PLN_qfvtr25djo7sobv',BM_TEST_AMOUNT_MINOR:'200'};
-const result={stage:'start',checkoutInitialized:false,signedReceipt:false,verified:false,canonicalFree:false,endpointCleanup:false,fixtureCleanup:false,success:false};
+const result={stage:'start',failurePhase:null,failureReason:null,checkoutInitialized:false,signedReceipt:false,verified:false,canonicalFree:false,endpointCleanup:false,fixtureCleanup:false,success:false};
 function phase(s){result.stage=s;console.log('Ghana Test-only phase: '+s)}
 function setDone(){writeFileSync(done+'.tmp',JSON.stringify(result),{mode:0o600});renameSync(done+'.tmp',done);console.log(JSON.stringify(result));}
 let owner,server,closed=false;
@@ -28,7 +28,7 @@ async function main(){
  const pg={...bare,BM_QA_ALLOW_LOCAL_SCHEMA:FIXTURE_MARKER,BM_QA_PSQL:process.argv[3],PGHOST:'127.0.0.1',PGPORT:db.port,PGDATABASE:'postgres',PGUSER:'postgres',PGPASSWORD:decodeURIComponent(db.password)};
  const mask=v=>{if(v)process.stdout.write('::add-mask::'+String(v).replace(/%/g,'%25').replace(/\r/g,'%0D').replace(/\n/g,'%0A')+'\n')};
  [stack.anon,stack.service,e.env.DB_URL,pg.PGPASSWORD].forEach(mask);
- phase('native-schema');const applied=spawnSync(process.execPath,['scripts/qa/ghana-local-schema.mjs','--apply'],{env:pg,stdio:'inherit',timeout:180000});need(applied.status===0,'schema-apply');
+ phase('native-schema');const applied=spawnSync(process.execPath,['scripts/qa/ghana-local-schema.mjs','--apply'],{env:pg,stdio:'inherit',timeout:180000});need(applied.status===0,'schema-apply');phase('native-schema-ready');
  const admin=createClient(stack.api,stack.service,{auth:{persistSession:false,autoRefreshToken:false}});
  const fixture={
   async assertPrivateFresh(){owner=await createFreshOwner({stack,makeAdmin:(u,k)=>createClient(u,k,{auth:{persistSession:false,autoRefreshToken:false}}),makeOwner:(u,k,o)=>createServerClient(u,k,o)});phase('native-auth-ready');},
@@ -68,4 +68,4 @@ async function main(){
   result.success=Boolean(result.checkoutInitialized&&result.signedReceipt&&result.verified&&result.canonicalFree&&result.endpointCleanup&&result.fixtureCleanup&&proof?.proof?.sessionCompleted===true&&proof?.cleanup?.tunnel===true&&proof?.cleanup?.proxy===true);phase(result.success?'complete':'held');
  }finally{await terminate();if(owner)try{await owner.cleanup()}catch{}}
 }
-main().catch(()=>{result.success=false;phase('held')}).finally(()=>{setDone();if(!result.success)process.exitCode=1});
+main().catch(e=>{result.success=false;result.failurePhase=result.stage;const label=String(e?.message??'');result.failureReason=/^(?:credential-mode|scratch-scope|socket-check|schema-apply|fresh-owner-held|fixture-[a-z-]+|local-[a-z-]+|app-start-timeout|app-exited|approval-not-established)$/.test(label)?label:'isolated-prerequisite-failed';phase('held')}).finally(()=>{setDone();if(!result.success)process.exitCode=1});

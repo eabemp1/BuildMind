@@ -56,11 +56,7 @@ jobs:
           test ! -e .supabase/project.json
           test ! -e supabase/.temp/project-ref
           test ! -e "$scratch/supabase-home/access-token"
-          run_sb stack start --runtime native --preparation on-demand --eager --exclude realtime,storage,functions,studio,mail,analytics,pooler --output-format json > "$scratch/start.json" 2> "$scratch/start.stderr"
-          psql_bin="$(command -v psql || true)"
-          if [ -z "$psql_bin" ]; then psql_bin="$(find "$scratch/supabase-home" -type f -name psql -perm -u+x -print -quit)"; fi
-          test -n "$psql_bin" && test -x "$psql_bin"
-          echo "BM_QA_PSQL=$psql_bin" >> "$GITHUB_ENV"
+          # Do not launch native listeners until the next same-shell fixture step.
       - name: Start isolated native app, signed Test webhook and one-time fake checkout
         shell: bash
         env:
@@ -76,7 +72,19 @@ jobs:
           test "$BM_EXPECTED_SHA" = "$GITHUB_SHA"
           test "$BM_PAYSTACK_TEST_APPROVED" = 1
           test "${PAYSTACK_TEST_KEY:0:8}" = sk_test_
-          node scripts/qa/ghana-provider-actual.mjs "$BM_SCRATCH" "$BM_QA_PSQL" > "$BM_SCRATCH/actual.log" 2>&1 &
+          # Native listeners are started in the same shell step that launches
+          # the provider fixture. The native subprocess receives no merchant key.
+          root="$PWD"
+          scratch="$BM_SCRATCH"
+          sb="$scratch/bin/supabase"
+          run_sb() { env -i PATH="$PATH" HOME="$scratch/home" SUPABASE_HOME="$scratch/supabase-home" XDG_CACHE_HOME="$scratch/cache" SUPABASE_EXPERIMENTAL_STACK_ENABLED=1 SUPABASE_LOCAL_LISTEN_ADDRESS=127.0.0.1 SUPABASE_NO_UPDATE_NOTIFIER=1 DO_NOT_TRACK=1 "$sb" "$@"; }
+          cd "$scratch/project"
+          run_sb stack start --runtime native --preparation on-demand --eager --exclude realtime,storage,functions,studio,mail,analytics,pooler --output-format json > "$scratch/start.json" 2> "$scratch/start.stderr"
+          psql_bin="$(command -v psql || true)"
+          if [ -z "$psql_bin" ]; then psql_bin="$(find "$scratch/supabase-home" -type f -name psql -perm -u+x -print -quit)"; fi
+          test -n "$psql_bin" && test -x "$psql_bin"
+          cd "$root"
+          node scripts/qa/ghana-provider-actual.mjs "$BM_SCRATCH" "$psql_bin" > "$BM_SCRATCH/actual.log" 2>&1 &
           echo "$!" > "$BM_SCRATCH/session.pid"
           for ((i=0;i<600;i++)); do
             if test -s "$BM_SCRATCH/handoff.enc"; then echo "Encrypted fake checkout prepared; no public plaintext URL"; exit 0; fi
@@ -119,6 +127,8 @@ jobs:
             fi
             if test -s "$BM_SCRATCH/result.json"; then cat "$BM_SCRATCH/result.json"; fi
             # Print only safe phase markers on failure; never raw runtime log.
-            grep -E '^Ghana Test-only phase: (start|native-schema|native-auth-ready|build|paused-app-ready|signed-ping-passed|admitted-app-ready|awaiting-hosted-test-payment|signed-receipt-recorded|complete|held)$' "$BM_SCRATCH/actual.log" || true
+            grep -E '^Ghana Test-only phase: (start|native-schema|native-schema-ready|native-auth-ready|build|paused-app-ready|signed-ping-passed|admitted-app-ready|awaiting-hosted-test-payment|signed-receipt-recorded|complete|held)$' "$BM_SCRATCH/actual.log" || true
+            # Emit only a classification, not raw SQL or error text.
+            if grep -qi "connection refused" "$BM_SCRATCH/actual.log"; then echo "Diagnostic: native database connection refused"; elif grep -q "QA schema blocked: Missing explicit" "$BM_SCRATCH/actual.log"; then echo "Diagnostic: fixture acknowledgement absent"; elif grep -q "QA schema blocked: Requires exact loopback" "$BM_SCRATCH/actual.log"; then echo "Diagnostic: local database parameters rejected"; elif grep -q "QA schema blocked: Absolute local psql" "$BM_SCRATCH/actual.log"; then echo "Diagnostic: local psql binary rejected"; elif grep -q "Local SQL error:" "$BM_SCRATCH/actual.log"; then echo "Diagnostic: native SQL assertion failed"; elif grep -q "Fresh real local Auth billing schema and ACL validation passed" "$BM_SCRATCH/actual.log"; then echo "Diagnostic: native schema passed"; fi
             rm -f "$BM_SCRATCH/start.json" "$BM_SCRATCH/start.stderr" "$BM_SCRATCH/handoff.enc" "$BM_SCRATCH/actual.log"
           fi
