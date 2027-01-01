@@ -1,0 +1,45 @@
+.mi {
+  color:var(--bm-text);font-size:var(--text-base);line-height:1.5;overflow-wrap:anywhere;
+  display:grid;grid-template-columns:minmax(0,1fr);gap:14px;
+}
+.mi .mi-body,.mi .mi-stack{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0}
+.mi .mi-body{padding:0 16px 16px}
+.mi h2,.mi h3,.mi p,.mi ol{margin:0}
+.mi h2,.mi h3{font-family:'Syne',sans-serif;font-weight:700;line-height:1.22}
+.mi h2{font-size:clamp(21px,4vw,26px);letter-spacing:-.025em}
+.mi h3{font-size:17px}
+.mi p,.mi small,.mi label{color:var(--bm-text2)}
+.mi small,.mi p{font-size:var(--text-sm);line-height:1.55}
+.mi .mi-tag{color:var(--bm-accent-text);font-weight:700;font-size:12px;text-transform:uppercase;letter-spacing:.07em}
+.mi .mi-hero{padding:clamp(15px,3vw,24px);background:var(--bm-bg2);border-radius:16px;border:1px solid var(--bm-border2);gap:16px}
+.mi .mi-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.mi .mi-ends{justify-content:space-between}
+.mi button,.mi summary{min-height:44px;cursor:pointer;font:inherit;font-weight:600;color:var(--bm-text)}
+.mi summary{padding:13px 16px}
+.mi summary::marker{color:var(--bm-accent-text)}
+.mi .mi-group summary{padding:11px 0}
+.mi button{border-radius:10px;padding:9px 14px;background:transparent;border:1px solid var(--bm-border2)}
+.mi button:enabled:hover,.mi summary:hover{background:var(--bm-bg3)}
+.mi button.mi-main:enabled{background:var(--bm-text);color:var(--bm-bg)}
+.mi button:disabled{opacity:.56;cursor:default}
+.mi :is(input,textarea,select){width:100%;border:1px solid var(--bm-border2);font:inherit;font-size:16px;color:var(--bm-text);background:var(--bm-bg3);padding:10px 12px;border-radius:9px;box-sizing:border-box;min-width:0;min-height:44px}
+.mi label{display:grid;gap:6px;font-weight:600;font-size:var(--text-sm)}
+.mi label.mi-check{display:flex;align-items:center;min-height:44px;gap:10px;cursor:pointer;font-weight:500}
+.mi input[type=checkbox]{width:19px;min-height:19px;flex:none;accent-color:var(--bm-text)}
+.mi textarea{resize:vertical;font-weight:400;line-height:1.55}
+.mi :is(button,summary,input,textarea,select):focus-visible{outline:2px solid var(--bm-accent-text);outline-offset:-2px}
+.mi .mi-line,.mi .mi-group{border-top:1px solid var(--bm-border2);padding-top:10px}
+.mi progress{width:100%;height:8px;border-radius:6px;overflow:hidden;accent-color:var(--bm-accent-text);appearance:none}
+.mi progress::-webkit-progress-bar{background:var(--bm-bg3)}
+.mi progress::-webkit-progress-value{background:var(--bm-accent)}
+.mi ol{padding-left:21px}
+.mi li+li{margin-top:7px}
+.mi .mi-callout{background:var(--bm-bg3);padding:12px 14px;border-radius:10px}
+.mi .mi-fields{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:12px}
+@media(max-width:540px){
+  .mi .mi-fields{grid-template-columns:minmax(0,1fr)}
+  .mi .mi-row button{flex:1 1 auto}
+  .mi .mi-main{width:100%}
+  .wk-tabs.mi-tabs{flex-wrap:wrap}
+  .mi-tabs .wk-tab{padding:8px 10px}
+}

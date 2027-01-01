@@ -1,4 +1,5 @@
 "use client";
+import MissionPreview from "./mission-preview/MissionPreview";
 import VoiceSample from "./VoiceSample";
 import React from "react";
 import { useSearchParams } from "next/navigation";
@@ -34,9 +35,11 @@ type View =
 
 const localDay = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
-export default function WorkApp({ outcomePilotEnabled = false, surveyEvidenceEnabled = false, interviewSaveEnabled = false, ownerId }: { outcomePilotEnabled?: boolean; surveyEvidenceEnabled?: boolean; interviewSaveEnabled?: boolean; ownerId?: string | null } = {}) {
+export default function WorkApp({ missionPreview = false, outcomePilotEnabled = false, surveyEvidenceEnabled = false, interviewSaveEnabled = false, ownerId }: { missionPreview?: boolean; outcomePilotEnabled?: boolean; surveyEvidenceEnabled?: boolean; interviewSaveEnabled?: boolean; ownerId?: string | null } = {}) {
   const projectId = useActiveProjectId();
-  const [tab, setTab] = React.useState<"new" | "library">("new");
+  const [tab, setTab] = React.useState<"new" | "library" | "missions">(missionPreview ? "missions" : "new");
+  const [found, setFound] = React.useState<CatalogEntry>();
+  const foundTitle = React.useRef<HTMLHeadingElement>(null);
   const [view, setView] = React.useState<View>({ name: "catalog" });
   const [rows, setRows] = React.useState<LibraryRow[]>([]);
   const [setup, setSetup] = React.useState(false);
@@ -235,15 +238,27 @@ export default function WorkApp({ outcomePilotEnabled = false, surveyEvidenceEna
   if (accountBlocked) return <div role="status" style={{ ...muted, padding: 24 }}>Your account session changed or could not be verified. Reload Work to continue.</div>;
   const home = view.name === "catalog";
   return (
-    <div style={{ maxWidth: 760, margin: "0 auto", padding: "24px 16px 72px", display: "grid", gap: 20 }}>
+    <div style={{ maxWidth: 760, gridTemplateColumns: "minmax(0,1fr)", margin: "0 auto", padding: "24px 16px 72px", display: "grid", gap: 20 }}>
       <style>{WORK_CSS}</style>
       {home && (
         <header style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
           <div>
             <h1 style={{ fontFamily: "'Syne', sans-serif", fontSize: 30, fontWeight: 800, letterSpacing: "-0.02em", color: "var(--bm-text)", margin: 0 }}>Work</h1>
-            <p style={{ ...muted, fontSize: 14, marginTop: 4 }}>Pick a job. Check the draft, then send it yourself.</p>
+            <p style={{ ...muted, fontSize: 14, marginTop: 4 }}>{tab === "missions" ? "Interactive preview · Fictional data only. Edits reset on reload or project change." : "Pick a job. Check the draft, then send it yourself."}</p>
           </div>
-          <div role="tablist" className="wk-tabs">
+          <div role="tablist" aria-label="Work views" className={missionPreview ? "wk-tabs mi-tabs" : "wk-tabs"}
+            onKeyDown={e => {
+              if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+              const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+              const index = tabs.indexOf(e.target as HTMLButtonElement);
+              const next = e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 :
+                (index + (e.key === "ArrowLeft" ? -1 : 1) + tabs.length) % tabs.length;
+              e.preventDefault();
+              tabs[next].focus();
+              tabs[next].click();
+            }}>
+            {missionPreview && <button role="tab" aria-selected={tab === "missions"} type="button" className="wk-tab"
+              onClick={() => { openVersion.current++; setFound(undefined); setError(""); setTab("missions"); }}>Missions</button>}
             <button role="tab" aria-selected={tab === "new"} type="button" className="wk-tab" onClick={() => { openVersion.current++; setTab("new"); }}>New</button>
             <button role="tab" aria-selected={tab === "library"} type="button" className="wk-tab" onClick={() => { openVersion.current++; setTab("library"); }}>Library{rows.length ? ` ${rows.length}` : ""}</button>
           </div>
@@ -251,23 +266,41 @@ export default function WorkApp({ outcomePilotEnabled = false, surveyEvidenceEna
       )}
       {error && (home || view.name === "result") && <p role="alert" style={{ ...muted, color: "var(--bm-red)" }}>{error}</p>}
 
-      {home && (
+      {missionPreview && ownerId && (
+        <div hidden={!home || tab !== "missions"}>
+          <MissionPreview key={projectId ?? "unselected"} entries={entries} onFind={entry => {
+            openVersion.current++;
+            setFound(entry);
+            setTab("new");
+            requestAnimationFrame(() => foundTitle.current?.focus());
+          }} />
+        </div>
+      )}
+      {home && tab === "new" && found && (
+        <section className="wk-card">
+          <h2 tabIndex={-1} ref={foundTitle} style={{ margin: 0, fontSize: 18 }}>Manual tool</h2>
+          <p style={muted}>Leaving the sample opens the existing tool. Normal project and usage limits apply.</p>
+          <button className="wk-btn" type="button" style={btn()} onClick={() => { setFound(undefined); pick(found); }}>{found.label}</button>
+          <button className="wk-btn" type="button" style={btn()} onClick={() => setFound(undefined)}>Show all tools</button>
+        </section>
+      )}
+      {home && tab !== "missions" && !found && (
         <button type="button" className="wk-hero" style={{width:"100%",textAlign:"left",fontFamily:"inherit",cursor:"pointer"}} onClick={()=>{openVersion.current++;setError("");setView({name:"interview"});}}>
           <span style={{display:"block",fontSize:13,fontWeight:600,color:"var(--bm-text2)",marginBottom:4}}>Interactive workspace · Free</span>
           <span style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:12,fontFamily:"'Syne', sans-serif",fontSize:18,fontWeight:700,color:"var(--bm-text)"}}>Start a customer interview <span aria-hidden="true" className="wk-go">›</span></span>
           <span style={{display:"block",...muted,fontSize:13.5,marginTop:4}}>Six private questions you can answer as you go. No AI generation.</span>
         </button>
       )}
-      {home && tab === "new" && (
+      {home && tab === "new" && !found && (
         <Link href="/work/conversations" className="wk-hero">
           <span style={{ display: "block", fontFamily: "'Syne', sans-serif", fontSize: 18, fontWeight: 700, color: "var(--bm-text)" }}>Get 5 customer conversations</span>
           <span style={{ display: "block", ...muted, fontSize: 13.5, marginTop: 4 }}>Add people, write to them, track replies.</span>
         </Link>
       )}
-      {home && tab === "new" && (
+      {home && tab === "new" && !found && (
         <Catalog entries={entries} recommended={recommended} recent={rows.slice(0, 3).map((r) => ({ id: r.id, title: r.title, kind: r.kind }))} onPick={pick} onOpenItem={(id) => void openItem(id)} />
       )}
-      {home && tab === "new" && <VoiceSample />}
+      {home && tab === "new" && !found && <VoiceSample />}
       {home && tab === "library" && <Library rows={rows} setup={setup} state={libraryState} onRetry={() => void load()} onOpen={(id, row) => void openItem(id, row)} />}
 
       {view.name === "interview" && (
