@@ -1,16 +1,12 @@
-/**
- * lib/today/compose.ts — makes sure an outreach-shaped task names one channel and one number.
- * Moved out of the stream route so it can be tested. Behaviour: a channel already named in the task sentence wins; the
- * platform field and the WhatsApp default are used only when the sentence names none.
- */
+/** Compose the one concrete task using an evidenced channel, not an arbitrary default. */
 import type { Mission } from "@/lib/todayMission";
-import { namedPlatform } from "@/lib/today/platformInText";
-
-export const ALLOWED_PLATFORMS = ["LinkedIn", "WhatsApp", "email", "Twitter", "phone", "in person", "Slack", "Telegram", "Instagram", "Reddit", "Product Hunt", "Indie Hackers"];
+import { ALLOWED_PLATFORMS, allNamedPlatforms } from "@/lib/today/platformInText";
+import { chooseTodayChannel, repairAddedChannel } from "@/lib/today/channelCoherence";
+export { ALLOWED_PLATFORMS };
 
 export function normalizePlatform(raw: string | undefined): string {
-  const found = ALLOWED_PLATFORMS.find((p) => (raw ?? "").toLowerCase().includes(p.toLowerCase()));
-  return found ?? "WhatsApp"; // safe, always-valid default — never leave platform empty
+  const names = allNamedPlatforms(raw ?? "");
+  return names.length === 1 ? names[0] : "";
 }
 
 export interface StructuredAction {
@@ -26,32 +22,23 @@ export interface StructuredAction {
   minutes?: number;
 }
 
-// Structural guarantee, not a hope: if the model's own `task` sentence
-// already names the platform and a number, leave it untouched. If it
-// doesn't, splice them in deterministically rather than throwing the whole
-// generation away and falling back to the generic template. This is what
-// turns has_platform/has_number from "usually true, we grade it after" into
-// "always true by construction."
 export function composeConcreteTask(structured: StructuredAction, mission?: Mission): { task: string; platform: string; count: number } {
-  // Only outreach-shaped missions need platform/number spliced in. A build,
-  // analyze or pricing task is left exactly as written.
   if (mission && !mission.requires.platform && !mission.requires.number) {
     return { task: (structured.task ?? "").trim(), platform: "", count: 0 };
   }
-  let task = (structured.task ?? "").trim();
-  // A channel the sentence already names wins over the separate field, so a task is never given a second channel.
-  const inTask = namedPlatform(task, ALLOWED_PLATFORMS);
-  const platform = inTask ? (ALLOWED_PLATFORMS.find((p) => p.toLowerCase() === inTask.toLowerCase()) ?? inTask) : normalizePlatform(structured.platform);
+  let task = repairAddedChannel((structured.task ?? "").trim());
+  const inTask = allNamedPlatforms(task);
+  const platform = chooseTodayChannel({ action: task, platform: structured.platform, firstStep: structured.first_step }) ?? "";
   const count = Number.isFinite(structured.count) && (structured.count as number) >= 1 ? Math.round(structured.count as number) : 3;
-  const hasPlatform = Boolean(inTask);
-  const hasNumber = /\b\d+\b/.test(task);
+  const needNumber = (mission?.requires.number ?? true) && !/\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b/i.test(task);
+  // Without an explicit task/first-step/metadata destination, leave it missing.
+  // The rubric will use an already available deterministic fallback; no retry.
+  const needPlatform = (mission?.requires.platform ?? true) && inTask.length === 0 && Boolean(platform);
   if (!task) {
-    task = `Advance today's goal with ${count} ${structured.user_type || "people"} on ${platform}.`;
-  } else if (!hasPlatform || !hasNumber) {
-    const missing = [!hasNumber ? `${count} ${structured.user_type || "people"}` : null, !hasPlatform ? `on ${platform}` : null]
-      .filter(Boolean)
-      .join(" ");
-    task = `${task.replace(/[.!?]\s*$/, "")} — ${missing}.`;
+    task = ["Advance today's goal", needNumber ? "with " + count + " " + (structured.user_type || "people") : "", needPlatform ? "on " + platform : ""].filter(Boolean).join(" ") + ".";
+  } else if (needPlatform || needNumber) {
+    const missing = [needNumber ? count + " " + (structured.user_type || "people") : null, needPlatform ? "on " + platform : null].filter(Boolean).join(" ");
+    task = task.replace(/[.!?]\s*$/, "") + " — " + missing + ".";
   }
   return { task, platform, count };
 }

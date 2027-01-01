@@ -47,6 +47,7 @@ import { inferStage } from "@/lib/stages";
 import { adoptPredictionAsShown, recordActionShown } from "@/lib/learning";
 import { resolveDayKey } from "@/lib/dayKey";
 import { truncateWords } from "@/lib/textTruncate";
+import { chooseTodayChannel, cohereTodayPresentation, hasChannelConflict } from "@/lib/today/channelCoherence";
 
 type TodayAction = {
   action: string;        // Concrete task with platform, user type, count, and context
@@ -652,6 +653,7 @@ INSTRUCTION: Use what_tried and what_happened as the primary signal for today's 
     const recentTasksParsed = parseRecentTasks(personalisationCtx.recentActionsBlock);
     const plannedMission = planTodayMission({
       noUsers: personalisationCtx.ledger?.facts.some((f) => f.kind === "no_users"),
+      noUsersInferred: personalisationCtx.ledger?.facts.some((f) => f.kind === "no_users" && f.inferred),
       saysBuilt: saysBuilt(`${projectDescription} ${problem}`),
       stage,
       recentTasks: recentTasksParsed,
@@ -1007,6 +1009,9 @@ INSTRUCTION: Use what_tried and what_happened as the primary signal for today's 
     // synchronously and fall back to the known-concrete buildContextualFallback()
     // template on a hard fail, instead of shipping a known-bad action and
     // only discovering it later on the AI & Quality dashboard.
+    // The non-stream fallback used to keep a stage-template platform even
+    // when the actual action named another channel. Never reuse that field.
+    finalResult.platform = chooseTodayChannel({ action: finalResult.action, missionKind: mission.kind }) ?? "";
     const preScreen = failsMissionPreScreen(finalResult.action, mission, {
       ledger: personalisationCtx.ledger,
       title, targetUsers, problem,
@@ -1015,6 +1020,8 @@ INSTRUCTION: Use what_tried and what_happened as the primary signal for today's 
       activeGoals: personalisationCtx.activeGoals,
       recentTasks: recentTasksParsed,
     });
+    const channelConflict = hasChannelConflict({ action: finalResult.action, platform: finalResult.platform, message: finalResult.message, missionKind: mission.kind });
+    if (channelConflict) preScreen.failed_checks.push("channel_conflict");
     const swapIssues = swapProblems(finalResult.action, swapPlan);
     const founderLimits = hasAdminEnv() ? await loadConstraints(createAdminClient(), userId) : null;
     if (spendsAgainstBudget(finalResult.action, founderLimits)) swapIssues.push("budget_zero_spend");
@@ -1022,13 +1029,16 @@ INSTRUCTION: Use what_tried and what_happened as the primary signal for today's 
     if (lacksContacts(personalisationCtx.recurringBlockers) && assumesContact(finalResult.action)) swapIssues.push("assumes_contact");
     if (swapIssues.length) preScreen.failed_checks.push(...swapIssues.map((i) => `swap_${i}`));
     if (curated) preScreen.failed_checks = ["first_run_curated", ...preScreen.failed_checks];
-    const wasHardFallback = Boolean(curated) || preScreen.fails || swapIssues.length > 0;
+    const wasHardFallback = Boolean(curated) || preScreen.fails || channelConflict || swapIssues.length > 0;
     if (wasHardFallback) {
       // Quality telemetry: which deterministic rule rejected the AI's task.
       void logQualityEvent(supabase, { userId, projectId, kind: "fallback", rules: preScreen.failed_checks, task: finalResult.action, missionKind: mission.kind, stage });
       finalResult.action = kindFallback.action;
       finalResult.message = kindFallback.message;
-      if (curated || fallbackInput.recovery?.action === kindFallback.action) { finalResult.why = kindFallback.why; finalResult.platform = kindFallback.platform; }
+      finalResult.why = kindFallback.why;
+      finalResult.platform = kindFallback.platform;
+      // The rejected model output must not remain as a conflicting hidden body.
+      delete finalResult.body;
     } else if (!mission.requires.draft) {
       finalResult.message = "";
     }
@@ -1044,6 +1054,8 @@ INSTRUCTION: Use what_tried and what_happened as the primary signal for today's 
       groundedIn: missionGrounding.map((g) => ({ title: g.title, url: g.url })),
     });
 
+    Object.assign(finalResult, cohereTodayPresentation(finalResult as typeof finalResult & { missionKind?: string; firstStep?: string; doneWhen?: string; hasDraft?: boolean; missionReasons?: string[] }));
+
     if (swapPlan) {
       void recordSwap(hasAdminEnv() ? createAdminClient() : null, {
         userId, projectId, rejected: swapPlan.rejected, rejectedKind: swapPlan.fromKind, reason: swapPlan.reason,
@@ -1055,7 +1067,7 @@ INSTRUCTION: Use what_tried and what_happened as the primary signal for today's 
       finalResult.reflexion = {
         verdict: reflexionOutput.verdict ?? "pass",
         criticPersona: criticPersona.name,
-        rationale: cleanVisibleText(reflexionOutput.rationale, fallback.why),
+        rationale: wasHardFallback ? kindFallback.why : cleanVisibleText(reflexionOutput.rationale, fallback.why),
         loopRan: true,
         passedCritic: reflexionOutput.verdict !== "fail",
         lastReflectionUsed: Boolean(reflexionContext.lastReflection),

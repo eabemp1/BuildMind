@@ -488,7 +488,7 @@ export async function loadTodayActionContext(params: {
     ctx.founderIntelligencePromptBlock = buildFounderIntelligencePromptBlock(ctx.founderIntelligence);
     const agentBlock = agentPromptBlock(ctx.founderIntelligence.agent_evidence);
     if (agentBlock) ctx.founderIntelligencePromptBlock += `\n\n${agentBlock}`;
-    const stateBlock = founderStatePromptBlock(ctx.founderState);
+    const stateBlock = founderStatePromptBlock(ctx.founderState, { durable: true });
     if (stateBlock) ctx.founderIntelligencePromptBlock += `\n\n${stateBlock}`;
     ctx.founderIntelligencePromptBlock += `\n\n${buildCofounderJudgmentPromptBlock(buildCofounderJudgment(ctx.founderIntelligence))}`;
     ctx.intelligenceSummary = summarizeFounderIntelligenceForClient(ctx.founderIntelligence);

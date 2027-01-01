@@ -76,7 +76,8 @@ describe("a task never gets a second channel", () => {
     const r = composeConcreteTask({ task: "Ask 3 founders how they handled it", platform: "LinkedIn", rationale: "x", count: 3 }, outreach);
     expect(r.task).toContain("on LinkedIn");
     const d = composeConcreteTask({ task: "Ask 3 founders how they handled it", rationale: "x", count: 3 }, outreach);
-    expect(d.task).toContain("on WhatsApp");
+    expect(d.task).not.toMatch(/WhatsApp|LinkedIn/);
+    expect(d.platform).toBe("");
   });
 });
 

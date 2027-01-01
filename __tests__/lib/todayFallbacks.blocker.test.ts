@@ -28,7 +28,8 @@ describe("blocked yesterday", () => {
     const state = { level: "low", score: 55, load: "autopilot", source: "inferred", confidence: 0.4, reasons: ["It's the middle of the night where you are."], lateNight: true, holdBigDecisions: true, maxMinutes: 25, effortCap: 1 } as never;
     const m = { kind: "interview", minutes: 45, scores: {}, reasons: [], label: "", requires: [], shape: "" } as never;
     const out = fitMissionToState(m, state);
-    expect(out.reasons[0]).toMatch(/middle of the night/);
+    expect(out.reasons[0]).not.toMatch(/middle of the night/);
+    expect(out.reasons[0]).toMatch(/lighter slice of work/);
   });
 });
 

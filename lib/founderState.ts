@@ -60,7 +60,7 @@ const TIRED_RE = /\b(tired|exhaust(?:ed|ing)|burn(?:ed|t)?[\s-]?out|drained|wipe
 const LEVEL_FROM_SCORE = (s: number): StateLevel => (s < 25 ? "fresh" : s < 50 ? "steady" : s < 75 ? "low" : "depleted");
 
 export function isLateNight(hour: number | null | undefined): boolean {
-  if (hour == null) return false;
+  if (hour == null || !Number.isInteger(hour) || hour < 0 || hour > 23) return false;
   return hour >= 23 || hour <= 4;
 }
 
@@ -78,7 +78,7 @@ export function deriveFounderState(input: StateInput = {}): FounderState {
   let score = 10;
   let inferredSignals = 0;
 
-  const hour = input.localHour ?? null;
+  const hour = Number.isInteger(input.localHour) && input.localHour! >= 0 && input.localHour! <= 23 ? input.localHour! : null;
   const late = isLateNight(hour);
   if (hour != null) {
     if (hour >= 0 && hour <= 4) { score += 45; inferredSignals++; reasons.push("It's the middle of the night where you are."); }
@@ -181,10 +181,12 @@ export function fitMissionToState(mission: Mission, state: FounderState | null |
   const meta = missionMeta(kind);
   const minutes = Math.min(state.maxMinutes, kind === mission.kind ? mission.minutes : meta.minutes);
   // Say what the state is based on, so a guess from the clock or past tasks is not stated as fact.
-  const basis = (state.reasons[0] ?? "").replace(/\s+$/, "");
+  // Reasons travel with Today's cached task. The clock changes even while the
+  // task remains valid, so don't present a stale hour as a current assertion.
+  const basis = state.reasons.find(r => !isClockCapacityReason(r))?.trim() ?? "";
   const why = state.level === "depleted"
-    ? `${basis || "You look worn down."} So this is one small finished thing, not a smaller priority.`
-    : `${basis || "You may be low on energy."} So this is a lighter slice of work that still matters.`;
+    ? `${basis ? basis + " " : ""}This is one small finished thing, not a smaller priority.`
+    : `${basis ? basis + " " : ""}This is a lighter slice of work that still matters.`;
   return {
     ...mission, kind, minutes, label: meta.label, requires: meta.requires, shape: meta.shape("their target users"),
     reasons: [why, ...mission.reasons].slice(0, 4),
@@ -197,13 +199,19 @@ export function isBigDecision(text: string | null | undefined): boolean {
   return BIG_DECISION_RE.test(text ?? "");
 }
 
+/** Exact clock-only reasons must not suffer a stale cache or unknown timezone. */
+export function isClockCapacityReason(reason: string): boolean {
+  return reason === "It's the middle of the night where you are." || reason === "It's very late.";
+}
+
 /** Prompt block shared by Today generation, Founder Intelligence and the coach. */
-export function founderStatePromptBlock(state: FounderState | null | undefined, opts: { message?: string } = {}): string {
+export function founderStatePromptBlock(state: FounderState | null | undefined, opts: { message?: string; durable?: boolean } = {}): string {
   if (!state || (state.level === "fresh" && !state.holdBigDecisions)) return "";
   const lines = [
-    `FOUNDER STATE RIGHT NOW: ${state.level.toUpperCase()} (${state.source}, confidence ${Math.round(state.confidence * 100)}%).`,
-    ...state.reasons.map((r) => `- ${r}`),
+    `${opts.durable ? "FOUNDER CAPACITY AT TASK SELECTION" : "FOUNDER STATE RIGHT NOW"}: ${state.level.toUpperCase()} (${state.source}, confidence ${Math.round(state.confidence * 100)}%).`,
+    ...state.reasons.filter(r => !opts.durable || !isClockCapacityReason(r)).map((r) => `- ${r}`),
   ];
+  if (opts.durable) lines.push("- The task and rationale may be cached. Do not assert the current time, local timezone or fatigue inferred from the clock; describe the manageable size of the task instead.");
   if (state.level === "low" || state.level === "depleted") {
     lines.push(
       `- Cap the task at ${state.maxMinutes} minutes with the first step named. Keep it important; make it smaller, not softer.`,

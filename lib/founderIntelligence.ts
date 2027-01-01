@@ -1,6 +1,6 @@
 import { buildSwapOptions } from "@/lib/today/swap";
 import { isStaleOpenTask, completionTime } from "@/lib/staleTasks";
-import { stateNote, type FounderState as CapacityState } from "@/lib/founderState";
+import { stateNote, isClockCapacityReason, type FounderState as CapacityState } from "@/lib/founderState";
 import { buildExecutionSignature, type ExecutionSignature, type TaskRecord } from "@/lib/outcomeCorrelation";
 import { buildTemporalProfile, type SessionEvent, type TemporalProfile } from "@/lib/temporalPatterns";
 import { sanitizeAvoidanceZones } from "@/lib/avoidanceSanitize";
@@ -724,9 +724,9 @@ export function deriveIntelligenceSignals(params: {
       type: "LOW_CAPACITY",
       severity: cap.level === "depleted" ? "high" : "medium",
       confidence: cap.confidence,
-      title: cap.level === "depleted" ? "Running on empty right now" : "Energy is low right now",
-      summary: stateNote(cap) ?? "Capacity is low right now.",
-      evidence: cap.reasons.map((r) => ({ source: "founder_state", detail: r })),
+      title: "A lighter task was selected",
+      summary: "Capacity signals at task selection suggest keeping the next action manageable; current fatigue is not assumed.",
+      evidence: cap.reasons.filter(r => !isClockCapacityReason(r)).map((r) => ({ source: "founder_state", detail: r })),
       recommended_response: "Keep the task important but small, easy to start and easy to finish. Hold irreversible decisions until rested.",
       interpretation_confidence: cap.source === "self" ? 0.85 : 0.5,
       alternative_explanations: cap.source === "self" ? [] : ["Late hour rather than genuine fatigue", "A hard day that doesn't affect tomorrow"],

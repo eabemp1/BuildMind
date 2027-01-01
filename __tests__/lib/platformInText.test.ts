@@ -9,7 +9,7 @@ describe("namedPlatform", () => {
   });
   it("finds other common channels too", () => {
     expect(namedPlatform("Post in the Discord server and ask 3 people", allowed)).toBe("Discord");
-    expect(namedPlatform("Message 3 people on X", allowed)).toBe("X");
+    expect(namedPlatform("Message 3 people on X", allowed)).toBe("Twitter");
   });
   it("does not match inside other words", () => {
     expect(namedPlatform("Explain the next step to 3 people", allowed)).toBeNull();
