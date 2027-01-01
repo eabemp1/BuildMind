@@ -3,6 +3,7 @@ import { headers } from "next/headers";
 import "./globals.css";
 import Providers from "@/components/providers";
 import PwaProvider from "@/components/PwaProvider";
+import { THEME_BOOTSTRAP, DEFERRED_WEBFONT_BOOTSTRAP } from "@/lib/ui/firstPaint";
 
 // ─── SEO METADATA ──────────────────────────────────────────────────────────
 // Domain: buildmind.live (GitHub Student Developer Pack)
@@ -226,13 +227,32 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     // Some browser extensions (e.g. Grammarly) inject attributes into <body>
     // before React hydrates, which can trigger a hydration mismatch warning.
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" className="light-mode" suppressHydrationWarning>
       <head>
+        <script
+          nonce={nonce}
+          dangerouslySetInnerHTML={{
+            __html: THEME_BOOTSTRAP,
+          }}
+        />
+        {/* The app's own CSS is critical. Optional remote typography must not hold
+            the complete document (or the theme bootstrap) on a slow connection.
+            Non-matching media downloads without blocking first paint; a nonce-backed
+            script activates the existing sheet when available. If it never arrives,
+            readable local fallback fonts remain. */}
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link
+          id="bm-webfonts"
           rel="stylesheet"
+          media="print"
           href="https://fonts.googleapis.com/css2?family=Syne:wght@500;600;700;800&family=DM+Mono:wght@400;500&family=DM+Serif+Display:ital@0;1&family=Inter:wght@400;500;600;700;800&display=swap"
+        />
+        <script
+          nonce={nonce}
+          dangerouslySetInnerHTML={{
+            __html: DEFERRED_WEBFONT_BOOTSTRAP,
+          }}
         />
         {jsonLd.map((schema, i) => (
           <script
@@ -242,15 +262,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             dangerouslySetInnerHTML={{ __html: JSON.stringify(schema) }}
           />
         ))}
-        <script
-          nonce={nonce}
-          dangerouslySetInnerHTML={{
-            __html:
-              "try{var t=localStorage.getItem('bm_theme');if(t==='dark')document.documentElement.classList.remove('light-mode');else document.documentElement.classList.add('light-mode')}catch(e){document.documentElement.classList.add('light-mode')}finally{document.documentElement.classList.add('bm-ready')}",
-          }}
-        />
         {/* Per-page canonical tags are set via metadata.alternates.canonical in each page */}
-        {/* Fonts are loaded via globals.css @import -- no duplicate link tags needed */}
         {/* Icons */}
         <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=3" />
         <link rel="shortcut icon" href="/favicon.svg?v=3" />

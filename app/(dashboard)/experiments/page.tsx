@@ -8,7 +8,7 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { rollingPlan } from "@/lib/experimentPlan";
 import {
-  DECISIONS, DECISION_LABEL, STATE_LABEL, effectiveEvents, receipts, tally, contactFunnelLine,
+  DECISIONS, DECISION_LABEL, STATE_LABEL, effectiveEvents, receipts, tally, contactFunnelLine, cleanId,
   type Decision, type EventKind, type Experiment, type MilestoneRef,
 } from "@/lib/experiments";
 import {
@@ -64,6 +64,16 @@ function ProjectExperiments({ projectId }: { projectId?: string }) {
     void load();
     return () => { current.current = false; ++loadSeq.current; };
   }, [load]);
+
+  // The optional Today cue links to an exact experiment. Scroll only once
+  // the current project's authorized list has loaded; the URL never changes
+  // project selection or fetches a different owner's experiment.
+  useEffect(() => {
+    if(!list||!projectId||listError) return;
+    const id=cleanId(window.location.hash.slice("#experiment-".length));
+    if(!window.location.hash.startsWith("#experiment-")||!id||!list.some(item=>item.id===id&&item.project_id===projectId)) return;
+    document.getElementById("experiment-"+id)?.scrollIntoView?.({block:"start"});
+  },[list,listError,projectId]);
 
   async function create() {
     if (busy) return; setBusy(true); setErr("");
@@ -176,7 +186,7 @@ function ExperimentCard({ exp, activeProjectId, onChange }: { exp: LoopExperimen
   }
 
   return (
-    <Card className="flex flex-col gap-4 p-4">
+    <Card id={"experiment-"+exp.id} style={{scrollMarginTop:80}} className="flex flex-col gap-4 p-4">
       <div>
         <h3 className="text-[15px] font-semibold">{exp.goal}</h3>
         {exp.hypothesis && <p className="mt-1 text-[13px] text-[var(--bm-text2)]">Expecting: {exp.hypothesis}</p>}

@@ -7,7 +7,6 @@ import { BrandMark } from "@/components/layout/logo";
 import { Button } from "@/components/ui/button";
 import { SAMPLE_STAGES, STAGE_SAMPLES, type SampleStage } from "@/lib/preview/stageSample";
 import { trackActionPreviewStep } from "@/lib/funnel/source";
-
 import { AUDIENCE_LIMIT, GOAL_LIMIT, EXAMPLE_AUDIENCE, KIT, customerKit, limitField } from "@/lib/preview/customerKit";
 import styles from "./kit.module.css";
 
@@ -117,7 +116,7 @@ export default function TryPage() {
       <main className={styles.main}>
         <p className={styles.eyebrow}>Free sample · No account needed</p>
         <h1>First customer toolkit</h1>
-        <p className={styles.intro}>Pick a stage and edit a draft you can use today. This is a template, not an AI-generated recommendation.</p>
+        <p className={styles.intro}>Pick a stage and edit a sample. This is a template, not an AI-generated recommendation.</p>
 
         <fieldset className={styles.stages}>
           <legend className="sr-only">Your startup stage</legend>
@@ -137,7 +136,7 @@ export default function TryPage() {
         <div className={styles.workspace}>
           <section aria-labelledby="sample-action" className={styles.context}>
             <h2 id="sample-action">{payload.action}</h2>
-            <p>{payload.why}</p>
+            <p className={styles.reason}>{payload.why}</p>
             <div className={PRIVATE + " " + styles.inputs}>
               <label htmlFor="kit-audience">Audience <span>Optional</span></label>
               <input id="kit-audience" type="text" className={PRIVATE} autoComplete="off" spellCheck={false}
@@ -156,21 +155,6 @@ export default function TryPage() {
               <label id="draft-label" htmlFor="sample-draft" aria-live="polite">{kit.title}</label>
               <PencilLine size={18} aria-hidden />
             </div>
-            <p id="draft-help">{changed ? "Your edits are protected. Use the updated draft to apply the new details." :
-              edit ? "Your edits stay with this stage until you leave." :
-              stage === "Launch" ? "Edit the invitation and add your product link before sending." :
-              stage === "Revenue" ? "Replace the brackets with your offer before the conversation." :
-              "Edit any part of this draft before you use it."}</p>
-            <div className={PRIVATE}>
-              <textarea ref={textarea} id="sample-draft" aria-describedby="draft-help" rows={11} value={draft}
-                autoComplete="off" spellCheck={false} className={PRIVATE}
-                onChange={e => {
-                  const text = e.target.value;
-                  resetCopy();
-                  setUndo(null);
-                  setDrafts(prev => ({ ...prev, [stage]: text === template ? undefined : { text, template: edit?.template ?? template } }));
-                }} />
-            </div>
             <div className={styles.actions}>
               <Button type="button" onClick={copy} disabled={!draft.trim()}>
                 <Copy size={16} aria-hidden /> Copy draft
@@ -183,8 +167,24 @@ export default function TryPage() {
               </button>}
             </div>
             <p role="status" className={styles.status}>{copyStatus}</p>
+            <p id="draft-help" aria-live="polite">{changed ? "Your edits are protected. Use the updated draft to apply the new details." :
+              edit ? "Your edits stay with this stage until you leave." :
+              stage === "Launch" ? "Edit the invitation and add your product link before sending." :
+              stage === "Revenue" ? "Replace the brackets with your offer before the conversation." :
+              "Edit any part of this draft before you use it."}</p>
+            <div className={PRIVATE}>
+              <textarea key={stage} ref={textarea} id="sample-draft" aria-describedby="draft-help" rows={11} value={draft}
+                autoComplete="off" spellCheck={false} className={PRIVATE}
+                onChange={e => {
+                  const text = e.target.value;
+                  resetCopy();
+                  setUndo(null);
+                  setDrafts(prev => ({ ...prev, [stage]: text === template ? undefined : { text, template: edit?.template ?? template } }));
+                }} />
+            </div>
           </section>
           <div className={styles.evidence}>
+            <p className={styles.mobileReason}>{payload.why}</p>
             <h3>What to record afterwards</h3>
             <p>{payload.evidence}</p>
             <details key={stage}><summary>Original example · {payload.draftLabel}</summary><p>{payload.draft}</p></details>

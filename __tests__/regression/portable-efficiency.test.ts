@@ -22,6 +22,8 @@ import { GET } from "@/app/api/cron/weekly-report/route";
 
 const origin = "https://example.invalid";
 beforeEach(() => {
+  vi.stubEnv("APP_URL", origin);
+  vi.stubEnv("NEXT_PUBLIC_APP_URL", origin);
   vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://test.supabase.co");
   vi.stubEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY", "fixture");
   db.claims.mockResolvedValue({ data: null, error: null });

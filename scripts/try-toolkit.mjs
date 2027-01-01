@@ -53,6 +53,9 @@ async function check(width, height, dark=false) {
     // The first-touch fixture event doubles as a check that React is mounted.
     for(let i=0; i<100 && !events.some(e=>e.step==="action_preview_view"); i++) await page.waitForTimeout(100);
     assert.ok(events.some(e=>e.step==="action_preview_view"));
+    const copyBottom=await button("Copy draft").evaluate(el=>Math.ceil(el.getBoundingClientRect().bottom));
+    assert.ok(copyBottom<=height,"Initial copy button below the viewport at "+name+" bottom "+copyBottom);
+    console.log("PASS",name,"initial copy bottom",copyBottom,"viewport height",height);
     await shot("idea");
     for(const [i,stage] of stages.entries()){
       await button(stage).click();

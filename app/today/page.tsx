@@ -2158,7 +2158,7 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
             <button onClick={() => router.push("/overview")} style={{ padding: "12px 20px", borderRadius: 10, border: "1px solid var(--bm-border)", background: "transparent", color: "var(--bm-text2)", fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}>View full dashboard</button>
           </div>
           {userId && activeProjectId && <div style={{textAlign:"left",marginTop:16}}>
-            <EvidenceMilestonePanel userId={userId} projectId={activeProjectId} checkinDone={evidenceCueEnabled} />
+            <EvidenceMilestonePanel userId={userId} projectId={activeProjectId} dayKey={dayKey} checkinDone={evidenceCueEnabled} />
           </div>}
         </motion.div>
 

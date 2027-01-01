@@ -1,7 +1,8 @@
 "use client";
 
 import { Suspense, useState, useEffect, useRef } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
+import { safeAuthNextPath } from "@/lib/auth/redirect";
 import { motion, AnimatePresence } from "framer-motion";
 import { Eye, EyeOff, ArrowRight } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -615,8 +616,8 @@ function LeftPanel() {
 // ── Main login content ────────────────────────────────────────────────────────
 
 function LoginContent() {
-  const router       = useRouter();
   const searchParams = useSearchParams();
+  const returnPath = safeAuthNextPath(searchParams.get("next"), "/today");
   const supabase     = createClient();
   const { theme }    = useTheme();
 
@@ -626,9 +627,14 @@ function LoginContent() {
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe,   setRememberMe  ] = useState(false);
   const [loading,      setLoading     ] = useState(false);
+  const [authReady,    setAuthReady   ] = useState(false);
   const [oauthLoading, setOauthLoading] = useState(false);
   const [error,        setError       ] = useState<string | null>(null);
   const [successMsg,   setSuccessMsg  ] = useState<string | null>(null);
+
+  // The server-rendered form can be visible before React attaches handlers.
+  // Prevent an unhandled native submission or lost first click while it hydrates.
+  useEffect(() => { setAuthReady(true); }, []);
 
   useEffect(() => { setError(null); setSuccessMsg(null); setPassword(""); }, [tab]);
 
@@ -645,26 +651,30 @@ function LoginContent() {
 
   async function handleEmailAuth(e: React.FormEvent) {
     e.preventDefault();
+    if (!authReady || loading) return;
     setError(null); setSuccessMsg(null); setLoading(true);
     try {
       if (tab === "signin") {
-        const devAuth = await fetch("/api/dev-auth", {
+        // Local fixture credentials must not be sent to a second endpoint in production.
+        const devAuth = process.env.NODE_ENV !== "production" ? await fetch("/api/dev-auth", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ email, password }),
-        }).catch(() => null);
+        }).catch(() => null) : null;
         if (devAuth?.ok) {
           // bm_dev_auth / bm_dev_email are intentionally raw localStorage — written before
           // any Supabase session exists, so no user ID is available for scoping.
           // Read by lib/data/projects.ts and invite/page.tsx to simulate auth in dev.
           localStorage.setItem("bm_dev_auth", "1");
           localStorage.setItem("bm_dev_email", email.trim().toLowerCase());
-          router.replace("/onboarding");
+          window.location.replace("/onboarding");
           return;
         }
         const { error: err } = await supabase.auth.signInWithPassword({ email, password });
         if (err) throw err;
-        router.replace("/today");
+        // Start a fresh same-origin document after the browser session is set.
+        // App Router's prefetched unauthenticated flight response can be stale.
+        window.location.replace(returnPath);
       } else {
         const { data, error: err } = await supabase.auth.signUp({
           email, password,
@@ -678,8 +688,8 @@ function LoginContent() {
           // place that was starting the 14-day trial. Call the existing
           // (previously unused) fallback route directly so trial start
           // isn't silently skipped for this signup path.
-          fetch("/api/billing/start-trial", { method: "POST" }).catch(() => {});
-          router.replace("/onboarding");
+          fetch("/api/billing/start-trial", { method: "POST", keepalive: true }).catch(() => {});
+          window.location.replace("/onboarding");
           return;
         }
         // No session: Supabase is asking for email confirmation (or the address already has an account).
@@ -694,12 +704,13 @@ function LoginContent() {
   }
 
   function handleGoogleOAuth() {
+    if (!authReady || oauthLoading) return;
     setOauthLoading(true);
     setError(null);
     // Navigate to the server-side OAuth route.
     // The server writes the PKCE verifier into a Set-Cookie header so it
     // survives the Chrome Android Custom Tab isolation that broke document.cookie.
-    window.location.href = "/api/auth/google";
+    window.location.href = "/api/auth/google?next=" + encodeURIComponent(returnPath);
   }
 
   async function handleForgotPassword() {
@@ -743,10 +754,10 @@ function LoginContent() {
         </div>
 
         {/* Auth card */}
+        {/* Keep the primary form readable before hydration or animation startup. */}
         <motion.div
-          initial={{ opacity: 0, y: 12 }}
+          initial={false}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5, delay: 0.15 }}
           className="w-full flex flex-col relative"
           style={{ maxWidth: 360, zIndex: 10 }}
         >
@@ -840,7 +851,7 @@ function LoginContent() {
                 key={label}
                 type="button"
                 onClick={handleGoogleOAuth}
-                disabled={oauthLoading}
+                disabled={!authReady || oauthLoading}
                 style={{
                   flex: 1, height: 42, borderRadius: 11,
                   border: "1px solid var(--bm-border2, #282830)",
@@ -848,10 +859,10 @@ function LoginContent() {
                   color: "var(--bm-text2, #828292)",
                   fontFamily: "'Syne', sans-serif", fontSize: 12, fontWeight: 600,
                   display: "flex", alignItems: "center", justifyContent: "center", gap: 7,
-                  cursor: "pointer",
+                  cursor: authReady && !oauthLoading ? "pointer" : "not-allowed",
                   transition: "all .18s",
                   boxShadow: "0 1px 4px rgba(0,0,0,.3)",
-                  opacity: oauthLoading ? 0.5 : 1,
+                  opacity: !authReady || oauthLoading ? 0.5 : 1,
                 }}
               >
                 {icon}{oauthLoading ? "Connecting..." : "Continue with Google"}
@@ -870,7 +881,9 @@ function LoginContent() {
           </div>
 
           {/* Form */}
-          <form onSubmit={handleEmailAuth} className="flex flex-col gap-4">
+          <form method="post" onSubmit={handleEmailAuth} aria-busy={!authReady || loading} className="flex flex-col gap-4">
+            {!authReady && <span role="status" className="sr-only">Preparing secure sign-in</span>}
+            <fieldset disabled={!authReady} className="m-0 min-w-0 border-0 p-0 flex flex-col gap-4">
             <Input label="Email" type="email" placeholder="you@example.com"
               value={email} onChange={(e) => setEmail(e.target.value)}
               required autoComplete="email" />
@@ -907,12 +920,13 @@ function LoginContent() {
             )}
 
             <Button
-              type="submit" fullWidth loading={loading} className="mt-1"
+              type="submit" fullWidth loading={loading || !authReady} disabled={!authReady} className="mt-1"
               style={{ background: "var(--bm-accent)", color: "var(--bm-text-inv)" }}
             >
               {tab === "signin" ? "Sign In" : "Create Account"}
-              {!loading && <ArrowRight size={14} />}
+              {authReady && !loading && <ArrowRight size={14} />}
             </Button>
+            </fieldset>
           </form>
 
           {/* Security badges */}
@@ -945,7 +959,14 @@ function LoginContent() {
 
 export default function LoginPage() {
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={
+      <main role="status" aria-live="polite" className="min-h-screen flex items-center justify-center p-8">
+        <div className="text-center">
+          <BrandMark size={36} href="/" />
+          <p className="mt-4">Opening BuildMind…</p>
+        </div>
+      </main>
+    }>
       <LoginContent />
     </Suspense>
   );

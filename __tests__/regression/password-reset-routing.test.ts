@@ -25,6 +25,8 @@ function run(path: string) {
 describe("password recovery page routing", () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    vi.stubEnv("APP_URL", origin);
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", origin);
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://fake-tenant.supabase.co");
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY", "for-unit-tests-only");
     db.claims.mockResolvedValue({ data: { claims: { sub: "user-a" } }, error: null });

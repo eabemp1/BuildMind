@@ -123,10 +123,12 @@
   background: var(--bm-bg);
   padding: 16px;
 }
-.actions { margin-top: 16px; flex-wrap: wrap; }
+.actions { margin: 14px 0 12px; flex-wrap: wrap; }
 .actions button { min-height: 44px; }
 .actions button:nth-child(3) { color: var(--bm-text2); font-size: 14px; padding: 0 8px; }
-.output .status:empty { margin: 0; }
+.output .status:empty { display: none; }
+.evidence .mobileReason { display: none; }
+.output .status:not(:empty) { color: var(--bm-text); font-weight: 600; }
 .evidence { border-top: var(--line); padding-top: 16px; }
 .evidence h3, .signup h2 { font-size: 16px; font-weight: 650; }
 .evidence details { margin-top: 6px; font-size: 14px; }
@@ -139,17 +141,20 @@
   .bar, .main { width: min(560px, calc(100% - 32px)); }
   .bar { padding: 8px 0; font-size: 14px; }
   .bar > a { font-size: 13px; padding: 0 9px; }
-  .main { padding: 22px 0 36px; }
+  .main { padding: 16px 0 36px; }
+  .context .reason { display: none; }
+  .evidence .mobileReason { display: block; margin: 0 0 14px; }
+  .actions { margin: 10px 0 8px; }
   .main .intro { font-size: 14px; }
   .main .eyebrow { font-size: 11px; }
-  .stages { margin: 16px 0; }
+  .stages { margin: 12px 0; }
   .workspace { display: flex; flex-direction: column; gap: 16px; }
   .context { padding-top: 0; }
   .context h2, .title { font-size: 18px; }
   .inputs { margin-top: 12px; }
   .inputs label { margin-top: 9px; }
   .output { width: 100%; padding: 14px; border-radius: 12px; }
-  .output textarea { height: 246px; padding: 10px; }
+  .output textarea { height: 284px; padding: 10px; margin-top: 10px; }
   .signup { flex-direction: column; align-items: flex-start; margin-top: 16px; }
   .actions button:nth-child(-n+2) { flex: 1; white-space: nowrap; padding-inline: 6px; }
 }

@@ -28,3 +28,19 @@ it("shows explicit learnings, not verified traction; no stale owner/project evid
   await render("b","two");expect(host.textContent).toBe("");
  } finally {await act(async()=>root.unmount());vi.unstubAllGlobals();}
 });
+
+it("first booked event is actionable before the first recorded interview, but not when opted out",async()=>{
+ const project="11111111-1111-4111-8111-111111111111",user="22222222-2222-4222-8222-222222222222",dayKey="2026-12-31";
+ const cue={scope:{ownerId:user,projectId:project,dayKey},cue:{kind:"booked",evidenceId:project,experimentId:user,recordedAt:dayKey+"T00:00:00Z"}};
+ const f=vi.fn((url:string)=>Promise.resolve(new Response(JSON.stringify(url.includes("/cue?")?cue:empty))));
+ vi.stubGlobal("fetch",f);const host=document.createElement("div"),root=createRoot(host);
+ try {
+  await act(async()=>root.render(<EvidenceMilestonePanel userId={user} projectId={project} dayKey={dayKey}/>));
+  expect(f.mock.calls.some(([url])=>url.includes("/cue?"))).toBe(false);
+  await act(async()=>root.render(<EvidenceMilestonePanel userId={user} projectId={project} dayKey={dayKey} checkinDone/>));
+  expect(host.textContent).toContain("You recorded a booked call");
+  expect(host.textContent).not.toContain("First customer interview recorded");
+  await act(async()=>root.render(<EvidenceMilestonePanel userId={user} projectId={project} dayKey={dayKey}/>));
+  expect(host.textContent).not.toContain("You recorded a booked call");
+ }finally{await act(async()=>root.unmount());vi.unstubAllGlobals();}
+});
