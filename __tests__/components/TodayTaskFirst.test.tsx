@@ -43,3 +43,10 @@ it("keeps a saved preview read-only until owner-scoped state/pin confirmation an
   expect(page).toContain('const presentationData = actionData ? cohereTodayPresentation(actionData) : null');
   expect(page).toContain('const draftTask = actionData?.action ?? null');
 });
+
+it("explicit replacement sends the current rejected raw action rather than a mount-time closure", () => {
+  const handler = page.slice(page.indexOf("const handlePreTaskReplace"), page.indexOf("async function handleAcknowledgeDebt"));
+  expect(handler).toContain("lastRejectedActionRef.current = aiAction?.action ?? null");
+  expect(handler).toContain("[userId, aiAction, markUndone]");
+  expect(page).toContain("excludeAction: lastRejectedActionRef.current ?? undefined");
+});

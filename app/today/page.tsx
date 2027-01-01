@@ -1555,7 +1555,7 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
     storage.remove(`bm_today_action_cache_ts_${userId}`);
     setForceActionRefresh((value) => value + 1);
     // Note: setReplacingTask(false) is handled by the action fetch completion
-  }, [userId]);
+  }, [userId, aiAction, markUndone]);
 
   async function handleAcknowledgeDebt() {
     if (!project?.id || !userId) return;
