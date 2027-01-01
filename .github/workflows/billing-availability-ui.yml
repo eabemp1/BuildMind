@@ -1,0 +1,67 @@
+name: Billing checkout availability isolated UI
+on:
+  pull_request:
+    paths:
+      - 'app/upgrade/**'
+      - 'app/api/billing/availability/**'
+      - 'lib/billing/checkoutAvailability*.ts'
+      - 'app/(dashboard)/settings/page.tsx'
+      - 'scripts/qa/billing-ui-*.mjs'
+      - '.github/workflows/billing-availability-ui.yml'
+permissions:
+  contents: read
+jobs:
+  signed-browser:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      NEXT_PUBLIC_APP_URL: https://fixture-billing-ui:38445
+      NEXT_PUBLIC_SUPABASE_URL: https://bm-billing-ui-fixture.supabase.co
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: fixture-public
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install fixture/browser dependencies
+        run: npm ci && npx playwright install --with-deps chromium
+      - name: Compile exact app with synthetic public arguments only
+        run: |
+          docker build -t bm-billing-ui-check -f deploy/portable/Dockerfile \
+            --build-arg NEXT_PUBLIC_APP_URL --build-arg NEXT_PUBLIC_SUPABASE_URL --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY .
+          docker pull node:22-bookworm-slim
+      - name: Qualify actual signed UI with payment transport blocked
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'docker logs --tail 15 bm-billing-ui-fixture || true; docker logs --tail 15 bm-billing-ui-app || true; docker inspect --format "OOM={{.State.OOMKilled}} running={{.State.Running}}" bm-billing-ui-app || true; docker rm -f bm-billing-ui-fixture bm-billing-ui-app >/dev/null 2>&1 || true; docker network rm bm-billing-ui-internal >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=fixture-billing-ui' -addext 'subjectAltName=DNS:fixture-billing-ui,DNS:bm-billing-ui-fixture.supabase.co' -keyout "$tmp/key.pem" -out "$tmp/cert.pem" >/dev/null 2>&1
+          chmod 644 "$tmp/cert.pem"
+          docker network create --internal bm-billing-ui-internal
+          test "$(docker network inspect --format '{{.Internal}}' bm-billing-ui-internal)" = true
+          docker run -d --name bm-billing-ui-fixture --network bm-billing-ui-internal --network-alias fixture-billing-ui --network-alias bm-billing-ui-fixture.supabase.co \
+            --mount "type=bind,src=$tmp,dst=/tls,readonly" --mount "type=bind,src=$PWD,dst=/fixture,readonly" \
+            node:22-bookworm-slim node /fixture/scripts/qa/billing-ui-loopback-fixture.mjs
+          docker run -d --name bm-billing-ui-app --network bm-billing-ui-internal --cpus=0.3 --memory=512m --memory-swap=512m \
+            --mount "type=bind,src=$tmp/cert.pem,dst=/tmp/fixture-cert.pem,readonly" \
+            -e NEXT_PUBLIC_APP_URL -e APP_URL="$NEXT_PUBLIC_APP_URL" -e NEXT_PUBLIC_SUPABASE_URL -e NEXT_PUBLIC_SUPABASE_ANON_KEY \
+            -e SUPABASE_SERVICE_ROLE_KEY=fixture-service -e GROQ_API_KEY=fixture-never-used -e CRON_SECRET="$(openssl rand -hex 32)" -e BM_JOBS=off -e PORT=8000 \
+            -e NODE_EXTRA_CA_CERTS=/tmp/fixture-cert.pem -e OPENAI_FIRST=off -e OPENAI_EMBEDDINGS=off -e OPENAI_REVIEW=off -e OPENAI_SEARCH=off bm-billing-ui-check
+          ip="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' bm-billing-ui-fixture)"
+          for i in $(seq 1 60); do
+            if curl -fsS --noproxy '*' --connect-timeout 2 --max-time 4 --cacert "$tmp/cert.pem" --resolve "fixture-billing-ui:38445:$ip" https://fixture-billing-ui:38445/ocr/worker.min.js >/dev/null 2>&1; then break; fi
+            test "$(docker inspect --format '{{.State.Running}}' bm-billing-ui-app)" = true
+            sleep 1
+          done
+          curl -fsS --noproxy '*' --max-time 20 --cacert "$tmp/cert.pem" --resolve "fixture-billing-ui:38445:$ip" https://fixture-billing-ui:38445/ocr/worker.min.js >/dev/null
+          docker run --rm --network bm-billing-ui-internal \
+            --mount "type=bind,src=$tmp/cert.pem,dst=/tmp/fixture-cert.pem,readonly" --mount "type=bind,src=$PWD,dst=/fixture,readonly" \
+            -e NODE_EXTRA_CA_CERTS=/tmp/fixture-cert.pem node:22-bookworm-slim node /fixture/scripts/qa/billing-ui-cookie.mjs > "$tmp/cookie.json"
+          chmod 600 "$tmp/cookie.json"
+          node scripts/qa/billing-ui-browser.mjs "$ip" "$tmp/cookie.json"
+          docker exec bm-billing-ui-app sh -c 'test "$(awk "/^oom_kill /{print \$2}" /sys/fs/cgroup/memory.events)" = 0; cat /sys/fs/cgroup/memory.peak'
