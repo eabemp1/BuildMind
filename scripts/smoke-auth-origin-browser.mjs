@@ -43,6 +43,11 @@ async function login(target,expected,keyboard=false){
  try { await page.waitForURL(url=>url.origin===app&&url.pathname===expected,{timeout:45000,waitUntil:"domcontentloaded"}); } catch(e) {await diagnostics();throw e;}
 }
 async function logout(){
+ // A fresh synthetic founder may legitimately see the welcome tour. Dismiss
+ // it exactly as a user would, rather than pre-seeding local application data.
+ const skipTour=page.getByRole("button",{name:"Skip tour",exact:true});
+ if(await skipTour.isVisible().catch(()=>false))await skipTour.click();
+ else { await skipTour.waitFor({state:"visible",timeout:5000}).catch(()=>{}); if(await skipTour.isVisible().catch(()=>false))await skipTour.click(); }
  await page.getByRole("button",{name:"Account menu"}).click({timeout:60000});
  await page.getByRole("button",{name:"Logout",exact:true}).click();
  await page.waitForURL(url=>url.origin===app&&url.pathname==="/auth/login",{timeout:90000});
