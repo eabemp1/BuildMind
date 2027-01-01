@@ -22,9 +22,15 @@ describe("Reflection microphone policy", () => {
   it("enters Reflection as a fresh document after each Today check-in path", () => {
     const source = readFileSync(new URL("../../app/today/page.tsx", import.meta.url), "utf8");
     const entries = source.split("\n").filter(line => /(?:router\.push|window\.location\.assign)\((?:"|`)\/reflect/.test(line));
-    expect(entries).toHaveLength(3);
+    expect(entries).toHaveLength(2);
     for (const line of entries) expect(line).toContain("window.location.assign(");
-    expect(entries[1]).toContain("outcome=completed");
-    expect(entries[2]).toContain("outcome=${chip.id}");
+    expect(entries[0]).toContain("outcome=completed");
+    expect(entries[1]).toContain("outcome=${chip.id}");
+    // Reopening an existing check-in uses a normal document navigation too,
+    // rather than a Next Link/client navigation which would retain Today policy.
+    const completion = readFileSync(new URL("../../app/today/components/TodayCompletion.tsx", import.meta.url), "utf8");
+    expect(completion).toContain('const href = `/reflect?project=');
+    expect(completion).toContain('<a href={href}');
+    expect(completion).not.toContain('<Link href={href}');
   });
 });
