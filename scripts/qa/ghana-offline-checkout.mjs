@@ -1,5 +1,6 @@
 import {readFileSync,writeFileSync,renameSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
+import {request as loopbackRequest} from 'node:http';
 import {loopbackLifecycle} from './ghana-runtime-lifecycle.mjs';
 import {setTimeout as delay} from 'node:timers/promises';
 
@@ -55,7 +56,19 @@ async function main(){
   const h={host:new URL(origin).host,'x-forwarded-host':new URL(origin).host,'x-forwarded-proto':'https',origin,'content-type':'application/json'};
   if(port443)h['x-forwarded-port']='443';
   if(auth)h.cookie=owner.cookies().map(q=>q.name+'='+q.value).join('; ');
-  return fetch(app+route,{method,headers:h,body:body===undefined?undefined:JSON.stringify(body),redirect:'manual',signal:AbortSignal.timeout(15000)})
+  // Match the exact restricted tunnel's raw HTTP transport. Undici fetch
+  // rewrote the trusted Host in the native Next fixture; do not relax the gate.
+  const bytes=body===undefined?null:Buffer.from(JSON.stringify(body));
+  if(bytes)h['content-length']=String(bytes.length);
+  return new Promise((resolve,reject)=>{
+   const r=loopbackRequest({hostname:'127.0.0.1',port:appPort,path:route,method,headers:h,timeout:15000},res=>{
+    const pieces=[];let size=0;
+    res.on('data',b=>{size+=b.length;if(size>262144){r.destroy(new Error('local-response-too-large'));return}pieces.push(b)});
+    res.on('end',()=>resolve({status:res.statusCode,json:async()=>JSON.parse(Buffer.concat(pieces).toString('utf8'))}));
+    res.on('error',reject);
+   });
+   r.on('timeout',()=>r.destroy(new Error('local-request-timeout')));r.on('error',reject);r.end(bytes??undefined);
+  })
  }
  const origin='https://fixture.trycloudflare.com';
  try{
