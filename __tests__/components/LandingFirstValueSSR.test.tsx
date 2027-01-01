@@ -7,7 +7,7 @@ import LandingPageClient from "@/components/landing/LandingPageClient";
 
 (globalThis as unknown as { React: typeof React }).React = React;
 
-it("renders the problem, result, both first-value entries and native illustrative product proof before hydration", () => {
+it("renders the problem, result, both first-value entries and illustrative screenshot proof before hydration", () => {
   const html = renderToStaticMarkup(<LandingPageClient />);
   const document = new JSDOM(html).window.document;
   const hero = document.querySelector(".bm-hero-window")!;
@@ -33,8 +33,10 @@ it("renders the problem, result, both first-value entries and native illustrativ
   expect(proof?.textContent).toContain("Sample project, not a live workspace.");
   expect(action?.textContent).toContain("Interview three independent café owners.");
   expect(proof?.textContent).toContain("Confirm real behavior, not just interest.");
-  expect(proof?.textContent).toContain("Evidence to record");
-  expect(proof?.querySelector("img, button, a, input, [role=button]")).toBeNull();
+  expect(proof?.querySelector('img[src="/demo/product/today.png"]')?.getAttribute("alt")).toContain("interview recommendation");
+  expect(proof?.querySelector('picture source[srcset="/demo/product/today-mobile.png"]')?.getAttribute("media")).toBe("(max-width:639px)");
+  expect(proof?.querySelectorAll("img")).toHaveLength(1);
+  expect(proof?.querySelector("button, a, input, [role=button]")).toBeNull();
   expect(proof?.textContent).not.toContain("Live");
   expect(hero.textContent).not.toContain("Founders signed up");
   expect(hero.textContent).not.toContain("Projects created");
@@ -44,9 +46,10 @@ it("renders the problem, result, both first-value entries and native illustrativ
   expect(document.querySelector("#landing-idea")?.closest(".ph-no-capture")).toBeTruthy();
 });
 
-it("ships the native, read-only preview without an image asset and retains the public canonical without a stats lookup", () => {
+it("ships same-origin static product captures and a read-only preview and retains the public canonical without a stats lookup", () => {
   const proof = readFileSync(new URL("../../components/landing/LandingProductProof.tsx", import.meta.url), "utf8");
-  expect(proof).not.toMatch(/\bfetch\(|\buseEffect\(|\blocalStorage\b|<img\b/);
+  expect(proof).not.toMatch(/\bfetch\(|\buseEffect\(|\blocalStorage\b/);
+  for (const scene of ["today","today-mobile","work","reflect"]) expect(readFileSync(new URL(`../../public/demo/product/${scene}.png`, import.meta.url)).length).toBeGreaterThan(10000);
   const page = readFileSync(new URL("../../app/page.tsx", import.meta.url), "utf8");
   const client = readFileSync(new URL("../../components/landing/LandingPageClient.tsx", import.meta.url), "utf8");
   expect(page).toContain('canonical: "https://buildmind.live"');

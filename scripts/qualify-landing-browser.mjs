@@ -24,6 +24,7 @@ async function visit({ width, height, dark, javascript = true, exercise = false 
     localStorage.setItem("bm_qa", "1");
   }, dark);
   let ideaFixture = null;
+  const todayAssets = new Set();
   const demoIdea = "Synthetic booking test for independent cafés.";
   await context.route("**/*", async route => {
     const req = route.request(), url = new URL(req.url());
@@ -32,6 +33,7 @@ async function visit({ width, height, dark, javascript = true, exercise = false 
       await pause(3500);
       return route.fulfill({contentType:"text/css",body:"/* controlled late optional typography */ :root{--landing-qa-font-loaded:yes}"});
     }
+    if (url.origin === origin && /^\/demo\/product\/today(?:-mobile)?\.png$/.test(url.pathname)) todayAssets.add(url.pathname);
     if (url.origin === origin && !url.pathname.startsWith("/api/") && req.method() === "GET") return route.continue();
     if (ideaFixture && url.origin === origin && url.pathname === "/api/ai/break-public" && req.method() === "POST") {
       assert.deepEqual(req.postDataJSON(),{idea:demoIdea});
@@ -74,7 +76,11 @@ async function visit({ width, height, dark, javascript = true, exercise = false 
     assert.ok(cssReady,"critical landing CSS did not apply");
     assert.ok(await sample.getByText("Illustrative sample",{exact:true}).isVisible());
     assert.ok(await sample.getByText("Sample project, not a live workspace.",{exact:false}).isVisible());
-    assert.equal(await sample.locator("img, button, a, input, [role=button]").count(),0);
+    assert.equal(await sample.locator("button, a, input, [role=button]").count(),0);
+    assert.equal(await sample.locator('img[src="/demo/product/today.png"]').count(),1);
+    assert.equal(await sample.locator('picture source[srcset="/demo/product/today-mobile.png"]').count(),1);
+    let imageReady=false;for(let i=0;i<75;i++){imageReady=await sample.locator('img:visible').evaluate(el=>el.complete&&el.naturalWidth===(el.currentSrc.includes("mobile")?390:1440));if(imageReady)break;await pause(200);}assert.ok(imageReady,"complete actual product capture");
+    assert.deepEqual([...todayAssets],[width<640?"/demo/product/today-mobile.png":"/demo/product/today.png"],"load only the viewport-matched product capture");
     assert.equal(await demo.getAttribute("href"),"/try");
     assert.equal(await signup.getAttribute("href"),"/auth/login?tab=signup");
     assert.equal(await demo.locator("button").count(),0);
@@ -137,8 +143,9 @@ async function visit({ width, height, dark, javascript = true, exercise = false 
       await heading.waitFor({state:"visible"});
       await heading.scrollIntoViewIfNeeded();
       assert.ok(await heading.evaluate(el=>{for(let p=el;p&&p.tagName!=="BODY";p=p.parentElement){const s=getComputedStyle(p);if(s.opacity==="0"||s.visibility==="hidden"||s.display==="none")return false;}return true;}),key+" hidden");
-      if(javascript&&dark&&(width===1440||width===390)&&["how","work","break","pricing"].includes(key))await section.screenshot({path:`landing-proof-${suffix}-section-${key}.png`,animations:"disabled"});
+      if(javascript&&(width===1440||width===390)&&["how","work","break","pricing"].includes(key))await section.screenshot({path:`landing-proof-${suffix}-section-${key}.png`,animations:"disabled"});
     }
+    for(const scene of ["work","reflect"]){const photo=page.locator(`img[src="/demo/product/${scene}.png"]`);await photo.scrollIntoViewIfNeeded();let ready=false;for(let i=0;i<75;i++){ready=await photo.evaluate(el=>el.complete&&el.naturalWidth>0);if(ready)break;await pause(200);}assert.ok(ready,"product screen "+scene);}
     const footer=page.locator(".bm-landing-skin > footer");
     await footer.scrollIntoViewIfNeeded();
     assert.equal(await footer.getByRole("link",{name:"Privacy",exact:true}).getAttribute("href"),"/legal/privacy");
@@ -157,7 +164,7 @@ async function visit({ width, height, dark, javascript = true, exercise = false 
     });
     assert.deepEqual(whole.overflows,[],"content control or heading extends beyond viewport");
     assert.equal(whole.scrollWidth,whole.viewport);
-    if(width<=390){assert.equal(whole.heroBorder,0,"mobile must not have nested hero frame");assert.equal(whole.panelBorder,0,"mobile sample must not have nested task border");assert.ok(whole.sampleBorder>0,"one intentional product surface");}
+    if(width<=390){assert.equal(whole.heroBorder,0,"mobile must not have nested hero frame");assert.equal(whole.panelBorder,0,"mobile sample must not have nested task border");assert.equal(whole.sampleBorder,0,"device frame rather than nested surface borders");}
     assert.ok(whole.height<(width===1440?7739:width===390?11252:12502),"full landing should be shorter than the cluttered baseline");
     await page.evaluate(()=>scrollTo(0,0));
     await page.screenshot({path:`landing-proof-${suffix}-full.png`,animations:"disabled",fullPage:true});

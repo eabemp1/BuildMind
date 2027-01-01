@@ -1,60 +1,60 @@
-import { ArrowDownRight, Clock, Target } from "lucide-react";
+/**
+ * Product photography: complete, unmodified viewport captures from an isolated
+ * compiled BuildMind instance with synthetic data. The frames are decorative;
+ * images are not interactive and text outside them remains readable at 320px.
+ */
+export function ProductScreen({ scene, className = "" }: { scene: "work" | "reflect"; className?: string }) {
+  const phone = scene === "reflect";
+  const alt = {
+    work: "BuildMind Work screen preparing a customer interview for a fictional café booking project.",
+    reflect: "BuildMind Reflect screen asking what happened, with outcome choices and an evidence field.",
+  }[scene];
+  return (
+    <div className={`relative mx-auto min-w-0 ${phone ? "max-w-[250px]" : "w-full"} ${className}`}>
+      <div className={`relative overflow-hidden bg-[#14171c] shadow-[0_24px_54px_-22px_rgba(0,0,0,.5)] ${phone ? "rounded-[24px] p-[7px]" : "rounded-[12px] p-[5px] sm:rounded-[17px] sm:p-[8px]"}`}>
+        <div aria-hidden="true" className="absolute left-1/2 top-[2px] z-10 h-[3px] w-[3px] -translate-x-1/2 rounded-full bg-[#545a64]" />
+        {/* eslint-disable-next-line @next/next/no-img-element -- fixed, same-origin, unmodified screenshot; no optimizer/server work. */}
+        <img src={`/demo/product/${scene}.png`} alt={alt} width={phone ? 390 : 1440} height={phone ? 844 : 900} loading="lazy" decoding="async" className={`block h-auto w-full ${phone ? "rounded-[17px]" : "rounded-[6px] sm:rounded-[9px]"}`} />
+      </div>
+      {!phone && <div aria-hidden="true" className="relative mx-auto h-[6px] w-[106%] -translate-x-[2.8%] rounded-b-[50%] rounded-t-sm bg-gradient-to-b from-[#878d95] via-[#565b64] to-[#252a30] shadow-sm sm:h-[9px]"><div className="absolute left-1/2 top-0 h-[2px] w-1/6 -translate-x-1/2 rounded-b bg-[#252a30]" /></div>}
+    </div>
+  );
+}
 
-// Read-only, illustrative rendering of the existing Today workflow. The task
-// and reason originated in a signed, synthetic /today fixture. This native
-// panel deliberately has no imitation buttons, live metrics or network calls.
+function TodayDevice() {
+  return (
+    <div className="relative order-2 mx-auto w-full min-w-0 max-w-[220px] min-[360px]:max-sm:order-none sm:order-none sm:max-w-none">
+      <div className="relative overflow-hidden rounded-[24px] bg-[#14171c] p-[7px] shadow-[0_24px_54px_-22px_rgba(0,0,0,.5)] sm:rounded-[17px] sm:p-[8px]">
+        <div aria-hidden="true" className="absolute left-1/2 top-[2px] z-10 h-[3px] w-[3px] -translate-x-1/2 rounded-full bg-[#545a64]" />
+        <picture>
+          <source media="(max-width:639px)" srcSet="/demo/product/today-mobile.png" width={390} height={844} />
+          {/* eslint-disable-next-line @next/next/no-img-element -- art-directed local capture, no optimizer/server work. */}
+          <img src="/demo/product/today.png" alt="BuildMind Today screen with a sample café owner's interview recommendation, first move and focus controls." width={1440} height={900} loading="eager" decoding="async" className="block h-auto w-full rounded-[17px] sm:rounded-[9px]" />
+        </picture>
+      </div>
+      <div aria-hidden="true" className="relative mx-auto hidden h-[9px] w-[106%] -translate-x-[2.8%] rounded-b-[50%] rounded-t-sm bg-gradient-to-b from-[#878d95] via-[#565b64] to-[#252a30] shadow-sm sm:block"><div className="absolute left-1/2 top-0 h-[2px] w-1/6 -translate-x-1/2 rounded-b bg-[#252a30]" /></div>
+    </div>
+  );
+}
+
 export default function LandingProductProof() {
   return (
-    <figure
-      className="m-0 min-w-0 overflow-hidden rounded-2xl border border-[var(--bm-border2)] max-sm:!shadow-none"
-      aria-labelledby="landing-proof-title"
-      style={{
-        background: "color-mix(in srgb, var(--bm-bg2) 88%, var(--bm-bg3))",
-        boxShadow: "0 12px 36px rgba(0,0,0,.12)",
-      }}
-    >
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 py-3 sm:border-b sm:border-[var(--bm-border)] max-[359px]:px-2 max-[359px]:py-2 sm:px-5">
-        <div className="flex min-w-0 items-center gap-2">
-          <Target size={16} aria-hidden="true" className="shrink-0 text-[var(--bm-accent-text)]" />
-          <p id="landing-proof-title" className="m-0 text-sm font-semibold text-[var(--bm-text)]">Today</p>
-        </div>
-        <span className="text-[11px] font-medium tracking-wide text-[var(--bm-text2)]"><span>Validation · </span><span>Illustrative sample</span></span>
+    <figure aria-labelledby="landing-proof-title" className="m-0 min-w-0 rounded-[24px] bg-[var(--bm-bg2)] px-3 pb-3 pt-3 sm:rounded-[32px] sm:px-7 sm:pb-5 sm:pt-7" style={{
+      background: "color-mix(in srgb, var(--bm-bg2) 88%, var(--bm-bg3))",
+      boxShadow: "inset 0 1px 0 color-mix(in srgb, var(--bm-text) 7%, transparent)",
+    }}>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-1 px-1 sm:mb-4">
+        <p className="m-0 flex items-center gap-2 text-xs font-semibold text-[var(--bm-text)]"><span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--bm-accent)]" /> TODAY</p>
+        <span className="text-[10px] font-medium uppercase tracking-wide text-[var(--bm-text2)]">Illustrative sample</span>
       </div>
-
-      <div className="px-3 pb-3 pt-1 max-[359px]:px-2 sm:p-5">
-        <div
-          className="rounded-xl max-sm:!bg-transparent sm:border sm:border-[var(--bm-accent-bd)] sm:p-5"
-          style={{ background: "var(--bm-accent-dim)" }}
-        >
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 max-[359px]:mb-1">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--bm-accent-text)]">Your next action</span>
-            <span className="inline-flex items-center gap-1 text-xs text-[var(--bm-text2)]"><Clock size={12} aria-hidden="true" /> 15 min focus</span>
-          </div>
-          <h2 className="m-0 text-lg font-semibold leading-[1.3] tracking-tight text-[var(--bm-text)] sm:text-[26px]">
-            Interview three independent café owners.
-          </h2>
-          <div className="mt-3 sm:border-t sm:border-[var(--bm-accent-bd)] sm:pt-3">
-            <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--bm-accent-text)]">Why this</p>
-            <p className="m-0 text-sm leading-relaxed text-[var(--bm-text)]">Confirm real behavior, not just interest.</p>
-          </div>
-        </div>
-
-        <div className="mt-5 grid min-w-0 gap-4 sm:mt-4 sm:grid-cols-2 sm:gap-5">
-          <div className="min-w-0">
-            <p className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-[var(--bm-text)]">
-              <ArrowDownRight size={14} aria-hidden="true" className="shrink-0 text-[var(--bm-accent-text)]" /> First move
-            </p>
-            <p className="m-0 text-sm leading-relaxed text-[var(--bm-text2)]">Ask one owner how their last booking was handled.</p>
-          </div>
-          <div className="min-w-0 sm:border-l sm:border-[var(--bm-border)] sm:pl-5">
-            <p className="mb-1 text-xs font-semibold text-[var(--bm-text)]">Evidence to record</p>
-            <p className="m-0 text-sm leading-relaxed text-[var(--bm-text2)]">What the owners actually did and said.</p>
-          </div>
-        </div>
+      <div className="grid min-w-0 items-center gap-3 min-[360px]:max-sm:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] sm:block">
+      <TodayDevice />
+      <div className="order-1 px-1 min-[360px]:max-sm:order-none sm:mt-5">
+        <h2 id="landing-proof-title" className="m-0 text-lg font-semibold leading-tight tracking-tight text-[var(--bm-text)] sm:text-[20px]">Interview three independent café owners.</h2>
+        <p className="m-0 mt-1 text-sm leading-relaxed text-[var(--bm-text)]">Confirm real behavior, not just interest.</p>
       </div>
-      <figcaption className="px-3 pb-3 text-xs leading-relaxed text-[var(--bm-text2)] max-[359px]:px-2 sm:border-t sm:border-[var(--bm-border)] sm:px-5 sm:py-2.5">
-        Sample project, not a live workspace. Your recommendation changes with your own context.
-      </figcaption>
+      </div>
+      <figcaption className="mt-3 px-1 text-[11px] leading-relaxed text-[var(--bm-text2)]">Sample project, not a live workspace. Actual product screen with fictional data.</figcaption>
     </figure>
   );
 }

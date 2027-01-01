@@ -24,7 +24,9 @@ it("renders all landing sections without hidden entry animations or duplicated l
   const timeline=doc.querySelector("#how")!;
   expect([...timeline.querySelectorAll("button")].map(b=>b.getAttribute("aria-pressed"))).toEqual(["true","false","false","false"]);
   expect(timeline.textContent).toContain("Sample scenario only. No live model");
-  expect(timeline.textContent).toContain("Example: an owner kept a paper booking log");
+  expect(timeline.textContent).toContain("A booking tool for independent cafés");
+  expect(timeline.querySelector('img[src="/demo/product/reflect.png"]')).toBeTruthy();
+  expect(doc.querySelector('#work img[src="/demo/product/work.png"]')).toBeTruthy();
   expect(doc.querySelector("#work")?.textContent).toContain("Sample questions, not a newly generated result.");
   expect(doc.body.textContent).toContain("Feedback from friends and family");
   expect(doc.body.textContent).toContain("not independent traction or verified business results");

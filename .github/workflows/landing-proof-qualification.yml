@@ -4,7 +4,8 @@ on:
     paths:
       - 'app/page.tsx'
       - 'components/landing/**'
-      - 'public/demo/buildmind-today-preview.webp'
+      - 'public/demo/product/**'
+      - '__tests__/components/LandingFullPageSSR.test.tsx'
       - '__tests__/components/LandingFirstValueSSR.test.tsx'
       - 'scripts/qualify-landing-browser.mjs'
       - '.github/workflows/landing-proof-qualification.yml'

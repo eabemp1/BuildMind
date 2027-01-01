@@ -18,7 +18,7 @@ import { sanitizeOutput } from "@/lib/sanitizeOutput";
 import { Price } from "@/components/Price";
 import { PLAN_LIMITS } from "@/lib/plan";
 import { firstTouch, isQaBrowser } from "@/lib/funnel/source";
-import LandingProductProof from "@/components/landing/LandingProductProof";
+import LandingProductProof, { ProductScreen } from "@/components/landing/LandingProductProof";
 import { LANDING_IDEA_SAMPLE, readLandingIdeaAnalysis, type LandingIdeaAnalysis } from "@/components/landing/landingIdeaAnalysis";
 
 // ── "A Day With BuildMind" timeline data ──────────────────────────────────────
@@ -291,37 +291,36 @@ function DayTimeline() {
   const selected = DAY_TIMELINE[active];
 
   return (
-    <div className="grid min-w-0 items-start gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.08fr)] lg:gap-14">
-      <ol className="m-0 grid list-none gap-2 p-0">
-        {DAY_TIMELINE.map((item, i) => (
-          <li key={item.label}>
-            <button
-              type="button"
-              aria-pressed={active===i}
-              aria-controls="landing-timeline-detail"
-              onClick={() => setActive(i)}
-              className="flex min-h-12 w-full items-start gap-3 rounded-lg px-3 py-3 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bm-accent-text)]"
-              style={{background:active===i?"var(--bm-accent-dim)":"transparent"}}
-            >
-              <span aria-hidden="true" className="mt-0.5 shrink-0 text-xs font-semibold tabular-nums text-[var(--bm-accent-text)]">0{i+1}</span>
-              <span className="min-w-0">
-                <span className="block text-[15px] font-semibold text-[var(--bm-text)]">{item.label}</span>
-                <span className="mt-0.5 block text-sm leading-relaxed text-[var(--bm-text2)]">{item.short}</span>
-              </span>
-            </button>
-          </li>
-        ))}
-      </ol>
-      <div id="landing-timeline-detail" aria-live="polite" className="rounded-2xl bg-[var(--bm-bg2)] p-5 sm:p-7" style={{border:"1px solid var(--bm-border)",boxShadow:"0 12px 32px rgba(0,0,0,.06)"}}>
-        <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--bm-accent-text)]">Illustrative journey · {selected.label}</p>
-        <h3 className="mb-3 text-xl font-semibold leading-snug tracking-tight text-[var(--bm-text)] sm:text-2xl">{selected.title}</h3>
-        <p className="mb-5 text-[15px] leading-relaxed text-[var(--bm-text2)]">{selected.detail}</p>
-        <p className="m-0 text-xs font-medium leading-relaxed text-[var(--bm-text2)]">{selected.note}</p>
-        <p className="mt-3 text-xs leading-relaxed text-[var(--bm-text2)]">Sample scenario only. No live model, real customer or recorded outcome in this example.</p>
-        <Link href="/try" prefetch={false} className="mt-5 inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-[var(--bm-accent-text)] underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
-          Try the interactive demo <ArrowRight size={15} aria-hidden="true" />
-        </Link>
+    <div className="grid min-w-0 items-center gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-14">
+      <div className="min-w-0">
+        <ol className="m-0 grid grid-cols-4 list-none gap-1 p-0">
+          {DAY_TIMELINE.map((item, i) => (
+            <li key={item.label}>
+              <button type="button" aria-pressed={active===i} aria-controls="landing-timeline-detail" onClick={()=>setActive(i)}
+                className="flex min-h-12 w-full flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-2 text-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bm-accent-text)]"
+                style={{background:active===i?"var(--bm-accent-dim)":"transparent",color:active===i?"var(--bm-accent-text)":"var(--bm-text2)"}}>
+                <span aria-hidden="true" className="text-[10px] font-semibold tabular-nums">0{i+1}</span>
+                <span className="text-xs font-semibold sm:text-sm">{item.label}</span>
+              </button>
+            </li>
+          ))}
+        </ol>
+        <div id="landing-timeline-detail" aria-live="polite" className="mt-5 min-w-0 sm:mt-7">
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--bm-accent-text)]">Illustrative journey · {selected.label}</p>
+          <h3 className="mb-2 text-2xl font-semibold leading-snug tracking-tight text-[var(--bm-text)] sm:text-3xl">{selected.title}</h3>
+          <p className="mb-2 text-[15px] leading-relaxed text-[var(--bm-text)]">{selected.short}</p>
+          <p className="mb-3 text-sm leading-relaxed text-[var(--bm-text2)]">{selected.detail}</p>
+          <p className="m-0 text-xs font-medium leading-relaxed text-[var(--bm-text2)]">{selected.note}</p>
+          <p className="mt-2 text-xs leading-relaxed text-[var(--bm-text2)]">Sample scenario only. No live model, real customer or recorded outcome in this example.</p>
+          <Link href="/try" prefetch={false} className="mt-4 inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-[var(--bm-accent-text)] underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
+            Try the interactive demo <ArrowRight size={15} aria-hidden="true" />
+          </Link>
+        </div>
       </div>
+      <figure className="m-0 min-w-0 overflow-hidden rounded-[28px] bg-[var(--bm-accent-dim)] p-5 sm:p-8" style={{background:"radial-gradient(ellipse at 50% 80%, var(--bm-accent-dim), var(--bm-bg2) 75%)"}}>
+        <ProductScreen scene="reflect" className="max-[359px]:max-w-[200px]" />
+        <figcaption className="mt-3 text-center text-xs leading-relaxed text-[var(--bm-text2)]">Reflect · Actual screen, fictional project</figcaption>
+      </figure>
     </div>
   );
 }
@@ -480,37 +479,32 @@ const WORK_EXAMPLES = [
 ] as const;
 function WorkSection() {
   return (
-    <section id="work" aria-labelledby="landing-work-title" className="relative z-[1] bg-[var(--bm-bg)] px-5 py-12 sm:px-8 sm:py-20">
-      <div className="mx-auto grid max-w-[1080px] min-w-0 items-start gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)] lg:gap-16">
-        <div>
-          <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--bm-accent-text)]">Work</p>
-          <h2 id="landing-work-title" className="mb-3 text-[clamp(1.75rem,3.6vw,2.5rem)] font-semibold leading-tight tracking-tight text-[var(--bm-text)]">Start with something ready to use.</h2>
-          <p className="mb-6 text-base leading-relaxed text-[var(--bm-text2)]">Prepare the questions, messages and plans you need for your next move. Review, edit and send them yourself. BuildMind does not contact people on your behalf.</p>
-          <ul className="m-0 grid list-none gap-x-6 gap-y-4 p-0 min-[380px]:grid-cols-2">
-            {WORK_EXAMPLES.map(w=>(
-              <li key={w.label} className="min-w-0">
-                <p className="mb-0.5 text-sm font-semibold text-[var(--bm-text)]">{w.label}</p>
-                <p className="m-0 text-sm leading-relaxed text-[var(--bm-text2)]">{w.blurb}</p>
-              </li>
-            ))}
-          </ul>
-        </div>
-        <figure className="m-0 min-w-0 rounded-2xl bg-[var(--bm-bg2)] p-5 sm:p-7" style={{border:"1px solid var(--bm-border)",boxShadow:"0 12px 32px rgba(0,0,0,.06)"}}>
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[15px] font-semibold text-[var(--bm-text)]">Interview kit</span>
-            <span className="text-xs text-[var(--bm-text2)]">Illustrative draft</span>
+    <section id="work" aria-labelledby="landing-work-title" className="relative z-[1] bg-[var(--bm-bg)] px-5 py-10 sm:px-8 sm:py-16">
+      <div className="mx-auto grid max-w-[1160px] min-w-0 items-center gap-7 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,0.75fr)] lg:gap-12">
+        <figure className="m-0 min-w-0 rounded-[28px] bg-[var(--bm-bg2)] p-4 sm:p-8">
+          <ProductScreen scene="work" />
+          <div className="relative mx-auto mt-[-5%] w-[94%] rounded-xl bg-[var(--bm-bg)] p-4 shadow-[0_14px_35px_-17px_rgba(0,0,0,.45)] sm:w-[76%] sm:p-5" style={{border:"1px solid var(--bm-border)"}}>
+            <p className="mb-2 text-[10px] font-semibold uppercase tracking-widest text-[var(--bm-accent-text)]">Sample interview kit</p>
+            <p className="mb-2 text-base font-semibold tracking-tight text-[var(--bm-text)] sm:text-lg">Ask about the last booking.</p>
+            <ol className="m-0 list-decimal space-y-1 pl-5 text-sm leading-relaxed text-[var(--bm-text2)]">
+              <li>How did you handle your last reservation?</li>
+              <li>Where did you record it, and who checked it?</li>
+              <li>What happened the last time a booking was missed?</li>
+            </ol>
           </div>
-          <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-[var(--bm-accent-text)]">Ask about the last booking</p>
-          <ol className="m-0 list-decimal space-y-3 pl-5 text-[15px] leading-relaxed text-[var(--bm-text)]">
-            <li>How did you handle your last reservation?</li>
-            <li>Where did you record it, and who checked it?</li>
-            <li>What happened the last time a booking was missed?</li>
-          </ol>
-          <figcaption className="mt-5 text-xs leading-relaxed text-[var(--bm-text2)]">Sample questions, not a newly generated result. Edit a sample in the interactive demo before creating your account.</figcaption>
+          <figcaption className="mt-3 text-center text-xs leading-relaxed text-[var(--bm-text2)]">Actual Work screen. Sample questions, not a newly generated result.</figcaption>
+        </figure>
+        <div className="row-start-1 lg:col-start-2">
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--bm-accent-text)]">Work</p>
+          <h2 id="landing-work-title" className="mb-3 text-[clamp(1.75rem,3.6vw,2.8rem)] font-semibold leading-tight tracking-tight text-[var(--bm-text)]">Start with something ready to use.</h2>
+          <p className="mb-4 text-base leading-relaxed text-[var(--bm-text2)]">Interview questions, outreach drafts and launch plans, ready to review, edit and send yourself.</p>
+          <ul className="m-0 flex list-none flex-wrap gap-x-4 gap-y-2 p-0 text-sm text-[var(--bm-text)]">
+            {WORK_EXAMPLES.map(w=><li key={w.label} className="flex items-center gap-1.5"><span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--bm-accent)]" />{w.label}</li>)}
+          </ul>
           <Link href="/try" prefetch={false} className="mt-4 inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-[var(--bm-accent-text)] underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
             Explore the sample <ArrowRight size={15} aria-hidden="true" />
           </Link>
-        </figure>
+        </div>
       </div>
     </section>
   );
@@ -518,7 +512,7 @@ function WorkSection() {
 
 function PricingSection() {
   return (
-    <section id="pricing" aria-labelledby="landing-pricing-title" className="relative z-[1] bg-[var(--bm-bg)] px-5 py-12 sm:px-8 sm:py-20">
+    <section id="pricing" aria-labelledby="landing-pricing-title" className="relative z-[1] bg-[var(--bm-bg)] px-5 py-10 sm:px-8 sm:py-16">
       <div className="mx-auto max-w-[1080px]">
         <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--bm-accent-text)]">Pricing</p>
         <h2 id="landing-pricing-title" className="mb-3 text-[clamp(1.75rem,3.6vw,2.5rem)] font-semibold leading-tight tracking-tight text-[var(--bm-text)]">Start free. Upgrade when it helps.</h2>
@@ -567,7 +561,7 @@ function PricingSection() {
 
 function EarlyFeedback() {
   return (
-    <section aria-labelledby="landing-feedback-title" className="relative z-[1] bg-[var(--bm-bg)] px-5 py-12 sm:px-8 sm:py-20">
+    <section aria-labelledby="landing-feedback-title" className="relative z-[1] bg-[var(--bm-bg)] px-5 py-10 sm:px-8 sm:py-16">
       <div className="mx-auto max-w-[1080px]">
         <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--bm-accent-text)]">Early feedback</p>
         <h2 id="landing-feedback-title" className="mb-6 text-[clamp(1.75rem,3.6vw,2.5rem)] font-semibold leading-tight tracking-tight text-[var(--bm-text)]">What people who tried it told us.</h2>
@@ -1865,9 +1859,9 @@ export default function LandingPageClient() {
       {/* Hero: show a representative Today output and the no-account path before
           any lower-page social proof, animation or optional walkthrough. */}
       <section aria-labelledby="landing-hero-title" className="html-section px-4 pb-6 pt-5 max-[359px]:px-3 max-[359px]:pt-4 sm:px-8 sm:pb-14 sm:pt-10 lg:px-12">
-        <div className="bm-hero-window mx-auto w-full max-w-[1200px] p-1 max-sm:!rounded-none max-sm:!border-0 max-sm:!bg-none max-sm:!bg-transparent max-sm:!shadow-none max-sm:!backdrop-blur-none sm:p-8 lg:p-10">
-          <div className="bm-hero-window-glow-line hidden sm:block" />
-          <div className="relative z-[3] grid w-full min-w-0 items-center gap-5 max-[359px]:gap-3 sm:gap-7 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:gap-10">
+        <div className="bm-hero-window mx-auto w-full max-w-[1280px] !rounded-none !border-0 !bg-none !bg-transparent !shadow-none !backdrop-blur-none px-1 py-3 sm:px-6 sm:py-8 lg:px-10 lg:py-14">
+          
+          <div className="relative z-[3] grid w-full min-w-0 items-center gap-5 max-[359px]:gap-3 sm:gap-7 lg:grid-cols-[minmax(0,4.5fr)_minmax(0,6fr)] lg:gap-12">
             {/* SSR-first: no opacity/visibility gates, no API-dependent text. */}
             <div className="flex min-w-0 flex-col gap-3 sm:gap-5">
               <span className="bm-hero-badge self-start">For solo founders</span>
@@ -1879,7 +1873,7 @@ export default function LandingPageClient() {
               </h1>
 
               <p className="m-0 max-w-[470px] text-[15px] leading-[1.55] text-[var(--bm-text2)] sm:text-lg sm:leading-relaxed">
-                BuildMind recommends one task for your goal, explains why, prepares drafts, questions or plans, and adapts when you record results.
+                BuildMind recommends your next task, prepares the work, and adapts to your recorded results.
               </p>
 
               <div className="grid min-w-0 grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] gap-2 sm:flex sm:flex-wrap sm:gap-3">
@@ -1898,7 +1892,7 @@ export default function LandingPageClient() {
                   Start free
                 </Link>
               </div>
-              <p className="m-0 text-xs leading-relaxed text-[var(--bm-text3)]">Pick a stage and edit a sample draft. No account needed.</p>
+              <p className="m-0 text-xs leading-relaxed text-[var(--bm-text3)]">Try a sample without an account.</p>
             </div>
 
             <LandingProductProof />
@@ -1917,25 +1911,25 @@ export default function LandingPageClient() {
       </section>
 
       {/* A single illustrative founder journey: context, action, reflection, adaptation. */}
-      <section id="how" aria-labelledby="landing-how-title" className="relative z-[1] bg-[var(--bm-bg)] px-5 py-12 sm:px-8 sm:py-20">
+      <section id="how" aria-labelledby="landing-how-title" className="relative z-[1] bg-[var(--bm-bg)] px-5 py-10 sm:px-8 sm:py-16">
         <div className="mx-auto max-w-[1080px]">
           <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--bm-accent-text)]">How BuildMind works</p>
           <h2 id="landing-how-title" className="mb-3 text-[clamp(1.75rem,3.6vw,2.5rem)] font-semibold leading-tight tracking-tight text-[var(--bm-text)]">Turn uncertainty into the next decision.</h2>
-          <p className="mb-7 max-w-2xl text-base leading-relaxed text-[var(--bm-text2)]">Give BuildMind your goal and current stage, act on a recommendation, then record what happened. Your own context and evidence guide the next move.</p>
+          <p className="mb-7 max-w-2xl text-base leading-relaxed text-[var(--bm-text2)]">A goal becomes a task. What you learn changes what comes next.</p>
           <DayTimeline />
-          <p className="mt-5 max-w-3xl text-sm leading-relaxed text-[var(--bm-text2)]">BuildMind uses what you enter or choose to connect. It does not watch your screen, send messages for you, or guess that work is complete.</p>
+          <p className="mt-5 max-w-3xl text-sm leading-relaxed text-[var(--bm-text2)]">Your context, your decisions. BuildMind does not watch your screen or contact people for you.</p>
         </div>
       </section>
 
       <WorkSection />
 
       {/* Useful product capabilities, grouped by founder jobs rather than a wall of badges. */}
-      <section id="features" aria-labelledby="landing-features-title" className="relative z-[1] bg-[var(--bm-bg)] px-5 py-12 sm:px-8 sm:py-20">
+      <section id="features" aria-labelledby="landing-features-title" className="relative z-[1] bg-[var(--bm-bg)] px-5 py-10 sm:px-8 sm:py-16">
         <div className="mx-auto max-w-[1080px]">
           <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--bm-accent-text)]">One workspace, practical tools</p>
           <h2 id="landing-features-title" className="mb-3 text-[clamp(1.75rem,3.6vw,2.5rem)] font-semibold leading-tight tracking-tight text-[var(--bm-text)]">Less scattered work. More evidence.</h2>
-          <p className="mb-8 max-w-2xl text-base leading-relaxed text-[var(--bm-text2)]">Keep the next action, conversations, experiments and what you learned together. The goal is informed action, not a longer to-do list.</p>
-          <div className="grid min-w-0 gap-x-9 gap-y-7 sm:grid-cols-2 lg:grid-cols-3">
+          <p className="mb-8 max-w-2xl text-base leading-relaxed text-[var(--bm-text2)]">Your decisions, experiments and learning in one workspace.</p>
+          <div className="grid min-w-0 grid-cols-2 gap-x-4 gap-y-5 sm:gap-x-9 sm:gap-y-7 lg:grid-cols-3">
             {FEATURES.map(({icon:Icon,title,desc,label})=>(
               <article key={title} className="min-w-0">
                 <Icon size={21} aria-hidden="true" className="mb-3 text-[var(--bm-accent-text)]" />
@@ -1949,11 +1943,11 @@ export default function LandingPageClient() {
       </section>
 
       {/* Preserve both existing stress-test entry points. The fixed sequence is illustrative, not the adaptive loop. */}
-      <section id="break" aria-labelledby="landing-break-title" className="relative z-[1] bg-[var(--bm-bg)] px-5 py-12 sm:px-8 sm:py-20">
+      <section id="break" aria-labelledby="landing-break-title" className="relative z-[1] bg-[var(--bm-bg)] px-5 py-10 sm:px-8 sm:py-16">
         <div className="mx-auto max-w-[1080px]">
           <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--bm-accent-text)]">Pressure-test the idea</p>
           <h2 id="landing-break-title" className="mb-3 text-[clamp(1.75rem,3.6vw,2.5rem)] font-semibold leading-tight tracking-tight text-[var(--bm-text)]">Find the assumption worth testing.</h2>
-          <p className="mb-7 max-w-3xl text-base leading-relaxed text-[var(--bm-text2)]">Try an idea preview here, or open the full stress-test. The illustrated sequence is not a live record of agents, past check-ins or completed work; this tool analyzes the idea you enter, rather than adapting to an outcome you record.</p>
+          <p className="mb-7 max-w-3xl text-base leading-relaxed text-[var(--bm-text2)]">Test an idea before building. The preview illustrates analysis, not live agents or recorded work.</p>
           <div className="grid min-w-0 items-start gap-9 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)] lg:gap-14">
             <div className="min-w-0"><ReflexionPipelineDemo /></div>
             <BreakMyStartupSection />
@@ -1965,7 +1959,7 @@ export default function LandingPageClient() {
       <PricingSection />
 
       {/* A small final invitation, not a second hero or a purchase gate. */}
-      <section aria-labelledby="landing-final-title" className="relative z-[1] bg-[var(--bm-bg)] px-5 py-12 sm:px-8 sm:py-20">
+      <section aria-labelledby="landing-final-title" className="relative z-[1] bg-[var(--bm-bg)] px-5 py-10 sm:px-8 sm:py-16">
         <div className="mx-auto max-w-[760px] text-center">
           <h2 id="landing-final-title" className="font-display italic text-[clamp(2rem,4vw,3rem)] font-bold leading-[1.1] tracking-tight text-[var(--bm-text)]">Make the next decision count.</h2>
           <p className="mx-auto mb-6 mt-4 max-w-xl text-[15px] leading-relaxed text-[var(--bm-text2)]">Explore an example now, or start a workspace when you are ready to work on your own startup.</p>
