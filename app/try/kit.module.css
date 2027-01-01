@@ -40,6 +40,7 @@
 .main legend{padding-bottom:8px}
 .stages button,.outcomes button,.export button,.alert button{color:var(--bm-text);background:transparent;border:var(--line);border-radius:9px;padding:8px 12px}
 .stages button,.outcomes button{flex:1 0 auto}
+.stages button{white-space:nowrap;min-width:max-content}
 .outcomes button{flex-basis:30%}
 .main button[aria-pressed="true"]{border-color:var(--bm-text);color:var(--bm-bg);background:var(--bm-text)}
 .main button[aria-pressed="false"]:hover{background:var(--bm-bg3)}
@@ -99,6 +100,6 @@
 .main .alert p{flex:1 0 100%}
 .callout p{white-space:pre-line}
 @media(max-width:520px){
-  .stages button{flex-basis:28%}
+  .stages button{flex-basis:28%;padding-inline:4px}
   .outcomes button{flex-basis:42%}
 }

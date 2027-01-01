@@ -52,6 +52,14 @@ async function check(width, height, dark=false) {
     await page.waitForFunction(()=>document.documentElement.classList.contains("light-mode")===!localStorage.getItem("bm_theme")?.includes("dark"));
     const click = async label=> button(label).click();
     const description = page.locator("#kit-description"), note=page.locator("#observation"), next=page.locator("#adapted-action");
+    assert.ok(await bounded(page));
+    for(const stage of stages) {
+      assert.ok(await button(stage).evaluate(el=>{
+        const label = document.createRange();
+        label.selectNodeContents(el);
+        return label.getClientRects().length===1 && el.scrollWidth<=el.clientWidth;
+      }), stage+" must fit without splitting or clipping");
+    }
     await shot("context");
     await button("Use sample startup").press("Enter");
     await draft.waitFor();
