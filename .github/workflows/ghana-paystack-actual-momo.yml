@@ -127,7 +127,7 @@ jobs:
             fi
             if test -s "$BM_SCRATCH/result.json"; then cat "$BM_SCRATCH/result.json"; fi
             # Print only safe phase markers on failure; never raw runtime log.
-            grep -E '^Ghana Test-only phase: (start|native-schema|native-schema-ready|native-auth-ready|build|paused-app-ready|signed-ping-passed|admitted-app-ready|awaiting-hosted-test-payment|signed-receipt-recorded|complete|held)$' "$BM_SCRATCH/actual.log" || true
+            grep -E '^Ghana Test-only phase: (start|native-schema|native-schema-ready|native-rest-ready|native-auth-ready|build|paused-app-ready|signed-ping-passed|admitted-app-ready|awaiting-hosted-test-payment|signed-receipt-recorded|complete|held)$' "$BM_SCRATCH/actual.log" || true
             # Emit only a classification, not raw SQL or error text.
             if grep -qi "connection refused" "$BM_SCRATCH/actual.log"; then echo "Diagnostic: native database connection refused"; elif grep -q "QA schema blocked: Missing explicit" "$BM_SCRATCH/actual.log"; then echo "Diagnostic: fixture acknowledgement absent"; elif grep -q "QA schema blocked: Requires exact loopback" "$BM_SCRATCH/actual.log"; then echo "Diagnostic: local database parameters rejected"; elif grep -q "QA schema blocked: Absolute local psql" "$BM_SCRATCH/actual.log"; then echo "Diagnostic: local psql binary rejected"; elif grep -q "Local SQL error:" "$BM_SCRATCH/actual.log"; then echo "Diagnostic: native SQL assertion failed"; elif grep -q "Fresh real local Auth billing schema and ACL validation passed" "$BM_SCRATCH/actual.log"; then echo "Diagnostic: native schema passed"; fi
             rm -f "$BM_SCRATCH/start.json" "$BM_SCRATCH/start.stderr" "$BM_SCRATCH/handoff.enc" "$BM_SCRATCH/actual.log"

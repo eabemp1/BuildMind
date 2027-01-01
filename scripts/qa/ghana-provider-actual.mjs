@@ -30,6 +30,15 @@ async function main(){
  [stack.anon,stack.service,e.env.DB_URL,pg.PGPASSWORD].forEach(mask);
  phase('native-schema');const applied=spawnSync(process.execPath,['scripts/qa/ghana-local-schema.mjs','--apply'],{env:pg,stdio:'inherit',timeout:180000});need(applied.status===0,'schema-apply');phase('native-schema-ready');
  const admin=createClient(stack.api,stack.service,{auth:{persistSession:false,autoRefreshToken:false}});
+ // PostgREST starts before the additive fixture schema, and may initially
+ // cache an empty schema. Request reload on the already-proved loopback DB
+ // and wait for its exact private marker through service-role REST. No
+ // provider or public tunnel is created until readiness is visible.
+ const reloaded=spawnSync(process.argv[3],['-X','--set=ON_ERROR_STOP=1','-q','-c',"NOTIFY pgrst, 'reload schema';"],{env:pg,stdio:'ignore',timeout:10000});need(reloaded.status===0,'fixture-reload-notify');
+ let markerReady=false,lastMarkerClass='unavailable';
+ for(let i=0;i<30;i++){const q=await admin.from('__buildmind_ghana_qa_fixture').select('fixture').eq('id',1).maybeSingle();if(!q.error&&q.data?.fixture===FIXTURE_MARKER){markerReady=true;break}if(!q.error&&q.data)throw Error('fixture-wrong-marker');lastMarkerClass=q.error?.code==='PGRST205'?'schema-cache':q.error?.code==='42501'?'acl-denied':q.error?.code==='PGRST116'?'marker-absent':'other';await delay(1000)}
+ if(!markerReady){result.failureReason='fixture-rest-'+lastMarkerClass;throw Error('fixture-rest-not-ready');}
+ phase('native-rest-ready');
  const fixture={
   async assertPrivateFresh(){owner=await createFreshOwner({stack,makeAdmin:(u,k)=>createClient(u,k,{auth:{persistSession:false,autoRefreshToken:false}}),makeOwner:(u,k,o)=>createServerClient(u,k,o)});phase('native-auth-ready');},
   async startPaused({origin}){phase('build');const b=buildEnvironment({env,stack,origin,port:appPort,home:bare.HOME,path:bare.PATH});const built=spawnSync(process.execPath,['node_modules/next/dist/bin/next','build'],{env:b,stdio:'ignore',timeout:420000});need(built.status===0,'isolated-build');await start(origin,'paused');phase('paused-app-ready');},
@@ -68,4 +77,4 @@ async function main(){
   result.success=Boolean(result.checkoutInitialized&&result.signedReceipt&&result.verified&&result.canonicalFree&&result.endpointCleanup&&result.fixtureCleanup&&proof?.proof?.sessionCompleted===true&&proof?.cleanup?.tunnel===true&&proof?.cleanup?.proxy===true);phase(result.success?'complete':'held');
  }finally{await terminate();if(owner)try{await owner.cleanup()}catch{}}
 }
-main().catch(e=>{result.success=false;result.failurePhase=result.stage;const label=String(e?.message??'');result.failureReason=/^(?:credential-mode|scratch-scope|socket-check|schema-apply|fresh-owner-held|fixture-[a-z-]+|local-[a-z-]+|app-start-timeout|app-exited|approval-not-established)$/.test(label)?label:'isolated-prerequisite-failed';phase('held')}).finally(()=>{setDone();if(!result.success)process.exitCode=1});
+main().catch(e=>{result.success=false;result.failurePhase=result.stage;const label=String(e?.message??'');result.failureReason=result.failureReason??(/^(?:credential-mode|scratch-scope|socket-check|schema-apply|fresh-owner-held|fixture-[a-z-]+|local-[a-z-]+|app-start-timeout|app-exited|approval-not-established)$/.test(label)?label:'isolated-prerequisite-failed');phase('held')}).finally(()=>{setDone();if(!result.success)process.exitCode=1});
