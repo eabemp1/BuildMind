@@ -372,8 +372,8 @@ export default function CustomersPage() {
       ) : (
         <Card className="mt-4 p-4 sm:p-5">
           <div className="mb-4">
-            <label className="block text-[13px] text-[var(--bm-text3)]">Product
-              <select
+            <label htmlFor="customer-product" className="block text-[13px] text-[var(--bm-text3)]">Product
+              <select id="customer-product" aria-label="Product"
                 className={`${inputCls} mt-1`}
                 value={oneoff ? (savedOneoffs.some((o) => o.name.toLowerCase() === oneoff.name.trim().toLowerCase()) ? `o:${oneoff.name.trim().toLowerCase()}` : "new") : project ? `p:${project.id}` : ""}
                 onChange={(e) => {
