@@ -1,0 +1,53 @@
+name: Untouched achievement baseline reduced-motion diagnosis only
+on:
+  push:
+    branches: [test/achievement-track-baseline-motion-20270101]
+permissions:
+  contents: read
+jobs:
+  compiled-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Production build with fictional local configuration only
+        run: node scripts/copy-ocr-assets.mjs && node -r ./scripts/disable-next-trace.js node_modules/next/dist/bin/next build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+          NEXT_PUBLIC_SUPABASE_URL: https://localhost:38843
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: fixture-public
+          NEXT_PUBLIC_APP_URL: https://localhost:38845
+          APP_URL: https://localhost:38845
+          BM_JOBS: "off"
+          OPENAI_FIRST: "off"
+          AI_DAILY_CEILING: "0"
+          PAYSTACK_PAYMENT_PAUSED: "true"
+          POLAR_LIVE_BILLING: "false"
+          BUILDMIND_MCP_ENABLED: "0"
+      - name: Install official locked Playwright Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Run real compiled achievement UI with synthetic signed-in owner
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout "$tmp/fixture.key" -out "$tmp/fixture.crt" -days 1 -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1'
+          mkdir -p "$RUNNER_TEMP/achievement-track-evidence"
+          BM_QA_TLS_KEY="$tmp/fixture.key" BM_QA_TLS_CERT="$tmp/fixture.crt" BM_QA_OUT="$RUNNER_TEMP/achievement-track-evidence" node .qa/achievement-track-browser.mjs
+      - name: Preserve synthetic screenshots and assertions
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: achievement-track-baseline-motion-evidence
+          path: ${{ runner.temp }}/achievement-track-evidence/
+          if-no-files-found: ignore
+          retention-days: 3
