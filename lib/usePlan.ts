@@ -24,7 +24,7 @@
 
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { normalizePlan, PLAN_LIMITS, type Plan, type PlanLimits } from "@/lib/plan";
 import { storage } from "@/lib/storage";
@@ -33,6 +33,9 @@ interface PlanState {
   plan: Plan;
   limits: PlanLimits;
   isLoading: boolean;
+  /** True only after a successful authoritative billing/status response. */
+  isVerified: boolean;
+  isVerifying: boolean;
   userId: string | null;
   // Trial fields — from billing/status
   trialActive: boolean;
@@ -44,6 +47,8 @@ const DEFAULT_STATE: PlanState = {
   plan: "free",
   limits: PLAN_LIMITS.free,
   isLoading: true,
+  isVerified: false,
+  isVerifying: true,
   userId: null,
   trialActive: false,
   trialExpired: false,
@@ -55,18 +60,16 @@ const DEFAULT_STATE: PlanState = {
 let cachedUserId: string | null = null;
 let cachedPlan: Plan = "free";
 
-async function fetchPlanFromServer(): Promise<{ plan: Plan; userId: string | null; trialActive: boolean; trialExpired: boolean; trialDaysRemaining: number }> {
+async function fetchPlanFromServer(expectedOwner?: string): Promise<{ plan: Plan; userId: string | null; trialActive: boolean; trialExpired: boolean; trialDaysRemaining: number; isVerified: boolean; cacheAction: "signout" | "plan" | "none" }> {
   try {
     // Get userId first from Supabase client (fast — uses local session)
     const supabase = createClient();
     const { data } = await supabase.auth.getUser();
     const userId = data.user?.id ?? null;
 
+    if (expectedOwner && userId !== expectedOwner) return { plan: "free", userId, trialActive: false, trialExpired: false, trialDaysRemaining: 0, isVerified: false, cacheAction: "none" };
     if (!userId) {
-      if (typeof window !== "undefined") {
-        storage.onSignOut();
-      }
-      return { plan: "free", userId: null, trialActive: false, trialExpired: false, trialDaysRemaining: 0 };
+      return { plan: "free", userId: null, trialActive: false, trialExpired: false, trialDaysRemaining: 0, isVerified: false, cacheAction: "signout" };
     }
 
     // Fetch authoritative plan from server (reads Supabase auth metadata)
@@ -77,11 +80,12 @@ async function fetchPlanFromServer(): Promise<{ plan: Plan; userId: string | nul
 
     if (!res.ok) {
       // Server error — fall back to "free" (safe)
-      return { plan: "free", userId, trialActive: false, trialExpired: false, trialDaysRemaining: 0 };
+      return { plan: "free", userId, trialActive: false, trialExpired: false, trialDaysRemaining: 0, isVerified: false, cacheAction: "none" };
     }
 
     const payload = await res.json().catch(() => null) as {
       ok?: boolean;
+      authenticated?: boolean;
       plan?: string;
       trial?: { active?: boolean; expired?: boolean; daysRemaining?: number };
     } | null;
@@ -91,19 +95,19 @@ async function fetchPlanFromServer(): Promise<{ plan: Plan; userId: string | nul
     const trialExpired = payload?.trial?.expired ?? false;
     const trialDaysRemaining = payload?.trial?.daysRemaining ?? 0;
 
-    // Cache via scoped storage so it survives page refresh but is per-account.
-    if (typeof window !== "undefined") {
-      storage.onSignIn(userId);
-      storage.setPlan(plan);
+    const isVerified = payload?.ok === true && payload.authenticated === true &&
+      (payload.plan === "free" || payload.plan === "builder");
+    if (expectedOwner) {
+      const {data: current,error} = await supabase.auth.getUser();
+      if (error || current.user?.id !== expectedOwner) return { plan: "free", userId: current.user?.id ?? null, trialActive: false, trialExpired: false, trialDaysRemaining: 0, isVerified: false, cacheAction: "none" };
     }
-
-    return { plan, userId, trialActive, trialExpired, trialDaysRemaining };
+    return { plan, userId, trialActive, trialExpired, trialDaysRemaining, isVerified, cacheAction: "plan" };
   } catch {
-    return { plan: "free", userId: null, trialActive: false, trialExpired: false, trialDaysRemaining: 0 };
+    return { plan: "free", userId: null, trialActive: false, trialExpired: false, trialDaysRemaining: 0, isVerified: false, cacheAction: "none" };
   }
 }
 
-export function usePlan(): PlanState {
+export function usePlan(expectedOwner?: string): PlanState & { refresh: () => Promise<void> } {
   const [state, setState] = useState<PlanState>(() => {
     // Synchronous initial state — can't call async here.
     // We read from localStorage immediately for a fast first paint,
@@ -112,33 +116,32 @@ export function usePlan(): PlanState {
     return DEFAULT_STATE;
   });
 
+  const epoch = useRef(0);
+  const mounted = useRef(false);
   const refresh = useCallback(async () => {
-    const applyPlan = ({ plan, userId, trialActive, trialExpired, trialDaysRemaining }: { plan: Plan; userId: string | null; trialActive: boolean; trialExpired: boolean; trialDaysRemaining: number }) => {
-      cachedUserId = userId;
-      cachedPlan = plan;
-      setState({
-        plan,
-        limits: PLAN_LIMITS[plan],
-        isLoading: false,
-        userId,
-        trialActive,
-        trialExpired,
-        trialDaysRemaining,
-      });
-    };
-
-    try {
-      const result = await fetchPlanFromServer();
-      applyPlan(result);
-    } catch {
-      setState(s => ({ ...s, isLoading: false, trialActive: false, trialExpired: false, trialDaysRemaining: 0 }));
+    const id = ++epoch.current;
+    setState(s => ({ ...s, isVerified: false, isVerifying: true }));
+    const result = await fetchPlanFromServer(expectedOwner);
+    if (!mounted.current || id !== epoch.current) return;
+    const { plan, userId, trialActive, trialExpired, trialDaysRemaining, isVerified, cacheAction } = result;
+    cachedUserId = userId;
+    cachedPlan = plan;
+    if (typeof window !== "undefined") {
+      if (cacheAction === "plan" && userId) {
+        storage.onSignIn(userId);
+        storage.setPlan(plan);
+      } else if (cacheAction === "signout") {
+        storage.onSignOut();
+      }
     }
-
-    return;
-  }, []);
+    setState({ plan, limits: PLAN_LIMITS[plan], isLoading: false, isVerified, isVerifying: false,
+      userId, trialActive, trialExpired, trialDaysRemaining });
+  }, [expectedOwner]);
 
   useEffect(() => {
+    mounted.current = true;
     void refresh();
+    return () => { mounted.current = false; ++epoch.current; };
   }, [refresh]);
 
   useEffect(() => {
@@ -155,7 +158,7 @@ export function usePlan(): PlanState {
     };
   }, [refresh]);
 
-  return state;
+  return { ...state, refresh };
 }
 
 // ── Per-user AI message tracking ────────────────────────────────────────────

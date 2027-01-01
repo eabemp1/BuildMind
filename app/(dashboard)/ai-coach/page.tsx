@@ -26,6 +26,7 @@ import { matchNavigation, parseReplyLinks } from "@/lib/coachNavigation";
 import type { CoachActionResult } from "@/lib/coachActions/types";
 import { ProposalCard } from "@/components/coach/ProposalCard";
 import type { ProposalCard as ProposalCardData } from "@/lib/coachWrites/server";
+import { getCoachViewportHeight } from "@/components/coach/coachViewport";
 
 type ChatMessage = {
   id: string;
@@ -86,18 +87,6 @@ function ThinkingDots() {
 
 function hasHistoryGlobal(o?: { completedTasks?: number; daysSinceLastReflection?: number | null } | null) {
   return (o?.completedTasks ?? 0) > 0 || o?.daysSinceLastReflection != null;
-}
-
-function useIsMobile() {
-  const [isMobile, setIsMobile] = useState(false);
-  useEffect(() => {
-    const query = window.matchMedia("(max-width: 767px)");
-    const update = () => setIsMobile(query.matches);
-    update();
-    query.addEventListener("change", update);
-    return () => query.removeEventListener("change", update);
-  }, []);
-  return isMobile;
 }
 
 function MessageBubble({ msg, projectId, onDraft, onOpen, onRunChip }: { msg: ChatMessage; projectId: string; onDraft: (what: string) => void; onOpen: (href: string) => void; onRunChip: (chip: CoachActionChip) => void }) {
@@ -224,7 +213,6 @@ function MessageBubble({ msg, projectId, onDraft, onOpen, onRunChip }: { msg: Ch
 
 function AICoachPageInner() {
   const router = useRouter();
-  const isMobile = useIsMobile();
   const { plan, isLoading: planLoading } = usePlan();
   const { showLimitModal } = useLimitModal();
   const { data: summaries = [], isLoading: summariesLoading } = useProjectSummariesQuery();
@@ -243,8 +231,10 @@ function AICoachPageInner() {
   const [showAllActions, setShowAllActions] = useState(false);
   const [activity, setActivity] = useState<{ projectId: string; events: Array<{ label: string; occurredAt: string }> } | null>(null);
   const activityEvents = activity && activity.projectId === activeProject?.id ? activity.events : [];
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const conversationRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const [coachHeight, setCoachHeight] = useState<number | null>(null);
 
   // FIX (checklist item): this used to call computeStartupScore(activeProject)
   // directly, without xp/streak — the same score displayed on Today/Overview
@@ -279,7 +269,46 @@ function AICoachPageInner() {
       }
     }).catch(() => {});
   }, []);
-  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages]);
+  // Bound only this chat surface to its existing scroll container. The
+  // composer is a normal flex sibling, never a layer over the conversation.
+  useEffect(() => {
+    const container = panelRef.current?.closest("main");
+    if (!container) return;
+    const viewport = window.visualViewport;
+    const measure = () => {
+      const rect = container.getBoundingClientRect();
+      const style = window.getComputedStyle(container);
+      const height = getCoachViewportHeight({
+        containerTop: rect.top, containerBottom: rect.bottom, containerHeight: container.clientHeight,
+        viewportTop: viewport?.offsetTop ?? 0, viewportHeight: viewport?.height ?? window.innerHeight,
+        paddingTop: parseFloat(style.paddingTop) || 0, paddingBottom: parseFloat(style.paddingBottom) || 0,
+      });
+      setCoachHeight(previous => previous === height ? previous : height);
+    };
+    measure();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    observer?.observe(container);
+    window.addEventListener("resize", measure);
+    viewport?.addEventListener("resize", measure);
+    viewport?.addEventListener("scroll", measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+      viewport?.removeEventListener("resize", measure);
+      viewport?.removeEventListener("scroll", measure);
+    };
+  }, [activeProject?.id, summariesLoading]);
+
+  useEffect(() => {
+    const conversation = conversationRef.current;
+    if (conversation) conversation.scrollTop = messages.length ? conversation.scrollHeight : 0;
+  }, [messages]);
+  useEffect(() => {
+    const textarea = inputRef.current;
+    if (!textarea) return;
+    textarea.style.height = "auto";
+    textarea.style.height = Math.min(textarea.scrollHeight, 180) + "px";
+  }, [input, scopeKey]);
   useEffect(() => { setInput(""); setLoading(false); setNotice(""); }, [scopeKey]);
 
   // Real recent activity for the active project — same activity_log-backed
@@ -467,7 +496,7 @@ function AICoachPageInner() {
   );
 
   return (
-    <div className="relative mx-auto flex w-full max-w-[860px] flex-col" style={{ minHeight: isMobile ? "calc(100dvh - 120px)" : "calc(100vh - 80px)", height: isMobile ? "auto" : "calc(100vh - 80px)" }}>
+    <div ref={panelRef} className="relative mx-auto flex h-[calc(100dvh-110px)] min-h-[280px] w-full min-w-0 max-w-[860px] flex-col sm:h-[calc(100dvh-142px)]" style={coachHeight === null ? undefined : { height: coachHeight }}>
 
       {/* Slim header: the conversation is the page */}
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-3 py-2.5 sm:gap-3 sm:px-2 sm:py-3">
@@ -518,9 +547,10 @@ function AICoachPageInner() {
       )}
 
       {/* Conversation */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 sm:px-2" style={{ scrollbarWidth: "thin" }}>
+      <div ref={conversationRef} role="region" aria-label="Coach conversation" tabIndex={0}
+        className="min-h-[72px] min-w-0 flex-1 overflow-y-auto overscroll-contain px-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--bm-intel-bd)] sm:px-2" style={{ scrollbarWidth: "thin" }}>
         {messages.length === 0 ? (
-          <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3 }} className="mx-auto flex h-full max-w-[680px] flex-col justify-center py-8">
+          <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3 }} className="mx-auto flex min-h-full max-w-[680px] flex-col justify-start py-4 sm:justify-center sm:py-8">
             <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-2xl sm:mb-5 sm:h-12 sm:w-12 border border-[var(--bm-intel-bd)] bg-[var(--bm-intel-dim)]">
               <Sparkles size={22} color="var(--bm-intel2)" />
             </div>
@@ -536,7 +566,7 @@ function AICoachPageInner() {
             </p>
             <div className="mt-5 grid gap-2 sm:mt-7 sm:grid-cols-2 sm:gap-2.5">
               {QUICK_PROMPTS.slice(0, 4).map(p => (
-                <button key={p} onClick={() => sendMessage(p)}
+                <button key={p} type="button" onClick={() => sendMessage(p)}
                   className="group flex min-h-[56px] cursor-pointer items-start justify-between gap-3 rounded-[14px] border border-[var(--bm-border)] bg-[var(--bm-bg2)] p-3 text-left text-[13.5px] leading-snug sm:min-h-[72px] sm:rounded-[16px] sm:p-4 sm:text-[14.5px] text-[var(--bm-text2)] transition-colors hover:border-[var(--bm-intel-bd)] hover:text-[var(--bm-text)]">
                   <span>{p}</span>
                   <ArrowUpRight size={16} className="mt-0.5 shrink-0 text-[var(--bm-text4)] group-hover:text-[var(--bm-intel2)]" />
@@ -549,15 +579,21 @@ function AICoachPageInner() {
             {messages.map(msg => <MessageBubble key={msg.id} msg={msg} projectId={activeProject?.id ?? ""} onDraft={(what) => sendMessage(`Help me do this now: ${what}. Break it into the first two concrete moves, and draft any message or text I need.`)} onOpen={(href) => router.push(href)} onRunChip={(chip) => sendMessage(chip.label, { action: { id: chip.id, params: chip.params } })} />)}
           </div>
         )}
-        <div ref={bottomRef} />
       </div>
 
       {/* Composer */}
-      <div className="sticky bottom-0 shrink-0 bg-gradient-to-t from-[var(--bm-bg)] from-70% to-transparent px-3 pb-3 pt-4 sm:px-2 sm:pb-4">
+      <div role="group" aria-label="Coach message composer" className="shrink-0 border-t border-[var(--bm-border)] bg-[var(--bm-bg)] px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2.5 sm:px-2 sm:pb-4 sm:pt-4">
         <div className="mx-auto max-w-[760px]">
           {plan === "free" && <div className="mb-2"><AIUsageBadge /></div>}
           {lowOnMessages && <div className="mb-2 text-[13px] text-[var(--bm-amber)]">Last coaching message for today.</div>}
-          <div className="mb-2.5 flex max-h-[32vh] flex-wrap items-center gap-2 overflow-y-auto pb-1" aria-label="Coach quick actions">
+          <div className="mb-2.5">
+            <button type="button" aria-expanded={showAllActions} aria-controls="coach-quick-action-list" onClick={() => setShowAllActions(v => !v)}
+              className="bm-readable-control inline-flex w-full cursor-pointer items-center justify-between gap-2 rounded-full border border-[var(--bm-border2)] bg-transparent px-3 py-1.5 text-left text-[var(--text-sm)] text-[var(--bm-text2)] sm:hidden">
+              <span className="flex items-center gap-1.5"><Zap size={13} color="var(--bm-intel)" />{showAllActions ? "Hide quick actions" : `Quick actions (${COACH_ACTION_CHIPS.length})`}</span>
+              <ChevronRight size={14} className={showAllActions ? "rotate-90" : ""} />
+            </button>
+            <div id="coach-quick-action-list" role="group" aria-label="Coach quick actions"
+              className={`${showAllActions ? "mt-2 flex" : "hidden sm:flex"} max-h-[min(24dvh,10rem)] flex-wrap items-center gap-2 overflow-y-auto overscroll-contain pb-1 sm:mt-0 sm:max-h-[32vh]`}>
             {(showAllActions ? COACH_ACTION_CHIPS : COACH_ACTION_CHIPS.slice(0, 2)).map(chip => (
               <button key={chip.label} type="button" disabled={loading}
                 onClick={() => sendMessage(chip.label, { action: { id: chip.id, params: chip.params } })}
@@ -567,18 +603,19 @@ function AICoachPageInner() {
                 {plan === "free" && chip.id === "draw_execution_intelligence" && <span className="rounded-full border border-[var(--bm-border2)] px-1.5 text-[10px] text-[var(--bm-text3)]">Builder</span>}
               </button>
             ))}
-            <button type="button" aria-expanded={showAllActions} onClick={() => setShowAllActions(v => !v)} className="bm-readable-control rounded-full border border-[var(--bm-border2)] bg-transparent px-3 py-1.5 text-[var(--text-sm)] text-[var(--bm-text2)]">
+            <button type="button" aria-expanded={showAllActions} aria-controls="coach-quick-action-list" onClick={() => setShowAllActions(v => !v)} className="bm-readable-control hidden rounded-full sm:inline-flex border border-[var(--bm-border2)] bg-transparent px-3 py-1.5 text-[var(--text-sm)] text-[var(--bm-text2)]">
               {showAllActions ? "Fewer actions" : `More actions (${COACH_ACTION_CHIPS.length - 2})`}
             </button>
+            </div>
           </div>
           {notice && <p role="alert" className="text-[13px] text-[var(--bm-text)]">{notice}</p>}
           <div className="flex items-end gap-3 rounded-[22px] border border-[var(--bm-border2)] bg-[var(--bm-bg2)] py-2 pl-4 pr-2 sm:rounded-[24px] sm:py-3 sm:pl-5 sm:pr-3 shadow-[0_8px_30px_rgba(0,0,0,0.25)] transition-colors focus-within:border-[var(--bm-accent-bd)]">
             <textarea ref={inputRef} value={input}
-              onChange={e => { setInput(e.target.value); const el = e.currentTarget; el.style.height = "auto"; el.style.height = Math.min(el.scrollHeight, 180) + "px"; }}
-              onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); } }}
+              onChange={e => setInput(e.target.value)}
+              onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); sendMessage(); } }}
               placeholder="Ask anything about your startup" aria-label="Message the coach" rows={1} disabled={loading}
-              className="max-h-[180px] min-h-[28px] min-w-0 flex-1 resize-none border-0 bg-transparent py-1 text-[16px] leading-[1.6] text-[var(--bm-text)] outline-none placeholder:text-[var(--bm-text4)]" />
-            <motion.button whileTap={{ scale: 0.94 }} onClick={() => sendMessage()} aria-label="Send message"
+              className="max-h-[min(180px,30dvh)] min-h-[28px] min-w-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent py-1 text-[16px] leading-[1.6] text-[var(--bm-text)] outline-none placeholder:text-[var(--bm-text4)]" />
+            <motion.button type="button" whileTap={{ scale: 0.94 }} onClick={() => sendMessage()} aria-label="Send message"
               disabled={!input.trim() || loading}
               className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-0"
               style={{ background: !input.trim() || loading ? "var(--bm-bg4)" : "var(--bm-accent)", color: !input.trim() || loading ? "var(--bm-text3)" : "#15130a", cursor: !input.trim() || loading ? "not-allowed" : "pointer" }}>

@@ -1,6 +1,9 @@
 "use client";
 
-import MirrorSummary from "@/components/founder-mirror/MirrorSummary";
+import MirrorSummary, { createMirrorSummarySession, type MirrorSummarySession } from "@/components/founder-mirror/MirrorSummary";
+import { createClient } from "@/lib/supabase/client";
+import { storage } from "@/lib/storage";
+import { selectActiveProject, useActiveProjectId, useProjectSummariesQuery } from "@/lib/queries";
 import { usePlan } from "@/lib/usePlan";
 import { useEffect, useMemo, useState } from "react";
 import { motion, AnimatePresence, type Variants } from "framer-motion";
@@ -93,8 +96,10 @@ type Skill = {
 
 type MirrorResponse = {
   ok: boolean;
+  scope?: {ownerId:string; projectId:string|null; projectName:string|null};
   gate?: { gated: boolean; realCount: number; needed: number; reason: "test_run" | "too_few" | null };
   data?: {
+    evidence_comparison: {status:"unavailable"|"insufficient"|"compared"; compared:number; differences:string[]; sampleSize:number; excludedUnknown:number; projectName:string|null};
     mirror: {
       beliefs: Belief[];
       skills: Skill[];
@@ -174,6 +179,45 @@ const fadeUp: Variants = {
 };
 
 export default function FounderMirrorPage() {
+  const [owner,setOwner]=useState<string|null>(null);
+  const [checked,setChecked]=useState(false);
+  const [retry,setRetry]=useState(0);
+  useEffect(()=>{
+    const supabase=createClient();
+    let live=true, sequence=0, expected:string|null|undefined;
+    let timer: ReturnType<typeof setTimeout>|undefined;
+    const verify=()=>{
+      const n=++sequence;
+      void supabase.auth.getUser().then(({data,error})=>{
+        if(!live||n!==sequence)return;
+        const id=!error&&data.user&&(expected===undefined||expected===data.user.id)?data.user.id:null;
+        if(id){expected=id;storage.onSignIn(id);}
+        setOwner(id);setChecked(true);
+      }).catch(()=>{if(live&&n===sequence){setOwner(null);setChecked(true);}});
+    };
+    const {data:{subscription}}=supabase.auth.onAuthStateChange((event,session)=>{
+      const next=session?.user?.id??null;
+      if(expected===undefined&&event==="INITIAL_SESSION"){expected=next;return;}
+      if(expected===next)return;
+      expected=next;++sequence;clearTimeout(timer);setOwner(null);setChecked(!next);
+      if(next)timer=setTimeout(verify,0);
+    });
+    verify();
+    return()=>{live=false;++sequence;clearTimeout(timer);subscription.unsubscribe();};
+  },[retry]);
+  if(!owner)return <div className="p-6" role={checked?"alert":"status"}>{checked?<>Could not verify your account. <Button onClick={()=>{setChecked(false);setRetry(n=>n+1);}}>Retry</Button></>:"Checking your account…"}</div>;
+  return <OwnedMirror key={owner} owner={owner}/>;
+}
+function OwnedMirror({owner}:{owner:string}) {
+  const {data:summaries=[],isLoading,isError,refetch}=useProjectSummariesQuery(owner);
+  const [summarySession]=useState(createMirrorSummarySession);
+  const activeProjectId=useActiveProjectId();
+  if(isLoading)return <p className="p-6" role="status">Checking your selected project…</p>;
+  if(isError)return <div className="p-6" role="alert">Could not verify your projects. <Button onClick={()=>void refetch()}>Retry</Button></div>;
+  const project=selectActiveProject(summaries,activeProjectId);
+  return <MirrorView key={project?.id??"account"} owner={owner} projectId={project?.id??null} summarySession={summarySession}/>;
+}
+function MirrorView({owner,projectId,summarySession}:{owner:string;projectId:string|null;summarySession:MirrorSummarySession}) {
   const { plan: userPlan, isLoading: planLoading } = usePlan();
   // Server enforces this too (intelligence-export returns 403); this only decides what to render.
   const reportUnlocked = planLoading || userPlan !== "free";
@@ -197,22 +241,29 @@ export default function FounderMirrorPage() {
   const [view, setView] = useState<"story" | "detail">("story");
   const [correctionDelta, setCorrectionDelta] = useState<{ belief: string; before: number; after: number } | null>(null);
 
-  async function loadMirror() {
+  const [unavailable,setUnavailable]=useState(false);
+  const [retry,setRetry]=useState(0);
+  async function loadMirror(signal?:AbortSignal) {
     try {
-      const response = await fetch("/api/founder-context/mirror", { cache: "no-store" });
-      const json: MirrorResponse = await response.json();
-      setGate(json.gate?.gated ? json.gate : null);
-      return json.data ?? null;
-    } catch {
+      const params=new URLSearchParams({expectedOwner:owner});
+      if(projectId) params.set("projectId",projectId);
+      const response=await fetch(`/api/founder-context/mirror?${params}`,{cache:"no-store",signal});
+      const json:MirrorResponse=await response.json();
+      if(!response.ok||!json.ok||json.scope?.ownerId!==owner||json.scope?.projectId!==projectId||(!json.gate?.gated&&!json.data))throw new Error("unavailable");
+      if(signal?.aborted)return null;
+      setUnavailable(false);setGate(json.gate?.gated?json.gate:null);
+      return json.data??null;
+    }catch{
+      if(!signal?.aborted){setGate(null);setUnavailable(true);}
       return null;
     }
   }
-
-  useEffect(() => {
-    loadMirror()
-      .then((next) => setData(next))
-      .finally(() => setLoading(false));
-  }, []);
+  useEffect(()=>{
+    const controller=new AbortController();
+    setLoading(true);
+    loadMirror(controller.signal).then(next=>{if(!controller.signal.aborted)setData(next);}).finally(()=>{if(!controller.signal.aborted)setLoading(false);});
+    return()=>controller.abort();
+  },[retry,owner,projectId]);
 
   async function submitCorrection() {
     const text = correction.trim();
@@ -329,20 +380,27 @@ export default function FounderMirrorPage() {
     );
   }
 
-  if (!data) {
+  if (unavailable || !data) {
     return (
       <div className="mx-auto max-w-[1120px] px-3 py-7 sm:px-6">
         <EmptyState
           icon={Eye}
-          title="Founder Mirror is still calibrating"
-          body="It's waiting for enough observed activity — tasks, reflections, and outcomes — to form a model worth trusting. Keep working in BuildMind and this page will fill in on its own."
+          title="Founder Mirror is temporarily unavailable"
+          body="We could not verify your saved evidence right now. This is not a lack of progress."
         />
+        <Button onClick={()=>setRetry(n=>n+1)}>Retry</Button>
       </div>
     );
   }
 
   const { mirror, relationship_chain: chain, relationship_graph_summary: graphSummary, relationship_graph: graph, behavioral } = data;
 
+  const comparison=data.evidence_comparison;
+  const evidenceNotice=<div className="my-3 rounded-xl border border-[var(--bm-border)] p-3 text-[13px] leading-relaxed text-[var(--bm-text2)]">
+    <strong>{comparison.projectName??"Account"} · {comparison.sampleSize} recorded action outcomes in the last 30 days</strong>
+    <p>Both execution views use the same project-scoped reports. {comparison.status==="compared"?`${comparison.compared} comparable categories; ${comparison.differences.length} count disagreements.`:comparison.status==="insufficient"?"Not enough comparable categories yet.":"The comparison is unavailable."} {comparison.excludedUnknown>0?`${comparison.excludedUnknown} ${comparison.excludedUnknown===1?"report had":"reports had"} no explicit comparable action outcome. `:""}These are founder reports, not proof of business results. Account-wide context and learned beliefs remain separate hypotheses.</p>
+    {comparison.differences.map(line=><p key={line} className="mt-2">{line}</p>)}
+  </div>;
   const viewToggle = (
     <div role="tablist" aria-label="Founder Mirror view" className="inline-flex rounded-full border border-[var(--bm-border)] bg-[var(--bm-bg2)] p-0.5 text-xs">
       {(["story", "detail"] as const).map((v) => (
@@ -367,7 +425,8 @@ export default function FounderMirrorPage() {
           <div className="font-[Syne] text-[15px] font-bold text-[var(--bm-text)]">Founder Mirror</div>
           {viewToggle}
         </div>
-        <MirrorSummary mirror={mirror} />
+        {evidenceNotice}
+        <MirrorSummary mirror={mirror} projectId={projectId} session={summarySession} />
         <MirrorStory
           mirror={mirror}
           behavioral={behavioral}
@@ -399,6 +458,7 @@ export default function FounderMirrorPage() {
         />
       </motion.div>
 
+      {evidenceNotice}
       {/* ── Hero ─────────────────────────────────────────────────────────── */}
       <motion.div initial="hidden" animate="show" variants={fadeUp} custom={1} className="mt-5">
         <Card
@@ -408,7 +468,7 @@ export default function FounderMirrorPage() {
         >
           <div className="flex flex-wrap items-center gap-6 p-5 sm:p-7">
             <div className="flex shrink-0 flex-col items-center gap-2.5">
-              <ScoreRing value={accuracy ?? 0} size={104} gradient showLabel />
+              {accuracy == null ? <div className="flex h-[104px] w-[104px] items-center justify-center rounded-full border-4 border-[var(--bm-border)] text-xs font-semibold text-[var(--bm-text3)]" aria-label="Accuracy not yet scored">Not scored</div> : <ScoreRing value={accuracy} size={104} gradient showLabel />}
               {modelStatus && (
                 <Badge variant="intel" size="sm" dot style={{ color: modelStatus.color }}>
                   {modelStatus.label}
@@ -471,11 +531,11 @@ export default function FounderMirrorPage() {
                 <p className="mt-1 text-[13px] leading-relaxed text-[var(--bm-text2)]">{behavioral.archetype.tagline}</p>
                 <div className="mt-3 grid gap-2 sm:grid-cols-2">
                   <div className="rounded-[var(--r-md)] border border-[var(--bm-border)] bg-[var(--bm-bg3)] p-2.5">
-                    <Eyebrow color="var(--bm-green)">Strength</Eyebrow>
+                    <Eyebrow color="var(--bm-green)">Reported strength</Eyebrow>
                     <p className="mt-1 text-[12px] leading-relaxed text-[var(--bm-text3)]">{behavioral.archetype.strength}</p>
                   </div>
                   <div className="rounded-[var(--r-md)] border border-[var(--bm-border)] bg-[var(--bm-bg3)] p-2.5">
-                    <Eyebrow color="var(--bm-amber)">Blind spot</Eyebrow>
+                    <Eyebrow color="var(--bm-amber)">Lower completion</Eyebrow>
                     <p className="mt-1 text-[12px] leading-relaxed text-[var(--bm-text3)]">{behavioral.archetype.blindSpot}</p>
                   </div>
                 </div>

@@ -211,7 +211,7 @@ function buildSlides(p: MirrorStoryProps, replay: () => void): Slide[] {
           <Reveal i={1}><Headline size={54}>{a.name}</Headline></Reveal>
           <Reveal i={2}><p style={body}>{a.tagline}</p></Reveal>
           <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))", marginTop: 6 }}>
-            {[{ t: "Strength", c: "var(--bm-green)", s: a.strength }, { t: "Blind spot", c: "var(--bm-amber)", s: a.blindSpot }].map((x, i) => (
+            {[{ t: "Reported strength", c: "var(--bm-green)", s: a.strength }, { t: "Lower completion", c: "var(--bm-amber)", s: a.blindSpot }].map((x, i) => (
               <motion.div key={x.t}
                 initial={{ opacity: 0, x: i === 0 ? -40 : 40 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.8, delay: 0.7 + i * 0.15, ease: EASE }}
                 style={{ padding: 16, borderRadius: 16, border: `1px solid color-mix(in srgb, ${x.c} 35%, transparent)`, background: `color-mix(in srgb, ${x.c} 9%, transparent)` }}>
