@@ -238,7 +238,7 @@ export default function WorkApp({ missionPreview = false, outcomePilotEnabled = 
   if (accountBlocked) return <div role="status" style={{ ...muted, padding: 24 }}>Your account session changed or could not be verified. Reload Work to continue.</div>;
   const home = view.name === "catalog";
   return (
-    <div style={{ maxWidth: 760, gridTemplateColumns: "minmax(0,1fr)", margin: "0 auto", padding: "24px 16px 72px", display: "grid", gap: 20 }}>
+    <div style={{ maxWidth: home && tab === "missions" ? 1240 : 760, gridTemplateColumns: "minmax(0,1fr)", margin: "0 auto", padding: home && tab === "missions" ? "4px 2px 64px" : "24px 16px 72px", display: "grid", gap: 20 }}>
       <style>{WORK_CSS}</style>
       {home && (
         <header style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>

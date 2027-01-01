@@ -14,7 +14,8 @@ const labels = {
 };
 const scenarios = { normal: "Saved sources", missing: "Missing sources", error: "Read failed", offline: "Offline", expired: "Expired test" };
 
-function Session({ sample, entries, onFind }: Props & { sample: Sample }) {
+function Session({ sample, entries, onFind, switchExample }: Props & { sample: Sample; switchExample: (index: number) => void }) {
+  const [expanded, setExpanded] = React.useState(false);
   const [audience, setAudience] = React.useState<string>(sample.audience);
   const [channel, setChannel] = React.useState<Channel>("email");
   const [consent, setConsent] = React.useState(false);
@@ -74,6 +75,7 @@ function Session({ sample, entries, onFind }: Props & { sample: Sample }) {
   }
   function restart() {
     if (!current || !terminal || blocked) return;
+    setExpanded(false);
     setHistory([current, ...history]);
     setCurrent(undefined);
     setScenario("normal");
@@ -81,7 +83,10 @@ function Session({ sample, entries, onFind }: Props & { sample: Sample }) {
     focus();
   }
 
+  const editing = state === "ready_for_review" && !blocked && !paused && !confirm;
+  const wide = expanded && editing;
   return <div className="mi">
+    <div className="mi-layout" data-focus={wide}>
     <section className="mi-hero mi-stack" aria-labelledby="mi-title">
       <div className="mi-row mi-ends">
         <span className="mi-tag" role="status">{status}</span>
@@ -96,7 +101,7 @@ function Session({ sample, entries, onFind }: Props & { sample: Sample }) {
       </div>}
       <div hidden={blocked}>
         {!view ? <div className="mi-stack">
-          <p>Choose a prospect, edit a message and leave with four interview questions. You decide who to contact.</p>
+          <p>Who would you like to learn from? You decide who to contact.</p>
           <div className="mi-fields">
             <label>Target audience
               <input maxLength={160} value={audience} onChange={e => { setAudience(e.target.value); setConsent(false); }} />
@@ -126,6 +131,9 @@ function Session({ sample, entries, onFind }: Props & { sample: Sample }) {
               scenario === "missing" ? show("needs_input", "No suitable sourced records.") :
               scenario === "expired" ? show("expired", "The sample time limit elapsed.") :
               show("ready_for_review", "Two sample prospects, message drafts and an interview kit prepared.")}>Show sample result</button>}
+            {editing && <button type="button" aria-pressed={wide} onClick={() => setExpanded(!wide)}>
+              {wide ? "Show mission plan" : "Focus on draft"}
+            </button>}
             <button type="button" disabled={confirm} onClick={togglePause}>{paused ? "Resume" : "Pause"}</button>
             <button type="button" disabled={confirm} onClick={() => setConfirm(true)}>Cancel mission</button>
           </div>}
@@ -137,10 +145,6 @@ function Session({ sample, entries, onFind }: Props & { sample: Sample }) {
             </div>
           </div>}
           {paused && <p>Resume when you’re ready. Your edits are still here.</p>}
-          <details className="mi-line">
-            <summary>Activity · {current?.activity.length} events</summary>
-            <ol>{current?.activity.map((event, i) => <li key={i}>{event}</li>)}</ol>
-          </details>
           <div hidden={paused || confirm}>
             {state === "ready_for_review" && packet?.candidates.length && packet.state === state ?
               <Review packet={packet} onReview={choice => show("reviewed", "Example approved for manual use.", choice)} /> : null}
@@ -152,7 +156,31 @@ function Session({ sample, entries, onFind }: Props & { sample: Sample }) {
         </div>}
       </div>
     </section>
-    <MissionTools entries={entries} onFind={onFind} />
+    <aside aria-label="Mission plan" hidden={wide}>
+      <div className="mi-stack">
+        {!blocked && <section className="mi-hero mi-stack">
+          <span className="mi-tag">Mission plan</span>
+          <h3>{!state ? "What you’ll leave with" : terminal ? labels[state] : paused ? "On hold" : "Your next step"}</h3>
+          {!state ? <ol className="mi-plan">
+            <li><strong>Two sample prospects</strong><p>Check where each lead came from.</p></li>
+            <li><strong>A message in your voice</strong><p>Choose a {channels[channel]} draft and make it yours.</p></li>
+            <li><strong>Four interview questions</strong><p>Ask about a real experience.</p></li>
+          </ol> : <p>{paused ? "Resume to continue with your edits." :
+            state === "queued" ? "Preview how Work checks the saved sources." :
+            state === "running" ? "Inspect the sample result before deciding what to use." :
+            state === "needs_input" ? "Choose a sample with a source before trying again." :
+            state === "ready_for_review" ? "Check the source and edit the draft. Approval stays in this preview." :
+            state === "reviewed" ? current?.evidence === "receipt" ? "Use the interview kit to follow up on the sample reply." :
+            current?.evidence ? "Wait for evidence of a reply." : "Review permission before any contact." :
+            "Start again with a fresh scope when ready."}</p>}
+          {current && <>
+            <small>{current.activity[current.activity.length - 1]}</small>
+          <details className="mi-line">
+            <summary>Activity · {current?.activity.length} events</summary>
+            <ol>{current?.activity.map((event, i) => <li key={i}>{event}</li>)}</ol>
+          </details>
+          </>}
+        </section>}
     <details className="wk-list">
       <summary>Mission history · {history.length + (terminal ? 1 : 0)}</summary>
       <div className="mi-body">
@@ -166,9 +194,20 @@ function Session({ sample, entries, onFind }: Props & { sample: Sample }) {
           </details>)}
       </div>
     </details>
+      </div>
+    </aside>
+    </div>
+    {!wide && <MissionTools entries={entries} onFind={onFind} />}
     <details className="wk-list" ref={settings}>
       <summary>Sample conditions</summary>
       <div className="mi-body">
+    <label>Sample founder
+      <select aria-label="Sample founder" value={samples.indexOf(sample)} onChange={e => {
+        if (window.confirm("Switch examples? This clears all local edits and mission history.")) switchExample(Number(e.target.value));
+      }}>
+        {samples.map((s,i) => <option key={s.project} value={i}>{s.founder} · {s.project}</option>)}
+      </select>
+    </label>
         <label>Example source state
           <select aria-label="Example source state" disabled={!!view} value={scenario} onChange={e => { setScenario(e.target.value as keyof typeof scenarios); setConsent(false); }}>
             {Object.entries(scenarios).map(([key, value]) => <option value={key} key={key}>{value}</option>)}
@@ -182,14 +221,5 @@ function Session({ sample, entries, onFind }: Props & { sample: Sample }) {
 
 export default function MissionPreview(props: Props) {
   const [index, setIndex] = React.useState(0);
-  return <div className="mi">
-    <Session key={index} {...props} sample={samples[index]} />
-    <label>Sample founder
-      <select aria-label="Sample founder" value={index} onChange={e => {
-        if (window.confirm("Switch examples? This clears all local edits and mission history.")) setIndex(Number(e.target.value));
-      }}>
-        {samples.map((s,i) => <option key={s.project} value={i}>{s.founder} · {s.project}</option>)}
-      </select>
-    </label>
-  </div>;
+  return <Session key={index} {...props} sample={samples[index]} switchExample={setIndex} />;
 }

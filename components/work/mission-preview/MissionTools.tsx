@@ -33,6 +33,7 @@ export default function MissionTools({ entries, onFind }: { entries: CatalogEntr
     <div className="mi-body">
       <input type="search" placeholder="Search tools" aria-label="Search mission tools" value={search} onChange={e => setSearch(e.target.value)} />
       <p role="status">{matches.length} tools · Only the first-customer preview is available. All other missions are unavailable.</p>
+      <div className="mi-categories">
       {GROUP_ORDER.map(group => {
         const list = matches.filter(entry => entry.group === group);
         if (!list.length) return null;
@@ -52,6 +53,7 @@ export default function MissionTools({ entries, onFind }: { entries: CatalogEntr
           </details>)}
         </details>;
       })}
+      </div>
     </div>
   </details>;
 }

@@ -43,3 +43,21 @@
   .wk-tabs.mi-tabs{flex-wrap:wrap}
   .mi-tabs .wk-tab{padding:8px 10px}
 }
+
+.mi {container-type:inline-size}
+.mi-layout{display:grid;grid-template-columns:minmax(0,1fr);align-items:start;gap:16px}
+.mi .mi-plan{list-style:none;padding:0;counter-reset:plan}
+.mi .mi-plan li{position:relative;padding-left:38px;counter-increment:plan}
+.mi .mi-plan li+li{margin-top:18px}
+.mi .mi-plan li::before{content:counter(plan);position:absolute;left:0;top:1px;display:grid;place-items:center;border-radius:50%;width:26px;height:26px;background:var(--bm-accent-dim);color:var(--bm-accent-text);font-weight:700;font-size:13px}
+.mi-categories{display:grid;gap:14px;align-items:start}
+.mi-layout aside,.mi-categories>*{min-width:0}
+.mi-layout aside[hidden]{display:none}
+@container(min-width: 640px){
+  .mi-categories{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@container(min-width: 900px){
+  .mi-layout:not([data-focus="true"]){grid-template-columns:minmax(0,2fr) minmax(292px,1fr);gap:22px}
+  .mi-categories{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .mi-layout[data-focus="true"] textarea{min-height:210px}
+}

@@ -58,6 +58,12 @@ async function check(width, height) {
     await tab("Missions").waitFor();
     await field("Target audience").waitFor();
     await page.getByRole("tab",{name:"Missions"}).evaluate(el => el.focus());
+    const hero = page.locator(".mi-layout > section");
+    const plan = page.getByRole("complementary",{name:"Mission plan"});
+    const box = await hero.boundingBox(), side = await plan.boundingBox();
+    if (width === 1440) assert.ok(side.x > box.x + box.width && side.x + side.width - box.x > 1050);
+    else assert.ok(side.y >= box.y + box.height - 1);
+    console.log("PASS layout",width,Math.round(box.width),Math.round(side.width));
     await shot("start");
     assert.ok(await button("Start mission preview").isDisabled());
     await tab("Missions").press("ArrowRight");
@@ -97,6 +103,12 @@ async function check(width, height) {
     const message = field("Short message");
     const draft = "Hello Pine Goods, how did you handle your last restock?";
     await message.fill(draft);
+    await click("Focus on draft");
+    assert.ok(!await plan.isVisible());
+    assert.equal(await message.inputValue(),draft);
+    await shot("focus");
+    await click("Show mission plan");
+    assert.ok(await plan.isVisible());
     await click("Copy message");
     await see("Copied");
     assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),draft);
@@ -158,6 +170,7 @@ async function check(width, height) {
     await click("Plan another mission");
     await summary("Mission history · 3").waitFor();
     page.once("dialog", d=>d.accept());
+    await summary("Sample conditions").click();
     await field("Sample founder").selectOption("1");
     await summary("Mission history · 0").waitFor();
     await begin();
@@ -173,5 +186,5 @@ async function check(width, height) {
   } finally { await context.close(); }
 }
 try {
-  for (const [width,height] of [[1440,960],[390,844],[320,720]]) await check(width,height);
+  for (const [width,height] of [[1440,960],[820,1024],[390,844],[320,720]]) await check(width,height);
 } finally { await browser.close(); }
