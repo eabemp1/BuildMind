@@ -17,6 +17,7 @@
  *   action_logs     → completion rates, override reasons
  */
 
+import "./patterns-layout.css";
 import { daysSinceActive } from "@/lib/streak";
 import { useEffect, useState, useCallback } from "react";
 import { motion } from "framer-motion";
@@ -492,7 +493,7 @@ export default function InsightsPage() {
   );
 
   return (
-    <div style={{ maxWidth: 700, margin: "0 auto", padding: "32px 20px 48px" }}>
+    <div className="patterns-page">
       <style>{`
         @keyframes bm-shimmer {
           0%   { background-position: -200% 0; }
@@ -551,7 +552,7 @@ export default function InsightsPage() {
       )}
 
       {loading && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <div className="patterns-grid">
           {["Momentum", "Execution", "Patterns"].map(l => (
             <div key={l} style={{
               background: "var(--bm-bg2)", border: "1px solid var(--bm-border)",
@@ -578,7 +579,7 @@ export default function InsightsPage() {
       )}
 
       {data && !loading && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <div className="patterns-grid">
 
           {/* ── Momentum ─────────────────────────────────────────────────── */}
           {tab === "trends" && (
