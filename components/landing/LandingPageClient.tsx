@@ -829,14 +829,14 @@ function BreakMyStartupSection() {
               Describe your idea. You get the risks that matter most and your first task, on the full Break My Startup page.
             </p>
           </div>
-          <form action="/break" method="get" className="flex flex-col gap-3">
+          <form action="/break" method="get" className="ph-no-capture ph-mask flex flex-col gap-3">
             <label htmlFor="landing-idea" className="sr-only">Describe your startup idea</label>
             <textarea
               id="landing-idea"
               name="idea"
               maxLength={600}
               placeholder="Describe your startup idea: what you're building, who it's for, how you make money..."
-              className="bm-break-textarea h-44 w-full resize-none rounded-[var(--r-xl)] p-4 text-base outline-none transition-all duration-150 sm:h-36 sm:text-sm"
+              className="bm-break-textarea ph-no-capture ph-ignore-input ph-mask h-44 w-full resize-none rounded-[var(--r-xl)] p-4 text-base outline-none transition-all duration-150 sm:h-36 sm:text-sm"
               style={{ background: "var(--glass-bg-light)", border: "1px solid var(--glass-border)", color: "var(--bm-text)", fontFamily: "inherit", backdropFilter: "blur(8px)" }}
             />
             <Button type="submit" size="lg" className="w-full self-start sm:w-auto">
@@ -1003,7 +1003,6 @@ function PricingSection() {
   );
 }
 
-// ── Stats floor — used only if the server/API cannot return live counts ───────
 // ── Main landing page ─────────────────────────────────────────────────────────
 // ── World Canvas — ambient atmosphere layer ───────────────────────────────────
 function WorldCanvas() {
@@ -1349,6 +1348,7 @@ function LandingAestheticLayer() {
         overflow-x: hidden;
 
         /* Glass system */
+        --landing-nav-bg: rgba(9,9,10,0.75);
         --glass-bg:       rgba(12,12,16,0.55);
         --glass-bg-light: rgba(255,255,255,0.038);
         --glass-border:   rgba(255,255,255,0.092);
@@ -1384,6 +1384,7 @@ function LandingAestheticLayer() {
 
       /* ── LIGHT THEME token overrides — sunrise glass instead of dark glass ─── */
       .light-mode .bm-landing-skin {
+        --landing-nav-bg: rgba(255,252,246,0.72);
         --glass-bg:       rgba(255,255,255,0.60);
         --glass-bg-light: rgba(255,255,255,0.55);
         --glass-border:   rgba(120,80,20,0.10);
@@ -1408,6 +1409,12 @@ function LandingAestheticLayer() {
         --gold-border:    rgba(201,162,39,0.32);
         --gold-glow:      rgba(201,162,39,0.18);
       }
+
+      /* The saved theme is applied before React hydrates. Never display the
+         opposite decorative canvas or an unreadable navbar in that interval. */
+      .bm-landing-skin .bm-ambient-light { display: none; }
+      .light-mode .bm-landing-skin .bm-ambient-light { display: block; }
+      .light-mode .bm-landing-skin .bm-ambient-dark { display: none; }
 
       /* ── Global transition base ───────────────────────────────────────────── */
       .bm-landing-skin button,
@@ -2222,13 +2229,15 @@ export default function LandingPageClient() {
       />
 
       {/* ── Ambient atmosphere: dark = deep space, light = sunrise + neural network ── */}
-      {theme === "light" ? <NeuralDawnCanvas /> : <WorldCanvas />}
+      <div className={theme === "light" ? "bm-ambient-light" : "bm-ambient-dark"} aria-hidden="true">
+        {theme === "light" ? <NeuralDawnCanvas /> : <WorldCanvas />}
+      </div>
 
       {/* Navbar */}
       <nav
         className={`sticky top-0 z-50 flex h-16 items-center justify-between gap-3 px-4 sm:px-6${navScrolled ? " bm-nav-scrolled" : ""}`}
         style={{
-          background: theme === "light" ? "rgba(255,252,246,0.72)" : "rgba(9,9,10,0.75)",
+          background: "var(--landing-nav-bg)",
           backdropFilter: "blur(20px) saturate(150%)",
           WebkitBackdropFilter: "blur(20px) saturate(150%)",
           borderBottom: subtleSectionBorder,
@@ -2251,7 +2260,7 @@ export default function LandingPageClient() {
 
         <div className="flex shrink-0 items-center gap-2 sm:gap-3">
           <Link href="/auth/login" className="hidden min-h-9 items-center rounded-md border border-[var(--bm-border2)] px-3 text-sm text-[var(--bm-text2)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 sm:inline-flex">Log in</Link>
-          <Link href="/auth/login?tab=signup" className="inline-flex min-h-9 items-center rounded-md px-3 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2" style={{ background: "var(--bm-accent)", color: "var(--bm-on-accent)" }}>
+          <Link href="/auth/login?tab=signup" className="inline-flex min-h-9 items-center rounded-md border border-[var(--bm-border2)] px-3 text-sm font-medium text-[var(--bm-text)] hover:bg-[var(--bm-bg3)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
             <span className="sm:hidden">Start</span>
             <span className="hidden sm:inline">Get Started →</span>
           </Link>
@@ -2265,26 +2274,26 @@ export default function LandingPageClient() {
           <div className="bm-hero-window-glow-line" />
           <div className="relative z-[3] grid w-full min-w-0 items-center gap-7 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:gap-10 xl:gap-14">
             {/* SSR-first: no opacity/visibility gates, no API-dependent text. */}
-            <div className="flex min-w-0 flex-col gap-4 sm:gap-5">
+            <div className="flex min-w-0 flex-col gap-3 sm:gap-5">
               <span className="bm-hero-badge self-start">For solo founders</span>
 
-              <h1 id="landing-hero-title" className="m-0" style={{ fontSize: "clamp(2rem,4vw,3.65rem)", fontWeight: 800, lineHeight: 1.06, letterSpacing: "-0.035em", color: "var(--bm-text)" }}>
+              <h1 id="landing-hero-title" className="m-0" style={{ fontSize: "clamp(1.875rem,4vw,3.65rem)", fontWeight: 800, lineHeight: 1.06, letterSpacing: "-0.035em", color: "var(--bm-text)" }}>
                 Stuck on your startup?
                 <br />
                 <span className="font-display italic gradient-text">Get one clear task.</span>
               </h1>
 
-              <p className="m-0 max-w-[470px] text-base leading-relaxed text-[var(--bm-text2)] sm:text-lg">
+              <p className="m-0 max-w-[470px] text-[15px] leading-[1.55] text-[var(--bm-text2)] sm:text-lg sm:leading-relaxed">
                 Tell BuildMind your goal: it recommends one task and explains why, prepares drafts, questions or plans, and adapts as you record what happened.
               </p>
 
-              <div className="grid min-w-0 gap-2 min-[360px]:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] sm:flex sm:flex-wrap sm:gap-3">
+              <div className="grid min-w-0 grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] gap-2 sm:flex sm:flex-wrap sm:gap-3">
                 <Link
                   href="/try"
                   className="inline-flex min-h-12 items-center justify-center gap-2 rounded-md px-3 text-center text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bm-text)] sm:px-5"
                   style={{ background: "var(--bm-accent)", color: "var(--bm-on-accent)" }}
                 >
-                  Try interactive demo <ArrowRight size={15} aria-hidden="true" className="shrink-0" />
+                  Try interactive demo <ArrowRight size={15} aria-hidden="true" className="hidden shrink-0 min-[360px]:inline" />
                 </Link>
                 <Link
                   href="/auth/login?tab=signup"
@@ -2294,7 +2303,7 @@ export default function LandingPageClient() {
                   Start free
                 </Link>
               </div>
-              <p className="m-0 text-xs leading-relaxed text-[var(--bm-text3)]">Pick a stage, edit a sample draft and see what to record. No account needed.</p>
+              <p className="m-0 text-xs leading-relaxed text-[var(--bm-text3)]">Pick a stage and edit a sample draft. No account needed.</p>
             </div>
 
             <LandingProductProof />

@@ -51,7 +51,7 @@ async function visit({ width, height, dark, javascript = true, exercise = false 
     await shot.waitFor({state:"visible"});
     await shot.evaluate(img => img.decode());
     assert.ok(await hero.getByText("Actual app · sample project",{exact:true}).isVisible());
-    assert.ok(await hero.getByText("Captured with synthetic data.",{exact:false}).isVisible());
+    assert.ok(await hero.getByText("Captured with synthetic data;",{exact:false}).isVisible());
     assert.equal(await demo.getAttribute("href"),"/try");
     assert.equal(await signup.getAttribute("href"),"/auth/login?tab=signup");
     assert.equal(await demo.locator("button").count(),0);
@@ -64,18 +64,20 @@ async function visit({ width, height, dark, javascript = true, exercise = false 
       const colors=[lum(rgb(getComputedStyle(primary).color)),lum(rgb(getComputedStyle(primary).backgroundColor))].sort((a,b)=>b-a);
       const ir=image.getBoundingClientRect(), dr=primary.getBoundingClientRect();
       return { viewport:innerWidth, scrollWidth:document.documentElement.scrollWidth, imageTop:Math.round(ir.top), imageLeft:Math.round(ir.left), imageRight:Math.round(ir.right), imageHeight:Math.round(ir.height), demoBottom:Math.round(dr.bottom), imageWidth:image.naturalWidth, imageNativeHeight:image.naturalHeight, theme:document.documentElement.className, contrast:(colors[0]+.05)/(colors[1]+.05),
-        fontMedia:document.getElementById("bm-webfonts")?.media, fcp:Math.round(performance.getEntriesByName("first-contentful-paint")[0]?.startTime??0) };
+        navBackground:getComputedStyle(document.querySelector(".bm-landing-skin nav")).backgroundColor, fontMedia:document.getElementById("bm-webfonts")?.media, fcp:Math.round(performance.getEntriesByName("first-contentful-paint")[0]?.startTime??0) };
     });
+    await capture(page,suffix);
     assert.equal(state.scrollWidth,state.viewport);
     assert.equal(state.imageWidth,390);
-    assert.equal(state.imageNativeHeight,720);
+    assert.equal(state.imageNativeHeight,500);
     assert.ok(state.imageLeft>=0 && state.imageRight<=state.viewport);
     assert.ok(state.contrast>=4.5, `CTA contrast ${state.contrast}`);
     assert.ok(state.imageTop < height*.9, `product proof below first viewport: ${state.imageTop}`);
     assert.ok(state.demoBottom < height);
+    if(width<=390) assert.ok(state.imageTop + state.imageHeight*(210/500) < height, `actual task/reason/focus CTA below first viewport: ${JSON.stringify(state)}`);
+    assert.equal(state.navBackground,dark&&javascript?"rgba(9, 9, 10, 0.75)":"rgba(255, 252, 246, 0.72)");
     if(javascript) assert.equal(state.theme.includes("light-mode"),!dark);
     else assert.ok(state.theme.includes("light-mode"));
-    await capture(page,suffix);
     console.log("PASS",suffix,JSON.stringify(state));
     if (exercise) {
       const watch=hero.getByRole("button",{name:"Watch the 30-second demo"});
@@ -95,11 +97,16 @@ async function visit({ width, height, dark, javascript = true, exercise = false 
       await page.keyboard.press("Escape");
       await dialog.waitFor({state:"detached"});
       assert.equal(await watch.evaluate(el=>el===document.activeElement),true);
-      const privateInput=page.getByRole("textbox",{name:"Your startup idea"});
+      const privateInput=page.locator(".html-soft-panel.ph-no-capture").getByRole("textbox",{name:"Your startup idea",exact:true});
       await privateInput.scrollIntoViewIfNeeded();
       await privateInput.fill(marker);
       await privateInput.blur();
       assert.ok(await privateInput.evaluate(el=>el.classList.contains("ph-ignore-input")&&!!el.closest(".ph-no-capture")));
+      const stressInput=page.locator("#landing-idea");
+      await stressInput.scrollIntoViewIfNeeded();
+      await stressInput.fill(marker);
+      await stressInput.blur();
+      assert.ok(await stressInput.evaluate(el=>el.classList.contains("ph-ignore-input")&&!!el.closest(".ph-no-capture")));
       // Do not submit an idea; this test never invokes any live inference.
       await page.waitForTimeout(500);
       await demo.scrollIntoViewIfNeeded();await demo.focus();await demo.press("Enter");

@@ -30,16 +30,18 @@ it("renders the problem, result, both first-value entries and actual product pro
   expect(preview?.querySelector("button")).toBeNull();
   expect(signup?.querySelector("button")).toBeNull();
   expect(proof?.textContent).toContain("Actual app · sample project");
-  expect(proof?.textContent).toContain("Captured with synthetic data.");
+  expect(proof?.textContent).toContain("Captured with synthetic data; cropped to the action area.");
   expect(image?.getAttribute("src")).toBe("/demo/buildmind-today-preview.webp");
   expect(image?.getAttribute("width")).toBe("390");
-  expect(image?.getAttribute("height")).toBe("720");
+  expect(image?.getAttribute("height")).toBe("500");
   expect(image?.getAttribute("fetchPriority")?.toLowerCase()).toBe("high");
   expect(image?.getAttribute("alt")).toContain("interview three independent café owners");
   expect(hero.textContent).not.toContain("Founders signed up");
   expect(hero.textContent).not.toContain("Projects created");
   expect(document.querySelector('input[aria-label="Your startup idea"]')?.classList.contains("ph-ignore-input")).toBe(true);
   expect(document.querySelector('input[aria-label="Your startup idea"]')?.closest(".ph-no-capture")).toBeTruthy();
+  expect(document.querySelector("#landing-idea")?.classList.contains("ph-ignore-input")).toBe(true);
+  expect(document.querySelector("#landing-idea")?.closest(".ph-no-capture")).toBeTruthy();
 });
 
 it("ships the bounded local product capture and retains the public canonical without a stats lookup", () => {

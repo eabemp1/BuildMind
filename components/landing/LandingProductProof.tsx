@@ -1,4 +1,4 @@
-// The image is a real browser capture of Today's compiled UI using an isolated,
+// The image is a real crop of Today's compiled browser UI using an isolated,
 // synthetic project. It is not a live workspace, fabricated traction or a mockup.
 export default function LandingProductProof() {
   return (
@@ -21,11 +21,11 @@ export default function LandingProductProof() {
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src="/demo/buildmind-today-preview.webp"
-            alt="Actual BuildMind Today screen in a synthetic café project: interview three independent café owners, confirm real behavior, then start a 15-minute focus block."
+            alt="Cropped actual BuildMind Today screen in a synthetic café project: interview three independent café owners, confirm real behavior, then start a 15-minute focus block."
             width={390}
-            height={720}
+            height={500}
             loading="eager"
-            fetchPriority="high"
+            {...{ fetchpriority: "high" }}
             decoding="async"
             className="block h-auto w-full"
           />
@@ -43,7 +43,7 @@ export default function LandingProductProof() {
             <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-[var(--bm-accent-text)]">03 · Act</p>
             <p className="m-0">Start the focus block, then record what happens.</p>
           </div>
-          <p className="m-0 text-xs text-[var(--bm-text3)]">Captured with synthetic data. Your own next step depends on your context.</p>
+          <p className="m-0 text-xs text-[var(--bm-text3)]">Captured with synthetic data; cropped to the action area. Your own next step depends on your context.</p>
         </figcaption>
       </div>
     </figure>
