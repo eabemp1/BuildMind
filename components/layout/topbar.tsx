@@ -54,6 +54,7 @@ export default function Topbar({ onToggleSidebar, navOpen = true }: TopbarProps)
   const [open, setOpen] = useState(false);
   const [briefOpen, setBriefOpen] = useState(false);
   const [briefCount, setBriefCount] = useState<number | null>(null);
+  const accountButton = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const initials = useMemo(() => (email ? email.slice(0, 1).toUpperCase() : "BM"), [email]);
 
@@ -154,8 +155,16 @@ export default function Topbar({ onToggleSidebar, navOpen = true }: TopbarProps)
         <NotificationBell />
 
         {/* Avatar menu */}
-        <div style={{ position: "relative" }} ref={menuRef}>
+        <div style={{ position: "relative" }} ref={menuRef}
+          onKeyDown={e => {
+            if (open && e.key === "Escape") {
+              e.preventDefault();
+              setOpen(false);
+              accountButton.current?.focus();
+            }
+          }}>
           <button
+            ref={accountButton}
             onClick={() => setOpen(s => !s)}
             aria-label="Account menu" aria-expanded={open} disabled={!menuReady}
             style={{
@@ -204,7 +213,7 @@ export default function Topbar({ onToggleSidebar, navOpen = true }: TopbarProps)
                 </button>
               )}
               <button type="button" style={{ ...dropBtn, minHeight: 44, color: "var(--bm-text)" }}
-                onClick={() => { setOpen(false); openTour("resume"); }}>
+                onClick={() => { setOpen(false); openTour("resume", accountButton.current); }}>
                 Product tour
               </button>
               {install === "ios" ? (
@@ -214,7 +223,7 @@ export default function Topbar({ onToggleSidebar, navOpen = true }: TopbarProps)
                 </details>
               ) : install && (
                 <button type="button" style={{ ...dropBtn, minHeight: 44, color: "var(--bm-text)" }}
-                  onClick={() => { setOpen(false); void install(); }}>
+                  onClick={() => { setOpen(false); accountButton.current?.focus(); void install(); }}>
                   Install BuildMind
                 </button>
               )}
