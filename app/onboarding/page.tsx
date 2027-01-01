@@ -1,14 +1,6 @@
 "use client";
 
-/**
- * app/onboarding/page.tsx — Onboarding v2 (Playbook §2.1)
- *
- * Screen 1: One sentence input. Nothing else.
- * Screen 2: Reflexion Strike — market gap + first task in ~15 seconds.
- * Screen 3: Identity begins. Momentum Score appears. Founder is inside the product.
- *
- * RULE: Value before explanation. The founder feels BuildMind before they understand it.
- */
+/** First project setup: identity, startup and goal. Analysis and integrations are optional. */
 
 import { useState, useRef, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
@@ -27,6 +19,7 @@ import BuildMindLoader from "@/components/BuildMindLoader";
 import { BrandMark } from "@/components/layout/logo";
 import { ArrowRight, Loader2, Zap } from "lucide-react";
 import { Suspense } from "react";
+import "./setup.css";
 
 type Screen = "identity_input" | "input" | "strike" | "founder_state" | "depth" | "stage" | "identity" | "promise" | "integrations" | "saving";
 
@@ -126,7 +119,7 @@ function PromiseScreen({ onComplete, startupName, stage }: {
         {/* Header */}
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.1 }}
           style={{ marginBottom: "clamp(20px, 4vw, 32px)" }}>
-          <p style={{ fontFamily: "'DM Mono', monospace", fontSize: 9,
+          <p style={{ fontFamily: "'DM Mono', monospace", fontSize: 13,
             textTransform: "uppercase" as const, letterSpacing: "0.10em",
             color: "var(--bm-text3)", marginBottom: 8 }}>
             Your execution system is ready
@@ -190,7 +183,7 @@ function PromiseScreen({ onComplete, startupName, stage }: {
             cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>
           Start day one →
         </motion.button>
-        <p style={{ textAlign: "center", fontSize: 11, color: "var(--bm-text4)", marginTop: 10 }}>
+        <p style={{ textAlign: "center", fontSize: 13, color: "var(--bm-text2)", marginTop: 10 }}>
           Free to start. No card required.
         </p>
       </div>
@@ -325,79 +318,28 @@ const VIZ = {
 };
 
 // ── Onboarding shell — logo mark + progress dots ──────────────────────────────
-const STEP_LABELS = ["Identity", "Startup", "Founder State", "Analysis", "First Task"];
+const STEP_LABELS = ["Your details", "Your startup", "Your goal"];
 
-function OnboardingShell({
-  step,
-  children,
-  maxWidth = 520,
-}: {
-  step: number; // 0-indexed (0–4)
+function OnboardingShell({ step, children, maxWidth = 520 }: {
+  step: number;
   children: React.ReactNode;
   maxWidth?: number;
 }) {
+  const primary = step < STEP_LABELS.length;
+  useEffect(() => { document.scrollingElement?.scrollTo?.(0, 0); }, [step]);
   return (
-    <div style={{
-      minHeight: "100dvh",
-      background: "var(--bm-bg)",
-      display: "flex",
-      flexDirection: "column",
-      alignItems: "center",
-      justifyContent: "flex-start",
-      padding: "32px 24px 48px",
-    }}>
-      {/* Logo mark */}
-      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 36 }}>
-        <BrandMark size={28} href="/" />
-        <span style={{
-          fontFamily: "'Syne', sans-serif",
-          fontWeight: 700,
-          fontSize: 16,
-          letterSpacing: "-0.025em",
-          color: "var(--bm-text)",
-        }}>
-          BuildMind
-        </span>
-      </div>
-
-      {/* Progress dots */}
-      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 32 }}>
-        {STEP_LABELS.map((label, i) => (
-          <div key={i} style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <div style={{
-              width: i === step ? 10 : 6,
-              height: i === step ? 10 : 6,
-              borderRadius: "50%",
-              background: i < step
-                ? "var(--bm-text3)"
-                : i === step
-                ? "var(--bm-accent)"
-                : "var(--bm-border2)",
-              transform: i === step ? "scale(1.4)" : "scale(1)",
-              transition: "all 0.2s",
-            }} />
-            {i < STEP_LABELS.length - 1 && (
-              <div style={{
-                width: 16,
-                height: 1,
-                background: i < step ? "var(--bm-border2)" : "var(--bm-border)",
-              }} />
-            )}
-          </div>
-        ))}
-        <span style={{
-          fontFamily: "'DM Mono', monospace",
-          fontSize: 10,
-          color: "var(--bm-text3)",
-          marginLeft: 8,
-          letterSpacing: "0.04em",
-        }}>
-          {STEP_LABELS[step]} · {step + 1} of 5
-        </span>
-      </div>
-
-      {/* Content */}
-      <div style={{ width: "100%", maxWidth }}>
+    <div className="onb-setup">
+      <div className="onb-body" style={{ maxWidth }}>
+        <div className="onb-brand">
+          <BrandMark size={28} href="/" /> BuildMind
+        </div>
+        <div className="onb-progress" role="status">
+          {primary ? <>
+            <span>{STEP_LABELS[step]} · {step + 1} of {STEP_LABELS.length}</span>
+            <div aria-hidden="true">{STEP_LABELS.map((name, i) =>
+              <span key={name} data-reached={i <= step} />)}</div>
+          </> : step === 3 ? "Optional analysis" : "Your first task"}
+        </div>
         {children}
       </div>
     </div>
@@ -406,13 +348,15 @@ function OnboardingShell({
 
 // ── Step 1 — Identity (first name + startup name) ───────────────────────────
 function IdentityInputScreen({
-  onSubmit, error,
+  onSubmit, error, initialFirstName, initialStartupName,
 }: {
+  initialFirstName: string;
+  initialStartupName: string;
   onSubmit: (firstName: string, startupName: string) => void;
   error?: string | null;
 }) {
-  const [firstName, setFirstName] = useState("");
-  const [startupName, setStartupName] = useState("");
+  const [firstName, setFirstName] = useState(initialFirstName);
+  const [startupName, setStartupName] = useState(initialStartupName);
 
   const canContinue = firstName.trim().length > 0 && startupName.trim().length > 0;
 
@@ -427,7 +371,7 @@ function IdentityInputScreen({
       >
         <p style={{
           fontFamily: "'DM Mono', monospace",
-          fontSize: 9,
+          fontSize: 13,
           textTransform: "uppercase" as const,
           letterSpacing: "0.10em",
           color: "var(--bm-text3)",
@@ -442,23 +386,23 @@ function IdentityInputScreen({
           lineHeight: 1.2,
           marginBottom: 8,
         }}>
-          Tell us who you <em style={{ fontStyle: "normal", color: "var(--bm-accent)" }}>are</em>
+          Tell us who you <em style={{ fontStyle: "normal", color: "var(--bm-accent-text)" }}>are</em>
         </h1>
         <p style={{
           fontFamily: "'Inter', sans-serif",
-          fontSize: 12.5,
+          fontSize: 14,
           color: "var(--bm-text2)",
           lineHeight: 1.6,
           marginBottom: 28,
         }}>
-          Two quick things. You&apos;ll get one small task a day, and BuildMind helps you do it.
+          We’ll use these names for your first project. A working title is fine.
         </p>
 
         <div style={{ display: "flex", flexDirection: "column", gap: 12, marginBottom: 24 }}>
           <div>
-            <label style={{
+            <label htmlFor="setup-first" style={{
               fontFamily: "'DM Mono', monospace",
-              fontSize: 9,
+              fontSize: 13,
               textTransform: "uppercase" as const,
               letterSpacing: "0.08em",
               color: "var(--bm-text3)",
@@ -468,6 +412,7 @@ function IdentityInputScreen({
               Your first name
             </label>
             <input
+              id="setup-first" autoComplete="given-name"
               value={firstName}
               onChange={e => setFirstName(e.target.value)}
               placeholder="e.g. Kwame"
@@ -489,9 +434,9 @@ function IdentityInputScreen({
             />
           </div>
           <div>
-            <label style={{
+            <label htmlFor="setup-startup" style={{
               fontFamily: "'DM Mono', monospace",
-              fontSize: 9,
+              fontSize: 13,
               textTransform: "uppercase" as const,
               letterSpacing: "0.08em",
               color: "var(--bm-text3)",
@@ -501,6 +446,7 @@ function IdentityInputScreen({
               Your startup name
             </label>
             <input
+              id="setup-startup"
               value={startupName}
               onChange={e => setStartupName(e.target.value)}
               placeholder="e.g. BuildMind"
@@ -533,7 +479,7 @@ function IdentityInputScreen({
               background: canContinue ? "var(--bm-accent)" : "var(--bm-bg3)",
               border: "none",
               borderRadius: "var(--r-lg)",
-              color: canContinue ? "var(--bm-text-inv)" : "var(--bm-text3)",
+              color: canContinue ? "#101011" : "var(--bm-text3)",
               fontSize: 13,
               fontWeight: 500,
               cursor: canContinue ? "pointer" : "not-allowed",
@@ -550,7 +496,7 @@ function IdentityInputScreen({
         {/* Direct property access so Next inlines the flag in the client bundle. Off: nothing renders. */}
         {process.env.NEXT_PUBLIC_DISCOVERY_ENABLED === "1" && (
           <p style={{ marginTop: 16, fontSize: 13, color: "var(--bm-text3)" }}>
-            No company yet? <a href="/discover" style={{ color: "var(--bm-accent)" }}>Explore a problem first</a>. It does not create a project.
+            No company yet? <a href="/discover" style={{ color: "var(--bm-accent-text)" }}>Explore a problem first</a>. It does not create a project.
           </p>
         )}
       </motion.div>
@@ -585,17 +531,23 @@ function FounderStateScreen({
   error,
 }: {
   onSubmit: (worries: string[], note: string, next: FounderStateNext) => void;
-  onBack: () => void;
+  onBack: (selected: string[], note: string) => void;
   initialWorries: string[];
   initialNote: string;
   error: string | null;
 }) {
+  const goalHeading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { goalHeading.current?.focus({ preventScroll: true }); }, []);
   const [selected, setSelected] = useState<string[]>(initialWorries);
   const [note, setNote] = useState(initialNote);
   const competingGoals = hasCompetingFirstActionConcerns(selected);
   const firstConcern = pickFirstActionConcern(selected);
   const firstTool = firstConcern && { customers: "Find Customers", experiment: "Experiments", competition: "Break My Startup", resources: "Work" }[firstConcern.kind];
   const readyToStart = Boolean(firstTool || competingGoals);
+
+  const primary = ["I need customers", "Don't know if people want this", "A competitor is ahead of me", "Production costs are too high"];
+  const more = WORRY_CHIPS.filter(chip => !primary.includes(chip));
+  const [showMore, setShowMore] = useState(() => more.some(chip => selected.includes(chip)));
 
   function toggle(chip: string) {
     setSelected(prev =>
@@ -614,36 +566,27 @@ function FounderStateScreen({
         {error && <p role="alert" style={{ color: "var(--bm-text)", fontSize: 13 }}>{error}</p>}
         <p style={{
           fontFamily: "'DM Mono', monospace",
-          fontSize: 9,
+          fontSize: 13,
           textTransform: "uppercase" as const,
           letterSpacing: "0.10em",
           color: "var(--bm-text3)",
           marginBottom: 10,
         }}>Founder state</p>
-        <h1 style={{
-          fontFamily: "'Syne', sans-serif",
-          fontSize: 26,
-          fontWeight: 700,
-          letterSpacing: "-0.025em",
-          color: "var(--bm-text)",
-          lineHeight: 1.2,
-          marginBottom: 8,
-        }}>
-          What&apos;s actually <em style={{ fontStyle: "normal", color: "var(--bm-accent)" }}>worrying</em> you?
+        <h1 tabIndex={-1} ref={goalHeading}>
+          What do you need <em style={{ fontStyle: "normal", color: "var(--bm-accent-text)" }}>help with?</em>
         </h1>
         <p style={{
           fontFamily: "'Inter', sans-serif",
-          fontSize: 12.5,
+          fontSize: 14,
           color: "var(--bm-text2)",
           lineHeight: 1.6,
           marginBottom: 22,
         }}>
-          Not a trick question. BuildMind uses this to pick tasks that fit you.
+          Choose what’s getting in the way, or go straight to Today.
         </p>
 
-        {/* Multi-select worry chips */}
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 18 }}>
-          {WORRY_CHIPS.map(chip => {
+        <div role="group" aria-label="Current concerns" className="onb-chips">
+          {primary.concat(more.filter(chip => showMore || selected.includes(chip))).map(chip => {
             const active = selected.includes(chip);
             return (
               <button
@@ -655,8 +598,8 @@ function FounderStateScreen({
                   border: `1px solid ${active ? "var(--bm-accent-bd)" : "var(--bm-border2)"}`,
                   borderRadius: "var(--r-lg)",
                   background: active ? "var(--bm-accent-dim)" : "var(--bm-bg2)",
-                  color: active ? "var(--bm-accent)" : "var(--bm-text2)",
-                  fontSize: 12.5,
+                  color: active ? "var(--bm-text)" : "var(--bm-text2)",
+                  fontSize: 14,
                   fontFamily: "'Inter', sans-serif",
                   cursor: "pointer",
                   transition: "all 0.12s",
@@ -668,6 +611,15 @@ function FounderStateScreen({
             );
           })}
         </div>
+        <button className="onb-more" type="button" aria-expanded={showMore} onClick={() => setShowMore(!showMore)}>
+          {showMore ? "Show fewer options" : "More options"}
+        </button>
+        <div aria-live="polite">
+          {firstConcern && <div className="onb-suggestion">
+            <strong>{firstConcern.task}</strong>
+            <p>{firstConcern.why}</p>
+          </div>}
+        </div>
 
         {competingGoals && (
           <p style={{ color: "var(--bm-text2)", fontSize: 13, margin: "0 0 14px" }}>
@@ -676,18 +628,19 @@ function FounderStateScreen({
         )}
 
         {/* Optional text */}
-        <label style={{
+        <label htmlFor="setup-note" style={{
           fontFamily: "'DM Mono', monospace",
-          fontSize: 9,
+          fontSize: 13,
           textTransform: "uppercase" as const,
           letterSpacing: "0.08em",
           color: "var(--bm-text3)",
           display: "block",
           marginBottom: 6,
         }}>
-          Anything specific to add? <span style={{ textTransform: "none", fontSize: 10 }}>(optional)</span>
+          Anything specific to add? <span style={{ textTransform: "none", fontSize: 13 }}>(optional)</span>
         </label>
         <textarea
+          id="setup-note"
           value={note}
           onChange={e => setNote(e.target.value)}
           rows={2}
@@ -711,13 +664,13 @@ function FounderStateScreen({
           onBlur={e => { e.target.style.borderColor = "var(--bm-border2)"; }}
         />
 
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <button onClick={onBack} style={{
+        <div className="onb-actions">
+          <button onClick={() => onBack(selected, note)} style={{
             background: "none",
             border: "1px solid var(--bm-border)",
             borderRadius: "var(--r-lg)",
             color: "var(--bm-text2)",
-            fontSize: 12,
+            fontSize: 13,
             cursor: "pointer",
             fontFamily: "'Inter', sans-serif",
             padding: "10px 18px",
@@ -731,7 +684,7 @@ function FounderStateScreen({
               background: "var(--bm-accent)",
               border: "none",
               borderRadius: "var(--r-lg)",
-              color: "var(--bm-text-inv)",
+              color: "#101011",
               fontSize: 13,
               fontWeight: 500,
               cursor: "pointer",
@@ -747,17 +700,17 @@ function FounderStateScreen({
         <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "flex-end", gap: "8px 16px", marginTop: 14 }}>
           {!readyToStart && (
             <button type="button" onClick={() => onSubmit(selected, note, "start")} style={{
-              background: "none", border: "none", color: "var(--bm-text2)", fontSize: 12,
+              background: "none", border: "none", color: "var(--bm-text2)", fontSize: 13,
               cursor: "pointer", fontFamily: "inherit", padding: "8px 0", textDecoration: "underline",
             }}>Start with Today instead</button>
           )}
           <button type="button" onClick={() => onSubmit(selected, note, "integrations")} style={{
-            background: "none", border: "none", color: "var(--bm-text2)", fontSize: 12,
+            background: "none", border: "none", color: "var(--bm-text2)", fontSize: 13,
             cursor: "pointer", fontFamily: "inherit", padding: "8px 0", textDecoration: "underline",
           }}>Connect tools first (optional)</button>
         </div>
-        <p style={{ color: "var(--bm-text3)", fontSize: 12, marginTop: 8, textAlign: "right" }}>
-          You can connect Notion or Linear later in Settings.
+        <p style={{ color: "var(--bm-text3)", fontSize: 13, marginTop: 8, textAlign: "right" }}>
+          You can also connect tools later in Settings.
         </p>
       </motion.div>
     </OnboardingShell>
@@ -773,9 +726,14 @@ const STAGE_CHIPS = [
   "Growing, finding what works",
 ];
 
-function InputScreen({ initialIdea, onSubmit, onBack }: { initialIdea: string; onSubmit: (idea: string, stage: string) => void; onBack?: () => void }) {
+function InputScreen({ initialIdea, initialStage, onSubmit, onBack }: {
+  initialIdea: string;
+  initialStage: string;
+  onSubmit: (idea: string, stage: string) => void;
+  onBack: (idea: string, stage: string) => void;
+}) {
   const [idea, setIdea] = useState(initialIdea);
-  const [stage, setStage] = useState("");
+  const [stage, setStage] = useState(STAGE_CHIPS.includes(initialStage) ? initialStage : "");
   const [loading, setLoading] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -798,7 +756,7 @@ function InputScreen({ initialIdea, onSubmit, onBack }: { initialIdea: string; o
         transition={{ duration: 0.4, ease: "easeOut" }}
       >
         <p style={{
-          fontFamily: "'DM Mono', monospace", fontSize: 9,
+          fontFamily: "'DM Mono', monospace", fontSize: 13,
           textTransform: "uppercase" as const, letterSpacing: "0.10em",
           color: "var(--bm-text3)", marginBottom: 10,
         }}>Your startup</p>
@@ -806,23 +764,24 @@ function InputScreen({ initialIdea, onSubmit, onBack }: { initialIdea: string; o
           fontFamily: "'Syne', sans-serif", fontSize: 26, fontWeight: 700,
           letterSpacing: "-0.025em", color: "var(--bm-text)", lineHeight: 1.2, marginBottom: 8,
         }}>
-          Describe what you&apos;re <em style={{ fontStyle: "normal", color: "var(--bm-accent)" }}>building</em>
+          Describe what you&apos;re <em style={{ fontStyle: "normal", color: "var(--bm-accent-text)" }}>building</em>
         </h1>
         <p style={{
-          fontFamily: "'Inter', sans-serif", fontSize: 12.5,
+          fontFamily: "'Inter', sans-serif", fontSize: 14,
           color: "var(--bm-text2)", lineHeight: 1.6, marginBottom: 20,
         }}>
-          Be honest, not polished. The more real this is, the better BuildMind works.
+          Describe one person you help and the task you make easier.
         </p>
 
-        <label style={{
-          fontFamily: "'DM Mono', monospace", fontSize: 9,
+        <label htmlFor="setup-idea" style={{
+          fontFamily: "'DM Mono', monospace", fontSize: 13,
           textTransform: "uppercase" as const, letterSpacing: "0.08em",
           color: "var(--bm-text3)", display: "block", marginBottom: 6,
         }}>
           What does it do, and who is it for?
         </label>
         <textarea
+          id="setup-idea"
           ref={inputRef}
           value={idea}
           onChange={e => setIdea(e.target.value)}
@@ -840,33 +799,34 @@ function InputScreen({ initialIdea, onSubmit, onBack }: { initialIdea: string; o
           onBlur={e => { e.target.style.borderColor = "var(--bm-border2)"; }}
         />
         <p style={{
-          fontFamily: "'DM Mono', monospace", fontSize: 9,
-          color: "var(--bm-text4)", marginBottom: 20, letterSpacing: "0.04em",
+          fontFamily: "'DM Mono', monospace", fontSize: 13,
+          color: "var(--bm-text2)", marginBottom: 20, letterSpacing: "0.04em",
         }}>
-          No jargon. Write it like you&apos;d explain it to a friend.
+          One sentence is enough.
         </p>
 
-        <label style={{
-          fontFamily: "'DM Mono', monospace", fontSize: 9,
+        <label id="setup-stage" style={{
+          fontFamily: "'DM Mono', monospace", fontSize: 13,
           textTransform: "uppercase" as const, letterSpacing: "0.08em",
           color: "var(--bm-text3)", display: "block", marginBottom: 8,
         }}>
           Where are you right now?
         </label>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 24 }}>
+        <div role="group" aria-labelledby="setup-stage" style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 24 }}>
           {STAGE_CHIPS.map(chip => {
             const active = stage === chip;
             return (
               <button
                 key={chip}
+                aria-pressed={active}
                 onClick={() => setStage(chip)}
                 style={{
                   padding: "8px 14px",
                   border: `1px solid ${active ? "var(--bm-accent-bd)" : "var(--bm-border2)"}`,
                   borderRadius: "var(--r-lg)",
                   background: active ? "var(--bm-accent-dim)" : "var(--bm-bg2)",
-                  color: active ? "var(--bm-accent)" : "var(--bm-text2)",
-                  fontFamily: "'Inter', sans-serif", fontSize: 12.5,
+                  color: active ? "var(--bm-text)" : "var(--bm-text2)",
+                  fontFamily: "'Inter', sans-serif", fontSize: 14,
                   cursor: "pointer", transition: "all 0.12s",
                   fontWeight: active ? 500 : 400,
                 }}
@@ -877,12 +837,12 @@ function InputScreen({ initialIdea, onSubmit, onBack }: { initialIdea: string; o
           })}
         </div>
 
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <div className="onb-actions">
           <button
-            onClick={onBack}
+            onClick={() => onBack(idea, stage)}
             style={{
               background: "none", border: "1px solid var(--bm-border)",
-              borderRadius: "var(--r-lg)", color: "var(--bm-text2)", fontSize: 12,
+              borderRadius: "var(--r-lg)", color: "var(--bm-text2)", fontSize: 13,
               cursor: "pointer", fontFamily: "'Inter', sans-serif", padding: "10px 18px",
             }}
           >
@@ -895,7 +855,7 @@ function InputScreen({ initialIdea, onSubmit, onBack }: { initialIdea: string; o
               padding: "11px 24px",
               background: canContinue ? "var(--bm-accent)" : "var(--bm-bg3)",
               border: "none", borderRadius: "var(--r-lg)",
-              color: canContinue ? "var(--bm-text-inv)" : "var(--bm-text3)",
+              color: canContinue ? "#101011" : "var(--bm-text3)",
               fontFamily: "'Inter', sans-serif", fontSize: 13, fontWeight: 500,
               cursor: canContinue ? "pointer" : "not-allowed",
               display: "flex", alignItems: "center", gap: 6, transition: "all 0.15s",
@@ -923,21 +883,18 @@ function StrikeScreen({ idea, result, onContinue, onBack }: {
   const attackCards = [
     {
       role: "The gap",
-      roleColor: "var(--bm-red)",
       roleBg: "var(--bm-red-dim)",
       roleBd: "var(--bm-red-bd)",
       content: result.marketGap,
     },
     {
       role: "Your first move",
-      roleColor: "var(--bm-accent)",
       roleBg: "var(--bm-accent-dim)",
       roleBd: "var(--bm-accent-bd)",
       content: result.firstTask,
     },
     {
       role: "Why this first",
-      roleColor: "var(--bm-blue)",
       roleBg: "var(--bm-blue-dim)",
       roleBd: "var(--bm-blue-bd)",
       content: result.rationale,
@@ -955,32 +912,32 @@ function StrikeScreen({ idea, result, onContinue, onBack }: {
       >
         {/* Header */}
         <p style={{
-          fontFamily: "'DM Mono', monospace", fontSize: 9,
+          fontFamily: "'DM Mono', monospace", fontSize: 13,
           textTransform: "uppercase" as const, letterSpacing: "0.10em",
           color: "var(--bm-text3)", marginBottom: 10,
-        }}>Break My Startup · Live result</p>
+        }}>Break My Startup · {result.generic ? "General example" : "Suggested analysis"}</p>
         <h1 style={{
           fontFamily: "'Syne', sans-serif", fontSize: 26, fontWeight: 700,
           letterSpacing: "-0.025em", color: "var(--bm-text)", lineHeight: 1.2, marginBottom: 8,
         }}>
-          Your gap, and your <em style={{ fontStyle: "normal", color: "var(--bm-accent)" }}>first move</em>
+          Your gap, and your <em style={{ fontStyle: "normal", color: "var(--bm-accent-text)" }}>first move</em>
         </h1>
         <p style={{
-          fontFamily: "'Inter', sans-serif", fontSize: 12.5,
+          fontFamily: "'Inter', sans-serif", fontSize: 14,
           color: "var(--bm-text2)", lineHeight: 1.55, marginBottom: 22,
         }}>
-          The gap nobody has claimed yet, and the one thing to do about it today.
+          Treat this as a hypothesis to test with a potential customer.
         </p>
 
         {result.generic && (
-          <p style={{ fontFamily: "'DM Mono', monospace", fontSize: 9, color: "var(--bm-text4)", letterSpacing: "0.05em", marginBottom: 16 }}>
-            A general first read. Your first real task will be sharper.
+          <p style={{ fontFamily: "'DM Mono', monospace", fontSize: 13, color: "var(--bm-text2)", letterSpacing: "0.05em", marginBottom: 16 }}>
+            Personalized analysis is unavailable. These general prompts are examples.
           </p>
         )}
 
         {/* Attack cards */}
         <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 16 }}>
-          {attackCards.map(({ role, roleColor, roleBg, roleBd, content: cardContent }, i) => (
+          {attackCards.map(({ role, roleBg, roleBd, content: cardContent }, i) => (
             <motion.div
               key={role}
               initial={{ opacity: 0, y: 8 }}
@@ -1002,10 +959,10 @@ function StrikeScreen({ idea, result, onContinue, onBack }: {
               }}>
                 <span style={{
                   fontFamily: "'DM Mono', monospace",
-                  fontSize: 9,
+                  fontSize: 13,
                   textTransform: "uppercase" as const,
                   letterSpacing: "0.08em",
-                  color: roleColor,
+                  color: "var(--bm-text)",
                   padding: "2px 6px",
                   background: roleBg,
                   border: `1px solid ${roleBd}`,
@@ -1017,7 +974,7 @@ function StrikeScreen({ idea, result, onContinue, onBack }: {
               <div style={{ padding: "12px 13px" }}>
                 <p style={{
                   fontFamily: "'Inter', sans-serif",
-                  fontSize: 12.5,
+                  fontSize: 14,
                   color: "var(--bm-text2)",
                   lineHeight: 1.55,
                   margin: 0,
@@ -1029,12 +986,12 @@ function StrikeScreen({ idea, result, onContinue, onBack }: {
           ))}
         </div>
 
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <div className="onb-actions">
           <button
             onClick={onBack}
             style={{
               background: "none", border: "1px solid var(--bm-border)",
-              borderRadius: "var(--r-lg)", color: "var(--bm-text2)", fontSize: 12,
+              borderRadius: "var(--r-lg)", color: "var(--bm-text2)", fontSize: 13,
               cursor: "pointer", fontFamily: "'Inter', sans-serif", padding: "10px 18px",
             }}
           >
@@ -1045,12 +1002,12 @@ function StrikeScreen({ idea, result, onContinue, onBack }: {
             style={{
               padding: "11px 20px",
               background: "var(--bm-accent)", border: "none",
-              borderRadius: "var(--r-lg)", color: "var(--bm-text-inv)",
+              borderRadius: "var(--r-lg)", color: "#101011",
               fontFamily: "'Inter', sans-serif", fontSize: 13, fontWeight: 500,
               cursor: "pointer", display: "flex", alignItems: "center", gap: 6,
             }}
           >
-            See your first task <ArrowRight size={13} />
+            Continue <ArrowRight size={13} />
           </button>
         </div>
       </motion.div>
@@ -1448,7 +1405,7 @@ function IdentityScreen({ onComplete, startupStage, founderWorries }: {
       >
         {/* Header */}
         <p style={{
-          fontFamily: "'DM Mono', monospace", fontSize: 9,
+          fontFamily: "'DM Mono', monospace", fontSize: 13,
           textTransform: "uppercase" as const, letterSpacing: "0.10em",
           color: "var(--bm-text3)", marginBottom: 10,
         }}>Day 1 · Execution starts now</p>
@@ -1486,7 +1443,7 @@ function IdentityScreen({ onComplete, startupStage, founderWorries }: {
               { text: "30 min", color: "var(--bm-text3)" },
             ].map(({ text, color }) => (
               <span key={text} style={{
-                fontFamily: "'DM Mono', monospace", fontSize: 9,
+                fontFamily: "'DM Mono', monospace", fontSize: 13,
                 textTransform: "uppercase" as const, letterSpacing: "0.06em",
                 color, padding: "2px 8px",
                 border: "1px solid var(--bm-border2)",
@@ -1535,7 +1492,7 @@ function IdentityScreen({ onComplete, startupStage, founderWorries }: {
             padding: "10px 12px",
           }}>
             <p style={{
-              fontFamily: "'DM Mono', monospace", fontSize: 9,
+              fontFamily: "'DM Mono', monospace", fontSize: 13,
               textTransform: "uppercase" as const, letterSpacing: "0.06em",
               color: "var(--bm-text3)", marginBottom: 6,
             }}>↻ Strategic rationale</p>
@@ -1562,7 +1519,7 @@ function IdentityScreen({ onComplete, startupStage, founderWorries }: {
           }}
         >
           <p style={{
-            fontFamily: "'DM Mono', monospace", fontSize: 9,
+            fontFamily: "'DM Mono', monospace", fontSize: 13,
             textTransform: "uppercase" as const, letterSpacing: "0.08em",
             color: "var(--bm-text3)", marginBottom: 10,
           }}>
@@ -1583,7 +1540,7 @@ function IdentityScreen({ onComplete, startupStage, founderWorries }: {
                   color: "var(--bm-text3)", flexShrink: 0,
                 }}>{key}</span>
                 <span style={{
-                  fontFamily: "'DM Mono', monospace", fontSize: 9,
+                  fontFamily: "'DM Mono', monospace", fontSize: 13,
                   color: "var(--bm-text2)",
                 }}>{value}</span>
               </div>
@@ -1761,7 +1718,7 @@ function OnboardingInner() {
       if (requestId !== strikeRequestId.current) return;
       // Graceful fallback — never show an error to a new user
       setStrikeResult({
-        marketGap: "The crowded part of this market is generic solutions. The gap nobody has claimed yet is serving your exact type of user with deep specificity.",
+        marketGap: "What part of the current workaround takes the most time? Ask for a recent example before assuming there is a gap.",
         firstTask: "Find one person who has this problem. Send them a message in the next 30 minutes asking what they currently do about it.",
         rationale: "Because talking to one real person beats a week of planning every time.",
         generic: true,
@@ -1790,6 +1747,8 @@ function OnboardingInner() {
       const user = await getCurrentUser();
       if (!user) { router.replace("/auth"); return; }
       if (!onboardingUser.current || onboardingUser.current !== user.id) {
+        setFounderName(""); setStartupName(""); setIdea(""); setStartupStage("Idea");
+        setFounderWorries([]); setDepthAnswers({ avoidance: "", revenueModel: "", targetUsers: "" });
         setError("Your account changed during onboarding. Refresh to start again with the signed-in account.");
         setScreen("identity_input");
         return;
@@ -1931,37 +1890,11 @@ function OnboardingInner() {
           <h2 style={{ fontFamily: "'Syne', sans-serif", fontSize: "clamp(18px, 4vw, 24px)",
             fontWeight: 800, color: VIZ.text, letterSpacing: "-0.03em",
             margin: "clamp(16px, 3vw, 24px) 0 8px" }}>
-            Building your founder profile
+            Saving your first project…
           </h2>
           <p style={{ fontSize: 13, color: VIZ.text3, lineHeight: 1.6, marginBottom: "clamp(24px, 4vw, 36px)" }}>
-            Your startup context, stage, and avoidance patterns are being wired into the reflexion loop.
+            Keep this page open while BuildMind saves your project and prepares your next step.
           </p>
-
-          {/* What's being set up */}
-          <div style={{ display: "flex", flexDirection: "column", gap: 8, textAlign: "left" }}>
-            {[
-              { icon: "⚡", label: "Reflexion Loop calibrated to your stage" },
-              { icon: "🧠", label: "Founder memory initialised" },
-              { icon: "📊", label: "Momentum baseline set" },
-              { icon: "🌅", label: "First morning briefing scheduled" },
-            ].map(({ icon, label }, i) => (
-              <motion.div key={label}
-                initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }}
-                transition={{ delay: 0.3 + i * 0.15 }}
-                style={{ display: "flex", alignItems: "center", gap: 10,
-                  padding: "10px 14px", borderRadius: 10,
-                  border: "1px solid var(--bm-border)", background: "var(--bm-bg2)" }}>
-                <span style={{ fontSize: 14, flexShrink: 0 }}>{icon}</span>
-                <span style={{ fontSize: 12, color: "var(--bm-text2)" }}>{label}</span>
-                <motion.span
-                  initial={{ opacity: 0 }} animate={{ opacity: 1 }}
-                  transition={{ delay: 0.6 + i * 0.15 }}
-                  style={{ marginLeft: "auto", fontSize: 11, color: "var(--bm-green)", fontWeight: 700 }}>
-                  ✓
-                </motion.span>
-              </motion.div>
-            ))}
-          </div>
         </div>
       </motion.div>
     );
@@ -1970,10 +1903,10 @@ function OnboardingInner() {
   return (
     <AnimatePresence mode="wait">
       {screen === "identity_input" && (
-        <IdentityInputScreen key="identity_input" onSubmit={handleIdentityInput} error={error} />
+        <IdentityInputScreen key="identity_input" initialFirstName={founderName} initialStartupName={startupName} onSubmit={handleIdentityInput} error={error} />
       )}
       {screen === "input" && (
-        <InputScreen key="input" initialIdea={idea} onSubmit={handleIdeaSubmit} onBack={() => setScreen("identity_input")} />
+        <InputScreen key="input" initialIdea={idea} initialStage={startupStage} onSubmit={handleIdeaSubmit} onBack={(text, stage) => { setIdea(text); setStartupStage(stage); setScreen("identity_input"); }} />
       )}
       {screen === "strike" && !strikeResult && (
         <OnboardingShell key="strike_loading" step={3} maxWidth={560}>
@@ -1994,7 +1927,12 @@ function OnboardingInner() {
         <FounderStateScreen
           key="founder_state"
           onSubmit={handleFounderState}
-          onBack={() => { setError(null); setScreen("input"); }}
+          onBack={(selected, note) => {
+            setFounderWorries(selected);
+            setDepthAnswers(prev => ({ ...prev, avoidance: note }));
+            setError(null);
+            setScreen("input");
+          }}
           initialWorries={founderWorries}
           initialNote={depthAnswers.avoidance}
           error={error}
