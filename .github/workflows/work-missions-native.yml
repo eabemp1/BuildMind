@@ -1,0 +1,26 @@
+name: Work missions isolated native
+on:
+  pull_request:
+    paths:
+      - 'lib/work/missions/**'
+      - 'app/api/work/missions/**'
+      - 'app/api/cron/work-missions/**'
+      - 'supabase/migrations/20270101040000_work_missions_test_foundation.sql'
+      - 'scripts/test_work_missions_native.py'
+      - '.github/workflows/work-missions-native.yml'
+permissions:
+  contents: read
+jobs:
+  postgres:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Disposable PostgreSQL scope, claim, fencing, replay and ACL qualification
+        run: |
+          set -euo pipefail
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          python3 scripts/test_work_missions_native.py
