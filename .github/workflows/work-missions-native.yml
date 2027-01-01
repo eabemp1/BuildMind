@@ -24,3 +24,48 @@ jobs:
           set -euo pipefail
           export PATH="/usr/lib/postgresql/16/bin:$PATH"
           python3 scripts/test_work_missions_native.py
+  portable-dark:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      NEXT_PUBLIC_APP_URL: http://127.0.0.1:3000
+      NEXT_PUBLIC_SUPABASE_URL: https://example.invalid
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: fixture-anon
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build exact app without real credentials
+        run: |
+          docker build -t bm-work-mission-dark -f deploy/portable/Dockerfile \
+            --build-arg NEXT_PUBLIC_APP_URL --build-arg NEXT_PUBLIC_SUPABASE_URL --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY .
+      - name: Verify compiled mission routes default-off with no network and constrained memory
+        run: |
+          set -euo pipefail
+          docker run -d --name bm-work-mission-dark --network none --cpus=0.3 --memory=512m --memory-swap=512m \
+            -e NEXT_PUBLIC_APP_URL -e NEXT_PUBLIC_SUPABASE_URL -e NEXT_PUBLIC_SUPABASE_ANON_KEY \
+            -e SUPABASE_SERVICE_ROLE_KEY=fixture -e GROQ_API_KEY=fixture -e BM_JOBS=off \
+            -e CRON_SECRET="$(openssl rand -hex 32)" -e BM_QUALIFICATION_LOOPBACK_ONLY=1 bm-work-mission-dark
+          trap 'docker logs --tail 15 bm-work-mission-dark; docker inspect --format "OOM={{.State.OOMKilled}} running={{.State.Running}}" bm-work-mission-dark; docker rm -f bm-work-mission-dark' EXIT
+          docker exec -i bm-work-mission-dark node --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+          import {readFileSync} from "node:fs";
+          import {setTimeout as wait} from "node:timers/promises";
+          const base="http://127.0.0.1:3000";
+          let ready=false;
+          for(let n=0;n<60;n++){try{ready=(await fetch(base+"/ocr/worker.min.js",{signal:AbortSignal.timeout(3000)})).ok;if(ready)break;}catch{}await wait(800);}
+          assert.ok(ready,"compiled app did not become ready");
+          for(const [method,path,status] of [
+            ["GET","/api/work/missions?projectId=aaaaaaaa-1111-4111-8111-111111111111",404],
+            ["POST","/api/work/missions",404],
+            ["POST","/api/cron/work-missions",404],
+            ["GET","/api/cron/work-missions",405]
+          ]){
+            const r=await fetch(base+path,{method,headers:{"Content-Type":"application/json",Origin:base},...(method==="POST"?{body:"{}"}:{}),redirect:"manual",signal:AbortSignal.timeout(10000)});
+            assert.equal(r.status,status,method+" "+path);console.log("PASS dark route",method,path,r.status);
+            if(status===404)assert.equal(r.headers.get("cache-control"),"private, no-store");
+          }
+          const events=readFileSync("/sys/fs/cgroup/memory.events","utf8");
+          assert.match(events,/^oom_kill 0$/m);console.log("memory.peak",readFileSync("/sys/fs/cgroup/memory.peak","utf8").trim());
+          JS
