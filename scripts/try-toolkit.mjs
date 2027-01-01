@@ -122,11 +122,16 @@ async function check(width, height, dark=false) {
     assert.equal(actions.size,30);
     const during=requests.slice(journeyStart).filter(r=>r.includes("/api/")&&!r.includes("/api/analytics/funnel-event"));
     assert.deepEqual(during,[]);
-    await description.fill("X".repeat(900));
-    await audience.fill("Y".repeat(900));
-    await goal.fill("Q".repeat(900));
+    await page.waitForFunction(()=>document.activeElement?.tagName==="H1");
+    // Exercise a real select-all replacement with a populated field, including
+    // native maxLength enforcement on the entire replacement.
+    for(const [field,char] of [[description,"X"],[audience,"Y"],[goal,"Q"]]){
+      await field.focus();
+      await field.selectText();
+      await page.keyboard.insertText(char.repeat(900));
+    }
     assert.equal((await description.inputValue()).length,200);
-    assert.equal((await audience.inputValue()).length,80);
+    assert.equal(await audience.inputValue(),"Y".repeat(80));
     assert.equal((await goal.inputValue()).length,140);
     assert.ok(await bounded(page));
     await description.fill("PrivateDescription55 inventory for shops");

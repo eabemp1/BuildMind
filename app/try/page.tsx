@@ -22,6 +22,7 @@ export default function TryPage() {
   const [confirm, setConfirm] = useState<"draft" | "all" | null>(null);
   const [invalid, setInvalid] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
+  const focusAfterMove = useRef(false);
   const [stage, setStage] = useState<SampleStage>("Idea");
   const [audience, setAudience] = useState("");
   const [goal, setGoal] = useState("");
@@ -52,12 +53,19 @@ export default function TryPage() {
     resetCopy();
     setConfirm(null);
     setInvalid(false);
+    focusAfterMove.current = next !== step;
+    if (next === step) heading.current?.focus();
     setStep(next);
-    requestAnimationFrame(() => {
-      heading.current?.focus({ preventScroll: true });
-      if (document.scrollingElement) document.scrollingElement.scrollTop = 0;
-    });
   }
+
+  // Focus only when the next screen mounts. A delayed animation frame can
+  // steal a selection from someone who has already started editing.
+  useEffect(() => {
+    if (!focusAfterMove.current) return;
+    focusAfterMove.current = false;
+    heading.current?.focus({ preventScroll: true });
+    if (document.scrollingElement) document.scrollingElement.scrollTop = 0;
+  }, [step]);
 
   useEffect(() => {
     if (!viewed.current) {
