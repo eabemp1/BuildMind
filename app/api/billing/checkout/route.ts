@@ -7,7 +7,9 @@ import { paystackPaymentsPaused,PAYSTACK_CHECKOUT_PAUSED_MESSAGE } from "@/lib/b
 import { effectiveTier,normalizeCountryCode,tierPriceCents } from "@/lib/billing/regionalPricing";
 import { createPolarCheckout } from "@/lib/billing/polar";
 import { isPolarSandboxContext,polarSandboxCheckoutOrigin,polarSandboxRequestAllowed, polarSandboxProductId, portablePolarSandboxRequested } from "@/lib/billing/polarPreview";
-import { portablePolarLiveConfig,portablePolarLiveRequested,portablePolarLiveRequestAllowed } from "@/lib/billing/polarLive";
+import { portablePolarLiveConfig,portablePolarLiveRequestAllowed } from "@/lib/billing/polarLive";
+import { portablePaystackTestRequested,portablePaystackTestConfig,portablePaystackTestRequestAllowed } from "@/lib/billing/paystackTest";
+import { portablePaystackLiveRequested,portablePaystackCheckoutAdmitted,portablePaystackRequestAllowed,PORTABLE_PAYSTACK_ORIGIN } from "@/lib/billing/paystackLive";
 import { providerConfig,configuredQuote,initializeCommittedCheckout,PaymentHeld,uuid } from "@/lib/billing/paystackReceipts";
 
 const json=(body:object,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"no-store"}});
@@ -51,6 +53,22 @@ async function committedPolar(user:{id:string;email:string},origin:string,produc
       } catch { return uncertain(); }
 }
 
+async function committedPaystack(user:{id:string;email:string},origin:string|null,trustedCountry:string){
+    const cfg=providerConfig();
+    if(!cfg||!origin||!uuid(user.id)) return json({error:PAYSTACK_CHECKOUT_PAUSED_MESSAGE},503);
+    if(cfg.mode==="test"&&cfg.qaUserId!==user.id) return json({error:PAYSTACK_CHECKOUT_PAUSED_MESSAGE},503);
+    const {data:sub,error:lookupError}=await createAdminClient().from("subscriptions").select("is_founding_member").eq("user_id",user.id).maybeSingle();
+    if(lookupError) return json({error:PAYSTACK_CHECKOUT_PAUSED_MESSAGE},503);
+    const founding=sub?.is_founding_member===true;
+    const tier=effectiveTier(trustedCountry);
+    const quote=configuredQuote(tier,founding);
+    if(!quote) return json({error:"The exact Paystack subscription price is not verified. Checkout is temporarily unavailable."},503);
+    const result=await initializeCommittedCheckout(cfg,{
+      userId:user.id,email:user.email.trim().toLowerCase(),planCode:quote.planCode,amount:quote.amount,callback:origin+"/upgrade",
+    });
+    return json({url:result.url,reference:result.reference,plan:"builder",recurring:true,currency:"GHS",amount_minor:result.amount,tier,...(cfg.mode==="test"?{test:true}:{})});
+}
+
 export async function POST(req:Request) {
   try {
     const ipLimit=await rateLimitAsync("checkout:ip:"+getClientIp(req),30,15*60*1000,{failClosed:true});
@@ -60,13 +78,20 @@ export async function POST(req:Request) {
     if(error||!user?.email||!user.id) return json({error:"Not authenticated"},401);
     const userLimit=await rateLimitAsync("checkout:user:"+user.id,10,15*60*1000,{failClosed:true});
     if(!userLimit.ok) return json({error:"Too many checkout attempts. Try again shortly."},429);
-    // Portable live and Sandbox are mutually exclusive configurations.
-    // Ghana checkout remains held independently; no client country sets price.
-    if(portablePolarLiveRequested()){
+    // Canonical portable production and Sandbox are mutually exclusive configurations.
+    // The browser selects payment currency, never tier or amount. Each provider has an independent release gate.
+    if(portablePaystackLiveRequested()){
       const live=portablePolarLiveConfig();
       const body=await req.json().catch(()=>({}));
-      if(gh(body?.country))return json({error:PAYSTACK_CHECKOUT_PAUSED_MESSAGE},503);
-      if(!live?.checkoutEnabled||!paystackPaymentsPaused()||!portablePolarLiveRequestAllowed(req,true)||!user.email_confirmed_at)
+      if(gh(body?.country)){
+        if(!portablePaystackCheckoutAdmitted()||!portablePaystackRequestAllowed(req,true)||!user.email_confirmed_at)
+          return json({error:PAYSTACK_CHECKOUT_PAUSED_MESSAGE},503);
+        // Portable Hostless has no qualified geo header. Standard local GHS
+        // catalog only, including server-owned founding eligibility; never
+        // trust body/forwarded country or a client price.
+        return await committedPaystack({id:user.id,email:user.email},PORTABLE_PAYSTACK_ORIGIN,"");
+      }
+      if(!live?.checkoutEnabled||!portablePolarLiveRequestAllowed(req,true)||!user.email_confirmed_at)
         return internationalHold();
       return committedPolar({id:user.id,email:user.email},live.origin,live.productId,"live");
     }
@@ -94,6 +119,13 @@ export async function POST(req:Request) {
       return committedPolar({id:user.id,email:user.email},origin,polarSandboxProductId(),"test");
     }
     const body=await req.json().catch(()=>({}));
+    // Actual Test Mode runs only on the isolated, exact staging identity.
+    if(portablePaystackTestRequested()){
+      const test=portablePaystackTestConfig();
+      if(!test||paystackPaymentsPaused()||!gh(body?.country)||test.qaUserId!==user.id||!user.email_confirmed_at||!portablePaystackTestRequestAllowed(req,true))
+        return json({error:PAYSTACK_CHECKOUT_PAUSED_MESSAGE},503);
+      return await committedPaystack({id:user.id,email:user.email},test.appOrigin,"");
+    }
     const header=req.headers.get("x-vercel-ip-country");
     // Preserve the existing emergency behavior before any quote, provider, or
     // reservation lookup. No other provider is enabled by this patch.
@@ -107,19 +139,7 @@ export async function POST(req:Request) {
     if(!trustedGeo&&header&&normalizeCountryCode(header)!==normalizeCountryCode(body?.country)) return internationalHold();
     const country=trustedGeo&&header?normalizeCountryCode(header):normalizeCountryCode(body?.country);
     if(country!=="GH") return internationalHold();
-    const cfg=providerConfig(),origin=callbackOrigin();
-    if(!cfg||!origin||!uuid(user.id)) return json({error:PAYSTACK_CHECKOUT_PAUSED_MESSAGE},503);
-    if(cfg.mode==="test"&&cfg.qaUserId!==user.id) return json({error:PAYSTACK_CHECKOUT_PAUSED_MESSAGE},503);
-    const {data:sub,error:lookupError}=await createAdminClient().from("subscriptions").select("is_founding_member").eq("user_id",user.id).maybeSingle();
-    if(lookupError) return json({error:PAYSTACK_CHECKOUT_PAUSED_MESSAGE},503);
-    const founding=sub?.is_founding_member===true;
-    const tier=effectiveTier(trustedGeo?country:"");
-    const quote=configuredQuote(tier,founding);
-    if(!quote) return json({error:"The exact Paystack subscription price is not verified. Checkout is temporarily unavailable."},503);
-    const result=await initializeCommittedCheckout(cfg,{
-      userId:user.id,email:user.email.trim().toLowerCase(),planCode:quote.planCode,amount:quote.amount,callback:origin+"/upgrade",
-    });
-    return json({url:result.url,reference:result.reference,plan:"builder",recurring:true,currency:"GHS",amount_minor:result.amount,tier,...(cfg.mode==="test"?{test:true}:{})});
+    return await committedPaystack({id:user.id,email:user.email},callbackOrigin(),trustedGeo?country:"");
   } catch(err) {
     if(err instanceof PaymentHeld && ["existing_attempt","existing_subscription","legacy_or_other_provider"].includes(err.reason))
       return json({hold:true,error:"An existing payment attempt or subscription needs verification. Please contact support rather than starting another payment."},409);

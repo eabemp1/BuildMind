@@ -25,13 +25,14 @@ describe("exact committed Paystack checkout",()=>{
     expect(b).toMatchObject({url:"https://checkout.paystack.com/fixture",amount_minor:44500,currency:"GHS",plan:"builder",tier:"standard"});
     expect(F.rpc).toHaveBeenCalledWith("reserve_paystack_checkout",expect.objectContaining({p_user_id:F.USER,p_email:F.EMAIL,p_reference:b.reference,p_plan_code:"PLN_fixture",p_currency:"GHS",p_amount_minor:44500,p_mode:"live"}));
     const init=F.calls.find(c=>c.path==="/transaction/initialize")!;
-    expect(init.body).toMatchObject({email:F.EMAIL,amount:44500,currency:"GHS",plan:"PLN_fixture",reference:b.reference,callback_url:"https://buildmind.live/upgrade",metadata:{user_id:F.USER,plan:"builder",buildmind_commitment_reference:b.reference}});
+    expect(init.body).toMatchObject({email:F.EMAIL,amount:44500,currency:"GHS",plan:"PLN_fixture",channels:["card"],reference:b.reference,callback_url:"https://buildmind.live/upgrade",metadata:{user_id:F.USER,plan:"builder",buildmind_commitment_reference:b.reference}});
     expect(F.rpc.mock.invocationCallOrder[0]).toBeLessThan(F.fetchMock.mock.invocationCallOrder[1]);
   });
   it("does not trust client-supplied plan, price, discount or spoofed geo",async()=>{
-    const r=await POST(request({country:"GH",plan:"free",amount:100,founding_member:true},{"x-vercel-ip-country":"GH"}));
+    const r=await POST(request({country:"GH",plan:"free",amount:100,founding_member:true,channels:["mobile_money"]},{"x-vercel-ip-country":"GH"}));
     expect(r.status).toBe(200);
     expect(F.rpc.mock.calls[0][1]).toMatchObject({p_amount_minor:44500,p_plan_code:"PLN_fixture"});
+    expect(F.calls.find(c=>c.path==="/transaction/initialize")!.body.channels).toEqual(["card"]);
   });
   it("holds mismatching actual provider plan amount rather than price-floor validation",async()=>{
     F.fetchMock.mockResolvedValueOnce(F.response({domain:"live",plan_code:"PLN_fixture",currency:"GHS",interval:"monthly",amount:15000}));
@@ -65,4 +66,16 @@ describe("exact committed Paystack checkout",()=>{
   it("missing secret mode config holds without provider request",async()=>{
     vi.stubEnv("PAYSTACK_PROVIDER_MODE","test");expect((await POST(request())).status).toBe(503);expect(F.fetchMock).not.toHaveBeenCalled();
   });
+});
+
+describe("actual Test Mode checkout is scoped to isolated staging",()=>{
+ it("reserves only the single QA owner on the exact standard test catalog",async()=>{
+  F.isolatedPaystackTestEnv();F.fetchMock.mockResolvedValueOnce(F.response({domain:"test",plan_code:"PLN_fixture",currency:"GHS",interval:"monthly",amount:44500})).mockImplementationOnce(async(_input,init)=>{const body=JSON.parse(String(init?.body));return F.response({reference:body.reference,authorization_url:"https://checkout.paystack.com/fixture"});});
+  const r=await POST(F.testBrowserRequest("/api/billing/checkout",{country:"GH",amount:1,founding_member:true}));expect(r.status).toBe(200);expect(await r.json()).toMatchObject({test:true,currency:"GHS",amount_minor:44500});
+  expect(F.rpc).toHaveBeenCalledWith("reserve_paystack_checkout",expect.objectContaining({p_user_id:F.USER,p_mode:"test",p_amount_minor:44500}));
+ });
+ it("rejects foreign owner and origin before provider calls or reservation",async()=>{
+  F.isolatedPaystackTestEnv();F.getUser.mockResolvedValue({data:{user:{id:F.OTHER,email:"fixture@example.invalid",email_confirmed_at:F.NOW}},error:null});
+  expect((await POST(F.testBrowserRequest("/api/billing/checkout",{country:"GH"}))).status).toBe(503);expect(F.admin).not.toHaveBeenCalled();expect(F.fetchMock).not.toHaveBeenCalled();
+ });
 });
