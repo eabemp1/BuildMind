@@ -16,7 +16,7 @@ const jwk={...publicKey.export({format:"jwk"}),kid,alg:"ES256",use:"sig"};
 const b64=v=>Buffer.from(JSON.stringify(v)).toString("base64url");
 const sessions=new Set(),revoked=new Set(),codes=new Map();
 const count={password:0,pkce:0,authorize:0,logout:0,ownerEventsNoop:0,deniedMutation:0};
-const cors={"access-control-allow-origin":app,"access-control-allow-credentials":"true","access-control-allow-methods":"GET,HEAD,POST,PATCH,OPTIONS","access-control-allow-headers":"authorization,apikey,x-client-info,x-supabase-api-version,content-type,prefer,range,range-unit,accept,accept-profile,content-profile","access-control-expose-headers":"content-range,range-unit"};
+const cors={"access-control-allow-origin":app,"access-control-allow-credentials":"true","access-control-allow-private-network":"true","access-control-allow-methods":"GET,HEAD,POST,PATCH,OPTIONS","access-control-allow-headers":"authorization,apikey,x-client-info,x-supabase-api-version,content-type,prefer,range,range-unit,accept,accept-profile,content-profile","access-control-expose-headers":"content-range,range-unit"};
 function json(res,status,data,headers={}) {
   res.writeHead(status,{"content-type":"application/json",...cors,...headers});
   res.end(status===204?undefined:JSON.stringify(data));
@@ -36,6 +36,7 @@ function signed(req) {
 const provider=createServer(tls,async(req,res)=>{
  try {
   const u=new URL(req.url,db);
+  if(u.pathname.startsWith("/auth/v1/")) console.log("AUTH_FIXTURE",req.method,u.pathname,u.searchParams.get("grant_type")??"");
   if(req.method==="OPTIONS")return json(res,204,null);
   if(u.pathname==="/fixture/audit")return json(res,200,count);
   if(u.pathname==="/auth/v1/.well-known/jwks.json")return json(res,200,{keys:[jwk]});
@@ -89,7 +90,8 @@ const provider=createServer(tls,async(req,res)=>{
 });
 const proxy=createServer(tls,(req,res)=>{
  const headers=Object.fromEntries(Object.entries(req.headers).filter(([k])=>!k.startsWith("x-forwarded-")&&k!=="forwarded"&&k!=="host"));
- const upstream=httpRequest({host:"bm-auth-origin-app",port:8000,path:req.url,method:req.method,headers:{...headers,host:"0.0.0.0:8000","x-forwarded-host":"fixture-supabase:38445","x-forwarded-proto":"https"}},out=>{res.writeHead(out.statusCode,out.headers);out.pipe(res);});
+ if(req.url.startsWith("/auth")||req.url.startsWith("/api/auth")) console.log("PUBLIC_ROUTE",req.method,new URL(req.url,app).pathname);
+ const upstream=httpRequest({host:"bm-auth-origin-app",port:8000,path:req.url,method:req.method,headers:{...headers,host:"0.0.0.0:8000","x-forwarded-host":"fixture-supabase:38445","x-forwarded-proto":"https"}},out=>{if(out.statusCode>=300&&out.statusCode<400&&out.headers.location){const target=new URL(out.headers.location,app);console.log("PUBLIC_REDIRECT",out.statusCode,target.origin,target.pathname);}res.writeHead(out.statusCode,out.headers);out.pipe(res);});
  upstream.on("error",()=>{if(!res.headersSent)res.writeHead(503);res.end();});req.pipe(upstream);
 });
 provider.listen(443,"0.0.0.0");proxy.listen(38445,"0.0.0.0");

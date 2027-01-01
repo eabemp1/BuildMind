@@ -19,14 +19,26 @@ await context.route("**/*",async route=>{
  return route.abort();
 });
 const page=await context.newPage();
-page.on("dialog",d=>d.dismiss());
+page.on("dialog",d=>{console.log("DIALOG",d.message().slice(0,160));d.dismiss();});
+page.on("console",m=>{if(m.type()==="error"||m.type()==="warning") console.log("BROWSER",m.type(),m.text().replace(/https?:\/\/[^\s'"]+/g,x=>{try{return new URL(x).origin+new URL(x).pathname;}catch{return "[url]";}}).slice(0,300));});
+page.on("pageerror",e=>console.log("BROWSER_ERROR",e.name,e.message.slice(0,200)));
+page.on("requestfailed",r=>{const u=new URL(r.url());if(u.origin===db)console.log("AUTH_REQUEST_FAILED",r.method(),u.pathname,r.failure()?.errorText);});
+page.on("response",r=>{const u=new URL(r.url());if(u.origin===db&&u.pathname.startsWith("/auth/v1/"))console.log("AUTH_RESPONSE",r.request().method(),u.pathname,r.status());});
+async function diagnostics(){
+ let audit;
+ try{audit=await page.evaluate(async url=>await (await fetch(url,{signal:AbortSignal.timeout(7000)})).json(),db+"/fixture/audit");}catch(e){audit={error:e.name};}
+ const cookies=(await context.cookies(app)).map(c=>({name:c.name,secure:c.secure,domain:c.domain})); 
+ const ui=await page.locator("body").innerText().catch(()=>"");
+ console.log("AUTH_DIAGNOSTIC",JSON.stringify({location:new URL(page.url()).origin+new URL(page.url()).pathname,audit,cookies,ui:ui.slice(-900)}));
+}
+
 page.on("framenavigated",frame=>{if(frame===page.mainFrame())navigations.push(new URL(frame.url()).origin);});
 async function login(target,expected){
  await page.goto(app+target,{waitUntil:"domcontentloaded",timeout:60000});
- await page.getByLabel(/email/i).fill("qa@fixture.invalid",{timeout:60000});
- await page.getByLabel(/password/i).fill("fixture-password-not-real");
+ await page.getByLabel(/^Email$/i).fill("qa@fixture.invalid",{timeout:60000});
+ await page.getByLabel(/^Password$/i).fill("fixture-password-not-real");
  await page.locator("form").getByRole("button",{name:"Sign In",exact:true}).click();
- await page.waitForURL(url=>url.origin===app&&url.pathname===expected,{timeout:90000});
+ try { await page.waitForURL(url=>url.origin===app&&url.pathname===expected,{timeout:45000,waitUntil:"domcontentloaded"}); } catch(e) {await diagnostics();throw e;}
 }
 async function logout(){
  await page.getByRole("button",{name:"Account menu"}).click({timeout:60000});
@@ -53,4 +65,4 @@ try {
  assert.ok(navigations.every(o=>o===app||o===db||o==="null"));
  console.log("PASS actual OAuth PKCE callback exchange, apex-equivalent app origin, zero external navigation");
  console.log("Synthetic operation counts",JSON.stringify(audit));
-}finally{await browser.close();}
+}catch(e){await diagnostics();throw e;}finally{await browser.close();}
