@@ -202,7 +202,7 @@ try {
  for(const [label,identity] of [["empty","C"],["partial","A"],["earned","B"]]){
   for(const [device,width,height] of [["desktop",1440,900],["mobile",390,844]]){
    const u=scopes.get(identity), empty=identity==="C", name=label+"-"+device;
-   const ctx=await browser.newContext({viewport:{width,height},deviceScaleFactor:1,colorScheme:device==="desktop"?"dark":"light",ignoreHTTPSErrors:true,bypassCSP:true,timezoneId:"UTC",isMobile:width<500,hasTouch:width<500,reducedMotion:"reduce"});
+   const ctx=await browser.newContext({viewport:{width,height},deviceScaleFactor:1,colorScheme:device==="desktop"?"dark":"light",ignoreHTTPSErrors:true,bypassCSP:true,timezoneId:"UTC",isMobile:width<500,hasTouch:width<500});
    const [cookieName,value]=cookies[identity].split("=");await ctx.addCookies([{name:cookieName,value,url:origin,secure:true,httpOnly:false}]);
    await ctx.addInitScript(({owner,project,cache,empty})=>{
      if(sessionStorage.getItem("audit-seeded"))return;sessionStorage.setItem("audit-seeded","1");
@@ -250,12 +250,12 @@ try {
        display=await verifyCard(page,"Thought Partner","Level 3/3","Earned","unlocked","Track complete");
        assert.equal(await display.getByText("Next tier",{exact:true}).count(),0);
      }
-     await display.scrollIntoViewIfNeeded();await delay(300);
+     await display.scrollIntoViewIfNeeded();await delay(1200);
      const metrics=await page.evaluate(()=>({width:innerWidth,scrollWidth:document.documentElement.scrollWidth}));
      assert.ok(metrics.scrollWidth<=metrics.width+1,JSON.stringify(metrics));
-     assert.deepEqual(errors,[]);
      await display.screenshot({path:resultDir+"/"+name+"-track.png",animations:"disabled"});
      await page.screenshot({path:resultDir+"/"+name+"-viewport.png",animations:"disabled"});
+     assert.deepEqual(errors,[]);
      evidence.push({scenario:name,status:nav.status(),card:await display.innerText(),metrics,achievementReads,errors:errors.length});
      console.log("PASS",name,JSON.stringify(metrics),await display.getAttribute("data-state"));
    }finally{await ctx.close();}
