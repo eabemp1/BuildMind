@@ -2,12 +2,12 @@
 import React from "react";
 import type { CatalogEntry } from "@/lib/work/registry";
 import { channels, samples, scope, snapshot, type Channel, type MissionView, type Sample } from "./model";
-import { Review, Reviewed, type Decision } from "./Review";
+import { Review, Reviewed, type Decision, type EvidenceStage } from "./Review";
 import MissionTools from "./MissionTools";
 import "./preview.css";
 
 type Props = { entries: CatalogEntry[]; onFind: (entry: CatalogEntry) => void };
-type HistoryRow = { view: MissionView; activity: string[]; choice?: Decision };
+type HistoryRow = { view: MissionView; activity: string[]; choice?: Decision; evidence?: EvidenceStage };
 const labels = {
   queued: "Queued", running: "Preparing", needs_input: "Waiting for a source",
   ready_for_review: "Ready for review", canceled: "Canceled", reviewed: "Reviewed", expired: "Expired"
@@ -64,6 +64,14 @@ function Session({ sample, entries, onFind }: Props & { sample: Sample }) {
     setCurrent({ ...current, activity: [...current.activity, paused ? "Preview resumed." : "Preview paused."] });
     setPaused(!paused);
   }
+  function recordExample(next: EvidenceStage) {
+    setCurrent(previous => {
+      if (!previous?.choice || previous.view.state !== "reviewed" || blocked) return previous;
+      if (next === "report" ? previous.evidence !== undefined : previous.evidence !== "report") return previous;
+      const event = next === "report" ? "Example founder report of a manual send." : "Sample reply receipt R-01. No sale confirmed.";
+      return { ...previous, evidence: next, activity: [...previous.activity, event] };
+    });
+  }
   function restart() {
     if (!current || !terminal || blocked) return;
     setHistory([current, ...history]);
@@ -88,7 +96,7 @@ function Session({ sample, entries, onFind }: Props & { sample: Sample }) {
       </div>}
       <div hidden={blocked}>
         {!view ? <div className="mi-stack">
-          <p>Check sample prospects, choose a message and take an interview guide into the conversation.</p>
+          <p>Choose a prospect, edit a message and leave with four interview questions. You decide who to contact.</p>
           <div className="mi-fields">
             <label>Target audience
               <input maxLength={160} value={audience} onChange={e => { setAudience(e.target.value); setConsent(false); }} />
@@ -137,7 +145,7 @@ function Session({ sample, entries, onFind }: Props & { sample: Sample }) {
             {state === "ready_for_review" && packet?.candidates.length && packet.state === state ?
               <Review packet={packet} onReview={choice => show("reviewed", "Example approved for manual use.", choice)} /> : null}
             {state === "needs_input" && <p>{packet?.steps[0]}</p>}
-            {current?.choice && <Reviewed choice={current.choice} />}
+            {current?.choice && <Reviewed choice={current.choice} stage={current.evidence} onEvidence={recordExample} />}
             {(state === "expired" || state === "canceled") && <p>Preparation stopped. No outreach or spend occurred.</p>}
           </div>
           {terminal && <button type="button" onClick={restart}>Plan another mission</button>}

@@ -42,7 +42,7 @@ export function Review({ packet, onReview }: { packet: Packet; onReview: (choice
       <button type="button" onClick={() => { setVersion(1 - version); setChecked(false); }}>{version ? "Use original" : "Try shorter version"}</button>
     </div>
     <label>{version ? "Short message" : "Original message"}
-      <textarea rows={5} maxLength={600} value={draft} onChange={e => {
+      <textarea aria-label={version ? "Short message" : "Original message"} rows={5} maxLength={600} value={draft} onChange={e => {
         const value = e.target.value;
         setMessages(all => all.map((pair, i) => i === index ? pair.map((v, j) => j === version ? value : v) : pair));
         setChecked(false);
@@ -51,7 +51,7 @@ export function Review({ packet, onReview }: { packet: Packet; onReview: (choice
     <Copy label="message" value={draft} />
     <h3 className="mi-line">3. Review the interview kit</h3>
     <label>Questions for the conversation
-      <textarea rows={7} maxLength={1200} value={questions} onChange={e => { setQuestions(e.target.value); setChecked(false); }} />
+      <textarea aria-label="Questions for the conversation" rows={7} maxLength={1200} value={questions} onChange={e => { setQuestions(e.target.value); setChecked(false); }} />
     </label>
     <Copy label="questions" value={questions} />
     <label className="mi-check">
@@ -64,9 +64,12 @@ export function Review({ packet, onReview }: { packet: Packet; onReview: (choice
   </div>;
 }
 
-export function Reviewed({ choice }: { choice: Decision }) {
-  const [reported, setReported] = React.useState(false);
-  const [receipt, setReceipt] = React.useState(false);
+export type EvidenceStage = "report" | "receipt";
+export function Reviewed({ choice, stage, onEvidence }: {
+  choice: Decision; stage?: EvidenceStage; onEvidence: (next: EvidenceStage) => void;
+}) {
+  const reported = !!stage;
+  const receipt = stage === "receipt";
   return <div className="mi-stack">
     <h3>Approved draft · {choice.name}</h3>
     <p style={{ whiteSpace: "pre-wrap" }}>{choice.draft}</p>
@@ -82,8 +85,8 @@ export function Reviewed({ choice }: { choice: Decision }) {
       <p>Founder report · {reported ? "Message sent manually (example)." : "No action reported."}</p>
       <p>Independent evidence · {receipt ? "Sample receipt R-01 confirms a reply only." : "No receipt."}</p>
       <p>Business outcome · No customer or revenue confirmed.</p>
-      {!reported ? <button type="button" onClick={() => setReported(true)}>Simulate a manual send report</button> :
-        !receipt && <button type="button" onClick={() => setReceipt(true)}>Show a sample verified reply</button>}
+      {!reported ? <button type="button" onClick={() => onEvidence("report")}>Simulate a manual send report</button> :
+        !receipt && <button type="button" onClick={() => onEvidence("receipt")}>Show a sample verified reply</button>}
       <strong role="status">{receipt ? "Next · Ask when the problem last happened." :
         reported ? "Next · Wait for a reply before following up." : "Next · Check permission before contacting anyone."}</strong>
     </div>

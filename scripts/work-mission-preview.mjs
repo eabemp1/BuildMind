@@ -57,6 +57,7 @@ async function check(width, height) {
     };
     await tab("Missions").waitFor();
     await field("Target audience").waitFor();
+    await page.getByRole("tab",{name:"Missions"}).evaluate(el => el.focus());
     await shot("start");
     assert.ok(await button("Start mission preview").isDisabled());
     await tab("Missions").press("ArrowRight");
@@ -104,6 +105,8 @@ async function check(width, height) {
     assert.equal(await message.inputValue(),draft);
     await field("Sample prospects").evaluate(el=>el.scrollIntoView({block:"center"}));
     await shot("packet");
+    await message.evaluate(el=>el.scrollIntoView({block:"center"}));
+    await shot("editor");
     await click("Pause");
     assert.ok(!await message.isVisible());
     await click("Resume");
@@ -125,10 +128,13 @@ async function check(width, height) {
     await summary("Mission history · 1").click();
     await summary(/Reviewed · Independent/).click();
     await see(draft);
+    await see("Sample reply receipt R-01. No sale confirmed.");
+    await shot("history");
     await summary("Mission history · 1").click();
     await summary("Sample conditions").click();
     await field("Example source state").selectOption("error");
     await see("Couldn’t read mission status.");
+    await shot("unknown");
     await click("Retry preview");
     await context.setOffline(true);
     await see("Offline. The preview is on hold.");
@@ -138,6 +144,7 @@ async function check(width, height) {
     await field("Example source state").selectOption("missing");
     await begin();
     await see("Waiting for a source");
+    await shot("missing");
     await click("Cancel mission");
     await click("Keep mission");
     await click("Cancel mission");
