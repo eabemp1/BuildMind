@@ -743,10 +743,10 @@ function LoginContent() {
         </div>
 
         {/* Auth card */}
+        {/* Keep the primary form readable before hydration or animation startup. */}
         <motion.div
-          initial={{ opacity: 0, y: 12 }}
+          initial={false}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5, delay: 0.15 }}
           className="w-full flex flex-col relative"
           style={{ maxWidth: 360, zIndex: 10 }}
         >
@@ -945,7 +945,14 @@ function LoginContent() {
 
 export default function LoginPage() {
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={
+      <main role="status" aria-live="polite" className="min-h-screen flex items-center justify-center p-8">
+        <div className="text-center">
+          <BrandMark size={36} href="/" />
+          <p className="mt-4">Opening BuildMind…</p>
+        </div>
+      </main>
+    }>
       <LoginContent />
     </Suspense>
   );
