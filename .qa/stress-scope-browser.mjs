@@ -268,7 +268,7 @@ try{
       const details=page.locator("details").filter({has:page.locator("#bms-domain")}),summary=details.locator("summary"),review=page.getByRole("region",{name:"Review stress test scope and usage"});
       await project.waitFor({timeout:25000});
       await page.waitForFunction(id=>document.querySelector("#bms-project")?.value===id,u.projectId,{timeout:20000});
-      await review.getByText(empty?/Preview only: a limited assessment/:/Full Builder analysis uses your plan/).waitFor({timeout:20000});
+      await review.getByText(empty?/Preview only: limited to the written idea/:/Full Builder analysis uses your plan/).waitFor({timeout:20000});
       assert.equal(await details.evaluate(e=>e.open),false);assert.equal(await page.locator("#bms-domain").isVisible(),false);
       assert.equal(await page.evaluate(()=>document.documentElement.classList.contains("light-mode")),theme==="light");
       assert.equal(runs.length,0);assert.equal(scans.length,0);
