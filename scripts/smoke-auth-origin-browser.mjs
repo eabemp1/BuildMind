@@ -42,12 +42,15 @@ async function login(target,expected,keyboard=false){
  else await page.locator("form").getByRole("button",{name:"Sign In",exact:true}).click();
  try { await page.waitForURL(url=>url.origin===app&&url.pathname===expected,{timeout:45000,waitUntil:"domcontentloaded"}); } catch(e) {await diagnostics();throw e;}
 }
+// On the standalone auth branch either existing first-run overlay can arrive
+// during a click. Dismiss only those two controls through normal user input.
+const install=page.getByText("Install BuildMind for daily reminders",{exact:true});
+const tour=page.getByRole("button",{name:"Skip tour",exact:true});
+await page.addLocatorHandler(install,async()=>{
+ await install.locator("..").getByRole("button",{name:"Not now",exact:true}).click();
+});
+await page.addLocatorHandler(tour,async()=>{await tour.click();});
 async function logout(){
- // A fresh synthetic founder may legitimately see the welcome tour. Dismiss
- // it exactly as a user would, rather than pre-seeding local application data.
- const skipTour=page.getByRole("button",{name:"Skip tour",exact:true});
- if(await skipTour.isVisible().catch(()=>false))await skipTour.click();
- else { await skipTour.waitFor({state:"visible",timeout:5000}).catch(()=>{}); if(await skipTour.isVisible().catch(()=>false))await skipTour.click(); }
  await page.getByRole("button",{name:"Account menu"}).click({timeout:60000});
  await page.getByRole("button",{name:"Logout",exact:true}).click();
  await page.waitForURL(url=>url.origin===app&&url.pathname==="/auth/login",{timeout:90000});
