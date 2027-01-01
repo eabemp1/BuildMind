@@ -1,0 +1,124 @@
+name: Ghana Paystack actual MoMo Test Mode (isolated)
+on:
+  push:
+    branches: [test/ghana-paystack-actual-20270101]
+    paths: ['.github/workflows/ghana-paystack-actual-momo.yml','scripts/qa/ghana-provider-actual.mjs']
+permissions:
+  contents: read
+concurrency:
+  group: ghana-paystack-test-merchant-exclusive
+  cancel-in-progress: false
+jobs:
+  momo-test:
+    if: github.repository == 'eabemp1/BuildMind' && github.run_attempt == '1'
+    environment: ghana-paystack-actual-20270101
+    runs-on: ubuntu-24.04
+    timeout-minutes: 27
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - name: Offline guard tests and exact curated schema
+        run: |
+          npm ci
+          node --test scripts/qa/ghana-provider-{preflight,adapter,session,fixture-binding,legacy}.test.mjs scripts/qa/ghana-local-schema.test.mjs
+          node scripts/qa/ghana-local-schema.mjs --check
+      - name: Prepare fresh native Auth stack and pinned tunnel binary without merchant credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          scratch="$RUNNER_TEMP/ghana-actual-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$scratch"
+          mkdir -p "$scratch/bin" "$scratch/project" "$scratch/home" "$scratch/supabase-home" "$scratch/cache"
+          echo "BM_SCRATCH=$scratch" >> "$GITHUB_ENV"
+          sb="$scratch/bin/supabase"
+          run_sb() { env -i PATH="$PATH" HOME="$scratch/home" SUPABASE_HOME="$scratch/supabase-home" XDG_CACHE_HOME="$scratch/cache" SUPABASE_EXPERIMENTAL_STACK_ENABLED=1 SUPABASE_LOCAL_LISTEN_ADDRESS=127.0.0.1 SUPABASE_NO_UPDATE_NOTIFIER=1 DO_NOT_TRACK=1 "$sb" "$@"; }
+          curl --proto '=https' --proto-redir '=https' -fL --retry 1 --max-time 180 -o "$scratch/supabase.tar.gz" https://github.com/supabase/cli/releases/download/v3.8.0/supabase_3.8.0_linux_amd64.tar.gz
+          printf '%s  %s\n' 2400039a779e802bd6b347e153162b6bc22e9961d160e3fabe14d032a9dffc96 "$scratch/supabase.tar.gz" | sha256sum -c
+          tar -xzf "$scratch/supabase.tar.gz" -C "$scratch/bin"
+          curl --proto '=https' --proto-redir '=https' -fL --retry 1 --max-time 120 -o "$scratch/bin/cloudflared" https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64
+          printf '%s  %s\n' 758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2 "$scratch/bin/cloudflared" | sha256sum -c
+          chmod 700 "$scratch/bin/cloudflared"
+          cd "$scratch/project"
+          run_sb init
+          python3 - <<'PY'
+          import pathlib,re
+          p=pathlib.Path("supabase/config.jsonc")
+          s=p.read_text()
+          if re.search(r'^\s*"local"\s*:',s,re.M): raise SystemExit("Unexpected local config")
+          m=re.search(r'^\s*"project_id"\s*:\s*"[^"]+"\s*,',s,re.M)
+          if not m: raise SystemExit("Fresh project ID missing")
+          s=s[:m.end()]+'\n  "local": {"listen_address": "127.0.0.1", "services": {"default": {"version": "bundled"}}},'+s[m.end():]
+          p.write_text(s)
+          PY
+          test ! -e .supabase/project.json
+          test ! -e supabase/.temp/project-ref
+          test ! -e "$scratch/supabase-home/access-token"
+          run_sb stack start --runtime native --preparation on-demand --eager --exclude realtime,storage,functions,studio,mail,analytics,pooler --output-format json > "$scratch/start.json" 2> "$scratch/start.stderr"
+          psql_bin="$(command -v psql || true)"
+          if [ -z "$psql_bin" ]; then psql_bin="$(find "$scratch/supabase-home" -type f -name psql -perm -u+x -print -quit)"; fi
+          test -n "$psql_bin" && test -x "$psql_bin"
+          echo "BM_QA_PSQL=$psql_bin" >> "$GITHUB_ENV"
+      - name: Start isolated native app, signed Test webhook and one-time fake checkout
+        shell: bash
+        env:
+          BM_PAYSTACK_TEST_APPROVED: ${{ vars.BM_PAYSTACK_TEST_APPROVED }}
+          BM_EXPECTED_SHA: ${{ vars.BM_EXPECTED_SHA }}
+          BM_CONFIRMATION: GHANA TEST ONLY NO REAL MONEY
+          BM_EXPECTED_ENDPOINTS_SHA256: 4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945
+          BM_INSTRUMENT: momo
+          PAYSTACK_TEST_KEY: ${{ secrets.PAYSTACK_TEST_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$BM_EXPECTED_SHA" = "$GITHUB_SHA"
+          test "$BM_PAYSTACK_TEST_APPROVED" = 1
+          test "${PAYSTACK_TEST_KEY:0:8}" = sk_test_
+          node scripts/qa/ghana-provider-actual.mjs "$BM_SCRATCH" "$BM_QA_PSQL" > "$BM_SCRATCH/actual.log" 2>&1 &
+          echo "$!" > "$BM_SCRATCH/session.pid"
+          for ((i=0;i<600;i++)); do
+            if test -s "$BM_SCRATCH/handoff.enc"; then echo "Encrypted fake checkout prepared; no public plaintext URL"; exit 0; fi
+            if test -s "$BM_SCRATCH/result.json"; then cat "$BM_SCRATCH/result.json"; exit 1; fi
+            sleep 1
+          done
+          echo "No checkout file within bounded time"; exit 1
+      - name: Deliver encrypted fake checkout handoff (never plaintext)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ghana-momo-qa-encrypted-handoff
+          path: ${{ env.BM_SCRATCH }}/handoff.enc
+          if-no-files-found: error
+          retention-days: 1
+      - name: Wait for signed receipt and compare canonical free entitlement
+        shell: bash
+        run: |
+          set -euo pipefail
+          for ((i=0;i<550;i++)); do
+            if test -s "$BM_SCRATCH/result.json"; then cat "$BM_SCRATCH/result.json"; node -e 'const r=require(process.argv[1]);if(!r.success)process.exit(1)' "$BM_SCRATCH/result.json"; exit 0; fi
+            sleep 1
+          done
+          echo "No complete provider proof"; exit 1
+      - name: Destroy the exact ephemeral stack and sanitize files
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if test -n "${BM_SCRATCH:-}" && test -d "$BM_SCRATCH/project"; then
+            if test -s "$BM_SCRATCH/session.pid" && ! test -s "$BM_SCRATCH/result.json"; then
+              kill -TERM "$(cat "$BM_SCRATCH/session.pid")" 2>/dev/null || true
+              for ((j=0;j<90;j++)); do test -s "$BM_SCRATCH/result.json" && break; sleep 1; done
+            fi
+            cd "$BM_SCRATCH/project"
+            sb="$BM_SCRATCH/bin/supabase"
+            if test -x "$sb"; then
+              run_sb() { env -i PATH="$PATH" HOME="$BM_SCRATCH/home" SUPABASE_HOME="$BM_SCRATCH/supabase-home" XDG_CACHE_HOME="$BM_SCRATCH/cache" SUPABASE_EXPERIMENTAL_STACK_ENABLED=1 SUPABASE_LOCAL_LISTEN_ADDRESS=127.0.0.1 SUPABASE_NO_UPDATE_NOTIFIER=1 DO_NOT_TRACK=1 "$sb" "$@"; }
+              run_sb stack stop >/dev/null 2>&1 || true
+              run_sb stack destroy --yes >/dev/null 2>&1 || true
+            fi
+            if test -s "$BM_SCRATCH/result.json"; then cat "$BM_SCRATCH/result.json"; fi
+            # Print only safe phase markers on failure; never raw runtime log.
+            grep -E '^Ghana Test-only phase: (start|native-schema|native-auth-ready|build|paused-app-ready|signed-ping-passed|admitted-app-ready|awaiting-hosted-test-payment|signed-receipt-recorded|complete|held)$' "$BM_SCRATCH/actual.log" || true
+            rm -f "$BM_SCRATCH/start.json" "$BM_SCRATCH/start.stderr" "$BM_SCRATCH/handoff.enc" "$BM_SCRATCH/actual.log"
+          fi

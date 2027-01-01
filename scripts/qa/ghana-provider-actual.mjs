@@ -1,0 +1,71 @@
+import {readFileSync,writeFileSync,renameSync} from 'node:fs';
+import {spawn,spawnSync} from 'node:child_process';
+import {setTimeout as delay} from 'node:timers/promises';
+import {constants,createHash,publicEncrypt} from 'node:crypto';
+import path from 'node:path';
+import {createClient} from '@supabase/supabase-js';
+import {createServerClient} from '@supabase/ssr';
+import {approval} from './ghana-provider-preflight.mjs';
+import {runPreparedSession} from './ghana-provider-session.mjs';
+import {validateLocalStack,createFreshOwner,buildEnvironment,runtimeEnvironment} from './ghana-provider-fixture-binding.mjs';
+import {FIXTURE_MARKER} from './ghana-local-schema.mjs';
+const need=(x,label)=>{if(!x)throw Error(label);return x};
+const p=path.resolve(process.argv[2]??'');const config=path.join(p,'start.json'),ready=path.join(p,'handoff.enc'),done=path.join(p,'result.json');
+const appPort=3017,app='http://127.0.0.1:'+appPort,env={...process.env,PAYSTACK_PROVIDER_MODE:'test',PAYSTACK_SECRET_KEY:process.env.PAYSTACK_TEST_KEY,BM_QA_LEGACY_SIGNATURE:'1',BM_TEST_PLAN_CODE:'PLN_qfvtr25djo7sobv',BM_TEST_AMOUNT_MINOR:'200'};
+const result={stage:'start',checkoutInitialized:false,signedReceipt:false,verified:false,canonicalFree:false,endpointCleanup:false,fixtureCleanup:false,success:false};
+function phase(s){result.stage=s;console.log('Ghana Test-only phase: '+s)}
+function setDone(){writeFileSync(done+'.tmp',JSON.stringify(result),{mode:0o600});renameSync(done+'.tmp',done);console.log(JSON.stringify(result));}
+let owner,server,closed=false;
+const terminate=async()=>{if(!server)return;const s=server;server=null;s.kill('SIGTERM');await Promise.race([new Promise(r=>s.once('exit',r)),delay(3000)]);if(s.exitCode===null&&s.signalCode===null)s.kill('SIGKILL');};
+let stopping=false;
+process.once('SIGTERM',()=>{stopping=true;void terminate()});
+async function main(){
+ approval(env);need(env.PAYSTACK_TEST_KEY?.startsWith('sk_test_')&&env.BM_INSTRUMENT==='momo'&&!env.PAYSTACK_WEBHOOK_SIGNING_SECRET,'credential-mode');
+ need(p.startsWith(process.env.RUNNER_TEMP+'/ghana-actual-'),'scratch-scope');
+ const e=JSON.parse(readFileSync(config,'utf8')),sockets=spawnSync('ss',['-H','-ltn'],{encoding:'utf8'});need(sockets.status===0,'socket-check');
+ const stack=validateLocalStack(e,sockets.stdout.split('\n').map(l=>l.trim().split(/\s+/)[3]).filter(Boolean));const db=new URL(e.env.DB_URL);
+ const bare={PATH:env.PATH,HOME:path.join(p,'home'),CI:'1',NODE_ENV:'production'};
+ const pg={...bare,BM_QA_ALLOW_LOCAL_SCHEMA:FIXTURE_MARKER,BM_QA_PSQL:process.argv[3],PGHOST:'127.0.0.1',PGPORT:db.port,PGDATABASE:'postgres',PGUSER:'postgres',PGPASSWORD:decodeURIComponent(db.password)};
+ const mask=v=>{if(v)process.stdout.write('::add-mask::'+String(v).replace(/%/g,'%25').replace(/\r/g,'%0D').replace(/\n/g,'%0A')+'\n')};
+ [stack.anon,stack.service,e.env.DB_URL,pg.PGPASSWORD].forEach(mask);
+ phase('native-schema');const applied=spawnSync(process.execPath,['scripts/qa/ghana-local-schema.mjs','--apply'],{env:pg,stdio:'inherit',timeout:180000});need(applied.status===0,'schema-apply');
+ const admin=createClient(stack.api,stack.service,{auth:{persistSession:false,autoRefreshToken:false}});
+ const fixture={
+  async assertPrivateFresh(){owner=await createFreshOwner({stack,makeAdmin:(u,k)=>createClient(u,k,{auth:{persistSession:false,autoRefreshToken:false}}),makeOwner:(u,k,o)=>createServerClient(u,k,o)});phase('native-auth-ready');},
+  async startPaused({origin}){phase('build');const b=buildEnvironment({env,stack,origin,port:appPort,home:bare.HOME,path:bare.PATH});const built=spawnSync(process.execPath,['node_modules/next/dist/bin/next','build'],{env:b,stdio:'ignore',timeout:420000});need(built.status===0,'isolated-build');await start(origin,'paused');phase('paused-app-ready');},
+  async stopRuntime(){await terminate()},
+  async cleanup(){await terminate();if(owner){await owner.cleanup();owner=null}closed=true},
+ };
+ async function start(origin,kind){await terminate();const appEnv=runtimeEnvironment({env,stack,origin,port:appPort,home:bare.HOME,path:bare.PATH,owner:owner.id,phase:kind,signedPing:kind==='admitted'});server=spawn(process.execPath,['--require','./scripts/qa/ghana-provider-egress.cjs','node_modules/next/dist/bin/next','start','-H','127.0.0.1','-p',String(appPort)],{env:appEnv,stdio:'ignore'});for(let i=0;i<60;i++){if(server.exitCode!==null)throw Error('app-exited');try{const r=await fetch(app+'/api/billing/status',{signal:AbortSignal.timeout(1000)});if(r.status===200)return}catch{}await delay(1000)}throw Error('app-start-timeout')}
+ async function local(origin,route,method='GET',body,auth=true){
+  const h={host:new URL(origin).host,'x-forwarded-host':new URL(origin).host,'x-forwarded-proto':'https',origin,'content-type':'application/json'};
+  if(auth)h.cookie=owner.cookies().map(q=>q.name+'='+q.value).join('; ');
+  return fetch(app+route,{method,headers:h,body:body===undefined?undefined:JSON.stringify(body),redirect:'manual',signal:AbortSignal.timeout(15000)})
+ }
+ let proof;
+ try{
+  proof=await runPreparedSession({env,appPort,bin:path.join(p,'bin','cloudflared'),cwd:p,legacyConfirmed:true,fixture,session:async({signal,origin,setReference})=>{
+   phase('signed-ping-passed');await start(origin,'admitted');phase('admitted-app-ready');
+   const read=await local(origin,'/api/billing/status'),before=await read.json();need(read.status===200&&before.authenticated===true&&before.plan==='free'&&before.basePlan==='free','auth-state');
+   const anonymous=await local(origin,'/api/billing/checkout','POST',{country:'GH',plan:'builder',payment_method:'mobile_money'},false);need(anonymous.status===401,'anonymous-not-rejected');
+   // Exactly one authenticated initialization; checkout link is encrypted to
+   // an ephemeral offline public key because repo workflow artifacts are public.
+   const response=await local(origin,'/api/billing/checkout','POST',{country:'GH',plan:'builder',payment_method:'mobile_money'}),d=await response.json();need(response.status===200&&d.test===true&&d.currency==='GHS'&&d.amount_minor===200&&d.recurring===false&&d.period==='calendar_month_utc'&&d.payment_method==='mobile_money'&&!d.existing&&/^bm-momo-[0-9a-f-]{36}$/.test(d.reference)&&/^https:\/\/checkout\.paystack\.com\/[A-Za-z0-9_-]{5,200}$/.test(d.url),'checkout-not-qualified');
+   const row=await admin.from('paystack_momo_commitments').select('user_id,mode,currency,amount_minor,catalog_plan_code,hosted_url').eq('reference',d.reference).single();need(!row.error&&row.data.user_id===owner.id&&row.data.mode==='test'&&row.data.amount_minor===200&&row.data.currency==='GHS'&&row.data.catalog_plan_code===env.BM_TEST_PLAN_CODE&&row.data.hosted_url===d.url,'checkout-binding');
+   setReference(d.reference);result.checkoutInitialized=true;phase('awaiting-hosted-test-payment');
+   const pem=readFileSync('scripts/qa/ghana-actual-handoff-public.pem');need(createHash('sha256').update(pem).digest('hex')==='119f0516dbe124fc31695f2c8a9f2cabe7ce89e52fe6f44bfc3d41dac8d36ec7','handoff-key');
+   const encrypted=publicEncrypt({key:pem,padding:constants.RSA_PKCS1_OAEP_PADDING,oaepHash:'sha256'},Buffer.from(d.url));writeFileSync(ready+'.tmp',encrypted,{mode:0o600});renameSync(ready+'.tmp',ready);
+   // No verification calls before signed webhook receipt appears. The only
+   // path inserting this test receipt is the signed, exact-reference ingress.
+   let receipt;while(!signal.aborted&&!stopping){const q=await admin.from('paystack_momo_receipts').select('user_id,mode,amount_minor,currency,paid_at,period_end,revoked_at').eq('reference',d.reference).maybeSingle();need(!q.error,'receipt-read');if(q.data){receipt=q.data;break;}await delay(2000);}
+   need(receipt&&receipt.user_id===owner.id&&receipt.mode==='test'&&receipt.amount_minor===200&&receipt.currency==='GHS'&&receipt.revoked_at===null&&Date.parse(receipt.period_end)>Date.parse(receipt.paid_at),'receipt-unverified');
+   result.signedReceipt=true;phase('signed-receipt-recorded');
+   const v=await local(origin,'/api/billing/paystack/verify','POST',{reference:d.reference}),vr=await v.json();need(v.status===200&&vr.ok===true&&vr.test===true&&vr.plan==='free'&&vr.reference===d.reference,'verify-held');result.verified=true;
+   const sub=await admin.from('subscriptions').select('plan,status,provider').eq('user_id',owner.id).single();need(!sub.error&&sub.data.plan==='free'&&sub.data.status==='free'&&sub.data.provider===null,'live-entitlement-not-free');result.canonicalFree=true;
+   const cards=await admin.from('paystack_paid_receipts').select('*',{count:'exact',head:true});need(!cards.error&&cards.count===0,'unexpected-card-receipt');
+  }});
+  result.endpointCleanup=proof?.proof?.cleaned===true&&proof?.proof?.priorUnchanged===true;result.fixtureCleanup=proof?.cleanup?.fixture===true&&closed;
+  result.success=Boolean(result.checkoutInitialized&&result.signedReceipt&&result.verified&&result.canonicalFree&&result.endpointCleanup&&result.fixtureCleanup&&proof?.proof?.sessionCompleted===true&&proof?.cleanup?.tunnel===true&&proof?.cleanup?.proxy===true);phase(result.success?'complete':'held');
+ }finally{await terminate();if(owner)try{await owner.cleanup()}catch{}}
+}
+main().catch(()=>{result.success=false;phase('held')}).finally(()=>{setDone();if(!result.success)process.exitCode=1});
