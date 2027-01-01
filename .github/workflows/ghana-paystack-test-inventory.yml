@@ -1,0 +1,34 @@
+name: Ghana Paystack Test Mode inventory (read only)
+on:
+  push:
+    branches:
+      - test/ghana-test-inventory-20270101
+    paths:
+      - ".github/workflows/ghana-paystack-test-inventory.yml"
+      - "scripts/qa/ghana-test-inventory.mjs"
+permissions:
+  contents: read
+concurrency:
+  group: ghana-paystack-test-merchant-exclusive
+  cancel-in-progress: false
+jobs:
+  read-only-inventory:
+    if: github.repository == 'eabemp1/BuildMind' && github.run_attempt == '1'
+    environment: ghana-paystack-inventory-20270101
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify read-only guards without credentials
+        run: node --test scripts/qa/ghana-test-inventory.test.mjs
+      - name: Read exact Ghana Test catalog and endpoints
+        env:
+          BM_TEST_APPROVED: ${{ vars.BM_TEST_APPROVED }}
+          BM_EXPECTED_SHA: ${{ vars.BM_EXPECTED_SHA }}
+          PAYSTACK_TEST_KEY: ${{ secrets.PAYSTACK_TEST_KEY }}
+        run: node scripts/qa/ghana-test-inventory.mjs

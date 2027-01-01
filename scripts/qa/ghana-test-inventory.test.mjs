@@ -1,0 +1,10 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { inspect } from "./ghana-test-inventory.mjs";
+const key="sk_test_fixture_not_a_real_key";
+const plan={status:true,data:{domain:"test",plan_code:"PLN_qfvtr25djo7sobv",currency:"GHS",amount:200,interval:"monthly"}};
+const resp=(x)=>Response.json(x);
+test("strict TEST plan and zero endpoint inventory",async()=>{const calls=[];let result=await inspect({key,request:async(url,opts)=>{calls.push(url);assert.equal(opts.method,"GET");return resp(url.includes("/plan/")?plan:{status:true,data:[],meta:{next:null}});}});assert.equal(result.endpointCount,0);assert.equal(result.inventorySha256,"4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945");assert.equal(calls.length,2)});
+test("refuses live key without network",async()=>{await assert.rejects(inspect({key:"sk_live_not_a_real_key",request:()=>{throw Error("network forbidden")}}),/not-test-key/)});
+test("refuses mismatched plan before endpoint",async()=>{await assert.rejects(inspect({key,request:async()=>resp({...plan,data:{...plan.data,domain:"live"}})}),/plan-unverified/)});
+test("refuses unsupported or ambiguous endpoint inventory",async()=>{await assert.rejects(inspect({key,request:async(url)=>url.includes("/plan/")?resp(plan):new Response("",{status:404})}),/provider-http-404/);await assert.rejects(inspect({key,request:async(url)=>resp(url.includes("/plan/")?plan:{status:true,data:[],meta:{}})}),/invalid-inventory/)});
