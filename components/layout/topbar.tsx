@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { createClient } from "@/lib/supabase/client";
 import { signOutToLogin } from "@/lib/auth/sessionNavigation";
 import { useInstallOption } from "@/components/PwaProvider";
+import { useTodayFocus } from "./TodayFocus";
 import { useProductTour } from "@/components/tour/TourProvider";
 import NotificationBell from "@/components/NotificationBell";
 import CompanionButton from "@/components/companion/CompanionButton";
@@ -17,6 +18,7 @@ import { useSidePane } from "@/components/layout/side-pane-context";
 type TopbarProps = { onToggleSidebar?: () => void; navOpen?: boolean };
 
 export default function Topbar({ onToggleSidebar, navOpen = true }: TopbarProps) {
+  const focus = useTodayFocus();
   const { pane, openPane, closePane } = useSidePane();
   const router = useRouter();
   const install = useInstallOption();
@@ -143,14 +145,14 @@ export default function Topbar({ onToggleSidebar, navOpen = true }: TopbarProps)
           style={{ display: "grid", placeItems: "center", width: 40, height: 40, borderRadius: 8, border: "1px solid var(--bm-border2)", background: "transparent", color: "var(--bm-text3)", cursor: "pointer" }}>
           <Search size={15} />
         </button>
-        <button type="button" onClick={() => (pane?.kind === "coach" ? closePane() : openPane({ kind: "coach" }))}
+        {focus === "full" && <button type="button" onClick={() => (pane?.kind === "coach" ? closePane() : openPane({ kind: "coach" }))}
           title="Ask your coach beside this page (Ctrl+J)" aria-label="Coach" aria-pressed={pane?.kind === "coach"}
           className="hidden md:inline-flex" style={{ alignItems: "center", justifyContent: "center", gap: 6, height: 40, minWidth: 40, padding: "0 10px", borderRadius: 8, cursor: "pointer", fontFamily: "inherit", fontSize: 12.5, fontWeight: 600,
             border: `1px solid ${pane?.kind === "coach" ? "var(--bm-accent-bd)" : "var(--bm-border2)"}`,
             background: pane?.kind === "coach" ? "var(--bm-accent-dim)" : "transparent",
             color: pane?.kind === "coach" ? "var(--bm-accent)" : "var(--bm-text3)" }}>
           <Sparkles size={14} /><span className="hidden sm:inline">Coach</span>
-        </button>
+        </button>}
         <CompanionButton hideTrigger open={briefOpen} onOpenChange={setBriefOpen} onCount={setBriefCount} />
         <NotificationBell />
 

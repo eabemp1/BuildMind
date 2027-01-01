@@ -5,6 +5,7 @@ import { useState, useEffect, useRef } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import Sidebar, { SidebarContent } from "@/components/layout/sidebar";
 import { RailContext } from "@/components/layout/sidebar-nav";
+import { PublishTodayFocus, TodayFocusContext, type TodayFocus } from "./TodayFocus";
 import Topbar from "@/components/layout/topbar";
 import { trackPageView, trackFunnelStep } from "@/lib/onboarding-analytics";
 import { firstTouch } from "@/lib/funnel/source";
@@ -132,6 +133,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 }
 
 function AppShellInner({ children }: { children: React.ReactNode }) {
+  const [mode, setMode] = useState<TodayFocus>("pending");
   const [mobileOpen, setMobileOpen] = useState(false);
   // Desktop sidebar rests as a slim icon rail and expands over the page while the
   // pointer is near it (like Supabase). navOpen means "pinned open" (Ctrl+B / the
@@ -219,9 +221,14 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
     } catch {}
   }, [pathname]);
 
+  const focus = pathname === "/today" ? mode : "full";
+  const roomy = ["/today", "/work", "/reflect", "/insights", "/progress"].includes(pathname);
+
   async function handleSignOut() { await signOutToLogin(); }
 
   return (
+    <PublishTodayFocus.Provider value={setMode}>
+    <TodayFocusContext.Provider value={focus}>
     <div className="relative flex h-dvh min-h-dvh overflow-hidden" style={{ background: "var(--bm-bg)" }}>
       <a href="#main-content" className="bm-skip-link">Skip to main content</a>
 
@@ -290,7 +297,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
         </header>
 
         {/* REC 4.2: Persistent daily loop status bar — visible from every dashboard page */}
-        <DailyLoopStatusBar />
+        {focus === "full" && <DailyLoopStatusBar />}
 
         {/* ── 14-Day Free Trial banner (active trial) ── */}
         {trialDaysRemaining > 0 && (
@@ -310,12 +317,14 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
           {trialDaysRemaining > 0 && (
             <div className="mb-4 sm:hidden"><TrialBanner daysRemaining={trialDaysRemaining} /></div>
           )}
-          <div style={{ maxWidth: 1120, margin: "0 auto", width: "100%", minWidth: 0 }}><FirstStepBanner />{children}</div>
+          <div style={{ maxWidth: roomy ? 1240 : 1120, margin: "0 auto", width: "100%", minWidth: 0 }}><FirstStepBanner />{children}</div>
         </main>
       </div>
 
       {/* ── Side pane: coach, insights, projects, agent output ── */}
       <SidePaneHost />
     </div>
+    </TodayFocusContext.Provider>
+    </PublishTodayFocus.Provider>
   );
 }
