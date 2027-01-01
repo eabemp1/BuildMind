@@ -42,17 +42,34 @@ async function login(target,expected,keyboard=false){
  else await page.locator("form").getByRole("button",{name:"Sign In",exact:true}).click();
  try { await page.waitForURL(url=>url.origin===app&&url.pathname===expected,{timeout:45000,waitUntil:"domcontentloaded"}); } catch(e) {await diagnostics();throw e;}
 }
-// On the standalone auth branch either existing first-run overlay can arrive
-// during a click. Dismiss only those two controls through normal user input.
-const install=page.getByText("Install BuildMind for daily reminders",{exact:true});
-const tour=page.getByRole("button",{name:"Skip tour",exact:true});
-await page.addLocatorHandler(install,async()=>{
- await install.locator("..").getByRole("button",{name:"Not now",exact:true}).click();
-});
-await page.addLocatorHandler(tour,async()=>{await tour.click();});
 async function logout(){
- await page.getByRole("button",{name:"Account menu"}).click({timeout:60000});
- await page.getByRole("button",{name:"Logout",exact:true}).click();
+ // Dismissing a late overlay also dismisses an open account dropdown. Finish
+ // first-run interactions before opening the menu, using only normal clicks.
+ const account=page.getByRole("button",{name:"Account menu"});
+ const install=page.getByText("Install BuildMind for daily reminders",{exact:true});
+ const tour=page.getByRole("button",{name:"Skip tour",exact:true});
+ if(new URL(page.url()).pathname==="/today"){
+   await page.locator('[data-tour="today-task"]').first().waitFor({state:"visible",timeout:90000});
+   await install.waitFor({state:"visible",timeout:8000}).catch(()=>{});
+   if(await install.isVisible()) await install.locator("..").getByRole("button",{name:"Not now",exact:true}).click();
+   await tour.waitFor({state:"visible",timeout:20000}).catch(()=>{});
+   if(await tour.isVisible()) await tour.click();
+ }
+ // A second document can also show the install prompt on storage reset.
+ // A menu click that raced hydration or an intervening dismissal is safe
+ // to repeat. Keep the actual Logout click and auth submissions single-shot.
+ const logoutButton=page.getByRole("button",{name:"Logout",exact:true});
+ for(let attempt=0;attempt<6;attempt++){
+   if(await install.isVisible()) await install.locator("..").getByRole("button",{name:"Not now",exact:true}).click();
+   if(await tour.isVisible()) await tour.click();
+   if(await account.getAttribute("aria-expanded",{timeout:45000})!=="true"){
+     await account.click({timeout:5000}).catch(e=>{if(e.name!=="TimeoutError")throw e;});
+   }
+   if(await logoutButton.isVisible())break;
+   await logoutButton.waitFor({state:"visible",timeout:1000}).catch(()=>{});
+   if(await logoutButton.isVisible())break;
+ }
+ await logoutButton.click();
  await page.waitForURL(url=>url.origin===app&&url.pathname==="/auth/login",{timeout:90000});
  const auth=(await context.cookies(app)).filter(c=>c.name.includes("-auth-token")&&!c.name.includes("code-verifier"));
  assert.equal(auth.length,0,"Auth cookies must be removed on the document boundary");
