@@ -205,13 +205,14 @@ export async function getProjectsForCurrentUser(): Promise<BuildMindProject[]> {
   }));
 }
 
-export async function getProjectSummaries(): Promise<ProjectSummary[]> {
-  if (isLocalDevAuth()) {
+export async function getProjectSummaries(expectedOwnerId?: string): Promise<ProjectSummary[]> {
+  if (!expectedOwnerId && isLocalDevAuth()) {
     const project = getLocalDevProject();
     return project ? [project] : [];
   }
 
   const user = await getCurrentUser();
+  if (expectedOwnerId && user?.id !== expectedOwnerId) throw Error("Project owner changed");
   if (!user) return [];
   const supabase = createClient();
 

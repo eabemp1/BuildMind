@@ -15,7 +15,7 @@ describe("Today task hierarchy and scope invariants", () => {
     expect(command).toContain(">Check in</button>");
   });
   it("keys action state to project and stage, does not fall back before checking the saved action", () => {
-    expect(page).toContain("key={JSON.stringify([project?.id, project?.startup_stage])}");
+    expect(page).toContain("key={JSON.stringify([owner.id, project?.id, project?.startup_stage, dayKey])}");
     expect(page).toContain("(actionLoading || !actionChecked) && !aiAction");
     expect(page).toContain("if (signal.aborted) return;");
     expect(page).toContain('const actionData = aiFetchFailed ? null');
@@ -33,4 +33,13 @@ describe("confirmed action and check-in scope", () => {
     expect(page).toContain("disabled={submitting || swapStatus !== null || !actionData?.action");
     expect(page.indexOf("if (!scopeMounted.current) return;")).toBeLessThan(page.indexOf('storage.setJSON("bm_today_action", todayActionState)'));
   });
+});
+
+it("keeps a saved preview read-only until owner-scoped state/pin confirmation and checks completion before AI", () => {
+  expect(page.indexOf('setSavedPreview(preview?.data ?? null)')).toBeLessThan(page.indexOf('readTodayBehavior<Behavior>(signal, userId)'));
+  expect(page.indexOf('state.checkin_done_date === today')).toBeLessThan(page.indexOf('const requestBody = JSON.stringify'));
+  expect(page).toContain('setOwner(null); setAuthChecked(!next)');
+  expect(page).toContain('useProjectSummariesQuery(owner.id)');
+  expect(page).toContain('const presentationData = actionData ? cohereTodayPresentation(actionData) : null');
+  expect(page).toContain('const draftTask = actionData?.action ?? null');
 });
