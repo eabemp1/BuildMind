@@ -35,7 +35,7 @@ function allowedWriteOrigin(request:Request):boolean{
 }
 const dayOK=(day:unknown,now:number):day is string=>validDay(day)&&Math.abs(Date.parse(day)-Date.parse(streakDayKey(new Date(now))))<=86400000;
 
-async function load(db:DB,userId:string,projectId:string,day:string,now:number):Promise<Loaded>{
+async function load(db:DB,userId:string,projectId:string,day:string,now:number,allowBooking:boolean):Promise<Loaded>{
   // Check the exact owner-owned opt-in first; no further reads for default off.
   const pref=await db.from("user_behavior_state").select("user_id,key,value").eq("user_id",userId).eq("key",EVIDENCE_CUE_PREF).maybeSingle();
   if(pref.error)return {state:"unavailable"};
@@ -78,7 +78,7 @@ async function load(db:DB,userId:string,projectId:string,day:string,now:number):
   const proof=await readCompleteExperimentEvents(db,userId,exp.data.map(e=>e.id),EVENT_LIMIT);
   if(!proof.complete||proof.failed)return {state:"unavailable"};
   const cue=visibleEvidenceCue(latestEvidenceCue(projectId,exp.data,proof.rows,now),state,now);
-  return cue?{state:"visible",cue,stored:state,updatedAt}:{state:"hidden"};
+  return cue&&(allowBooking||cue.kind==="interview_completed")?{state:"visible",cue,stored:state,updatedAt}:{state:"hidden"};
 }
 
 export async function GET(request:Request){
@@ -86,10 +86,17 @@ export async function GET(request:Request){
     const userId=await authenticatedOwner();if(!userId)return json({error:"Unauthorized"},401);
     const query=new URL(request.url).searchParams,projectId=cleanId(query.get("projectId")),day=query.get("dayKey"),now=Date.now();
     if(!projectId||!dayOK(day,now))return json({error:"Invalid scope"},400);
-    const result=await load(createAdminClient(),userId,projectId,day,now);
+    // Old cached clients only understand the interview cue. New scoped
+    // requests can render both types; never give booked copy to an old client.
+    const expectedOwner=query.get("expectedOwner");
+    if(expectedOwner!==null&&(!cleanId(expectedOwner)||expectedOwner.toLowerCase()!==userId))return json({error:"Account changed"},409);
+    const result=await load(createAdminClient(),userId,projectId,day,now,expectedOwner!==null);
     if(result.state==="not_found")return json({error:"Project not found"},404);
     if(result.state==="unavailable")return json({cue:null},503);
-    return json({cue:result.state==="visible"?result.cue:null}); // Rendering never writes.
+    const cue=result.state==="visible"?result.cue:null;
+    return expectedOwner!==null
+      ? json({scope:{ownerId:userId,projectId,dayKey:day},cue})
+      : json({cue:cue?{evidenceId:cue.evidenceId,experimentId:cue.experimentId,recordedAt:cue.recordedAt}:null}); // Rendering never writes.
   }catch{return json({cue:null},503);}
 }
 export async function POST(request:Request){
@@ -98,7 +105,9 @@ export async function POST(request:Request){
     const userId=await authenticatedOwner();if(!userId)return json({error:"Unauthorized"},401);
     const body=await request.json().catch(()=>null),projectId=cleanId(body?.projectId),evidenceId=cleanId(body?.evidenceId),day=body?.dayKey,now=Date.now();
     if(!projectId||!evidenceId||!dayOK(day,now)||body?.action!=="dismiss")return json({error:"Invalid scope"},400);
-    const db=createAdminClient(),loaded=await load(db,userId,projectId,day,now);
+    const expectedOwner=body?.expectedOwner;
+    if(expectedOwner!==undefined&&(!cleanId(expectedOwner)||expectedOwner.toLowerCase()!==userId))return json({error:"Account changed"},409);
+    const db=createAdminClient(),loaded=await load(db,userId,projectId,day,now,expectedOwner!==undefined);
     if(loaded.state==="not_found")return json({error:"Project not found"},404);
     if(loaded.state==="unavailable")return json({error:"Dismissal unavailable"},503);
     // A stale/dismissed/retracted cue must never replace newer evidence.

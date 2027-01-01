@@ -1,7 +1,6 @@
 "use client";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { BrandMark } from "@/components/layout/logo";
@@ -9,7 +8,6 @@ import { createClient } from "@/lib/supabase/client";
 import { PASSWORD_RESET_PATH } from "@/lib/auth/passwordResetRoute";
 
 export default function ResetPasswordPage() {
-  const router = useRouter();
   const supabase = createClient();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -69,7 +67,7 @@ export default function ResetPasswordPage() {
     }
     setNotice("Password updated. Redirecting...");
     setLoading(false);
-    router.replace("/today");
+    window.location.replace("/today");
   };
 
   const sendResetEmail = async (e: FormEvent) => {

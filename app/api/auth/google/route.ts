@@ -1,12 +1,13 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
+import { authPublicOrigin, googleCallbackOrigin, PRODUCTION_APP_ORIGIN, safeAuthNextPath } from "@/lib/auth/redirect";
 
 export async function GET(request: NextRequest) {
   const cookieStore = await cookies();
-  const next = request.nextUrl.searchParams.get("next") ?? "/today";
-  const origin = "https://www.buildmind.live";
-  const callbackUrl = new URL("/auth/callback", origin);
+  const next = safeAuthNextPath(request.nextUrl.searchParams.get("next"), "/today");
+  const origin = authPublicOrigin(request.url);
+  const callbackUrl = new URL("/auth/callback", googleCallbackOrigin(origin));
   callbackUrl.searchParams.set("next", next);
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -21,11 +22,11 @@ export async function GET(request: NextRequest) {
             cookieStore.set(name, value, {
               ...options,
               httpOnly: true,
-              secure: true,
+              secure: origin.startsWith("https:"),
               sameSite: "lax",
               path: "/",
               maxAge: 60 * 10,
-              domain: ".buildmind.live",
+              ...(origin === PRODUCTION_APP_ORIGIN ? { domain: ".buildmind.live" } : {}),
             });
           });
         },

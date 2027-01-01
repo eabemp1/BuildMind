@@ -23,7 +23,7 @@ function parse(value:unknown): EvidenceMilestones | null {
 
 /** A quiet, read-only receipt of learning, not an achievement grant.
  * Key all visible data by current owner/project and ignore outdated results. */
-export function EvidenceMilestonePanel({ projectId, userId, checkinDone=false }: { projectId:string; userId:string; checkinDone?:boolean }) {
+export function EvidenceMilestonePanel({ projectId, userId, dayKey, checkinDone=false }: { projectId:string; userId:string; dayKey?:string; checkinDone?:boolean }) {
   const scope = userId+":"+projectId;
   const titleId = useId();
   const [saved,setSaved] = useState<ScopedView>({scope,view:{state:"loading"}});
@@ -54,7 +54,7 @@ export function EvidenceMilestonePanel({ projectId, userId, checkinDone=false }:
           {view.decision&&<li><strong style={{color:"var(--bm-text)"}}>Experiment decision recorded.</strong> {DECISION_LABEL[view.decision.decision]}. Learning what to stop matters, too.</li>}
         </ul>}
       {(view.interview||view.decision)&&<p style={{...text,margin:"4px 0 0"}}>Founder-reported evidence, not independently verified traction.</p>}
-      {checkinDone&&view.interview&&<EvidenceFollowup key={scope} projectId={projectId}/>}
+      {checkinDone&&dayKey&&<EvidenceFollowup userId={userId} projectId={projectId} dayKey={dayKey}/>}
       <a href="/experiments" style={link}>Review experiments →</a>
     </>}
   </section>;

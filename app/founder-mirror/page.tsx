@@ -1,6 +1,6 @@
 "use client";
 
-import MirrorSummary from "@/components/founder-mirror/MirrorSummary";
+import MirrorSummary, { createMirrorSummarySession, type MirrorSummarySession } from "@/components/founder-mirror/MirrorSummary";
 import { createClient } from "@/lib/supabase/client";
 import { storage } from "@/lib/storage";
 import { selectActiveProject, useActiveProjectId, useProjectSummariesQuery } from "@/lib/queries";
@@ -210,13 +210,14 @@ export default function FounderMirrorPage() {
 }
 function OwnedMirror({owner}:{owner:string}) {
   const {data:summaries=[],isLoading,isError,refetch}=useProjectSummariesQuery(owner);
+  const [summarySession]=useState(createMirrorSummarySession);
   const activeProjectId=useActiveProjectId();
   if(isLoading)return <p className="p-6" role="status">Checking your selected project…</p>;
   if(isError)return <div className="p-6" role="alert">Could not verify your projects. <Button onClick={()=>void refetch()}>Retry</Button></div>;
   const project=selectActiveProject(summaries,activeProjectId);
-  return <MirrorView key={project?.id??"account"} owner={owner} projectId={project?.id??null}/>;
+  return <MirrorView key={project?.id??"account"} owner={owner} projectId={project?.id??null} summarySession={summarySession}/>;
 }
-function MirrorView({owner,projectId}:{owner:string;projectId:string|null}) {
+function MirrorView({owner,projectId,summarySession}:{owner:string;projectId:string|null;summarySession:MirrorSummarySession}) {
   const { plan: userPlan, isLoading: planLoading } = usePlan();
   // Server enforces this too (intelligence-export returns 403); this only decides what to render.
   const reportUnlocked = planLoading || userPlan !== "free";
@@ -397,7 +398,7 @@ function MirrorView({owner,projectId}:{owner:string;projectId:string|null}) {
   const comparison=data.evidence_comparison;
   const evidenceNotice=<div className="my-3 rounded-xl border border-[var(--bm-border)] p-3 text-[13px] leading-relaxed text-[var(--bm-text2)]">
     <strong>{comparison.projectName??"Account"} · {comparison.sampleSize} recorded action outcomes in the last 30 days</strong>
-    <p>Both execution views use the same project-scoped reports. {comparison.status==="compared"?`${comparison.compared} comparable categories; ${comparison.differences.length} count disagreements.`:comparison.status==="insufficient"?"Not enough comparable categories yet.":"The comparison is unavailable."} {comparison.excludedUnknown>0?`${comparison.excludedUnknown} reports had no explicit comparable action outcome. `:""}These are founder reports, not proof of business results. Account-wide context and learned beliefs remain separate hypotheses.</p>
+    <p>Both execution views use the same project-scoped reports. {comparison.status==="compared"?`${comparison.compared} comparable categories; ${comparison.differences.length} count disagreements.`:comparison.status==="insufficient"?"Not enough comparable categories yet.":"The comparison is unavailable."} {comparison.excludedUnknown>0?`${comparison.excludedUnknown} ${comparison.excludedUnknown===1?"report had":"reports had"} no explicit comparable action outcome. `:""}These are founder reports, not proof of business results. Account-wide context and learned beliefs remain separate hypotheses.</p>
     {comparison.differences.map(line=><p key={line} className="mt-2">{line}</p>)}
   </div>;
   const viewToggle = (
@@ -425,7 +426,7 @@ function MirrorView({owner,projectId}:{owner:string;projectId:string|null}) {
           {viewToggle}
         </div>
         {evidenceNotice}
-        <MirrorSummary mirror={mirror} />
+        <MirrorSummary mirror={mirror} projectId={projectId} session={summarySession} />
         <MirrorStory
           mirror={mirror}
           behavioral={behavioral}
@@ -467,7 +468,7 @@ function MirrorView({owner,projectId}:{owner:string;projectId:string|null}) {
         >
           <div className="flex flex-wrap items-center gap-6 p-5 sm:p-7">
             <div className="flex shrink-0 flex-col items-center gap-2.5">
-              <ScoreRing value={accuracy ?? 0} size={104} gradient showLabel />
+              {accuracy == null ? <div className="flex h-[104px] w-[104px] items-center justify-center rounded-full border-4 border-[var(--bm-border)] text-xs font-semibold text-[var(--bm-text3)]" aria-label="Accuracy not yet scored">Not scored</div> : <ScoreRing value={accuracy} size={104} gradient showLabel />}
               {modelStatus && (
                 <Badge variant="intel" size="sm" dot style={{ color: modelStatus.color }}>
                   {modelStatus.label}
