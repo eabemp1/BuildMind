@@ -18,11 +18,20 @@ export default function Catalog({ entries, recommended = [], recent, onPick, onO
   onOpenItem: (id: string) => void;
 }) {
   const [q, setQ] = React.useState("");
-  const shown = searchCatalog(entries, q);
+  const [group, setGroup] = React.useState("");
+  const shown = searchCatalog(entries, q).filter(entry => !group || entry.group === group);
+  const browsing = !q.trim() && !group;
   return (
     <div style={{ display: "grid", gap: 22 }}>
-      <input className="wk-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search: email, pricing, pitch" aria-label="Search work" style={{ ...input, padding: "12px 14px", borderRadius: 11 }} />
-      {recommended.length > 0 && !q && (
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+        <input type="search" className="wk-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search: email, pricing, pitch" aria-label="Search work" style={{ ...input, flex: "2 1 210px", minWidth: 0, fontSize: 16 }} />
+        <select className="wk-search" aria-label="Tool group" style={{ ...input, flex: "1 1 172px", minWidth: 0, minHeight: 44 }} value={group} onChange={e => setGroup(e.target.value)}>
+          <option value="">All tools ({entries.length})</option>
+          {GROUP_ORDER.filter(g => entries.some(e => e.group === g)).map(g =>
+            <option key={g} value={g}>{GROUP_LABEL[g].label} ({entries.filter(e => e.group === g).length})</option>)}
+        </select>
+      </div>
+      {recommended.length > 0 && browsing && (
         <section aria-label="Recommended for you">
           <h2 style={heading}>Recommended for where you are</h2>
           <div className="wk-list">
@@ -39,7 +48,7 @@ export default function Catalog({ entries, recommended = [], recent, onPick, onO
           </div>
         </section>
       )}
-      {recent.length > 0 && !q && (
+      {recent.length > 0 && browsing && (
         <section aria-label="Recent">
           <h2 style={heading}>Recent</h2>
           <div className="wk-list">
@@ -53,7 +62,7 @@ export default function Catalog({ entries, recommended = [], recent, onPick, onO
           </div>
         </section>
       )}
-      {shown.length === 0 && <p style={muted}>No match. Try "email" or "price".</p>}
+      {shown.length === 0 && <p style={muted}>No matching tools. <button className="wk-btn" type="button" style={{ ...input, marginTop: 8 }} onClick={() => { setGroup(""); setQ(""); }}>Show all tools</button></p>}
       {GROUP_ORDER.map((g: WorkGroup) => {
         const list = shown.filter((e) => e.group === g);
         if (!list.length) return null;
