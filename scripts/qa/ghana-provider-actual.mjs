@@ -1,5 +1,6 @@
 import {readFileSync,writeFileSync,renameSync} from 'node:fs';
-import {spawn,spawnSync} from 'node:child_process';
+import {spawnSync} from 'node:child_process';
+import {loopbackLifecycle} from './ghana-runtime-lifecycle.mjs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {constants,createHash,publicEncrypt} from 'node:crypto';
 import path from 'node:path';
@@ -15,8 +16,9 @@ const appPort=3017,app='http://127.0.0.1:'+appPort,env={...process.env,PAYSTACK_
 const result={stage:'start',failurePhase:null,failureReason:null,merchantDiagnostic:null,ingressDiagnostic:null,checkoutInitialized:false,signedReceipt:false,verified:false,canonicalFree:false,endpointCleanup:false,fixtureCleanup:false,success:false};
 function phase(s){result.stage=s;console.log('Ghana Test-only phase: '+s)}
 function setDone(){writeFileSync(done+'.tmp',JSON.stringify(result),{mode:0o600});renameSync(done+'.tmp',done);console.log(JSON.stringify(result));}
-let owner,server,closed=false;
-const terminate=async()=>{if(!server)return;const s=server;server=null;s.kill('SIGTERM');await Promise.race([new Promise(r=>s.once('exit',r)),delay(3000)]);if(s.exitCode===null&&s.signalCode===null)s.kill('SIGKILL');};
+let owner,closed=false;
+const lifecycle=loopbackLifecycle({port:appPort,ready:async()=>{try{return (await fetch(app+'/api/billing/status',{signal:AbortSignal.timeout(1000)})).status===200}catch{return false}}});
+const terminate=()=>lifecycle.stop();
 let stopping=false;
 process.once('SIGTERM',()=>{stopping=true;void terminate()});
 async function main(){
@@ -45,7 +47,7 @@ async function main(){
   async stopRuntime(){await terminate()},
   async cleanup(){await terminate();if(owner){await owner.cleanup();owner=null}closed=true},
  };
- async function start(origin,kind){await terminate();const appEnv=runtimeEnvironment({env,stack,origin,port:appPort,home:bare.HOME,path:bare.PATH,owner:owner.id,phase:kind,signedPing:kind==='admitted'});server=spawn(process.execPath,['--require','./scripts/qa/ghana-provider-egress.cjs','node_modules/next/dist/bin/next','start','-H','127.0.0.1','-p',String(appPort)],{env:appEnv,stdio:'ignore'});for(let i=0;i<60;i++){if(server.exitCode!==null)throw Error('app-exited');try{const r=await fetch(app+'/api/billing/status',{signal:AbortSignal.timeout(1000)});if(r.status===200)return}catch{}await delay(1000)}throw Error('app-start-timeout')}
+ async function start(origin,kind){const appEnv=runtimeEnvironment({env,stack,origin,port:appPort,home:bare.HOME,path:bare.PATH,owner:owner.id,phase:kind,signedPing:kind==='admitted'});await lifecycle.start(process.execPath,['--require','./scripts/qa/ghana-provider-egress.cjs','node_modules/next/dist/bin/next','start','-H','127.0.0.1','-p',String(appPort)],appEnv)}
  async function local(origin,route,method='GET',body,auth=true){
   const h={host:new URL(origin).host,'x-forwarded-host':new URL(origin).host,'x-forwarded-proto':'https',origin,'content-type':'application/json'};
   if(auth)h.cookie=owner.cookies().map(q=>q.name+'='+q.value).join('; ');
@@ -54,7 +56,7 @@ async function main(){
  let proof;
  try{
   proof=await runPreparedSession({env,appPort,bin:path.join(p,'bin','cloudflared'),cwd:p,legacyConfirmed:true,fixture,session:async({signal,origin,setReference})=>{
-   phase('signed-ping-passed');await start(origin,'admitted');phase('admitted-app-ready');
+   phase('signed-ping-passed');try{await start(origin,'admitted')}catch(e){result.failurePhase='admitted-runtime';const label=String(e?.message??'');result.failureReason=/^(?:runtime-(?:config|port-occupied|spawn-failed|exited|ready-timeout|stop-signal|stop-timeout)|fixture-(?:test-credential-mode|ingress-not-qualified|test-quote|stack-invalid|build-config))$/.test(label)?label:'admitted-runtime-other';throw e}phase('admitted-app-ready');
    const read=await local(origin,'/api/billing/status'),before=await read.json();need(read.status===200&&before.authenticated===true&&before.plan==='free'&&before.basePlan==='free','auth-state');
    const anonymous=await local(origin,'/api/billing/checkout','POST',{country:'GH',plan:'builder',payment_method:'mobile_money'},false);need(anonymous.status===401,'anonymous-not-rejected');
    // Exactly one authenticated initialization; checkout link is encrypted to
@@ -62,7 +64,7 @@ async function main(){
    const response=await local(origin,'/api/billing/checkout','POST',{country:'GH',plan:'builder',payment_method:'mobile_money'}),d=await response.json();need(response.status===200&&d.test===true&&d.currency==='GHS'&&d.amount_minor===200&&d.recurring===false&&d.period==='calendar_month_utc'&&d.payment_method==='mobile_money'&&!d.existing&&/^bm-momo-[0-9a-f-]{36}$/.test(d.reference)&&/^https:\/\/checkout\.paystack\.com\/[A-Za-z0-9_-]{5,200}$/.test(d.url),'checkout-not-qualified');
    const row=await admin.from('paystack_momo_commitments').select('user_id,mode,currency,amount_minor,catalog_plan_code,hosted_url').eq('reference',d.reference).single();need(!row.error&&row.data.user_id===owner.id&&row.data.mode==='test'&&row.data.amount_minor===200&&row.data.currency==='GHS'&&row.data.catalog_plan_code===env.BM_TEST_PLAN_CODE&&row.data.hosted_url===d.url,'checkout-binding');
    setReference(d.reference);result.checkoutInitialized=true;phase('awaiting-hosted-test-payment');
-   const pem=readFileSync('scripts/qa/ghana-actual-handoff-public.pem');need(createHash('sha256').update(pem).digest('hex')==='370c8433a4a794e4560fea6fb9fe95542f02b0162eddd11f3f17040093c22fc1','handoff-key');
+   const pem=readFileSync('scripts/qa/ghana-actual-handoff-public.pem');need(createHash('sha256').update(pem).digest('hex')==='864b0723e53ecd55cdf248fd62026cf90f2bfea5a50363e8c42fc52531a924e3','handoff-key');
    const encrypted=publicEncrypt({key:pem,padding:constants.RSA_PKCS1_OAEP_PADDING,oaepHash:'sha256'},Buffer.from(d.url));writeFileSync(ready+'.tmp',encrypted,{mode:0o600});renameSync(ready+'.tmp',ready);
    // No verification calls before signed webhook receipt appears. The only
    // path inserting this test receipt is the signed, exact-reference ingress.
@@ -79,3 +81,4 @@ async function main(){
  }finally{await terminate();if(owner)try{await owner.cleanup()}catch{}}
 }
 main().catch(e=>{result.success=false;result.failurePhase=result.stage;const label=String(e?.message??'');result.failureReason=result.failureReason??(/^(?:credential-mode|scratch-scope|socket-check|schema-apply|fresh-owner-held|fixture-[a-z-]+|local-[a-z-]+|app-start-timeout|app-exited|approval-not-established)$/.test(label)?label:'isolated-prerequisite-failed');phase('held')}).finally(()=>{setDone();if(!result.success)process.exitCode=1});
+

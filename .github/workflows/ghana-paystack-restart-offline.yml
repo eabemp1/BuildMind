@@ -1,0 +1,21 @@
+name: Ghana sandbox runtime offline qualification
+on:
+  push:
+    branches: [test/ghana-paystack-momo-held-20270101]
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Credential-free exact guard and real localhost lifecycle tests
+        run: |
+          node --check scripts/qa/ghana-provider-actual.mjs
+          node --test scripts/qa/ghana-provider-{preflight,adapter,session,fixture-binding,legacy,loopback}.test.mjs scripts/qa/ghana-local-schema.test.mjs scripts/qa/ghana-runtime-lifecycle.test.mjs

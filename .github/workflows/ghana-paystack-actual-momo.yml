@@ -22,7 +22,7 @@ jobs:
       - name: Offline guard tests and exact curated schema
         run: |
           npm ci
-          node --test scripts/qa/ghana-provider-{preflight,adapter,session,fixture-binding,legacy,loopback}.test.mjs scripts/qa/ghana-local-schema.test.mjs
+          node --test scripts/qa/ghana-provider-{preflight,adapter,session,fixture-binding,legacy,loopback}.test.mjs scripts/qa/ghana-local-schema.test.mjs scripts/qa/ghana-runtime-lifecycle.test.mjs
           node scripts/qa/ghana-local-schema.mjs --check
       - name: Prepare fresh native Auth stack and pinned tunnel binary without merchant credentials
         shell: bash
@@ -132,3 +132,4 @@ jobs:
             if grep -qi "connection refused" "$BM_SCRATCH/actual.log"; then echo "Diagnostic: native database connection refused"; elif grep -q "QA schema blocked: Missing explicit" "$BM_SCRATCH/actual.log"; then echo "Diagnostic: fixture acknowledgement absent"; elif grep -q "QA schema blocked: Requires exact loopback" "$BM_SCRATCH/actual.log"; then echo "Diagnostic: local database parameters rejected"; elif grep -q "QA schema blocked: Absolute local psql" "$BM_SCRATCH/actual.log"; then echo "Diagnostic: local psql binary rejected"; elif grep -q "Local SQL error:" "$BM_SCRATCH/actual.log"; then echo "Diagnostic: native SQL assertion failed"; elif grep -q "Fresh real local Auth billing schema and ACL validation passed" "$BM_SCRATCH/actual.log"; then echo "Diagnostic: native schema passed"; fi
             rm -f "$BM_SCRATCH/start.json" "$BM_SCRATCH/start.stderr" "$BM_SCRATCH/handoff.enc" "$BM_SCRATCH/actual.log"
           fi
+
