@@ -13,5 +13,5 @@ export default async function WorkPage() {
     const { data: { user }, error } = await supabase.auth.getUser();
     if (!error && user) ownerId = user.id;
   } catch { /* unverified identity is not admitted */ }
-  return <Suspense fallback={null}><WorkApp key={ownerId ?? "unverified"} ownerId={ownerId} outcomePilotEnabled={workOutcomePilotEnabledFor(ownerId ?? undefined)} surveyEvidenceEnabled={workOutcomePilotEnabledFor(ownerId ?? undefined) && process.env.WORK_SURVEY_EVIDENCE === "1"} interviewSaveEnabled={process.env.WORK_INTERVIEW_STARTER_SAVE === "1"} /></Suspense>;
+  return <Suspense fallback={null}><WorkApp missionPreview={!!ownerId && process.env.WORK_MISSION_UI_PREVIEW === "1"} key={ownerId ?? "unverified"} ownerId={ownerId} outcomePilotEnabled={workOutcomePilotEnabledFor(ownerId ?? undefined)} surveyEvidenceEnabled={workOutcomePilotEnabledFor(ownerId ?? undefined) && process.env.WORK_SURVEY_EVIDENCE === "1"} interviewSaveEnabled={process.env.WORK_INTERVIEW_STARTER_SAVE === "1"} /></Suspense>;
 }
