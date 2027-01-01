@@ -1,8 +1,8 @@
 "use client";
 
 import { inferProjectProblem } from "@/lib/today/problemPhrase";
-import { plainStage, stageBand } from "@/lib/stages";
-import { FinishExtras } from "@/components/today/FinishExtras";
+import { plainStage } from "@/lib/stages";
+import { TodayCompletion } from "./components/TodayCompletion";
 import { lessonFor } from "@/lib/today/lesson";
 import { classifyAiFailure, type AiFailure } from "@/lib/aiFailure";
 import FollowUpCard from "@/components/today/FollowUpCard";
@@ -55,7 +55,7 @@ import MorningBriefingModal from "@/components/MorningBriefingModal";
 import RecoveryModeCard from "@/components/RecoveryModeCard";
 import { BlockerInsightCard } from "@/components/BlockerInsightCard";
 import { PaywallMoment } from "@/components/PaywallMoment";
-import { Clock, CheckCircle2, Copy, Check, Flame, Brain, Sparkles, AlertCircle, TrendingUp, Zap, ArrowRight, Trophy } from "lucide-react";
+import { Clock, Copy, Check, Flame, Brain, Sparkles, AlertCircle, TrendingUp, Zap, ArrowRight, Trophy } from "lucide-react";
 import { storage } from "@/lib/storage";
 import { persistBehaviorState } from "@/lib/userBehaviorState";
 import { LoopNarrative } from "@/components/LoopNarrative";
@@ -91,12 +91,6 @@ import { PendingCheckInReceipt, lookupCheckInReceipt, type PendingTodayCheckIn }
 
 type Outcome = "completed" | "blocked" | "partial" | "learned";
 
-const DONE_HEADLINE: Record<Outcome, string> = {
-  completed: "Done. That was a real step.",
-  partial: "Good start. Partly done still counts.",
-  learned: "You learned something. That counts.",
-  blocked: "Blocked is useful to know.",
-};
 type ReflexionMeta = {
   verdict: string;
   criticPersona: string;
@@ -518,7 +512,6 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
   const [done, setDone] = useState(() => readLocalTodayState(localStorage, owner.id).checkinDay === dayKey);
   const [evidenceCueEnabled,setEvidenceCueEnabled]=useState(false);
   const [saveError, setSaveError] = useState("");
-  const [doneInfo, setDoneInfo] = useState<{ outcome: Outcome | null; first: boolean }>({ outcome: null, first: false });
   const [streak, setStreak] = useState(0);
   // Ref guard — prevents iOS double-tap from firing handleCheckIn twice
   const checkInFired = useRef(false);
@@ -1669,7 +1662,6 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
     try {
       // Save first. Nothing is shown as done, counted, or stored as finished until the server confirms it.
       let serverStreak: number | null = null;
-      let firstFinished = false;
       let tcRes: Response | null = null;
       const request = {
         stage: project?.startup_stage ?? "Idea",
@@ -1727,8 +1719,9 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
         return;
       }
 
-      // Confirmed. Only a finished task counts as a completion; blocked and skipped are recorded but not counted.
-      if (selectedOutcome === "completed") {
+      // A confirmed replay is a receipt lookup, not another reward or completed task.
+      const newlyCompleted = selectedOutcome === "completed" && tcData.replayed !== true;
+      if (newlyCompleted) {
         recordTaskCompletion();
         if (!storage.get("bm_first_task_completed_tracked")) {
           trackFunnelStep("first_task_completed");
@@ -1755,7 +1748,6 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
             const localTotal = parseInt(storage.get("bm_tasks_completed_total") ?? "0", 10) || 0;
             const resolved = Math.max(tcData.tasksCompletedTotal, localTotal);
             storage.set("bm_tasks_completed_total", String(resolved));
-            firstFinished = selectedOutcome === "completed" && resolved <= 1;
           }
           if (typeof tcData.streak === "number") {
             serverStreak = tcData.streak;
@@ -1775,7 +1767,7 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
         }
       }
 
-      if (selectedOutcome === "completed") {
+      if (newlyCompleted) {
         const stats = getAchievementStats();
         updateAchievementStats({
           ...stats,
@@ -1783,7 +1775,7 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
         });
         checkAndUnlockAchievements();
       }
-      notifyReflectPending();
+      if (newlyCompleted) notifyReflectPending();
 
       const todayDate = checkinDay;
       const todayActionState = {
@@ -1807,11 +1799,10 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
         checkin_done_date: todayDate,
         today_action_cache: null,
       }, userId);
-      setDoneInfo({ outcome: selectedOutcome, first: firstFinished });
       setDone(true);
 
       // Show push permission prompt if not already granted
-      if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "default") {
+      if (newlyCompleted && typeof window !== "undefined" && "Notification" in window && Notification.permission === "default") {
         setTimeout(() => setShowPushPrompt(true), 1500);
       }
 
@@ -1922,7 +1913,7 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
       // observeTaskEvent() atomically appends to avoidance_zones when skipped
       // and to strengths when completed, so the AI Coach can mirror the founder's
       // actual behavioral patterns instead of returning empty arrays.
-      if (aiAction?.action) {
+      if (aiAction?.action && tcData.replayed !== true) {
         const observeOutcome =
           selectedOutcome === "completed" ? "completed" :
           selectedOutcome === "partial"   ? "completed" : // partial counts as a strength signal
@@ -2149,51 +2140,7 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
     return (
       <div style={{ maxWidth: 560, margin: "0 auto", padding: isMobile ? "36px 0" : "60px 24px", textAlign: "center" }}>
         <motion.div initial={{ scale: 0.8, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}>
-          <div style={{ width: 64, height: 64, borderRadius: "50%", background: doneInfo.outcome === "blocked" ? "var(--bm-bg2)" : "var(--bm-green-dim)", border: doneInfo.outcome === "blocked" ? "1px solid var(--bm-border)" : "1px solid var(--bm-green-bd)", display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 20px" }}>
-            <CheckCircle2 size={28} color={doneInfo.outcome === "blocked" ? "var(--bm-text3)" : "var(--bm-green)"} />
-          </div>
-          <h2 style={{ fontSize: isMobile ? 20 : 22, fontWeight: 800, color: "var(--bm-text)", letterSpacing: "-0.03em", marginBottom: 10 }}>
-            {doneInfo.outcome === "blocked" ? DONE_HEADLINE.blocked : doneInfo.first ? "First task done." : doneInfo.outcome ? DONE_HEADLINE[doneInfo.outcome] : "Checked in for today."}
-          </h2>
-          <p style={{ fontSize: 14, color: "var(--bm-text3)", marginBottom: isFirstSession ? 16 : 20, lineHeight: 1.6 }}>
-            {doneInfo.outcome === "blocked"
-              ? "The task was not done. Tomorrow's task starts from what got in the way."
-              : doneInfo.first
-              ? "Most people never get this far. Tomorrow's task starts from what you just did."
-              : "Tomorrow's task starts from what you just did."}
-            {displayName ? ` See you tomorrow, ${displayName.split(" ")[0]}.` : ""}
-          </p>
-
-          {/* ── First-session: 7-day projection ── */}
-          {isFirstSession && (() => {
-            const sk = (project?.startup_stage ?? "Idea").toLowerCase();
-            const milestones = WEEK_ONE_MILESTONES[sk] ?? WEEK_ONE_MILESTONES.idea;
-            return (
-              <motion.div
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.3 }}
-                style={{ background: "var(--bm-bg2)", border: "1px solid var(--bm-border)", borderRadius: 14, padding: "18px 20px", marginBottom: 20, textAlign: "left" }}
-              >
-                <div style={{ fontSize: 10, fontWeight: 700, color: "var(--bm-text3)", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 14 }}>
-                  If you do this every day — week 1 for a {project?.startup_stage ?? "Idea"} stage founder
-                </div>
-                {milestones.map((m, i) => (
-                  <div key={i} style={{ display: "flex", gap: 12, alignItems: "flex-start", paddingBottom: i < milestones.length - 1 ? 10 : 0, marginBottom: i < milestones.length - 1 ? 10 : 0, borderBottom: i < milestones.length - 1 ? "1px solid var(--bm-border)" : "none" }}>
-                    <span style={{ fontSize: 11, color: "var(--bm-text4)", fontFamily: "monospace", paddingTop: 1, flexShrink: 0, minWidth: 36 }}>Day {m.day}</span>
-                    <span style={{ fontSize: 13, color: "var(--bm-text2)", lineHeight: 1.5 }}>{m.milestone}</span>
-                  </div>
-                ))}
-              </motion.div>
-            );
-          })()}
-
-          <FinishExtras
-            startup={project?.name ?? project?.title ?? ""}
-            band={stageBand(project?.startup_stage)}
-            outcome={doneInfo.outcome}
-            tasksCompleted={Math.max(1, parseInt(storage.get("bm_tasks_completed_total") ?? "0", 10) || 0)}
-          />
+          <TodayCompletion ownerId={owner.id} projectId={project.id} dayKey={dayKey} />
 
           {activePattern && (
             <div style={{ marginBottom: 20, textAlign: "left" }}>
@@ -2208,7 +2155,6 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
 
 
           <div style={{ display: "flex", flexDirection: isMobile ? "column" : "row", gap: 10, justifyContent: "center" }}>
-            <button onClick={() => window.location.assign("/reflect")} style={{ padding: "12px 20px", borderRadius: 10, border: "none", background: "var(--grad-primary)", color: "white", fontSize: 13, fontWeight: 600, cursor: "pointer", fontFamily: "inherit" }}>{storage.get(`bm_reflect_done_${new Date().toISOString().slice(0, 10)}`) === "1" ? "Open today's reflection" : "Reflect on today →"}</button>
             <button onClick={() => router.push("/overview")} style={{ padding: "12px 20px", borderRadius: 10, border: "1px solid var(--bm-border)", background: "transparent", color: "var(--bm-text2)", fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}>View full dashboard</button>
           </div>
           {userId && activeProjectId && <div style={{textAlign:"left",marginTop:16}}>

@@ -8,8 +8,10 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: mocks.admin }));
 
 const project = "11111111-1111-4111-8111-111111111111";
 const reflection = "22222222-2222-4222-8222-222222222222";
-const owner = "founder";
+const owner = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const peer = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const date = "2026-12-31";
+const todayRequest = (id = project, expected = owner, day = date) => new Request(`https://example.invalid/api/progress/recorded?projectId=${id}&expectedOwner=${expected}&dayKey=${day}`);
 const request = (id = project) => new Request(`https://example.invalid/api/progress/recorded?projectId=${id}`);
 const savedCheckin = { created_at: "2026-12-31T14:00:00Z", day_key: date, task_title: "Interview one customer", outcome: "completed", operation_id: "internal", score_result: { confidential: true } };
 const savedReflection = { created_at: "2026-12-31T09:00:00Z", id: reflection, day_key: date, outcome: "blocked", today_action: "Test onboarding", blocker: "Could not reach a customer" };
@@ -82,6 +84,29 @@ describe("recorded progress API", () => {
     expect(body).not.toHaveProperty("totalCompleted");
   });
 
+  it("exact-day Today mode rejects stale account, malformed scope and foreign project before receipt reads", async () => {
+    const {from}=setup();
+    expect((await GET(todayRequest(project,peer))).status).toBe(409);
+    expect((await GET(todayRequest(project,owner,"2027-02-30"))).status).toBe(400);
+    expect((await GET(new Request(`https://example.invalid/api/progress/recorded?projectId=${project}&dayKey=${date}`))).status).toBe(400);
+    expect(from).not.toHaveBeenCalled();
+    const wrong=setup({projects:{data:null,error:null}});
+    expect((await GET(todayRequest())).status).toBe(404);
+    expect(wrong.from.mock.calls).toEqual([["projects"]]);
+  });
+  it("returns only exact selected project/local day reports and honest empty or failed verification",async()=>{
+    const {queries}=setup();
+    const response=await GET(todayRequest());expect(response.status).toBe(200);
+    const data=await response.json();
+    expect(data.scope).toEqual({ownerId:owner,projectId:project,dayKey:date});
+    for(const q of [queries.today_checkin_receipts,queries.reflections]){
+      expect(q.eq).toHaveBeenCalledWith("user_id",owner);expect(q.eq).toHaveBeenCalledWith("project_id",project);expect(q.eq).toHaveBeenCalledWith("day_key",date);
+    }
+    setup({today_checkin_receipts:{data:[{...savedCheckin,day_key:"2026-12-30"}],error:null}});
+    expect((await GET(todayRequest())).status).toBe(503);
+    setup({today_checkin_receipts:{data:[],error:null},reflections:{data:[],error:null}});
+    expect(await (await GET(todayRequest())).json()).toEqual({scope:{ownerId:owner,projectId:project,dayKey:date},checkins:[],reflections:[]});
+  });
   it("distinguishes empty data from a failed query", async () => {
     setup({ today_checkin_receipts: { data: [], error: null }, reflections: { data: [], error: null } });
     expect(await (await GET(request())).json()).toEqual({ checkins: [], reflections: [] });

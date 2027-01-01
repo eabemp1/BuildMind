@@ -11,7 +11,7 @@ export type RecordedReflection = {
 };
 export type RecordedProgress = { checkins: RecordedCheckin[]; reflections: RecordedReflection[] };
 
-function day(value: unknown): value is string {
+export function isRecordedDay(value: unknown): value is string {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const date = new Date(value + "T00:00:00Z");
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
@@ -55,7 +55,7 @@ function rowObject(value: unknown): Record<string, unknown> | null {
 export function recordedCheckins(rows: readonly unknown[]): RecordedCheckin[] {
   return rows.slice(0, RECORDED_PROGRESS_LIMIT).flatMap(value => {
     const row = rowObject(value);
-    if (!row || !day(row.day_key)) return [];
+    if (!row || !isRecordedDay(row.day_key)) return [];
     const title = displayText(row.task_title);
     if (!title) return [];
     // A check-in records what a founder reported, not proof of a business result.
@@ -72,7 +72,7 @@ export function recordedCheckins(rows: readonly unknown[]): RecordedCheckin[] {
 export function recordedReflections(rows: readonly unknown[]): RecordedReflection[] {
   return rows.slice(0, RECORDED_PROGRESS_LIMIT).flatMap(value => {
     const row = rowObject(value);
-    if (!row || !day(row.day_key) || typeof row.id !== "string" || !PROGRESS_UUID.test(row.id)) return [];
+    if (!row || !isRecordedDay(row.day_key) || typeof row.id !== "string" || !PROGRESS_UUID.test(row.id)) return [];
     const receipt = reflectionReceipt(row);
     const progress = receiptProgress(receipt);
     if (!receipt || !progress) return [];

@@ -35,7 +35,8 @@ it("mounts the follow-up only in the completed Today branch after its existing r
  const end=source.indexOf("// ── Greeting line",start);
  expect(start).toBeGreaterThan(0);expect(end).toBeGreaterThan(start);
  const finished=source.slice(start,end),normal=source.slice(end);
- expect(finished).toContain("Reflect on today");
+ expect(finished).toContain("<TodayCompletion");
+ expect(finished.indexOf("<TodayCompletion")).toBeLessThan(finished.indexOf("View full dashboard"));
  expect(finished).toContain("View full dashboard");
  expect(finished.indexOf("<EvidenceMilestonePanel")).toBeGreaterThan(finished.indexOf("View full dashboard"));
  expect(finished).toContain("checkinDone={evidenceCueEnabled}");
