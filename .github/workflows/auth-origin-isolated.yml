@@ -51,11 +51,12 @@ jobs:
             --mount "type=bind,src=$tmp/cert.pem,dst=/tmp/fixture-cert.pem,readonly" \
             -e NEXT_PUBLIC_SUPABASE_URL -e NEXT_PUBLIC_SUPABASE_ANON_KEY -e NEXT_PUBLIC_APP_URL -e APP_URL="$NEXT_PUBLIC_APP_URL" \
             -e SUPABASE_SERVICE_ROLE_KEY=fixture-service -e GROQ_API_KEY=fixture-never-used \
-            -e CRON_SECRET=fixture-only-unused-0000000000 -e BM_JOBS=off -e PORT=8000 -e NODE_EXTRA_CA_CERTS=/tmp/fixture-cert.pem \
+            -e CRON_SECRET=fixture-only-unused-00000000000000000000000000000000 -e BM_JOBS=off -e PORT=8000 -e NODE_EXTRA_CA_CERTS=/tmp/fixture-cert.pem \
             -e OPENAI_FIRST=off -e OPENAI_EMBEDDINGS=off -e OPENAI_REVIEW=off -e OPENAI_SEARCH=off bm-auth-origin-check
           ip="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' bm-auth-origin-fixture)"
           for i in $(seq 1 60); do
             if curl -fsS --noproxy '*' --connect-timeout 2 --max-time 4 --cacert "$tmp/cert.pem" --resolve "fixture-supabase:38445:$ip" https://fixture-supabase:38445/ocr/worker.min.js >/dev/null 2>&1; then break; fi
+            test "$(docker inspect --format '{{.State.Running}}' bm-auth-origin-app)" = true
             sleep 1
           done
           curl -fsS --noproxy '*' --max-time 20 --cacert "$tmp/cert.pem" --resolve "fixture-supabase:38445:$ip" https://fixture-supabase:38445/ocr/worker.min.js >/dev/null
