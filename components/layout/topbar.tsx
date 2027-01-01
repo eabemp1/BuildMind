@@ -6,7 +6,7 @@ import { Menu, PanelLeft, Search, Sparkles } from "lucide-react";
 import { motion } from "framer-motion";
 import { Input } from "@/components/ui/input";
 import { createClient } from "@/lib/supabase/client";
-import { clearStoredToken } from "@/lib/api";
+import { signOutToLogin } from "@/lib/auth/sessionNavigation";
 import NotificationBell from "@/components/NotificationBell";
 import CompanionButton from "@/components/companion/CompanionButton";
 import { syncTasksCompletedFromServer } from "@/lib/nav-config";
@@ -54,13 +54,7 @@ export default function Topbar({ onToggleSidebar, navOpen = true }: TopbarProps)
 
   const signOut = async () => {
     setOpen(false);
-    const supabase = createClient();
-    const { storage } = await import("@/lib/storage");
-    storage.onSignOut();
-    await supabase.auth.signOut();
-    clearStoredToken();
-    router.replace("/auth/login");
-    router.refresh();
+    await signOutToLogin();
   };
 
   useEffect(() => { setOpen(false); }, [pathname]);

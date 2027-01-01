@@ -1,4 +1,4 @@
-/* Import fonts FIRST -- before Tailwind directives to avoid render-blocking issues */
+/* Optional web fonts load without blocking the critical app stylesheet (app/layout.tsx). */
 
 @tailwind base;
 @tailwind components;
@@ -148,7 +148,7 @@
 /* ── Base Resets ─────────────────────────────────────── */
 *, *::before, *::after { box-sizing: border-box; }
 
-/* No-flash: hide body until the theme script marks the document ready. */
+/* Keep the document readable even if the optional theme bootstrap cannot run. */
 html:not(.bm-ready) body {
   visibility: visible;
 }

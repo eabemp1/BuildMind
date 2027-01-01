@@ -14,8 +14,8 @@ import { usePathname, useRouter } from "next/navigation";
 import { Lock, Search, X, FolderKanban, Flag, ListChecks, FileText, CornerDownLeft, type LucideIcon } from "lucide-react";
 import { buildCommands, type Command, type CommandGroup } from "@/lib/commandIndex";
 import { rank, pushRecent, scoreMatch, matchesSavedWork } from "@/lib/commandSearch";
-import { searchGlobal, clearStoredToken, setActiveProjectId, type SearchResultsData } from "@/lib/api";
-import { createClient } from "@/lib/supabase/client";
+import { searchGlobal, setActiveProjectId, type SearchResultsData } from "@/lib/api";
+import { signOutToLogin } from "@/lib/auth/sessionNavigation";
 import { usePlan } from "@/lib/usePlan";
 import { getTasksCompleted } from "@/lib/nav-config";
 import { useTheme } from "@/components/layout/theme-provider";
@@ -61,14 +61,7 @@ export default function CommandPalette() {
 
   const commands = useMemo(() => buildCommands({ plan, tasksCompleted: open ? getTasksCompleted() : 0, theme }), [plan, theme, open]);
 
-  const signOut = useCallback(async () => {
-    const supabase = createClient();
-    const { storage } = await import("@/lib/storage");
-    storage.onSignOut();
-    await supabase.auth.signOut();
-    clearStoredToken();
-    router.replace("/auth/login"); router.refresh();
-  }, [router]);
+  const signOut = useCallback(async () => { await signOutToLogin(); }, []);
 
   const runCommand = useCallback((c: Command) => {
     setRecent((r) => { const n = pushRecent(r, c.id); try { localStorage.setItem(RECENT_KEY, JSON.stringify(n)); } catch { /* private mode */ } return n; });

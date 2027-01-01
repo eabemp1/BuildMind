@@ -8,7 +8,7 @@ import { RailContext } from "@/components/layout/sidebar-nav";
 import Topbar from "@/components/layout/topbar";
 import { trackPageView, trackFunnelStep } from "@/lib/onboarding-analytics";
 import { firstTouch } from "@/lib/funnel/source";
-import { createClient } from "@/lib/supabase/client";
+import { signOutToLogin } from "@/lib/auth/sessionNavigation";
 import { TrialBanner } from "@/components/TrialBanner";
 import FirstStepBanner from "@/components/FirstStepBanner";
 import { storage } from "@/lib/storage";
@@ -220,13 +220,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
     } catch {}
   }, [pathname]);
 
-  async function handleSignOut() {
-    const { storage } = await import("@/lib/storage");
-    storage.onSignOut();
-    const supabase = createClient();
-    await supabase.auth.signOut();
-    router.push("/auth/login");
-  }
+  async function handleSignOut() { await signOutToLogin(); }
 
   return (
     <div className="relative flex h-dvh min-h-dvh overflow-hidden" style={{ background: "var(--bm-bg)" }}>

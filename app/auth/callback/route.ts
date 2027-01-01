@@ -7,18 +7,7 @@ import { TRIAL_DURATION_DAYS } from "@/lib/plan";
 import { markFoundingEligible } from "@/lib/billing/server";
 import { logError } from "@/lib/server/logger";
 import { flushOwnerEvents } from "@/lib/ownerNotify";
-
-function safeNextPath(value: string | null): string {
-  if (!value || !value.startsWith("/") || value.startsWith("//")) return "/onboarding";
-  return value;
-}
-
-function appOrigin(requestUrl: URL): string {
-  // OAuth PKCE stores the verifier against the browser origin that started the
-  // sign-in. Redirecting to a different configured host after callback can make
-  // mobile browsers look logged out even when the exchange succeeded.
-  return requestUrl.origin.replace(/\/$/, "");
-}
+import { authPublicOrigin, safeAuthNextPath } from "@/lib/auth/redirect";
 
 /**
  * maybeTagFoundingMember — honors the Founder Execution Rhythm Quiz's
@@ -152,8 +141,8 @@ export async function GET(request: NextRequest) {
   await flushOwnerEvents(); // report any new signups (never throws)
   const requestUrl = new URL(request.url);
   const code = requestUrl.searchParams.get("code");
-  const next = safeNextPath(requestUrl.searchParams.get("next"));
-  const origin = appOrigin(requestUrl);
+  const next = safeAuthNextPath(requestUrl.searchParams.get("next"), "/onboarding");
+  const origin = authPublicOrigin(requestUrl);
   const providerError = requestUrl.searchParams.get("error");
   const providerErrorDescription = requestUrl.searchParams.get("error_description");
 
@@ -175,9 +164,7 @@ export async function GET(request: NextRequest) {
         await maybeStartTrial(supabase);
         await maybeTagFoundingMember(supabase);
         await maybeCreditReferral(request, user.id);
-        const redirectUrl = new URL(origin);
-        redirectUrl.pathname = next;
-        return NextResponse.redirect(redirectUrl);
+        return NextResponse.redirect(new URL(next, origin));
       }
 
       const redirectUrl = new URL(origin);
@@ -203,7 +190,5 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  const redirectUrl = new URL(origin);
-  redirectUrl.pathname = next;
-  return NextResponse.redirect(redirectUrl);
+  return NextResponse.redirect(new URL(next, origin));
 }

@@ -4,6 +4,7 @@ import { FEATURES } from "@/lib/features";
 import { BUILDHOP_PATH, BUILDHOP_CSP } from "@/lib/preview/buildhopPolicy";
 import { isAdminUser } from "@/lib/server/adminAuth";
 import { LEGACY_PASSWORD_RESET_PATH, PASSWORD_RESET_PATH } from "@/lib/auth/passwordResetRoute";
+import { authRedirectUrl, safeAuthNextPath } from "@/lib/auth/redirect";
 
 // Vercel Edge Middleware has a hard ~25s execution budget that Next.js
 // cannot extend (unlike serverless functions' maxDuration). This
@@ -199,8 +200,7 @@ export async function middleware(request: NextRequest) {
   }
 
   if (pathname === "/" && request.nextUrl.searchParams.has("code") && !isDevAuthed) {
-    const redirectUrl = request.nextUrl.clone();
-    redirectUrl.pathname = "/auth/callback";
+    const redirectUrl = authRedirectUrl(request.url, "/auth/callback", true);
     if (!redirectUrl.searchParams.has("next")) {
       redirectUrl.searchParams.set("next", "/onboarding");
     }
@@ -212,8 +212,7 @@ export async function middleware(request: NextRequest) {
   // Recovery must reach the form both before and after Supabase restores a session.
   // The page uses the auth client to complete recovery; it is not an onboarding or Today redirect.
   if (pathname === LEGACY_PASSWORD_RESET_PATH) {
-    const redirectUrl = request.nextUrl.clone();
-    redirectUrl.pathname = PASSWORD_RESET_PATH;
+    const redirectUrl = authRedirectUrl(request.url, PASSWORD_RESET_PATH, true);
     const redirectResponse = NextResponse.redirect(redirectUrl);
     redirectResponse.headers.set("Content-Security-Policy", csp);
     return redirectResponse;
@@ -355,16 +354,14 @@ export async function middleware(request: NextRequest) {
     }
 
     if (!isAdmin) {
-      const redirectUrl = request.nextUrl.clone();
-      redirectUrl.pathname = "/overview";
+      const redirectUrl = authRedirectUrl(request.url, "/overview", true);
       return redirectTo(redirectUrl);
     }
   }
 
   // /dashboard → /overview (dashboard is now the KPI overview)
   if (pathname === "/dashboard" || pathname.startsWith("/dashboard/")) {
-    const redirectUrl = request.nextUrl.clone();
-    redirectUrl.pathname = "/overview";
+    const redirectUrl = authRedirectUrl(request.url, "/overview", true);
     return redirectTo(redirectUrl);
   }
 
@@ -381,8 +378,7 @@ export async function middleware(request: NextRequest) {
   if (!isApiRoute) {
     const blocked = featureBlocks.some((item) => !item.enabled && item.match(pathname));
     if (blocked) {
-      const redirectUrl = request.nextUrl.clone();
-      redirectUrl.pathname = "/overview";
+      const redirectUrl = authRedirectUrl(request.url, "/overview", true);
       return redirectTo(redirectUrl);
     }
   }
@@ -423,14 +419,12 @@ export async function middleware(request: NextRequest) {
     // A tracked link or hosted page opened by someone mid-onboarding must still open.
     const isSignalPublic = pathname.startsWith("/r/") || pathname.startsWith("/i/") || pathname.startsWith("/v/");
     if (!onboardingCompleted && !isOnboardingRoute && !isSignalPublic) {
-      const redirectUrl = request.nextUrl.clone();
-      redirectUrl.pathname = "/onboarding";
+      const redirectUrl = authRedirectUrl(request.url, "/onboarding", true);
       return redirectTo(redirectUrl);
     }
 
     if (onboardingCompleted && isOnboardingRoute) {
-      const redirectUrl = request.nextUrl.clone();
-      redirectUrl.pathname = "/today";
+      const redirectUrl = authRedirectUrl(request.url, "/today", true);
       return redirectTo(redirectUrl);
     }
 
@@ -442,22 +436,22 @@ export async function middleware(request: NextRequest) {
     // form state at midnight when the bm_today_seen cookie expires.
     const isEntryNavigation = pathname === "/" || pathname === "/overview";
     if (onboardingCompleted && isPrivateRoute && isEntryNavigation && !hasSeenToday) {
-      const redirectUrl = request.nextUrl.clone();
-      redirectUrl.pathname = "/today";
+      const redirectUrl = authRedirectUrl(request.url, "/today", true);
       redirectUrl.searchParams.set("next", pathname);
       return redirectTo(redirectUrl);
     }
   }
 
   if (!user && !isDevAuthed && !isPublicRoute && !isApiRoute) {
-    const redirectUrl = request.nextUrl.clone();
-    redirectUrl.pathname = "/auth/login";
+    const redirectUrl = authRedirectUrl(request.url, "/auth/login");
+    const returnPath = safeAuthNextPath(pathname + request.nextUrl.search, "/today");
+    if (returnPath !== "/today") redirectUrl.searchParams.set("next", returnPath);
     return redirectTo(redirectUrl);
   }
 
   if ((user || isDevAuthed) && (pathname === "/" || (isAuthRoute && !isAuthCallbackRoute))) {
-    const redirectUrl = request.nextUrl.clone();
-    redirectUrl.pathname = isDevAuthed && !isDevOnboarded ? "/onboarding" : "/today";
+    const path = isDevAuthed && !isDevOnboarded ? "/onboarding" : safeAuthNextPath(request.nextUrl.searchParams.get("next"), "/today");
+    const redirectUrl = new URL(path, authRedirectUrl(request.url, "/"));
     return redirectTo(redirectUrl);
   }
 
