@@ -1,0 +1,164 @@
+.page {
+  min-height: 100vh;
+  background: var(--bm-bg);
+  color: var(--bm-text);
+  --line: 1px solid var(--bm-border2);
+  --field: 1px solid color-mix(in srgb, var(--bm-text) 46%, var(--bm-bg2));
+}
+.page :is(button, a, summary, input, textarea):focus-visible {
+  outline: 2px solid var(--bm-text);
+  outline-offset: 3px;
+}
+.bar, .main {
+  margin: 0 auto;
+  width: min(1080px, calc(100% - 48px));
+}
+.bar, .bar div, .bar > a, .signup, .signup a, .title, .actions, .stages button, .actions button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bar, .signup, .title { justify-content: space-between; }
+.bar { padding: 14px 0; border-bottom: var(--line); font-weight: 700; }
+.bar > a, .signup a {
+  font-size: 14px;
+  font-weight: 600;
+  padding: 0 14px;
+  border: var(--line);
+  border-radius: 8px;
+  min-height: 44px;
+  flex-shrink: 0;
+}
+.bar > a:hover, .stages button:hover { background: var(--bm-bg3); }
+.main { padding: 36px 0 56px; }
+.main p { font-size: 14px; color: var(--bm-text2); line-height: 1.55; }
+.main .eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+}
+.eyebrow::before {
+  content: "";
+  width: 24px;
+  height: 3px;
+  background: var(--bm-accent);
+}
+.main h1 { font-size: clamp(26px, 4vw, 42px); letter-spacing: -.045em; line-height: 1.15; font-weight: 650; margin: 9px 0; }
+.main .intro { font-size: 16px; }
+.stages {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 6px;
+  margin: 24px 0;
+}
+.stages button {
+  flex: 1;
+  justify-content: center;
+  min-height: 46px;
+  font-weight: 550;
+  font-size: 15px;
+  border: var(--line);
+  border-radius: 9px;
+  color: var(--bm-text2);
+  background: var(--bm-bg2);
+}
+.stages button[aria-pressed="true"], .signup a {
+  color: var(--bm-bg);
+  background: var(--bm-text);
+}
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  grid-template-rows: auto 1fr;
+  gap: 22px clamp(24px, 4vw, 56px);
+}
+.context { padding-top: 8px; }
+.context h2, .title { font-size: 21px; font-weight: 650; line-height: 1.3; letter-spacing: -.025em; }
+.context > p, .output > p, .evidence p { margin-top: 7px; }
+.inputs { margin-top: 20px; }
+.inputs label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 14px 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.inputs span, .inputs p, .output .status { color: var(--bm-text2); font-size: 13px; font-weight: 400; }
+.inputs p { display: flex; gap: 7px; margin-top: 10px; }
+.inputs svg { flex: none; margin-top: 3px; }
+.inputs input, .output textarea {
+  display: block;
+  width: 100%;
+  color: var(--bm-text);
+  border: var(--field);
+  border-radius: 8px;
+  background: var(--bm-bg2);
+  padding: 10px 12px;
+  font-size: 16px;
+  line-height: 1.5;
+}
+.inputs input::placeholder { color: var(--bm-text3); opacity: 1; }
+.output {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  align-self: start;
+  min-width: 0;
+  padding: 24px;
+  border: var(--line);
+  border-radius: 16px;
+  background: var(--bm-bg2);
+}
+.output textarea {
+  margin-top: 16px;
+  min-height: 180px;
+  height: 332px;
+  resize: vertical;
+  overflow-wrap: anywhere;
+  background: var(--bm-bg);
+  padding: 16px;
+}
+.actions { margin-top: 16px; flex-wrap: wrap; }
+.actions button { min-height: 44px; }
+.actions button:nth-child(3) { color: var(--bm-text2); font-size: 14px; padding: 0 8px; }
+.output .status:empty { margin: 0; }
+.evidence { border-top: var(--line); padding-top: 16px; }
+.evidence h3, .signup h2 { font-size: 16px; font-weight: 650; }
+.evidence details { margin-top: 6px; font-size: 14px; }
+.evidence summary { padding: 12px 0; cursor: pointer; font-weight: 550; min-height: 44px; }
+.evidence details p { white-space: pre-line; margin: 0; }
+.signup { margin-top: 28px; border-top: var(--line); padding: 20px 0 8px; gap: 16px; }
+.signup p { margin-top: 4px; }
+.more { display: inline-block; text-decoration: underline; text-underline-offset: 3px; font-size: 14px; color: var(--bm-text2); padding: 12px 0; }
+@media (max-width: 760px) {
+  .bar, .main { width: min(560px, calc(100% - 32px)); }
+  .bar { padding: 8px 0; font-size: 14px; }
+  .bar > a { font-size: 13px; padding: 0 9px; }
+  .main { padding: 22px 0 36px; }
+  .main .intro { font-size: 14px; }
+  .main .eyebrow { font-size: 11px; }
+  .stages { margin: 16px 0; }
+  .workspace { display: flex; flex-direction: column; gap: 16px; }
+  .context { padding-top: 0; }
+  .context h2, .title { font-size: 18px; }
+  .inputs { margin-top: 12px; }
+  .inputs label { margin-top: 9px; }
+  .output { width: 100%; padding: 14px; border-radius: 12px; }
+  .output textarea { height: 246px; padding: 10px; }
+  .signup { flex-direction: column; align-items: flex-start; margin-top: 16px; }
+  .actions button:nth-child(-n+2) { flex: 1; white-space: nowrap; padding-inline: 6px; }
+}
+@media (max-width: 520px) {
+  .stages button { flex-basis: 30%; font-size: 14px; gap: 3px; }
+  .stages button:nth-last-child(-n+2) { flex-basis: 46%; }
+}
+@media (max-width: 360px) {
+  .bar > a svg { display: none; }
+  .bar div { gap: 5px; }
+  .stages button { font-size: 13px; }
+}

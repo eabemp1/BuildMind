@@ -1,0 +1,55 @@
+name: First customer toolkit
+on:
+  pull_request:
+    paths:
+      - 'app/try/**'
+      - 'lib/preview/customerKit.ts'
+      - 'lib/preview/stageSample.ts'
+      - 'scripts/try-toolkit.mjs'
+      - '.github/workflows/try-toolkit.yml'
+permissions:
+  contents: read
+jobs:
+  preview:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    env:
+      NEXT_PUBLIC_APP_URL: http://127.0.0.1:3000
+      NEXT_PUBLIC_SUPABASE_URL: https://example.invalid
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: fixture-anon
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Use existing test dependencies
+        run: npm ci && npx playwright install --with-deps chromium
+      - name: Build portable candidate
+        run: |
+          docker build -t bm-try -f deploy/portable/Dockerfile \
+            --build-arg NEXT_PUBLIC_APP_URL --build-arg NEXT_PUBLIC_SUPABASE_URL --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY .
+      - name: Check compiled toolkit under 0.3 CPU and 512 MiB
+        run: |
+          set -euo pipefail
+          docker network create --internal bm-try-only
+          trap 'docker logs --tail 15 bm-try; docker rm -f bm-try; docker network rm bm-try-only' EXIT
+          docker run -d --name bm-try --network bm-try-only --cpus=0.3 --memory=512m --memory-swap=512m \
+            -e NEXT_PUBLIC_SUPABASE_URL -e NEXT_PUBLIC_APP_URL -e NEXT_PUBLIC_SUPABASE_ANON_KEY \
+            -e SUPABASE_SERVICE_ROLE_KEY=fixture -e GROQ_API_KEY=fixture -e BM_JOBS=off \
+            -e CRON_SECRET=unused-only-0000000000000000000000000000000000 bm-try
+          ip="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' bm-try)"
+          curl --noproxy '*' --retry 30 --retry-connrefused --retry-delay 1 -fsS "http://$ip:3000/ocr/worker.min.js" -o /dev/null
+          node scripts/try-toolkit.mjs "$ip"
+          docker exec bm-try sh -ec 'echo "Peak memory bytes $(cat /sys/fs/cgroup/memory.peak)"; grep "^oom_kill 0$" /sys/fs/cgroup/memory.events'
+          test "$(docker inspect --format '{{.State.OOMKilled}} {{.State.Running}}' bm-try)" = "false true"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: toolkit-screens
+          path: try-*.png
+          retention-days: 7
