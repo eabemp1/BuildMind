@@ -1,0 +1,71 @@
+name: Landing product proof isolated browser
+on:
+  pull_request:
+    paths:
+      - 'app/page.tsx'
+      - 'components/landing/**'
+      - 'public/demo/buildmind-today-preview.webp'
+      - '__tests__/components/LandingFirstValueSSR.test.tsx'
+      - 'scripts/qualify-landing-browser.mjs'
+      - '.github/workflows/landing-proof-qualification.yml'
+permissions:
+  contents: read
+jobs:
+  portable-landing:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      NEXT_PUBLIC_APP_URL: http://127.0.0.1:3000
+      NEXT_PUBLIC_SUPABASE_URL: https://example.invalid
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: fixture-anon
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install fixture-only browser dependencies
+        run: npm ci && npx playwright install --with-deps chromium
+      - name: Verify scheduler/readiness and build portable source without real credentials
+        run: |
+          node --test deploy/portable/*.test.mjs
+          docker build -t bm-landing-proof -f deploy/portable/Dockerfile \
+            --build-arg NEXT_PUBLIC_APP_URL --build-arg NEXT_PUBLIC_SUPABASE_URL \
+            --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY .
+      - name: Exercise built landing under existing free-tier quota on isolated network
+        shell: bash
+        run: |
+          set -euo pipefail
+          trap 'docker logs --tail 25 bm-landing-proof-app || true; docker rm -f bm-landing-proof-app >/dev/null 2>&1 || true; docker network rm bm-landing-proof-internal >/dev/null 2>&1 || true' EXIT
+          docker network create --internal bm-landing-proof-internal
+          test "$(docker network inspect --format '{{.Internal}}' bm-landing-proof-internal)" = true
+          docker run -d --name bm-landing-proof-app --network bm-landing-proof-internal \
+            --cpus=0.3 --memory=512m --memory-swap=512m --restart=no \
+            --cap-drop=ALL --security-opt=no-new-privileges \
+            -e NEXT_PUBLIC_SUPABASE_URL -e NEXT_PUBLIC_APP_URL -e NEXT_PUBLIC_SUPABASE_ANON_KEY \
+            -e SUPABASE_SERVICE_ROLE_KEY=fixture-only -e GROQ_API_KEY=fixture-never-used \
+            -e CRON_SECRET=fixture-only-secret-unused-0000000000 -e BM_JOBS=off -e PORT=3000 bm-landing-proof
+          test "$(docker inspect --format '{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}} {{.HostConfig.MemorySwap}}' bm-landing-proof-app)" = '300000000 536870912 536870912'
+          ip="$(docker inspect --format '{{(index .NetworkSettings.Networks "bm-landing-proof-internal").IPAddress}}' bm-landing-proof-app)"
+          base="http://$ip:3000"
+          for attempt in $(seq 1 60); do
+            if curl --noproxy '*' -fsS --max-time 5 "$base/?qa=1" >/dev/null; then break; fi
+            sleep 1
+          done
+          curl --noproxy '*' -fsS --max-time 15 "$base/?qa=1" >/dev/null
+          node scripts/qualify-landing-browser.mjs "$base"
+          docker exec bm-landing-proof-app sh -c 'for f in cpu.max cpu.stat memory.max memory.swap.max memory.current memory.peak memory.events; do echo "$f"; cat "/sys/fs/cgroup/$f"; done'
+          docker exec bm-landing-proof-app sh -c 'test "$(cat /sys/fs/cgroup/cpu.max)" = "30000 100000" && test "$(cat /sys/fs/cgroup/memory.max)" = 536870912 && test "$(cat /sys/fs/cgroup/memory.swap.max)" = 0 && test "$(awk "/^oom_kill /{print \$2}" /sys/fs/cgroup/memory.events)" = 0'
+          test "$(docker inspect --format '{{.State.Running}} {{.State.OOMKilled}} {{.RestartCount}}' bm-landing-proof-app)" = 'true false 0'
+          docker stop --time 10 bm-landing-proof-app
+          test "$(docker inspect --format '{{.State.ExitCode}} {{.State.OOMKilled}} {{.RestartCount}}' bm-landing-proof-app)" = '0 false 0'
+      - name: Retain actual anonymous browser screenshots
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: buildmind-landing-proof
+          path: landing-proof-*.png
+          retention-days: 3
