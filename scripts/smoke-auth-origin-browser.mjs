@@ -50,10 +50,18 @@ async function logout(){
  assert.equal(auth.length,0,"Auth cookies must be removed on the document boundary");
 }
 try {
- const noJs=await browser.newContext({javaScriptEnabled:false,ignoreHTTPSErrors:true,viewport:{width:412,height:915},isMobile:true,hasTouch:true});
+ const noJs=await browser.newContext({javaScriptEnabled:false,serviceWorkers:"block",ignoreHTTPSErrors:true,viewport:{width:412,height:915},isMobile:true,hasTouch:true});
+ // Some Chromium CI configurations still execute JS with javaScriptEnabled:false.
+ // Block scripts explicitly so this really exercises the cold SSR document.
+ await noJs.route("**/*",async route=>{
+   const u=new URL(route.request().url());
+   if(route.request().resourceType()==="script"||u.origin!==app)return route.abort();
+   return route.continue();
+ });
  const cold=await noJs.newPage();
  await cold.goto(app+"/auth/login",{waitUntil:"domcontentloaded",timeout:60000});
  if(await cold.locator("form").count()){
+  assert.equal(await cold.locator("form").getAttribute("aria-busy"),"true");
   assert.equal(await cold.locator("form").getAttribute("method"),"post");
   assert.ok(await cold.locator("form fieldset").evaluate(el=>el.disabled===true));
   assert.ok(await cold.getByLabel(/^Email$/i).evaluate(el=>el.matches(":disabled")));
