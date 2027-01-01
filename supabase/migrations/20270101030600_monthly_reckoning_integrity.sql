@@ -26,7 +26,7 @@ with check(auth.uid()=user_id and exists(select 1 from public.projects p where p
 
 create or replace function public.resolve_owned_monthly_reckoning(
  p_owner uuid,p_project uuid,p_reckoning uuid,p_month date,p_action text
-) returns jsonb language plpgsql security definer set search_path='' as $$
+) returns jsonb language plpgsql security definer set search_path='' set timezone='UTC' as $$
 declare
   r public.monthly_reckonings%rowtype;
   m public.milestones%rowtype;
@@ -66,9 +66,9 @@ begin
     return jsonb_build_object('status','stale');
   end if;
   perform id from public.tasks where milestone_id=m.id and user_id=p_owner for update;
-  if r.created_at is null or m.updated_at>r.created_at or exists(
+  if r.created_at is null or m.updated_at is null or m.updated_at>r.created_at or exists(
     select 1 from public.tasks t where t.milestone_id=m.id and t.user_id=p_owner and t.is_completed=true
-      and coalesce(t.completed_at,t.updated_at)>r.created_at
+      and (coalesce(t.completed_at,t.updated_at) is null or coalesce(t.completed_at,t.updated_at)>r.created_at)
   ) then return jsonb_build_object('status','stale'); end if;
   if p_action='kill' then
     update public.milestones set status='abandoned',updated_at=now()
@@ -90,7 +90,7 @@ grant execute on function public.resolve_owned_monthly_reckoning(uuid,uuid,uuid,
 
 create or replace function public.create_owned_monthly_reckoning(
  p_owner uuid,p_project uuid,p_milestone uuid,p_month date
-) returns jsonb language plpgsql security definer set search_path='' as $$
+) returns jsonb language plpgsql security definer set search_path='' set timezone='UTC' as $$
 declare
   r public.monthly_reckonings%rowtype;
   m public.milestones%rowtype;
@@ -128,6 +128,9 @@ begin
     return jsonb_build_object('status','stale');
   end if;
   perform id from public.tasks where milestone_id=m.id and user_id=p_owner for update;
+  if exists(select 1 from public.tasks t where t.milestone_id=m.id and t.user_id=p_owner and t.is_completed=true and coalesce(t.completed_at,t.updated_at) is null) then
+    return jsonb_build_object('status','stale');
+  end if;
   select max(coalesce(t.completed_at,t.updated_at)) into last_completed from public.tasks t
     where t.milestone_id=m.id and t.user_id=p_owner and t.is_completed=true;
   if m.started_at is null and m.status<>'in_progress' and last_completed is null then

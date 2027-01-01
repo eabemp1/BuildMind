@@ -10,16 +10,18 @@ alter table public.tasks add column if not exists priority integer default 5;
 
 create or replace function public.fill_project_roadmap(
   p_owner uuid, p_project uuid, p_expected_updated_at timestamptz,
-  p_expected_stage text, p_rows jsonb
+  p_expected_stage text, p_expected_context jsonb, p_rows jsonb
 ) returns jsonb
 language plpgsql
 security definer
 set search_path = ''
+set timezone = 'UTC'
 as $$
 declare
   stages constant text[] := array['Idea','Validation','MVP','Launch','Growth','Revenue'];
   project_stage text;
   project_version timestamptz;
+  project_context jsonb;
   stage_index integer;
   i integer;
   item jsonb;
@@ -34,7 +36,9 @@ begin
   if p_owner is null or p_project is null then return jsonb_build_object('status','not_found'); end if;
   -- Every invocation serializes on the project and proves ownership again
   -- inside this transaction. Do not touch children when this predicate fails.
-  select p.startup_stage, p.updated_at into project_stage, project_version
+  select p.startup_stage, p.updated_at, jsonb_build_object(
+    'title',p.title,'name',p.name,'description',p.description,'target_users',p.target_users,'problem',p.problem
+  ) into project_stage, project_version, project_context
     from public.projects p
     where p.id=p_project and p.user_id=p_owner for update;
   if not found then return jsonb_build_object('status','not_found'); end if;
@@ -46,7 +50,10 @@ begin
     when project_stage like '%growth%' then 'Growth'
     when project_stage like '%revenue%' then 'Revenue'
     else 'Idea' end;
-  if project_version is distinct from p_expected_updated_at or project_stage is distinct from p_expected_stage then
+  -- Legacy project edits may not bump updated_at. Bind the exact facts used to
+  -- compose a roadmap, not merely its timestamp or normalized stage.
+  if project_version is distinct from p_expected_updated_at or project_stage is distinct from p_expected_stage
+    or project_context is distinct from p_expected_context then
     return jsonb_build_object('status','stale');
   end if;
   stage_index := array_position(stages,project_stage);
@@ -110,7 +117,7 @@ begin
     item := p_rows->(i-1);
     mid := null;
     m_complete := false;
-    select m.id,(coalesce(m.is_completed,false) or coalesce(m.status='completed',false))
+    select m.id,(coalesce(m.is_completed,false) or not coalesce(m.status in ('pending','in_progress'),false))
       into mid,m_complete from public.milestones m
       where m.project_id=p_project and m.user_id=p_owner
         and lower(coalesce(nullif(trim(m.stage),''),trim(m.title)))=lower(stages[i]);
@@ -144,8 +151,8 @@ begin
     'milestones_added',inserted_m,'tasks_added',inserted_t);
 end;
 $$;
-revoke all on function public.fill_project_roadmap(uuid,uuid,timestamptz,text,jsonb) from public,anon,authenticated;
-grant execute on function public.fill_project_roadmap(uuid,uuid,timestamptz,text,jsonb) to service_role;
+revoke all on function public.fill_project_roadmap(uuid,uuid,timestamptz,text,jsonb,jsonb) from public,anon,authenticated;
+grant execute on function public.fill_project_roadmap(uuid,uuid,timestamptz,text,jsonb,jsonb) to service_role;
 
 -- The browser also creates/edits tasks directly. A row's own user_id alone
 -- is not enough to authorize attaching it to another account's parent.

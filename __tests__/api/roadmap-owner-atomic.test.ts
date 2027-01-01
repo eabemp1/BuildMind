@@ -44,10 +44,16 @@ describe("owner-scoped, append-only roadmap route",()=>{
     const r=await req({projectId:P,userId:B,title:"ATTACKER TEXT",startup_stage:"Revenue",idea_description:"ATTACKER TEXT"});
     expect(r.status).toBe(200);expect(h.model.mock.calls[0].join(" ")).toContain("Canonical startup");expect(h.model.mock.calls[0].join(" ")).not.toContain("ATTACKER TEXT");
     const [fn,args]=h.rpc.mock.calls[0];expect(fn).toBe("fill_project_roadmap");
-    expect(args).toMatchObject({p_owner:A,p_project:P,p_expected_stage:"Launch",p_expected_updated_at:"2027-01-01T00:00:00Z"});
+    expect(args).toMatchObject({p_owner:A,p_project:P,p_expected_stage:"Launch",p_expected_updated_at:"2027-01-01T00:00:00Z",p_expected_context:{title:"Canonical startup",name:null,description:"Founder idea",target_users:"Editors",problem:"Slow review"}});
     expect(args.p_rows.map((x:any)=>x.milestone)).toEqual(["Idea","Validation","MVP","Launch","Growth","Revenue"]);
     expect(args.p_rows[3].tasks).toEqual(["A concrete test"]);expect(args.p_rows[4].tasks.length).toBe(3);
     for(const i of [0,1,2,5])expect(args.p_rows[i].tasks).toEqual([]);
+  });
+  it("normalizes a legacy UTC timestamp without dropping database microseconds and fails invalid revisions before AI",async()=>{
+    h.tables.projects[0].updated_at="2027-01-01T03:14:15.123456";
+    expect((await req({projectId:P})).status).toBe(200);expect(h.rpc.mock.calls[0][1].p_expected_updated_at).toBe("2027-01-01T03:14:15.123456Z");
+    h.quota.mockClear();h.model.mockClear();h.rpc.mockClear();h.tables.projects[0].updated_at="invalid";
+    expect((await req({projectId:P})).status).toBe(503);expect(h.quota).not.toHaveBeenCalled();expect(h.rpc).not.toHaveBeenCalled();
   });
   it("never spends a model call to replace a populated or completed roadmap",async()=>{
     h.tables.milestones=[{id:"launch",project_id:P,user_id:A,stage:"Launch",is_completed:false,status:"pending"},{id:"growth",project_id:P,user_id:A,stage:"Growth",is_completed:true,status:"completed"}];
@@ -55,6 +61,11 @@ describe("owner-scoped, append-only roadmap route",()=>{
     h.rpc.mockResolvedValue({data:{status:"unchanged",milestones_added:0,tasks_added:0},error:null});
     const r=await req({projectId:P});expect(r.status).toBe(200);expect(h.quota).not.toHaveBeenCalled();expect(h.model).not.toHaveBeenCalled();
     expect(h.rpc.mock.calls[0][1].p_rows.every((x:any)=>x.tasks.length===0)).toBe(true);
+  });
+  it("skips abandoned or unknown-status milestones without model calls",async()=>{
+    h.tables.milestones=[{id:"launch",project_id:P,user_id:A,stage:"Launch",is_completed:false,status:"abandoned"},{id:"growth",project_id:P,user_id:A,stage:"Growth",is_completed:false,status:null}];
+    h.rpc.mockResolvedValue({data:{status:"unchanged",milestones_added:0,tasks_added:0},error:null});
+    expect((await req({projectId:P})).status).toBe(200);expect(h.model).not.toHaveBeenCalled();expect(h.quota).not.toHaveBeenCalled();
   });
   it("uses deterministic Revenue fallback when provider/quota fails, not historical or future tasks",async()=>{
     h.tables.projects[0].startup_stage="Revenue";h.quota.mockRejectedValue(new Error("paid limit"));

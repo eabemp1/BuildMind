@@ -66,13 +66,16 @@ export async function GET(req: NextRequest) {
   const { data: { user }, error } = await supabase.auth.getUser();
   if (error || !user) return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
 
+  const expectedOwner = req.nextUrl.searchParams.get("expectedOwner");
+  if (expectedOwner !== null && expectedOwner !== user.id) return NextResponse.json({ ok: false, error: "Account changed" }, { status: 409 });
+  const ownerMarker = expectedOwner === user.id ? { ownerVerified: true } : {};
   const keys = (req.nextUrl.searchParams.get("keys") ?? "")
     .split(",")
     .map(k => k.trim())
     .filter(isAllowedKey);
 
   if (keys.length === 0) {
-    return NextResponse.json({ ok: true, values: {} });
+    return NextResponse.json({ ok: true, values: {}, ...ownerMarker });
   }
 
   const admin = createAdminClient();
@@ -85,7 +88,7 @@ export async function GET(req: NextRequest) {
   if (dbError) return NextResponse.json({ ok: false, error: dbError.message }, { status: 500 });
 
   const values = Object.fromEntries((data ?? []).map(row => [row.key, row.value]));
-  return NextResponse.json({ ok: true, values });
+  return NextResponse.json({ ok: true, values, ...ownerMarker });
 }
 
 export async function PATCH(req: NextRequest) {
@@ -93,7 +96,8 @@ export async function PATCH(req: NextRequest) {
   const { data: { user }, error } = await supabase.auth.getUser();
   if (error || !user) return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
 
-  const body = await req.json().catch(() => ({})) as { values?: Record<string, unknown> };
+  const body = await req.json().catch(() => ({})) as { values?: Record<string, unknown>; expectedOwner?: string };
+  if (body.expectedOwner !== undefined && body.expectedOwner !== user.id) return NextResponse.json({ ok: false, error: "Account changed" }, { status: 409 });
   const incoming = body.values && typeof body.values === "object" ? body.values : {};
   const rows = Object.entries(incoming)
     .filter(([key]) => isAllowedKey(key))

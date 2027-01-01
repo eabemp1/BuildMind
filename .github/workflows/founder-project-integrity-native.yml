@@ -34,4 +34,7 @@ jobs:
           test -x "$pg_bin/psql"
           echo "PG_BIN=$pg_bin" >> "$GITHUB_ENV"
       - name: Exercise local disposable database under concurrent calls
-        run: bash scripts/qa/roadmap-native-concurrency.sh
+        run: |
+          for timestamp_type in timestamp timestamptz; do
+            BM_ROADMAP_TIMESTAMP_TYPE="$timestamp_type" bash scripts/qa/roadmap-native-concurrency.sh
+          done

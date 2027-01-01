@@ -1,5 +1,6 @@
 import { newActionInstance } from "@/lib/actionId";
 import { timeLabel } from "@/lib/today/minutes";
+import { chooseTodayChannel, cohereTodayPresentation } from "@/lib/today/channelCoherence";
 import { buildPersonalizedTodayDraft } from "@/lib/todayDrafts";
 import type { summarizeFounderIntelligenceForClient } from "@/lib/founderIntelligence";
 
@@ -72,18 +73,6 @@ type SupabaseAdminLike = {
   };
 };
 
-function inferPlatform(action: string): string {
-  const lower = action.toLowerCase();
-  if (lower.includes("linkedin")) return "LinkedIn";
-  if (lower.includes("whatsapp")) return "WhatsApp";
-  if (lower.includes("email")) return "Email";
-  if (lower.includes("twitter") || lower.includes("x/")) return "Twitter/X";
-  if (lower.includes("reddit")) return "Reddit";
-  if (lower.includes("call")) return "Phone call";
-  if (lower.includes("screen share")) return "Screen share";
-  return "LinkedIn or WhatsApp";
-}
-
 function inferTargetUser(action: string, explicitTargetUsers: string): string {
   if (explicitTargetUsers.trim()) return explicitTargetUsers.trim();
   const match = action.match(/\b(?:to|with|call|message|dm|email|post to)\s+(?:\d+\s+)?(.+?)(?:\s+(?:on|via|today|who|and|about)|[.,-]|$)/i);
@@ -106,7 +95,7 @@ export function buildTodayActionCacheFromBriefing(input: {
   const problem = input.project.problem ?? "";
   const fallback = {
     action: input.briefing.action,
-    platform: inferPlatform(input.briefing.action),
+    platform: chooseTodayChannel({ action: input.briefing.action }) ?? "",
     target_user: inferTargetUser(input.briefing.action, targetUsers),
     message: "",
     why: input.briefing.risk
@@ -115,7 +104,7 @@ export function buildTodayActionCacheFromBriefing(input: {
     time: timeLabel(input.briefing.action), // was a fixed "30-60 minutes" whatever the task said
   };
 
-  const data: TodayActionData = {
+  const data: TodayActionData = cohereTodayPresentation({
     ...fallback,
     message: buildPersonalizedTodayDraft(input.briefing.action, fallback, {
       title,
@@ -134,7 +123,7 @@ export function buildTodayActionCacheFromBriefing(input: {
       lastReflectionUsed: false,
     },
     reflexion_status: "precomputed",
-  };
+  });
 
   return {
     date: input.date ?? localDateKey(input.timezoneOffset),

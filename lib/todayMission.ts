@@ -20,6 +20,8 @@
 
 import { effectiveBand, type StageBand } from "@/lib/stages";
 import { guardRules } from "@/lib/today/rules";
+import { allNamedPlatforms } from "@/lib/today/platformInText";
+import { hasChannelConflict } from "@/lib/today/channelCoherence";
 import { BLOCKER_RECOVERY_ID } from "@/lib/today/reportedBlocker";
 import { classifyTask, tokenize, stem, type Purpose, type Domain } from "@/lib/taxonomy/taskTaxonomy";
 
@@ -51,8 +53,10 @@ export interface MissionSignals {
   cognitiveLoad?: "fresh" | "drained" | "autopilot";
   momentum?: number;           // 0-100
   isLowConfidence?: boolean;
-  /** The founder has said they have no users yet (fact ledger). */
+  /** Do not assume users exist (fact ledger). */
   noUsers?: boolean;
+  /** True if only the absence of records, not an explicit founder statement, supports it. */
+  noUsersInferred?: boolean;
   /** The founder says the product is already built; prefer validation or distribution over more building. */
   saysBuilt?: boolean;
   /** Decision-layer candidate id (lib/founderIntelligence.ts), used as a nudge, not an override. */
@@ -253,7 +257,7 @@ export function planTodayMission(s: MissionSignals): Mission {
   const { band, adjusted } = effectiveBand(s.stage, { noUsers: s.noUsers });
   const w: Record<MissionKind, number> = { ...BASE[band] };
   const reasons: string[] = [];
-  if (adjusted) reasons.push("You said you have no users yet, so this is planned as getting your first users, not growing.");
+  if (adjusted) reasons.push(s.noUsersInferred ? "BuildMind has no confirmed user records here, so today focuses on finding potential users rather than assuming a growth base." : "You said you have no users yet, so this is planned as getting your first users, not growing.");
   const bump = (k: MissionKind, n: number) => { w[k] += n; };
 
   if (s.saysBuilt && (band === "building" || band === "launch" || band === "validation")) {
@@ -446,7 +450,6 @@ export interface QualityResult {
 
 const GENERIC_RE = /\b(research (your|the) (market|competitors?|industry)|think about|brainstorm|come up with ideas|explore (options|ideas|ways)|look into|consider (how|whether|what)|plan (your|out|the)|get (some )?feedback|network(ing)?\b|build (an? )?audience|improve (your )?(product|marketing|business)|work on (your )?(product|marketing|business|startup|idea)|some (users|people|customers)|potential (users|customers)|relevant communities|reach out to people|grow your)\b/i;
 const PLACEHOLDER_RE = /\[[A-Za-z][^\]]{0,40}\]|\{\{?[a-z_ ]+\}?\}/;
-const PLATFORM_RE = /(linkedin|whatsapp|email|twitter|x\.com|phone|in person|slack|telegram|instagram|reddit|product hunt|indie hackers|discord|facebook|youtube|tiktok|hacker news|zoom|google meet|call)/i;
 
 function stemSet(text: string): Set<string> {
   const STOP = new Set(["the", "a", "an", "of", "to", "in", "on", "for", "and", "or", "with", "your", "my", "our", "is", "it", "that", "this", "at", "by", "as", "be", "you", "i", "today", "one", "two", "three"]);
@@ -503,7 +506,12 @@ export function assessTaskQuality(c: CandidateTask, mission: Mission, ctx: Quali
 
   const req = mission.requires;
   if (req.number && !/\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b/i.test(task)) hard.push("missing_number");
-  if (req.platform && !PLATFORM_RE.test(`${task} ${c.platform ?? ""}`)) hard.push("missing_platform");
+  // Do not invent a channel when the available evidence says only that the
+  // founder already uses one app/group with this audience. This is a concrete
+  // route-selection step, not the generic "find relevant communities" task.
+  const existingChannelChoice = /\b(?:on|in|via)\s+(?:whichever|one|a)\s+(?:app|channel|group)\s+(?:you already use with them|where (?:they already talk|your target audience already spends time))\b/i.test(task);
+  if (req.platform && !allNamedPlatforms(task).length && !allNamedPlatforms(c.platform ?? "").length && !existingChannelChoice) hard.push("missing_platform");
+  if (hasChannelConflict({ action: task, platform: c.platform, firstStep: c.first_step, doneWhen: c.done_when, message: c.draft, missionKind: mission.kind })) hard.push("channel_conflict");
   if (req.userType && !namesTargetUser(task, ctx.targetUsers)) hard.push("missing_user_type");
 
   // Grounded in this founder's own words?
@@ -542,6 +550,7 @@ const REASON_TEXT: Record<string, string> = {
   contradicts_fact: "Contradicts something the founder said in a reflection (e.g. assumes users they said they don't have).",
   missing_number: "Needs a specific number for this kind of task.",
   missing_platform: "Needs a named platform or channel for this kind of task.",
+  channel_conflict: "Task and first step, completion criterion or delivery instructions must use one coherent channel.",
   missing_user_type: "Needs to name the target user type.",
   hands_off_the_work: "Hires or outsources work the founder should do themselves first.",
   not_grounded: "Does not use any of the founder's own product, user or blocker language.",

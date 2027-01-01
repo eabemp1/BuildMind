@@ -15,6 +15,7 @@
  * founder's own words as evidence.
  */
 import { reportsNothingReal } from "@/lib/realness";
+import { allNamedPlatforms, channelLabel } from "@/lib/today/platformInText";
 
 export interface ReflectionText {
   created_at: string;
@@ -35,8 +36,9 @@ export interface Fact {
   subject?: string;
   /** Rule written for the generator. */
   rule: string;
-  /** The founder's own words. */
+  /** Evidence: either the founder's own words or a conservative record-coverage signal. */
   evidence: string;
+  inferred?: boolean;
   at: string;
   /** For already_done: the task text that was already done. */
   doneTask?: string;
@@ -261,7 +263,7 @@ export function buildLedger(reflections: ReflectionText[], opts: LedgerOptions =
 
   // Nobody recorded and nobody ever mentioned: do not assume the founder has users to contact.
   if (opts.knownContacts === 0 && !facts.some((f) => f.kind === "no_users") && !sorted.some((r) => GOT_USERS_RE.test(textOf(r)) && !reportsNothingReal(textOf(r)))) {
-    facts.push({ kind: "no_users", rule: NO_USERS_RULE, evidence: "No people or conversations are recorded in BuildMind yet.", at: new Date(now).toISOString() });
+    facts.push({ kind: "no_users", inferred: true, rule: "No people or conversations are recorded in BuildMind yet. User count is unknown; do not assume existing users to contact, and never claim the founder said there are none. Start with potential users unless a real record confirms otherwise.", evidence: "No people or conversations are recorded in BuildMind yet.", at: new Date(now).toISOString() });
   }
 
   // One-tap feedback is the strongest signal: the founder said it directly.
@@ -305,8 +307,8 @@ export function buildLedger(reflections: ReflectionText[], opts: LedgerOptions =
 export function factsPromptBlock(ledger: Ledger): string {
   const lines: string[] = [];
   if (ledger.facts.length) {
-    lines.push("FOUNDER FACTS (stated by the founder in their own reflections; these are RULES, not suggestions):");
-    for (const f of ledger.facts) lines.push(`- ${f.rule} (their words: "${f.evidence}")`);
+    lines.push("FOUNDER FACTS AND RECORD COVERAGE (these are RULES, not suggestions):");
+    for (const f of ledger.facts) lines.push(`- ${f.rule} (${f.inferred ? "record coverage" : "their words"}: "${f.evidence}")`);
     lines.push("-> A task that contradicts any fact above is wrong and will be rejected. Never write a task that pretends the opposite is true.");
   }
   if (ledger.openLoops.length) {
@@ -326,7 +328,7 @@ const USERS_WEAK_RE = /\b(?:beta\s+(?:users?|founders?|testers?))\b/i;
 const CONTACT_USERS_RE = /\b(?:dm|message|email|call|interview|survey|ping|text|follow\s+up\s+with|schedule\s+(?:a\s+)?(?:[\w-]+\s+){0,3}(?:call|chat)\s+with)\s+(?:\d+|one|two|three|five|a|the|some)?\s*(?:[A-Za-z]+\s+){0,2}?(?:users?|customers?|testers?)\b/i;
 const NEW_WORD_RE = /\b(?:new|potential|prospective|target|ideal|future|first|early)\b/i;
 const ACQUIRE_RE = /\b(?:recruit|find|get|land|acquire|source|sign\s*up|onboard|convince|win|attract|reach\s+out\s+to\s+\d+\s+(?:new|potential|prospective))/i;
-const ACCESS_ACTION_RE = /\b(?:join|post|dm|message|send|introduce|pitch|comment|reply|share|announce|invite)\b/i;
+const ACCESS_ACTION_RE = /\b(?:join|post|publish|tweet(?:s|ing)?|retweet(?:s|ing)?|dm|message|send|introduce|pitch|comment|reply|share|announce|invite)\b/i;
 
 const STOP = new Set(["the", "a", "an", "of", "to", "in", "on", "for", "and", "or", "with", "your", "my", "our", "is", "it", "that", "this", "at", "by", "as", "be", "you", "i", "today", "one", "two", "three"]);
 function toks(s: string): Set<string> {
@@ -360,14 +362,15 @@ export function findContradictions(task: string, ledger: Ledger): Contradiction[
   const t = task ?? "";
   for (const f of ledger.facts) {
     if (f.kind === "no_users" && (USERS_STRONG_RE.test(t) || (USERS_WEAK_RE.test(t) && !ACQUIRE_RE.test(t)) || (CONTACT_USERS_RE.test(t) && !NEW_WORD_RE.test(t) && !ACQUIRE_RE.test(t)))) {
-      out.push({ fact: "no_users", why: "Task assumes users/beta founders exist, but the founder said they have none." });
+      out.push({ fact: "no_users", why: f.inferred ? "Task assumes users exist without a confirmed user record." : "Task assumes users/beta founders exist, but the founder said they have none." });
     }
     // No users and nobody recorded: an email to strangers has no address to go to.
     if (f.kind === "no_users" && COLD_EMAIL_RE.test(t) && !KNOWN_ADDRESS_RE.test(t)) {
       out.push({ fact: "no_contacts", why: "Task emails people the founder has no address for. Nothing recorded says they have any." });
     }
     if (f.kind === "no_access" && f.subject) {
-      const platformHit = new RegExp(`\\b${f.subject.replace(/ /g, "\\s+")}\\b`, "i").test(t);
+      const canonical = channelLabel(f.subject);
+      const platformHit = canonical ? allNamedPlatforms(t).includes(canonical) : new RegExp(`\\b${f.subject.replace(/ /g, "\\s+")}\\b`, "i").test(t);
       if (platformHit && ACCESS_ACTION_RE.test(t)) {
         out.push({ fact: "no_access", why: `Task needs ${f.subject}, which the founder said they cannot access.` });
       }

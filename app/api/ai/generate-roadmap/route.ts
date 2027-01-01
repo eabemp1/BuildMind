@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { enforceAndTrackAIUsage, groqJSON } from "@/app/api/ai/_utils";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getRouteUser } from "@/app/api/ai/_planCheck";
+import { dbUtcTimestamp } from "@/lib/dbUtcTimestamp";
 import { normalizeStage, STAGE_ORDER, type StartupStage } from "@/lib/stages";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -22,7 +23,7 @@ type Generated = {milestone?: unknown; tasks?: unknown; difficulty?: unknown; es
 const reply = (status:number,error:string) => NextResponse.json({success:false,error},{status,headers:{"Cache-Control":"no-store"}});
 const short = (v:unknown,n:number) => typeof v==="string" ? v.trim().slice(0,n) : "";
 const existingStage = (m:Milestone) => STAGE_ORDER.find(s=>s.toLowerCase()===(short(m.stage,100)||short(m.title,100)).toLowerCase());
-const complete = (m:Milestone) => m.is_completed===true || m.status==="completed";
+const closed = (m:Milestone) => m.is_completed===true || !["pending","in_progress"].includes(m.status??"");
 function safeTasks(input:unknown):string[] {
   if (!Array.isArray(input)) return [];
   const seen = new Set<string>();
@@ -69,6 +70,9 @@ export async function POST(request: Request) {
       .eq("id",projectId).eq("user_id",routeUser.userId).maybeSingle();
     if(projectError)return reply(503,"Could not verify project ownership. Try again.");
     if(!project || project.id!==projectId || project.user_id!==routeUser.userId)return reply(404,"Project not found.");
+    const projectRevision=dbUtcTimestamp(project.updated_at);
+    if(project.updated_at!=null&&!projectRevision)return reply(503,"Could not verify the project revision. Try again.");
+    const projectContext={title:project.title??null,name:project.name??null,description:project.description??null,target_users:project.target_users??null,problem:project.problem??null};
     const stage=normalizeStage(project.startup_stage);
     const idx=STAGE_ORDER.indexOf(stage);
     const detailed=STAGE_ORDER.slice(idx,idx+2);
@@ -82,7 +86,7 @@ export async function POST(request: Request) {
       if(matches.length>1)return reply(409,"The roadmap has conflicting stages; your existing tasks were kept.");
       if(!matches.length){needed.add(s);continue;}
       const m=matches[0];
-      if(complete(m))continue;
+      if(closed(m))continue;
       const q=await admin.from("tasks").select("id",{count:"exact",head:true})
         .eq("milestone_id",m.id).eq("user_id",routeUser.userId);
       if(q.error||typeof q.count!=="number")return reply(503,"Could not verify the existing tasks.");
@@ -106,8 +110,8 @@ Tasks must be achievable by one person, specific to this project, evidence-seeki
     // One service-only transaction. It rechecks ownership, current project
     // version and existing stage/task rows under a lock. There is no destructive fallback.
     const {data,error}=await admin.rpc("fill_project_roadmap",{
-      p_owner:routeUser.userId,p_project:projectId,p_expected_updated_at:project.updated_at??null,
-      p_expected_stage:stage,p_rows:roadmap,
+      p_owner:routeUser.userId,p_project:projectId,p_expected_updated_at:projectRevision,
+      p_expected_stage:stage,p_expected_context:projectContext,p_rows:roadmap,
     });
     if(error||!data||typeof data!=="object")return reply(503,"Could not save the roadmap. Your existing tasks were kept.");
     if(data.status==="not_found")return reply(404,"Project not found.");

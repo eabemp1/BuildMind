@@ -55,6 +55,7 @@ import { buildFirstDaysBrief, countBlockEntries } from "@/lib/firstDaysBrief";
 import { saysBuilt } from "@/lib/today/builtClaim";
 import { planTodayMission, parseRecentTasks, missionPromptBlock, assessTaskQuality, missionMeta } from "@/lib/todayMission";
 import { ALLOWED_PLATFORMS, composeConcreteTask, type StructuredAction } from "@/lib/today/compose";
+import { cohereTodayPresentation } from "@/lib/today/channelCoherence";
 import { fallbackForKind, lacksContacts, assumesContact, changedBecause } from "@/lib/todayFallbacks";
 import { BLOCKER_RECOVERY_ID } from "@/lib/today/reportedBlocker";
 import { firstRunTask, isFirstRun } from "@/lib/todayFirstRun";
@@ -495,6 +496,7 @@ export async function POST(request: Request) {
         const recentTasks = parseRecentTasks(personalisationCtx.recentActionsBlock);
         const plannedMission = planTodayMission({
           noUsers: personalisationCtx.ledger?.facts.some((f) => f.kind === "no_users"),
+          noUsersInferred: personalisationCtx.ledger?.facts.some((f) => f.kind === "no_users" && f.inferred),
           saysBuilt: saysBuilt(`${description} ${problem}`),
           stage,
           recentTasks,
@@ -606,7 +608,7 @@ Return JSON with exactly these fields:
 {
   "kind": "${mission.kind}",
   "task": one sentence naming the exact thing to do, in this founder's own product/user terms. Completable in ${mission.minutes} minutes or less. State the real size of the work: if finding one name or number takes 15 minutes, say 15 and add the next small step (for example drafting the ask) instead of padding to fill the time. Never describe contact as made until the founder actually sends it. No generics like "some users", "relevant communities", "research", "explore", "brainstorm".${mission.requires.platform ? ` Must name one of ${JSON.stringify(ALLOWED_PLATFORMS)}.` : ""}${mission.requires.number ? " Must include a specific number." : ""}
-  "first_step": the literal first action to take in the next 2 minutes (open X, write Y),
+  "first_step": the literal first action to take in the next 2 minutes, on the SAME channel as task if any (e.g. open the named site or write the first line),
   "done_when": one sentence a stranger could check ("3 messages sent", "page live at a URL", "decision written in 3 lines"),
   "minutes": integer ${Math.min(10, mission.minutes)}-${mission.minutes},
   "rationale": one sentence starting with "Because" - name the specific avoidance pattern, blocker, outcome or evidence gap this addresses,${mission.requires.platform ? `
@@ -659,7 +661,7 @@ HARD RULES:
           first_step: cleanVisibleText(structuredA.first_step, ""),
           minutes: Math.max(5, Math.min(90, Math.round(Number(structuredA.minutes) || mission.minutes))),
         };
-        const qualityA = assessTaskQuality({ ...agentAFields, platform: structuredA.platform, count: structuredA.count }, mission, qualityCtx);
+        const qualityA = assessTaskQuality({ ...agentAFields, platform: composedA.platform, count: structuredA.count }, mission, qualityCtx);
         // agentAOutput kept as a display blob purely so the Critic prompt
         // below (which evaluates free text) and the eval/log pipeline don't
         // need to change shape — the fields feeding it are now guaranteed,
@@ -740,7 +742,7 @@ Context: Stage=${stage}, Target users=${targetUsers || "unknown"}, Product=${tit
         let structuredC: StructuredAction = structuredA;
         if (criticVerdict === "fail") {
           emit("agent_c", { status: "running", label: "Agent C rebuilding after critic rejection…" });
-          const refineMode = `REBUILD: The original task was rejected.${improvedVersion ? ` Critic's suggested improved task: "${improvedVersion}".` : ""} Rewrite "task" to be sharper and more specific. Keep "rationale" and "draft" if they are good, or rewrite them to match the new task.`;
+          const refineMode = `REBUILD: The original task was rejected.${improvedVersion ? ` Critic's suggested improved task: "${improvedVersion}".` : ""} Rewrite "task" to be sharper and more specific. Keep "rationale" and "draft" only if they still match the new task; use the SAME channel for task, platform, first_step, done_when and draft delivery.`;
           try {
             // Same schema as Agent A — the refiner adjusts the fields, it
             // doesn't re-enter free text. composeConcreteTask() runs on
@@ -784,7 +786,7 @@ ${JSON.stringify(structuredA)}`,
           first_step: cleanVisibleText(structuredC.first_step, agentAFields.first_step),
           minutes: Math.max(5, Math.min(90, Math.round(Number(structuredC.minutes) || agentAFields.minutes))),
         };
-        const finalQuality = assessTaskQuality({ ...agentCFields, platform: structuredC.platform, count: structuredC.count }, mission, qualityCtx);
+        const finalQuality = assessTaskQuality({ ...agentCFields, platform: composedC.platform, count: structuredC.count }, mission, qualityCtx);
         const refined = `TASK: ${agentCFields.task}\nDONE WHEN: ${agentCFields.done_when}\nRATIONALE: ${agentCFields.rationale}${agentCFields.draft ? `\nDRAFT: ${agentCFields.draft}` : ""}`;
 
         if (criticVerdict === "fail") {
@@ -864,13 +866,13 @@ ${JSON.stringify(structuredA)}`,
         // code fell back to a THIRD separate LLM call whenever the regex
         // failed to capture a RATIONALE section; that call site is gone
         // because there's no longer a regex that can fail here.
-        const rationale = agentCFields.rationale;
+        const rationale = wasHardFallback ? kindFallback.why : agentCFields.rationale;
 
-        const finalData = {
+        const finalData = cohereTodayPresentation({
           ...fallback,
           action: finalAction,
           time: `${finalMinutes} min`,
-          platform: wasHardFallback ? kindFallback.platform : (composedC.platform || fallback.platform),
+          platform: wasHardFallback ? kindFallback.platform : composedC.platform,
           missionKind: mission.kind,
           missionLabel: mission.label,
           missionReasons: mission.reasons,
@@ -880,7 +882,7 @@ ${JSON.stringify(structuredA)}`,
           qualityScore: wasHardFallback ? undefined : finalQuality.score,
           groundedIn: grounding.map((g) => ({ title: g.title, url: g.url })),
           message: finalDraft,  // ← AI-written DRAFT, unless the hard pre-screen rejected it
-          why: [changedBecause(swapIssues, lacksContacts(personalisationCtx.recurringBlockers), founderLimits), (curated || (wasHardFallback && fallbackInput.recovery?.action === kindFallback.action)) ? kindFallback.why : decisionReason ? `${rationale} ${decisionReason}` : rationale].filter(Boolean).join(" "),
+          why: [changedBecause(swapIssues, lacksContacts(personalisationCtx.recurringBlockers), founderLimits), wasHardFallback ? kindFallback.why : decisionReason ? `${rationale} ${decisionReason}` : rationale].filter(Boolean).join(" "),
           stage,
           isAI: true,
           // Confidence as a branch, not a hidden number — see the
@@ -923,7 +925,7 @@ ${JSON.stringify(structuredA)}`,
           // BuildMind detected / why it matters / predicted top action" for
           // any UI that wants to surface it (see lib/founderIntelligence.ts).
           intelligence: tctx.intelligenceSummary && { ...tctx.intelligenceSummary, recommendation_id: null as string | null },
-        };
+        });
 
         // Quality log (fire-and-forget)
         if (hasAdminEnv() && finalData.action) {

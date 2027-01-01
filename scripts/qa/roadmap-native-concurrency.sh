@@ -3,6 +3,9 @@
 set -euo pipefail
 umask 077
 : "${PG_BIN:?Set PG_BIN to a local PostgreSQL bin directory}"
+timestamp_type="${BM_ROADMAP_TIMESTAMP_TYPE:-timestamptz}"
+case "$timestamp_type" in timestamp|timestamptz) ;; *) exit 2 ;; esac
+echo "Timestamp fixture: $timestamp_type"
 for name in initdb pg_ctl psql; do test -x "$PG_BIN/$name"; done
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 scratch="$(mktemp -d /tmp/bm-roadmap-qa.XXXXXX)"
@@ -13,22 +16,22 @@ trap cleanup EXIT
 "$PG_BIN/initdb" -D "$scratch/data" -U roadmap_fixture -A scram-sha-256 --pwfile="$scratch/password" --no-locale >/dev/null
 "$PG_BIN/pg_ctl" -D "$scratch/data" -l "$scratch/postgres.log" -o "-h 127.0.0.1 -k '' -p $port" start >/dev/null || { tail -15 "$scratch/postgres.log" >&2; exit 1; }
 sql() { env -i PATH=/usr/bin:/bin HOME="$scratch" PGPASSWORD="$(cat "$scratch/password")" "$PG_BIN/psql" -X -qAt -h 127.0.0.1 -p "$port" -U roadmap_fixture -d postgres -v ON_ERROR_STOP=1 "$@"; }
-sql <<'SQL'
+sql -v legacy_ts="$timestamp_type" <<'SQL'
 create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;
 create schema auth; create table auth.users(id uuid primary key); create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
 grant usage on schema auth to anon,authenticated; grant execute on function auth.uid() to anon,authenticated;
 alter default privileges in schema public grant execute on functions to anon,authenticated,service_role;
-create table projects(id uuid primary key,user_id uuid not null,startup_stage text,updated_at timestamptz);
-create table milestones(id uuid primary key default gen_random_uuid(),project_id uuid references projects(id) on delete cascade,user_id uuid,title text,stage text,order_index int,status text,is_completed boolean,completed_at timestamptz,created_at timestamptz default now(),updated_at timestamptz default now(),target_date date);
-create table tasks(id uuid primary key default gen_random_uuid(),milestone_id uuid references milestones(id) on delete cascade,user_id uuid,title text,status text,is_completed boolean,notes text,completed_at timestamptz,updated_at timestamptz default now());
+create table projects(id uuid primary key,user_id uuid not null,startup_stage text,updated_at :legacy_ts,title text,name text,description text,target_users text,problem text);
+create table milestones(id uuid primary key default gen_random_uuid(),project_id uuid references projects(id) on delete cascade,user_id uuid,title text,stage text,order_index int,status text,is_completed boolean,completed_at timestamptz,created_at :legacy_ts default now(),updated_at :legacy_ts default now(),target_date date);
+create table tasks(id uuid primary key default gen_random_uuid(),milestone_id uuid references milestones(id) on delete cascade,user_id uuid,title text,status text,is_completed boolean,notes text,completed_at timestamptz,updated_at :legacy_ts default now());
 insert into auth.users values('aaaaaaaa-0000-4000-8000-000000000001');
-insert into projects values('11111111-0000-4000-8000-000000000001','aaaaaaaa-0000-4000-8000-000000000001','Launch','2027-01-01T00:00:00Z');
+insert into projects(id,user_id,startup_stage,updated_at) values('11111111-0000-4000-8000-000000000001','aaaaaaaa-0000-4000-8000-000000000001','Launch','2027-01-01T00:00:00Z');
 SQL
 sql -f "$root/supabase/migrations/20270101030000_atomic_roadmap_fill.sql" >/dev/null
 # Repeated callers use the identical snapshot; the transaction's lock must
 # admit once and make the other calls no-ops, without duplicate stage/task rows.
 cat > "$scratch/one.sql" <<'SQL'
-select public.fill_project_roadmap('aaaaaaaa-0000-4000-8000-000000000001','11111111-0000-4000-8000-000000000001','2027-01-01T00:00:00Z','Launch',
+select public.fill_project_roadmap('aaaaaaaa-0000-4000-8000-000000000001','11111111-0000-4000-8000-000000000001','2027-01-01T00:00:00Z','Launch','{"title":null,"name":null,"description":null,"target_users":null,"problem":null}'::jsonb,
 '[{"milestone":"Idea","tasks":[],"difficulty":2,"estimated_days":5,"estimate_is_provisional":true},{"milestone":"Validation","tasks":[],"difficulty":3,"estimated_days":10,"estimate_is_provisional":true},{"milestone":"MVP","tasks":[],"difficulty":4,"estimated_days":21,"estimate_is_provisional":true},{"milestone":"Launch","tasks":["Invite one founder","Record the outcome"],"difficulty":3,"estimated_days":10,"estimate_is_provisional":true},{"milestone":"Growth","tasks":["Run one channel test"],"difficulty":4,"estimated_days":30,"estimate_is_provisional":true},{"milestone":"Revenue","tasks":[],"difficulty":4,"estimated_days":30,"estimate_is_provisional":true}]'::jsonb);
 SQL
 for round in 1 2 3; do
@@ -49,6 +52,16 @@ PY
   test "$(sql -c "select count(*)||':'||count(distinct title) from public.tasks")" = "3:3"
   echo "Round $round: 12 concurrent callers, 1 fill, 11 no-ops, 6 unique milestones, 3 tasks."
 done
+
+# A legacy project edit can preserve updated_at; stale context must still stop.
+sql -c "update public.projects set description='Changed context' where id='11111111-0000-4000-8000-000000000001'" >/dev/null
+{ echo "set timezone='America/New_York';"; cat "$scratch/one.sql"; } > "$scratch/stale.sql"
+test "$(sql -f "$scratch/stale.sql")" = '{"status": "stale"}'
+test "$(sql -c "select count(*) from public.tasks")" = 3
+sql -c "update public.projects set description=null where id='11111111-0000-4000-8000-000000000001'" >/dev/null
+{ echo "set timezone='America/New_York';"; cat "$scratch/one.sql"; } > "$scratch/utc.sql"
+sql -f "$scratch/utc.sql" | python3 -c 'import json,sys; assert json.load(sys.stdin)["status"]=="unchanged"'
+echo "Legacy UTC revision and exact context validated under non-UTC session."
 
 # Qualify monthly review creation and competing decisions against the native
 # server in the same disposable database, with no provider calls.

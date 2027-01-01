@@ -264,3 +264,12 @@ describe("choosing a Break My Startup test", () => {
     });
   });
 });
+
+it("distinguishes a failed pin read from a known absent pin, and rejects another expected owner", async () => {
+  const mismatch = await pinned(new Request(`http://x/api/today/pinned?project=${P1}&expectedOwner=${B}`));
+  expect(mismatch.status).toBe(409);
+  const old = db().from.bind(db());
+  (db() as unknown as {from:(t:string)=>unknown}).from = (t:string) => t === 'break_predictions' ? {select:()=>({eq:()=>({order:()=>({limit:async()=>({data:null,error:{message:'unavailable'}})})})})} : old(t);
+  const failed = await pinned(new Request(`http://x/api/today/pinned?project=${P1}&expectedOwner=${A}`));
+  expect(failed.status).toBe(503);expect((await failed.json()).ok).toBe(false);
+});

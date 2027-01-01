@@ -23,8 +23,9 @@ describe("presentation-only Today order", () => {
     expect(page).toContain("criticalSignal ? <RiskInterrupt signal={criticalSignal} /> : null");
     expect(page.indexOf("<RiskInterrupt signal")).toBeGreaterThan(page.indexOf('id="checkin"'));
     expect(page.indexOf("<FounderBrief summary={founderBrief}")).toBeLessThan(page.indexOf("<TodayCommandCenter"));
-    expect(page).toContain("action={linkifyChannels(sanitizeOutput(actionData.action))}");
-    expect(page).toContain("actionTitle={actionData?.action ? sanitizeOutput(actionData.action) : null}");
+    expect(page).toContain("action={linkifyChannels(sanitizeOutput(presentationData!.action))}");
+    expect(page).toContain("actionTitle={presentationData?.action ? sanitizeOutput(presentationData.action) : null}");
+    expect(page).toContain("const draftTask = actionData?.action ?? null");
     expect(page).toContain("onReplace={handlePreTaskReplace}");
     expect(page).toContain("<PendingCheckInReceipt");
     expect(page).toContain("void handleCheckIn(chip.id");

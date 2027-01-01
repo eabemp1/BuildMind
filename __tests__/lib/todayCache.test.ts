@@ -14,3 +14,9 @@ describe("choosing a different action", () => {
     expect(s.has("bm_today_action")).toBe(true);
   });
 });
+
+it("drops only the active owner's namespaced Today copy, preserving a peer's data", () => {
+  const m = new Map([['bm_active_user_id','u1'],['bm_u:u1:bm_today_action_cache_u1','A'],['bm_u:u1:bm_today_action_cache_ts_u1','1'],['bm_u:u2:bm_today_action_cache_u2','B'],['bm_u:u1:bm_streak','4']]);
+  const s = {get length(){return m.size;}, key:(i:number)=>[...m.keys()][i]??null, removeItem:(k:string)=>void m.delete(k), getItem:(k:string)=>m.get(k)??null};
+  expect(dropTodayActionCache(s)).toBe(2);expect(m.get('bm_u:u2:bm_today_action_cache_u2')).toBe('B');expect(m.get('bm_u:u1:bm_streak')).toBe('4');
+});

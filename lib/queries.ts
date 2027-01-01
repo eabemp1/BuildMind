@@ -85,10 +85,10 @@ export function useProjectDetailQuery(projectId: string) {
   });
 }
 
-export function useProjectSummariesQuery() {
+export function useProjectSummariesQuery(ownerId?: string) {
   return useQuery({
-    queryKey: queryKeys.projectSummaries,
-    queryFn: getProjectSummaries,
+    queryKey: ownerId ? [...queryKeys.projectSummaries, ownerId] : queryKeys.projectSummaries,
+    queryFn: () => getProjectSummaries(ownerId),
     staleTime: 0,
     refetchOnWindowFocus: true,
   });

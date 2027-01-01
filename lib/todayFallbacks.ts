@@ -207,7 +207,7 @@ const MORE: Partial<Record<MissionKind, Variant[]>> = {
   outreach: [
     ({ userType, problemDesc }) => ({
       action: `Message 5 ${userType} you can reach today, on whichever app you already use with them, and ask for one story about the last time ${problemDesc} cost them something.`,
-      platform: "WhatsApp or the app you already use",
+      platform: "One app you already use with them",
       message: `Hi, quick question. When did ${problemDesc} last cause you a problem, and what did you do about it? A one-line answer is enough.`,
       why: `People answer a question about their own week faster than a pitch, and the answers show who has the problem.`,
       time: "25 minutes",
@@ -238,7 +238,7 @@ const MORE: Partial<Record<MissionKind, Variant[]>> = {
   publish: [
     ({ problemDesc, userType }) => ({
       action: `Write one short post about ${problemDesc} from the point of view of ${userType}, publish it in a group where they already talk, and answer every reply.`,
-      platform: "A WhatsApp or Facebook group where they already talk",
+      platform: "One group where they already talk",
       message: `For people dealing with ${problemDesc}: what is the part nobody warns you about? I'm collecting stories.`,
       why: `Posting where the customers already talk costs nothing, and replies are research.`,
       time: "30 minutes",
@@ -246,8 +246,8 @@ const MORE: Partial<Record<MissionKind, Variant[]>> = {
       first_step: `Pick the one group where your customers are most active.`,
     }),
     ({ productName }) => ({
-      action: `Post a 30-second screen recording of ${productName} doing one thing, with a single sentence on what it replaces.`,
-      platform: "WhatsApp status, Facebook or LinkedIn",
+      action: `Post a 30-second screen recording of ${productName} doing one thing on one channel where your target audience already spends time, with a single sentence on what it replaces.`,
+      platform: "One channel where your target audience already spends time",
       message: `This is ${productName} doing one thing. It replaces the way you probably do it today. Does this look useful?`,
       why: `Showing it beats describing it, and the reactions tell you if the point lands.`,
       time: "30 minutes",

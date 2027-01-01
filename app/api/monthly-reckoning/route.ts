@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { findStaleGoal, monthStart, type MilestoneActivityInput } from "@/lib/monthlyReckoning";
+import { dbUtcTimestamp } from "@/lib/dbUtcTimestamp";
 import { normalizeStage, type StartupStage } from "@/lib/stages";
 
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -33,13 +34,14 @@ async function verifiedPending(o:{admin:ReturnType<typeof createAdminClient>;use
   const m=await o.admin.from("milestones").select(milestoneColumns).eq("id",row.milestone_id)
     .eq("project_id",o.projectId).eq("user_id",o.userId).maybeSingle();
   if(m.error)return json({ok:false,error:"Could not check the goal."},503);
-  const detected=Date.parse(row.created_at??"");
-  if(!m.data||!isActive(m.data,o.stage)||!Number.isFinite(detected)||Date.parse(m.data.updated_at)>detected)
-    return json({ok:true,data:null});
+  const detected=dbUtcTimestamp(row.created_at);
+  if(!m.data||!isActive(m.data,o.stage)||!detected)return json({ok:true,data:null});
+  const changed=dbUtcTimestamp(m.data.updated_at);
+  if(!changed||Date.parse(changed)>Date.parse(detected))return json({ok:true,data:null});
   const t=await o.admin.from("tasks").select("completed_at,updated_at",{count:"exact"})
     .eq("milestone_id",m.data.id).eq("user_id",o.userId).eq("is_completed",true).limit(1000);
   if(t.error||!t.data||t.count!==t.data.length)return json({ok:false,error:"Could not verify goal activity."},503);
-  if(t.data.some(x=>Date.parse(x.completed_at??x.updated_at??"")>detected))return json({ok:true,data:null});
+  if(t.data.some(x=>{const time=dbUtcTimestamp(x.completed_at??x.updated_at);return !time||Date.parse(time)>Date.parse(detected);}))return json({ok:true,data:null});
   return json({ok:true,data:row});
 }
 
@@ -62,13 +64,13 @@ export async function GET(req:Request){
     if(tasks.error||!tasks.data||tasks.count!==tasks.data.length)return json({ok:false,error:"Could not verify goal activity."},503);
     const recent=new Map<string,string>();
     for(const t of tasks.data){
-      const at=t.completed_at??t.updated_at,mid=t.milestone_id;
-      if(!mid||!at)continue;
+      const at=dbUtcTimestamp(t.completed_at??t.updated_at),mid=t.milestone_id;
+      if(!mid||!at)return json({ok:false,error:"Could not verify goal activity."},503);
       const last=recent.get(mid);
       if(!last||new Date(at)>new Date(last))recent.set(mid,at);
     }
     const inputs:MilestoneActivityInput[]=milestones.filter(m=>m.started_at||m.status==="in_progress"||recent.has(m.id)).map(m=>({
-      id:m.id,title:m.title,status:m.status,createdAt:m.started_at??m.created_at,updatedAt:m.updated_at,
+      id:m.id,title:m.title,status:m.status,createdAt:dbUtcTimestamp(m.started_at??m.created_at)??"",updatedAt:dbUtcTimestamp(m.updated_at)??"",
       lastTaskCompletedAt:recent.get(m.id)??null,
     }));
     const stale=findStaleGoal(inputs,new Date(),STALE_DAYS_THRESHOLD);

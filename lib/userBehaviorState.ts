@@ -17,12 +17,12 @@ export async function fetchBehaviorState<T extends BehaviorValues>(keys: string[
   }
 }
 
-export async function persistBehaviorState(values: BehaviorValues): Promise<void> {
+export async function persistBehaviorState(values: BehaviorValues, expectedOwner?: string): Promise<void> {
   if (typeof window === "undefined") return;
   await fetch("/api/user/behavior-state", {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ values }),
+    body: JSON.stringify({ values, ...(expectedOwner ? {expectedOwner} : {}) }),
   }).catch((err) => {
     console.error("Failed to persist behavior state", err);
   });

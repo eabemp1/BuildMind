@@ -13,7 +13,7 @@ with check(auth.uid()=user_id and exists(select 1 from public.projects p where p
 create or replace function public.mutate_owned_project_goal(
  p_owner uuid,p_project uuid,p_expected_revision timestamptz,p_mode text,
  p_vision text,p_label text,p_target integer,p_delta integer
-) returns jsonb language plpgsql security definer set search_path='' as $$
+) returns jsonb language plpgsql security definer set search_path='' set timezone='UTC' as $$
 declare
   g public.project_goals%rowtype;
   existing boolean;

@@ -5,11 +5,12 @@ const A="aaaaaaaa-0000-4000-8000-000000000001",B="bbbbbbbb-0000-4000-8000-000000
 const P="11111111-0000-4000-8000-000000000001",Q="22222222-0000-4000-8000-000000000002";
 const M="33333333-0000-4000-8000-000000000001",T="44444444-0000-4000-8000-000000000001";
 const ver="2027-01-01T00:00:00Z";
+const context={title:null,name:null,description:null,target_users:null,problem:null};
 const stages=["Idea","Validation","MVP","Launch","Growth","Revenue"];
 const plan=()=>stages.map((milestone,i)=>({milestone,tasks:i===3?["Ask one founder","Record result"]:i===4?["Test one channel"]:[],difficulty:3,estimated_days:10,estimate_is_provisional:true}));
-describe("atomic owner-bound roadmap SQL (real isolated PGlite)",()=>{
+describe.each(["timestamp","timestamptz"])("atomic owner-bound roadmap SQL with %s (isolated PGlite)",(timestampType)=>{
   let db:PGlite;
-  const call=(owner=A,project=P,stage="Launch",version:string|null=ver,rows:unknown=plan())=>db.query<{result:any}>("select public.fill_project_roadmap($1,$2,$3,$4,$5::jsonb) as result",[owner,project,version,stage,JSON.stringify(rows)]).then(x=>x.rows[0].result);
+  const call=(owner=A,project=P,stage="Launch",version:string|null=ver,rows:unknown=plan(),snapshot:unknown=context)=>db.query<{result:any}>("select public.fill_project_roadmap($1,$2,$3,$4,$5::jsonb,$6::jsonb) as result",[owner,project,version,stage,JSON.stringify(snapshot),JSON.stringify(rows)]).then(x=>x.rows[0].result);
   const state=async()=>JSON.stringify([(await db.query("select * from public.milestones order by id")).rows,(await db.query("select * from public.tasks order by id")).rows]);
   beforeAll(async()=>{
     db=new PGlite();
@@ -17,7 +18,7 @@ describe("atomic owner-bound roadmap SQL (real isolated PGlite)",()=>{
       create schema auth; create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub', true),'')::uuid$$;
       grant usage on schema auth to anon,authenticated; grant execute on function auth.uid() to anon,authenticated;
       alter default privileges in schema public grant execute on functions to anon,authenticated,service_role;
-      create table public.projects(id uuid primary key,user_id uuid not null,startup_stage text,updated_at timestamptz);
+      create table public.projects(id uuid primary key,user_id uuid not null,startup_stage text,updated_at ${timestampType},title text,name text,description text,target_users text,problem text);
       create table public.milestones(id uuid primary key default gen_random_uuid(),project_id uuid not null references public.projects(id) on delete cascade,user_id uuid,title text,stage text,order_index int,status text,is_completed boolean,completed_at timestamptz);
       create table public.tasks(id uuid primary key default gen_random_uuid(),milestone_id uuid references public.milestones(id) on delete cascade,user_id uuid,title text,status text,is_completed boolean,notes text,completed_at timestamptz);
       alter table public.projects enable row level security;
@@ -31,20 +32,34 @@ describe("atomic owner-bound roadmap SQL (real isolated PGlite)",()=>{
   afterAll(async()=>{await db.close();});
   beforeEach(async()=>{
     await db.exec("truncate public.projects cascade");
-    await db.query("insert into public.projects values($1,$3,'Launch',$5),($2,$4,'Idea',$5)",[P,Q,A,B,ver]);
+    await db.query("insert into public.projects(id,user_id,startup_stage,updated_at) values($1,$3,'Launch',$5),($2,$4,'Idea',$5)",[P,Q,A,B,ver]);
     await db.query("insert into public.milestones(id,project_id,user_id,title,stage,status,is_completed) values($1,$2,$3,'Founder evidence','Launch','pending',false)",[M,P,A]);
     await db.query("insert into public.tasks(id,milestone_id,user_id,title,status,is_completed,notes,completed_at) values($1,$2,$3,'Actual completed work','completed',true,'Evidence from user',$4)",[T,M,A,ver]);
   });
   it("grants only service role, fails foreign and stale projects with zero writes",async()=>{
-    const p=await db.query("select has_function_privilege('anon','public.fill_project_roadmap(uuid,uuid,timestamptz,text,jsonb)','execute') a,has_function_privilege('authenticated','public.fill_project_roadmap(uuid,uuid,timestamptz,text,jsonb)','execute') b,has_function_privilege('service_role','public.fill_project_roadmap(uuid,uuid,timestamptz,text,jsonb)','execute') c");
+    const p=await db.query("select has_function_privilege('anon','public.fill_project_roadmap(uuid,uuid,timestamptz,text,jsonb,jsonb)','execute') a,has_function_privilege('authenticated','public.fill_project_roadmap(uuid,uuid,timestamptz,text,jsonb,jsonb)','execute') b,has_function_privilege('service_role','public.fill_project_roadmap(uuid,uuid,timestamptz,text,jsonb,jsonb)','execute') c");
     expect(p.rows[0]).toEqual({a:false,b:false,c:true});const before=await state();
     expect(await call(B,P)).toEqual({status:"not_found"});expect(await call(A,Q)).toEqual({status:"not_found"});expect(await call(A,P,"Growth")).toEqual({status:"stale"});expect(await call(A,P,"Launch","2026-12-31T00:00:00Z")).toEqual({status:"stale"});expect(await state()).toBe(before);
+  });
+  it("rejects a changed canonical project context even when legacy updated_at did not bump, including a non-UTC client session",async()=>{
+    const before=await state();await db.query("update public.projects set description='Changed founding problem' where id=$1",[P]);
+    await db.exec("set timezone='America/New_York'");
+    try{expect(await call()).toEqual({status:"stale"});expect(await state()).toBe(before);
+      expect(await call(A,P,"Launch",ver,plan(),{...context,description:"Changed founding problem"})).toEqual({status:"filled",milestones_added:5,tasks_added:1});
+    }finally{await db.exec("set timezone='UTC'");}
   });
   it("preserves completed work and custom evidence, fills only empty current/next stage, retries idempotently",async()=>{
     expect(await call()).toEqual({status:"filled",milestones_added:5,tasks_added:1});
     const existing=await db.query("select id,title,notes,status,is_completed,completed_at from public.tasks where id=$1",[T]);expect(existing.rows[0]).toMatchObject({id:T,title:"Actual completed work",notes:"Evidence from user",status:"completed",is_completed:true});
     const added=await db.query("select t.title,t.priority,m.stage,m.status from public.tasks t join public.milestones m on m.id=t.milestone_id where t.id<>$1",[T]);expect(added.rows).toEqual([{title:"Test one channel",priority:11,stage:"Growth",status:"pending"}]);
     const before=await state();expect(await call()).toEqual({status:"unchanged",milestones_added:0,tasks_added:0});expect(await state()).toBe(before);
+  });
+  it("never adds a task to a founder-abandoned or unknown-status milestone",async()=>{
+    await db.exec("truncate public.milestones cascade");
+    await db.query("insert into public.milestones(id,project_id,user_id,title,stage,status,is_completed) values($1,$2,$3,'Abandoned goal','Launch','abandoned',false)",[M,P,A]);
+    await db.query("insert into public.milestones(project_id,user_id,title,stage,status,is_completed) values($1,$2,'Unknown','Growth',null,false)",[P,A]);
+    expect(await call()).toEqual({status:"filled",milestones_added:4,tasks_added:0});
+    expect((await db.query("select count(*)::int as n from public.tasks")).rows[0]).toEqual({n:0});
   });
   it("starts an empty roadmap once without inventing historical completion or future tasks",async()=>{
     await db.exec("truncate public.milestones cascade");

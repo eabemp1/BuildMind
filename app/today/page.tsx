@@ -31,6 +31,9 @@ import { Suspense, useState, useEffect, useLayoutEffect, useRef, useMemo, useCal
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { createClient } from "@/lib/supabase/client";
+import type { User } from "@supabase/supabase-js";
+import { scopedTodayCache, readTodayBehavior, readLocalTodayState } from "@/lib/today/reentryCache";
+import { cohereTodayPresentation } from "@/lib/today/channelCoherence";
 import { selectActiveProject, useActiveProjectId, useProjectSummariesQuery, queryKeys, useFounderScorecardQuery } from "@/lib/queries";
 import { useQueryClient } from "@tanstack/react-query";
 import TodayCommandCenter from "@/components/today/TodayCommandCenter";
@@ -54,7 +57,7 @@ import { BlockerInsightCard } from "@/components/BlockerInsightCard";
 import { PaywallMoment } from "@/components/PaywallMoment";
 import { Clock, CheckCircle2, Copy, Check, Flame, Brain, Sparkles, AlertCircle, TrendingUp, Zap, ArrowRight, Trophy } from "lucide-react";
 import { storage } from "@/lib/storage";
-import { fetchBehaviorState, persistBehaviorState } from "@/lib/userBehaviorState";
+import { persistBehaviorState } from "@/lib/userBehaviorState";
 import { LoopNarrative } from "@/components/LoopNarrative";
 import { broadcastTabEvent, useTabSync } from "@/lib/tabSync";
 import { sanitizeOutput } from "@/lib/sanitizeOutput";
@@ -163,6 +166,8 @@ type CachedTodayAction = {
   projectId?: string;
   stage?: string;
   data?: ActionData;
+  generatedAt?: string;
+  instance?: string;
 };
 
 type DebtSuppression = {
@@ -405,7 +410,7 @@ function buildPersonalizedDraftFromAction(action: string, message: string, produ
 }
 
 function useIsMobile() {
-  const [isMobile, setIsMobile] = useState(false);
+  const [isMobile, setIsMobile] = useState(() => typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches);
   useEffect(() => {
     const query = window.matchMedia("(max-width: 767px)");
     const update = () => setIsMobile(query.matches);
@@ -444,15 +449,56 @@ function addDays(date: Date, days: number): Date {
   return next;
 }
 
+/** The authenticated owner is established before admitting any scoped project or cached card.
+ * Sign-out/account changes unmount the entire private Today tree, including pending requests. */
 function TodayProjectScope() {
-  const { data: summaries = [], isLoading, isError, refetch } = useProjectSummariesQuery();
+  const [owner, setOwner] = useState<User | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [authRetry, setAuthRetry] = useState(0);
+  useEffect(() => {
+    const supabase = createClient();
+    let live = true, sequence = 0, expected: string | null | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const verify = () => {
+      const n = ++sequence;
+      void supabase.auth.getUser().then(({ data, error }) => {
+        if (!live || n !== sequence) return;
+        const user = !error && data.user && (expected === undefined || expected === data.user.id) ? data.user : null;
+        if (user) { expected = user.id; storage.onSignIn(user.id); }
+        setOwner(user); setAuthChecked(true);
+      }).catch(() => { if (live && n === sequence) { setOwner(null); setAuthChecked(true); } });
+    };
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      const next = session?.user?.id ?? null;
+      if (expected === undefined && event === "INITIAL_SESSION") { expected = next; return; }
+      if (expected === next) return;
+      expected = next; ++sequence; clearTimeout(timer);
+      setOwner(null); setAuthChecked(!next);
+      if (next) timer = setTimeout(verify, 0); // do not fetch inside the Auth lock
+    });
+    verify();
+    return () => { live = false; ++sequence; clearTimeout(timer); subscription.unsubscribe(); };
+  }, [authRetry]);
+  if (!owner) return <div className="mx-auto max-w-[820px] p-6" role={authChecked ? "alert" : "status"}>{authChecked ? <>Could not verify your account. <button className="bm-readable-control" onClick={() => { setAuthChecked(false); setAuthRetry(n => n + 1); }}>Retry</button></> : "Checking your account…"}</div>;
+  return <TodayOwnedProjectScope key={owner.id} owner={owner} />;
+}
+function TodayOwnedProjectScope({ owner }: {owner: User}) {
+  const { data: summaries = [], isLoading, isError, refetch } = useProjectSummariesQuery(owner.id);
   const activeProjectId = useActiveProjectId();
+  const [dayKey, setDayKey] = useState(() => localDayKey());
+  useEffect(() => {
+    const sync = () => setDayKey(localDayKey());
+    const timer = setInterval(sync, 30_000);
+    window.addEventListener("focus", sync); document.addEventListener("visibilitychange", sync);
+    return () => { clearInterval(timer); window.removeEventListener("focus", sync); document.removeEventListener("visibilitychange", sync); };
+  }, []);
   const project = useMemo(() => activeProjectId ? summaries.find(item => item.id === activeProjectId) ?? null : selectActiveProject(summaries, null), [summaries, activeProjectId]);
   if (isError && !summaries.length) return <div role="alert" className="mx-auto max-w-[820px] p-6">Could not load your project. <button className="bm-readable-control" onClick={() => void refetch()}>Retry</button></div>;
-  return <TodayContent key={JSON.stringify([project?.id, project?.startup_stage])} summaries={summaries} project={project} activeProjectId={project?.id ?? null} isLoading={isLoading} />;
+  return <TodayContent key={JSON.stringify([owner.id, project?.id, project?.startup_stage, dayKey])} owner={owner} dayKey={dayKey} summaries={summaries} project={project} activeProjectId={project?.id ?? null} isLoading={isLoading} />;
 }
 
-function TodayContent({ summaries, project, activeProjectId, isLoading }: {
+function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLoading }: {
+  owner: User; dayKey: string;
   summaries: NonNullable<ReturnType<typeof useProjectSummariesQuery>["data"]>;
   project: ReturnType<typeof selectActiveProject>;
   activeProjectId: string | null;
@@ -469,7 +515,7 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
   const [shared, setShared] = useState(false);
   const [selectedChannel, setSelectedChannel] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [done, setDone] = useState(false);
+  const [done, setDone] = useState(() => readLocalTodayState(localStorage, owner.id).checkinDay === dayKey);
   const [evidenceCueEnabled,setEvidenceCueEnabled]=useState(false);
   const [saveError, setSaveError] = useState("");
   const [doneInfo, setDoneInfo] = useState<{ outcome: Outcome | null; first: boolean }>({ outcome: null, first: false });
@@ -482,8 +528,8 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
   // Opened from the notification's "Done" button: ask once, never mark anything silently.
   const quickDoneRequested = searchParams.get("quickdone") === "1";
   const [quickDoneOpen, setQuickDoneOpen] = useState(false);
-  const [accountAgeDays, setAccountAgeDays] = useState(0);
-  const [accountCreatedAt, setAccountCreatedAt] = useState<string | null>(null);
+  const accountCreatedAt = owner.created_at ?? null;
+  const accountAgeDays = daysSince(accountCreatedAt);
   // A founder in their first days with nothing finished yet sees the task and nothing else.
   const firstRun = accountCreatedAt !== null && accountAgeDays < 3 && (project?.tasksCompleted ?? 0) === 0;
   const executionScriptRef = useRef<HTMLDivElement | null>(null);
@@ -506,13 +552,14 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
     return () => io.disconnect();
   }, [checkinEl]);
   const actionCardRef = useRef<HTMLDivElement | null>(null);
-  const [userId, setUserId] = useState<string | null>(null);
+  const userId = owner.id;
   const pendingStorageKey = userId && project?.id ? `bm_pending_today_checkin_${userId}_${project.id}` : null;
   useEffect(() => {
     setPendingTodayCheckIn(pendingStorageKey ? storage.getJSON<PendingTodayCheckIn | null>(pendingStorageKey, null) : null);
     setPendingReceiptMessage("");
   }, [pendingStorageKey]);
-  const [displayName, setDisplayName] = useState<string | null>(null);
+  const meta = owner.user_metadata ?? {};
+  const displayName = (meta.full_name as string) || (meta.name as string) || owner.email?.split("@")[0] || null;
   // Founder archetype — light presence on the daily page (see /memory for
   // the full explanation). This is one query for one string array, kept
   // deliberately separate from the big data-loading effects below so it
@@ -531,6 +578,14 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
 
   // AI-personalised action state
   const [aiAction, setAiAction] = useState<ActionData | null>(null);
+  // Only a verified owner and selected project can see this read-only saved title.
+  // It is never an execution/check-in identity until authoritative reads succeed.
+  const [savedPreview, setSavedPreview] = useState<ActionData | null>(() => {
+    if (!project?.id) return null;
+    const scope = { ownerId: userId, projectId: project.id, stage: project.startup_stage ?? "Idea", day: dayKey };
+    const local = readLocalTodayState<ActionData>(localStorage, userId);
+    return scopedTodayCache(local.cache, scope, isActionData, local)?.data ?? null;
+  });
   // Radar: always-on status, and the takeover when something cannot wait (lib/radar/urgency.ts).
   const radar = useRadarSignal(project?.id ?? null);
   // Radar keeps its own bar only when there is something to act on (set-up needed, due soon, or it took over the task).
@@ -565,6 +620,7 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
   const lastRejectedActionRef = useRef<string | null>(null);
   const lastSwapRef = useRef<{ reason: string | null; mode: string } | null>(null);
   const [forceActionRefresh, setForceActionRefresh] = useState(0);
+  const [retryAction, setRetryAction] = useState(0);
   // Progressive streaming label — shows which agent is currently running
   const [streamLabel, setStreamLabel] = useState<string | null>(null);
   // True only when BOTH the SSE stream and the JSON fallback fail to
@@ -845,70 +901,15 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
   }, []);
 
   useEffect(() => {
-    const supabase = createClient();
-    supabase.auth.getUser().then(({ data }) => {
-      const uid = data.user?.id ?? null;
-      setUserId(uid);
-      setEvidenceCueEnabled(false);
-      if (!uid) { setAiFailure(classifyAiFailure({ status: 401 })); setAiFetchFailed(true); setActionChecked(true); }
-
-      // Resolve display name from user metadata
-      const meta = data.user?.user_metadata ?? {};
-      const name = (meta.full_name as string) || (meta.name as string) || data.user?.email?.split("@")[0] || null;
-      setDisplayName(name);
-      setAccountCreatedAt(data.user?.created_at ?? null);
-      setAccountAgeDays(daysSince(data.user?.created_at));
-
-      if (uid) {
-        storage.onSignIn(uid);
-        syncStreakFromServer().then(s => setStreak(s)).catch(() => {
-          try { setStreak(getStoredStreak()); } catch {}
-        });
-        syncUrgencyFromServer().catch(() => {});
-        // The device's real UTC offset (minutes) - the Ghost Race and weekly pulse bucket completions by it.
-        persistBehaviorState({ tz_offset_minutes: -new Date().getTimezoneOffset() }).catch(() => {});
-
-        // Fetch active blocker insight — the "cheat code" card
-        fetch("/api/blocker-insight")
-          .then(r => r.json())
-          .then((json: { data?: { id: string; title: string; body: string; action_redirect: string | null } | null }) => {
-            if (json?.data) setBlockerInsight(json.data);
-          })
-          .catch(() => {});
-
-        const today = localDayKey();
-        const checkinKey = `bm_checkin_done_date_${uid}`;
-        const cachedDoneDate = storage.get(checkinKey);
-        if (cachedDoneDate === today) setDone(true);
-
-        fetchBehaviorState<{
-          checkin_done_date: string;
-          today_action: StoredReflection;
-          today_action_cache: CachedTodayAction;
-          in_app_evidence_cue: boolean;
-        }>(["checkin_done_date", "today_action", "today_action_cache", EVIDENCE_CUE_PREF]).then(values => {
-          setEvidenceCueEnabled(values.in_app_evidence_cue === true);
-          if (values.checkin_done_date === today) {
-            storage.set(checkinKey, today);
-            storage.set("bm_checkin_done_date", today);
-            setDone(true);
-            return;
-          }
-          if (values.today_action?.outcome) {
-            storage.setJSON("bm_today_action", values.today_action);
-          }
-          if (
-            values.today_action_cache?.date === today &&
-            values.today_action_cache?.projectId &&
-            isActionData(values.today_action_cache.data)
-          ) {
-            storage.setJSON(`bm_today_action_cache_${uid}`, values.today_action_cache);
-          }
-        }).catch(() => {});
-      }
-    }).catch(() => { setAiFailure(classifyAiFailure({ offline: typeof navigator !== "undefined" && !navigator.onLine })); setAiFetchFailed(true); setActionChecked(true); });
-
-  }, []);
+    let live = true;
+    syncStreakFromServer().then(s => { if (live) setStreak(s); }).catch(() => { if (live) setStreak(getStoredStreak()); });
+    syncUrgencyFromServer().catch(() => {});
+    persistBehaviorState({ tz_offset_minutes: -new Date().getTimezoneOffset() }, userId).catch(() => {});
+    fetch("/api/blocker-insight").then(r => r.json()).then((json: { data?: { id: string; title: string; body: string; action_redirect: string | null } | null }) => {
+      if (live && json?.data) setBlockerInsight(json.data);
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [userId]);
 
   // Fetch personalised action from AI once we have project data
   useEffect(() => {
@@ -921,7 +922,8 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
     if (!userId || !projectId) return;
     setActionChecked(false);
     setActionLoading(false);
-    if (forceActionRefresh > 0) { setAiAction(null); setDebtSuppression(null); }
+    setAiFetchFailed(false);
+    if (forceActionRefresh > 0) { setAiAction(null); setSavedPreview(null); setDebtSuppression(null); lastGoodActionRef.current = null; }
 
     // ── Fetch pending milestone-break interstitial ──────────────────────────
     // Stored by /api/ai/milestone-break in founder_memory.pending_milestone_break
@@ -930,10 +932,10 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
     // table has no such column, and its route even mis-lists this field as a
     // boolean (app/api/founder-context/route.ts:65), so this fetch could never
     // have found the real value.
-    fetch("/api/founder-memory", { cache: "no-store" })
+    fetch("/api/founder-memory", { cache: "no-store", signal })
       .then(r => r.ok ? r.json() : null)
       .then((ctx: { data?: { pending_milestone_break?: string } } | null) => {
-        if (!ctx?.data?.pending_milestone_break) return;
+        if (signal.aborted || !ctx?.data?.pending_milestone_break) return;
         try {
           const breakData = JSON.parse(ctx.data.pending_milestone_break) as MilestoneBreakResult;
           // Only show if generated within the last 24 hours and not already dismissed
@@ -946,152 +948,79 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
       })
       .catch(() => {});
 
-    const today = localDayKey();
+    const today = dayKey;
     const currentStage = project.startup_stage ?? "Idea";
     const cacheKey = `bm_today_action_cache_${userId}`;
-
-    // ── Reflection-aware cache busting ───────────────────────────────────────
-    // If the founder reflected after the cache was written, the task must be
-    // regenerated so it responds to that reflection. Without this, the same
-    // task repeats regardless of what the founder reported.
-    // Use parseInt to compare numerically — string comparison of "0" vs "0"
-    // is always false, which previously caused new users to never bust the cache.
-    const lastReflectionTime = parseInt(storage.get(`bm_last_reflection_ts_${userId}`) ?? "0", 10);
-    const cachedAt = parseInt(storage.get(`bm_today_action_cache_ts_${userId}`) ?? "0", 10);
-
-    // A reflection only busts the cache if it happened TODAY and AFTER the cache
-    // was written. Yesterday's reflection (or any reflection from before today's
-    // cache was generated overnight) must never force a live AI call — that's the
-    // whole point of pre-generation. We compare date strings so timezone is respected.
-    const reflectionDateKey = lastReflectionTime > 0
-      ? new Date(lastReflectionTime).toISOString().slice(0, 10)
-      : null;
-    const reflectionIsNewerThanCache =
-      lastReflectionTime > 0 &&
-      cachedAt > 0 &&
-      reflectionDateKey === today &&       // reflection must be from today
-      lastReflectionTime > cachedAt;       // and after the cache was written
-
+    const timeKey = `bm_today_action_cache_ts_${userId}`;
+    const scope = { ownerId: userId, projectId, stage: currentStage, day: today };
+    const checkinKey = `bm_checkin_done_date_${userId}`;
     const forceRefresh = forceActionRefresh > 0;
-
-    // ── Step 0: a test the founder chose in Break My Startup ────────────────
-    // Asked of the server every time, before any cache: the stored choice decides, so a stale cached action (or a
-    // failed cache clear) can never hide it. Shown in the teardown's own words, not a model's rewording, with the
-    // choice's stable id. If the server cannot be asked, fall through to the usual flow rather than guess.
-    try {
-      const pr = await fetch(`/api/today/pinned?project=${encodeURIComponent(projectId)}`, { cache: "no-store", signal });
-      if (signal.aborted) return;
-      const pj = pr.ok ? await pr.json().catch(() => null) : null;
-      if (signal.aborted) return;
-      const chosen = pj?.pin as { actionId: string; test: string; title: string; provenWrongIf?: string; predictedHold?: number | null } | null | undefined;
-      if (chosen?.test) {
-        const pct = typeof chosen.predictedHold === "number" ? ` (rated about ${Math.round(chosen.predictedHold * 100)}% likely to hold)` : "";
-        const data: ActionData = {
-          action: chosen.test,
-          message: "",
-          why: `You chose this from your Break My Startup teardown${pct}: "${chosen.title}".`,
-          time: "",
-          isAI: true,
-          pinId: chosen.actionId,
-          ...(chosen.provenWrongIf ? { doneWhen: `The assumption is wrong if: ${chosen.provenWrongIf}` } : {}),
-        };
-        setAiAction(data); setAiFetchFailed(false); setActionLoading(false); lastGoodActionRef.current = data;
-        return;
-      }
-    } catch { /* aborted or offline: continue with the saved action below */ }
-    if (signal.aborted) return;
-
-    // ── Step 1: localStorage (synchronous, instant) ─────────────────────────
-    // Check this BEFORE the server round-trip so returning founders see their
-    // task immediately on open — the overnight cache is already here from the
-    // previous session's server-sync or the cron job's push.
-    if (!forceRefresh) {
+    const local = readLocalTodayState<ActionData>(localStorage, userId);
+    const {cache: localCache, reflectionTime: lastReflectionTime, cacheTime: cachedAt} = local;
+    const checkedIn = () => readLocalTodayState<ActionData>(localStorage, userId).checkinDay === today;
+    const current = () => !signal.aborted && localDayKey() === today && localStorage.getItem("bm_active_user_id") === userId;
+    if (done || checkedIn()) {
+      setSavedPreview(null); setDone(true);
       try {
-        const cached = storage.getJSON<CachedTodayAction | null>(cacheKey, null);
-        if (
-          !reflectionIsNewerThanCache &&
-          cached?.date === today &&
-          cached?.projectId === projectId &&
-          cached?.stage === currentStage &&
-          isActionData(cached.data)
-        ) {
-          setAiAction({ ...cached.data, isAI: true }); setActionLoading(false); setAiFetchFailed(false); lastGoodActionRef.current = { ...cached.data, isAI: true };
-          // The task already shown today stays. A background copy from the server used to replace it
-          // silently, which made the task change while the founder was reading it.
-          return;
-        }
-        // Stale localStorage entry — only remove if stage also matches (genuine bad data),
-        // not if stage simply differs (that means server cache was written before project loaded).
-        if (
-          cached?.date === today &&
-          cached?.projectId === projectId &&
-          cached?.stage === currentStage &&
-          !isActionData(cached.data)
-        ) {
-          storage.remove(cacheKey);
-          storage.remove(`bm_today_action_cache_ts_${userId}`);
-        }
-      } catch {
-        storage.remove(cacheKey);
-      }
-    } else {
-      storage.remove(cacheKey);
-      storage.remove(`bm_today_action_cache_ts_${userId}`);
+        const state = await readTodayBehavior<{ in_app_evidence_cue?: boolean; today_action?: StoredReflection }>(signal, userId);
+        if (!current()) return;
+        setEvidenceCueEnabled(state.in_app_evidence_cue === true);
+        if (state.today_action?.outcome) storage.setJSON("bm_today_action", state.today_action);
+      } catch { /* completed day remains completed; do not generate */ }
+      return;
     }
-
-    // ── Step 2: Server cache (network round-trip) ───────────────────────────
-    // Only reached if localStorage had no valid entry. Checks Supabase for the
-    // overnight-generated task before falling through to a live AI call.
-    const serverCache = await fetchBehaviorState<{ today_action_cache: CachedTodayAction & { generatedAt?: string } }>(["today_action_cache"]);
-    if (signal.aborted) return;
-    const serverCacheTs = serverCache.today_action_cache?.generatedAt
-      ? new Date(serverCache.today_action_cache.generatedAt).getTime()
-      : 0;
-    const serverReflectionIsNewerThanCache =
-      lastReflectionTime > 0 &&
-      serverCacheTs > 0 &&
-      reflectionDateKey === today &&
-      lastReflectionTime > serverCacheTs;
-
-    // ── Gap fix: server says nothing is there — nuke localStorage too ────────
-    // Previously, clearing the server-side cache row left localStorage untouched.
-    // On the next page load, Step 1 found the stale localStorage entry and
-    // returned early — the live AI call never ran. Fix: whenever the server
-    // confirms the cache is absent (null/undefined), evict the localStorage
-    // entry immediately so Step 1 can't resurrect it.
-    if (!serverCache.today_action_cache) {
-      storage.remove(cacheKey);
-      storage.remove(`bm_today_action_cache_ts_${userId}`);
+    // Show the last saved title now, not after the network pin lookup. No controls
+    // are enabled for this preview, and a new pin/check-in always takes priority.
+    const preview = scopedTodayCache(localCache, scope, isActionData, { reflectionTime: lastReflectionTime, cacheTime: cachedAt, force: forceRefresh });
+    setSavedPreview(preview?.data ?? null);
+    type Behavior = { checkin_done_date?: string; today_action?: StoredReflection; today_action_cache?: CachedTodayAction | null; in_app_evidence_cue?: boolean };
+    const [stateResult, pinResult] = await Promise.allSettled([
+      readTodayBehavior<Behavior>(signal, userId),
+      fetch(`/api/today/pinned?project=${encodeURIComponent(projectId)}&expectedOwner=${encodeURIComponent(userId)}`, { cache: "no-store", signal }).then(async r => {
+        if (!r.ok) throw Error("Pin unavailable");
+        const j = await r.json(); if (j?.ok !== true || !("pin" in j)) throw Error("Pin unavailable");
+        return j.pin;
+      }),
+    ]);
+    if (!current()) return;
+    if (stateResult.status !== "fulfilled") {
+      // Unknown check-in/cache is not an empty cache: never spend AI or
+      // resurrect a recommendation from a failed read.
+      setSavedPreview(null); setAiFailure(classifyAiFailure({ offline: typeof navigator !== "undefined" && !navigator.onLine })); setAiFetchFailed(true); return;
     }
-
-    if (!forceRefresh) {
-      if (
-        !serverReflectionIsNewerThanCache &&
-        serverCache.today_action_cache?.date === today &&
-        serverCache.today_action_cache?.projectId === projectId &&
-        serverCache.today_action_cache?.stage === currentStage &&
-        isActionData(serverCache.today_action_cache.data)
-      ) {
-        // Sync to localStorage so next open is instant
-        storage.setJSON(cacheKey, serverCache.today_action_cache);
-        if (serverCacheTs > 0) storage.set(`bm_today_action_cache_ts_${userId}`, String(serverCacheTs));
-        setAiAction({ ...serverCache.today_action_cache.data, isAI: true }); setActionLoading(false); setAiFetchFailed(false); lastGoodActionRef.current = { ...serverCache.today_action_cache.data, isAI: true };
-        return;
-      }
-      // Server cache exists but is stale — clear both server and localStorage
-      // so the cron can rewrite cleanly and Step 1 can't serve the old entry.
-      if (!forceRefresh) {
-        storage.remove(cacheKey);
-        storage.remove(`bm_today_action_cache_ts_${userId}`);
-        await persistBehaviorState({ today_action_cache: null }).catch(() => {});
-      }
-    } else {
-      storage.remove(cacheKey);
-      storage.remove(`bm_today_action_cache_ts_${userId}`);
-      await persistBehaviorState({ today_action_cache: null }).catch(() => {});
+    const state = stateResult.value;
+    setEvidenceCueEnabled(state.in_app_evidence_cue === true);
+    if (state.today_action?.outcome) storage.setJSON("bm_today_action", state.today_action);
+    if (state.checkin_done_date === today || checkedIn()) {
+      storage.set(checkinKey, today); storage.set("bm_checkin_done_date", today);
+      storage.remove(cacheKey); storage.remove(timeKey);
+      setSavedPreview(null); setDone(true); return;
     }
-
-    if (signal.aborted) return;
+    const chosen = pinResult.status === "fulfilled" ? pinResult.value : null;
+    setPin(chosen ?? null);
+    if (chosen?.test) {
+      const pct = typeof chosen.predictedHold === "number" ? ` (rated about ${Math.round(chosen.predictedHold * 100)}% likely to hold)` : "";
+      const data: ActionData = { action: chosen.test, message: "", why: `You chose this from your Break My Startup teardown${pct}: "${chosen.title}".`, time: "", isAI: true, pinId: chosen.actionId, ...(chosen.provenWrongIf ? {doneWhen:`The assumption is wrong if: ${chosen.provenWrongIf}`} : {}) };
+      setSavedPreview(null); setAiAction(data); setAiFetchFailed(false); lastGoodActionRef.current = data; return;
+    }
+    if (pinResult.status !== "fulfilled") { setSavedPreview(null); setAiFailure(classifyAiFailure({})); setAiFetchFailed(true); return; }
+    const serverCache = state.today_action_cache;
+    const sameInstance = Boolean(serverCache?.instance && serverCache.instance === localCache?.instance && serverCache.data?.action === localCache?.data?.action);
+    const confirmedCache = scopedTodayCache(serverCache, scope, isActionData, { reflectionTime: lastReflectionTime, cacheTime: sameInstance ? cachedAt : 0, force: forceRefresh });
+    if (confirmedCache) {
+      // The server is authoritative, including the exact receipt identity/instance.
+      // Only the presentation preview was optimistic; do not overwrite the row.
+      storage.setJSON(cacheKey, confirmedCache);
+      const ts = Date.parse(confirmedCache.generatedAt ?? ""); if (Number.isFinite(ts)) storage.set(timeKey, String(ts));
+      const data = { ...confirmedCache.data, isAI: true };
+      setAiAction(data); setSavedPreview(null); setAiFetchFailed(false); lastGoodActionRef.current = data; return;
+    }
+    setSavedPreview(null); storage.remove(cacheKey); storage.remove(timeKey);
+    if (!current() || checkedIn()) { if (checkedIn()) setDone(true); return; }
+    // Clear only the explicitly rejected cache on an actual requested refresh.
+    // Do not delete another project's server cache on normal re-entry.
+    if (forceRefresh && state.today_action_cache?.projectId === projectId && state.today_action_cache?.date === today) await persistBehaviorState({ today_action_cache: null }, userId).catch(() => {});
+    if (!current() || checkedIn()) { if (checkedIn()) setDone(true); return; }
     setActionLoading(true);
 
     const pendingMilestones = project.pendingMilestones ?? [];
@@ -1136,7 +1065,7 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
         outer: while (true) {
           const { value, done } = await reader.read();
           if (done) break;
-          if (signal.aborted) { reader.cancel(); break; }
+          if (!current() || checkedIn()) { reader.cancel(); if (checkedIn()) setDone(true); break; }
           buffer += decoder.decode(value, { stream: true });
 
           const parts = buffer.split("\n\n");
@@ -1161,7 +1090,7 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
             if (event === "done" && payload && typeof payload === "object") {
               const p = payload as Record<string, unknown>;
               const debtData = unwrapDebtPayload(p);
-              if (debtData && !signal.aborted) {
+              if (debtData && current() && !checkedIn()) {
                 setDebtSuppression(debtData);
                 setAiAction(null);
                 setStreamLabel(null);
@@ -1170,7 +1099,7 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
               }
               const actionData = unwrapActionPayload(p);
               if (!actionData) break outer;
-              if (!signal.aborted) {
+              if (current() && !checkedIn()) {
                 setAiAction(actionData);
                 setAiFetchFailed(false);
                 lastGoodActionRef.current = actionData;
@@ -1180,11 +1109,11 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
                 // task text would stay excluded forever, including on
                 // tomorrow's fresh generation.
                 lastRejectedActionRef.current = null;
-                const cacheValue = { date: today, projectId, stage: currentStage, data: actionData, instance: newActionInstance() };
+                const cacheValue = { date: today, projectId, stage: currentStage, data: actionData, instance: newActionInstance(), generatedAt: new Date().toISOString() };
                 const nowTs = Date.now().toString();
                 storage.setJSON(cacheKey, cacheValue);
                 if (userId) storage.set(`bm_today_action_cache_ts_${userId}`, nowTs);
-                persistBehaviorState({ today_action_cache: cacheValue });
+                persistBehaviorState({ today_action_cache: cacheValue }, userId);
               }
               streamSucceeded = true;
               break outer;
@@ -1196,7 +1125,7 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
     } catch { /* SSE unavailable — fall through to JSON fallback */ }
 
     // ── JSON fallback ────────────────────────────────────────────────────────
-    if (!streamSucceeded && !signal.aborted) {
+    if (!streamSucceeded && current() && !checkedIn()) {
       // FIX (first-load "Intelligence not available"): a single transient
       // failure on first load (session/cookies still settling, the stream
       // having just generated and cached server-side, a cold function) used
@@ -1209,10 +1138,10 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
         setAiFetchFailed(false);
         lastGoodActionRef.current = actionData;
         lastRejectedActionRef.current = null;
-        const cacheValue = { date: today, projectId, stage: currentStage, data: actionData, instance: newActionInstance() };
+        const cacheValue = { date: today, projectId, stage: currentStage, data: actionData, instance: newActionInstance(), generatedAt: new Date().toISOString() };
         storage.setJSON(cacheKey, cacheValue);
         if (userId) storage.set(`bm_today_action_cache_ts_${userId}`, Date.now().toString());
-        persistBehaviorState({ today_action_cache: cacheValue });
+        persistBehaviorState({ today_action_cache: cacheValue }, userId);
       };
       const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
       let resolved = false;
@@ -1222,19 +1151,19 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
         if (delays[attempt]) await sleep(delays[attempt]);
         if (signal.aborted) return;
         try {
-          if (attempt > 0) {
-            // The stream may have finished server-side even though we missed it.
-            const sc = await fetchBehaviorState<{ today_action_cache: CachedTodayAction & { generatedAt?: string } }>(["today_action_cache"]);
-            if (signal.aborted) return;
-            const c = sc?.today_action_cache;
-            if (c && c.date === today && c.projectId === projectId && c.stage === currentStage && isActionData(c.data)) {
-              setDebtSuppression(null);
-              setAiAction({ ...c.data, isAI: true });
-              setAiFetchFailed(false);
-              lastGoodActionRef.current = { ...c.data, isAI: true };
-              resolved = true;
-              break;
-            }
+          // Before a second model request, the stream may already have saved
+          // an action, or the founder may have checked in on another device.
+          const sc = await readTodayBehavior<Behavior>(signal, userId);
+          if (!current()) return;
+          if (sc.checkin_done_date === today || checkedIn()) { setDone(true); return; }
+          const c = scopedTodayCache(sc.today_action_cache, scope, isActionData, { reflectionTime: lastReflectionTime });
+          // A forced replacement must not adopt the exact rejected cache if
+          // it is still present after an ambiguous response.
+          if (c && (!forceRefresh || c.instance !== serverCache?.instance || c.data.action !== serverCache?.data?.action)) {
+            storage.setJSON(cacheKey, c);
+            const ts = Date.parse(c.generatedAt ?? ""); if (Number.isFinite(ts)) storage.set(timeKey, String(ts));
+            setDebtSuppression(null); setAiAction({ ...c.data, isAI: true }); setAiFetchFailed(false);
+            lastGoodActionRef.current = { ...c.data, isAI: true }; resolved = true; break;
           }
           const r = await fetch("/api/ai/today-action", {
             method: "POST",
@@ -1251,6 +1180,7 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
           }
           const json = await r.json();
           if (signal.aborted) return;
+          if (!current() || checkedIn()) { if (checkedIn()) setDone(true); return; }
           const actionData = unwrapActionPayload(json);
           const debtData = unwrapDebtPayload(json);
           if (json?.success && debtData) {
@@ -1298,7 +1228,7 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
     // setForceActionRefresh calls elsewhere in this file), so narrowing
     // this to project?.id doesn't silently drop that behavior; it removes
     // an accidental, fragile trigger that was never the intended mechanism.
-  }, [project?.id, userId, forceActionRefresh]);
+  }, [project?.id, userId, dayKey, done, forceActionRefresh, retryAction]);
 
   useEffect(() => {
     if (replacingTask && !actionLoading && (aiAction || debtSuppression)) {
@@ -1336,7 +1266,7 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
   useTabSync((event) => {
     if (event.type === "checkin_done") {
       const today = localDayKey();
-      if (event.date === today) setDone(true);
+      if (event.date === today && readLocalTodayState(localStorage, userId).checkinDay === today) { setSavedPreview(null); setDone(true); }
     }
     if (event.type === "streak_updated") {
       setStreak(event.streak);
@@ -1346,8 +1276,8 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
     }
     if (event.type === "reflection_done") {
       // Invalidate cache so the next visit to Today shows a fresh action
-      if (userId) {
-        storage.set(`bm_last_reflection_ts_${userId}`, Date.now().toString());
+      if (userId && event.date === dayKey && readLocalTodayState(localStorage, userId).reflectionTime > 0) {
+        setSavedPreview(null); setAiAction(null); setActionChecked(false); setRetryAction(n => n + 1);
       }
     }
   });
@@ -1398,6 +1328,11 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
     : (actionLoading || !actionChecked) && !aiAction
       ? null  // never show static fallback while a saved or AI task may still arrive
       : aiAction ?? { ...staticAction, isAI: false };
+  // Legacy cached copy may contain conflicting channel or selection-time language.
+  // Render a coherent clone only; raw actionData remains the receipt, Work and swap identity.
+  const presentationData = actionData ? cohereTodayPresentation(actionData) : null;
+  const presentationPreview = savedPreview ? cohereTodayPresentation(savedPreview) : null;
+  const presentationRationale = actionData ? cohereTodayPresentation({ ...actionData, why: actionData.reflexion?.rationale ?? actionData.why }).why : "";
   const checkInScope = JSON.stringify([
     userId, project?.id, actionData?.action ?? "", aiAction?.log_row_id ?? null,
     actionData?.intelligence?.recommendation_id ?? null,
@@ -1432,7 +1367,7 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
   ) : false;
   // Build / analyze / pricing / unblock / reset days have no outreach draft, so
   // they get a "how to do it" panel instead of a message box and channel picker.
-  const noDraft = Boolean(actionData?.missionKind) && actionData?.hasDraft === false;
+  const noDraft = presentationData?.hasDraft === false || !presentationData?.message;
   // The Today screen reshapes itself around the kind of work the task is. When
   // BuildMind has prepared work for it, a link opens that work in the Work page, and the
   // generic message box and channel picker (which only make sense for outreach)
@@ -1442,14 +1377,6 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
   // A test pinned from Break My Startup keeps steering Today until it is resolved or released. This lets the founder let it go.
   const [pin, setPin] = useState<{ predictionId: string; testId: string; title: string } | null>(null);
   const [pinBusy, setPinBusy] = useState(false);
-  useEffect(() => {
-    let live = true;
-    fetch(`/api/today/pinned${activeProjectId ? `?project=${activeProjectId}` : ""}`, { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((j) => { if (live) setPin(j?.pin ?? null); }) // a project switch clears the old pin until the new answer arrives
-      .catch(() => {});
-    return () => { live = false; };
-  }, [activeProjectId]);
   async function releasePin() {
     if (!pin || pinBusy) return;
     setPinBusy(true);
@@ -1497,18 +1424,18 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
 
   // Hydrate draft with real project values on action change
   useEffect(() => {
-    if (!actionData) return;
-    setDraftMessage(buildPersonalizedDraftFromAction(actionData.action, actionData.message, productName, targetUsers, problem));
-  }, [actionData?.action, actionData?.message, productName, targetUsers, problem]);
+    if (!presentationData || noDraft) { setDraftMessage(null); return; }
+    setDraftMessage(buildPersonalizedDraftFromAction(presentationData.action, presentationData.message, productName, targetUsers, problem));
+  }, [presentationData?.action, presentationData?.message, noDraft, productName, targetUsers, problem]);
 
   function handleCopy() {
-    if (!actionData) return;
-    navigator.clipboard.writeText(draftMessage ?? actionData.message).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); });
+    if (!presentationData || noDraft) return;
+    navigator.clipboard.writeText(draftMessage ?? presentationData.message).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); });
   }
 
   async function handleShareMessage() {
-    if (!actionData) return;
-    const text = draftMessage ?? actionData.message;
+    if (!presentationData || noDraft) return;
+    const text = draftMessage ?? presentationData.message;
     const nav = window.navigator as {
       share?: (data: ShareData) => Promise<void>;
       clipboard?: { writeText: (value: string) => Promise<void> };
@@ -1626,12 +1553,9 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
     setStreamLabel("Fetching a better-fit task...");
     storage.remove(`bm_today_action_cache_${userId}`);
     storage.remove(`bm_today_action_cache_ts_${userId}`);
-    try {
-      await persistBehaviorState({ today_action_cache: null });
-    } catch { /* non-fatal */ }
     setForceActionRefresh((value) => value + 1);
     // Note: setReplacingTask(false) is handled by the action fetch completion
-  }, [userId]);
+  }, [userId, aiAction, markUndone]);
 
   async function handleAcknowledgeDebt() {
     if (!project?.id || !userId) return;
@@ -1882,7 +1806,7 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
         today_action: todayActionState,
         checkin_done_date: todayDate,
         today_action_cache: null,
-      });
+      }, userId);
       setDoneInfo({ outcome: selectedOutcome, first: firstFinished });
       setDone(true);
 
@@ -2409,7 +2333,13 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
           Its mobile disclosure opens below both recommendation and check-in. */}
       <FounderBrief summary={founderBrief} task={<>
       <section aria-label="Today's recommendation">
-      {!actionData && !aiFetchFailed ? (
+      {!actionData && presentationPreview && !aiFetchFailed ? (
+        <div data-testid="today-saved-preview" role="status" aria-live="polite" style={{marginBottom:14,padding:isMobile?"18px 16px":"24px 20px",border:"1px solid var(--bm-border2)",borderRadius:12,background:"var(--bm-bg2)"}}>
+          <p style={{margin:"0 0 8px",fontSize:12,color:"var(--bm-text3)"}}>Saved recommendation · checking for updates</p>
+          <h2 style={{margin:"0 0 8px",fontSize:isMobile?22:28,lineHeight:1.25,fontWeight:750,color:"var(--bm-text)",overflowWrap:"anywhere"}}>{sanitizeOutput(presentationPreview.action)}</h2>
+          <p style={{margin:0,fontSize:14,color:"var(--bm-text2)"}}>{sanitizeOutput(presentationPreview.why)}</p>
+        </div>
+      ) : !actionData && !aiFetchFailed ? (
         /* Loading skeleton — shown while AI fetch is in flight */
         /* Never shows generic task; waits for the real personalised task */
         <div role="status" aria-busy="true"
@@ -2463,7 +2393,7 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
           })() : null}
           hasLastRecommendation={!!lastGoodActionRef.current}
           failure={aiFailure}
-          onRetry={() => { if (!userId) { window.location.reload(); return; } setActionChecked(false); setAiFetchFailed(false); setAiFailure(null); setForceActionRefresh(v => v + 1); }}
+          onRetry={() => { setActionChecked(false); setAiFetchFailed(false); setAiFailure(null); setRetryAction(v => v + 1); }}
           onUseLastRecommendation={() => {
             if (lastGoodActionRef.current) setAiAction(lastGoodActionRef.current);
             setAiFetchFailed(false);
@@ -2476,7 +2406,7 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
         {quickDoneOpen && actionData && (
           <div role="group" aria-label="Confirm today's task is done" style={{ background: "var(--bm-bg2)", border: "1px solid var(--bm-border)", borderRadius: 12, padding: "12px 14px", marginBottom: 12 }}>
             <div style={{ fontSize: 13, color: "var(--bm-text)", fontWeight: 600, marginBottom: 4 }}>Did you finish today&apos;s task?</div>
-            <div style={{ fontSize: 12, color: "var(--bm-text3)", lineHeight: 1.45, marginBottom: 10, overflowWrap: "anywhere" }}>{actionData.action}</div>
+            <div style={{ fontSize: 12, color: "var(--bm-text3)", lineHeight: 1.45, marginBottom: 10, overflowWrap: "anywhere" }}>{presentationData!.action}</div>
             {saveError && <p role="alert" style={{ fontSize: 12, color: "var(--bm-red, #E5484D)", lineHeight: 1.45, margin: "0 0 10px" }}>{saveError}</p>}
             <div style={{ display: "flex", gap: 8 }}>
               <button
@@ -2501,7 +2431,7 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
         )}
         <motion.div
         ref={actionCardRef}
-        initial={{ opacity: 0, y: 10 }}
+        initial={false}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.08 }}
         style={{
@@ -2528,31 +2458,31 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
               </p>
             )}
             <TodayCommandCenter
-              action={linkifyChannels(sanitizeOutput(actionData.action))}
+              action={linkifyChannels(sanitizeOutput(presentationData!.action))}
               lowConfidence={actionData.isLowConfidence}
-              rationale={[sanitizeOutput(actionData.reflexion?.rationale ?? actionData.why), lessonFor(actionData.missionKind, accountAgeDays, project?.tasksCompleted ?? 0)].filter(Boolean).join(" ")}
+              rationale={[sanitizeOutput(presentationRationale), lessonFor(actionData.missionKind, accountAgeDays, project?.tasksCompleted ?? 0)].filter(Boolean).join(" ")}
               whyMore={whyThisMarkdown(buildWhyThis({ isAI: actionData.isAI, isLowConfidence: actionData.isLowConfidence, reflexion: actionData.reflexion, intelligence: actionData.intelligence }))}
               expectedEvidence={actionData.intelligence?.decision?.top_candidate?.expected_evidence}
               kicker={actionData.missionLabel}
               accent={missionAccent(actionData.missionKind)}
-              reasons={actionData.missionReasons}
+              reasons={presentationData!.missionReasons}
               executeLabel={draftLabel(draftShape)}
               whyNow={whyNowLine}
               whyNowHref={whyNowLink}
               onExecute={() => router.push(workHref)}
-              actionTitle={actionData?.action ? sanitizeOutput(actionData.action) : null}
+              actionTitle={presentationData?.action ? sanitizeOutput(presentationData.action) : null}
               timeText={actionData?.action && statedMinutes(actionData.action) ? `${statedMinutes(actionData.action)} min` : (actionData?.time ?? null)}
               done={done}
               reflected={storage.get(`bm_reflect_done_${new Date().toISOString().slice(0, 10)}`) === "1"}
               streak={streak}
-              firstStep={actionData?.firstStep ?? null}
+              firstStep={presentationData?.firstStep ?? null}
               onEngage={setTimerRunning}
             />
             {activeProjectId && prepKind === "validation_kit" && !done && !actionLoading && !replacingTask && (
               <button type="button" onClick={()=>router.push(interviewStarterHref(activeProjectId))} style={{display:"block",marginTop:8,minHeight:44,border:"1px solid var(--bm-border2)",borderRadius:9,background:"transparent",color:"var(--bm-text)",fontSize:"var(--text-sm)",fontWeight:600,padding:"8px 12px",cursor:"pointer"}}>Start a customer interview</button>
             )}
             {userId && activeProjectId && aiAction?.action && !done && !actionLoading && !replacingTask && !aiAction.radarItemId && (
-              <TodayConnectorSuggestion userId={userId} projectId={activeProjectId} task={sanitizeOutput(aiAction.action)} />
+              <TodayConnectorSuggestion userId={userId} projectId={activeProjectId} task={sanitizeOutput(presentationData!.action)} />
             )}
 
           </div>
@@ -2680,9 +2610,9 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
           {actionData?.action && aiAction?.radarItemId && radar.signal.item?.id === aiAction.radarItemId && (
             <RadarItemCard item={radar.signal.item} onChange={radar.reload} />
           )}
-          {actionData?.action && actionData.doneWhen && (
+          {presentationData?.action && presentationData.doneWhen && (
             <p style={{ margin: "8px 2px 0", fontSize: "var(--text-sm)", color: "var(--bm-text3)", lineHeight: 1.5 }}>
-              <span style={{ fontWeight: 700 }}>Done when:</span> {sanitizeOutput(actionData.doneWhen)}
+              <span style={{ fontWeight: 700 }}>Done when:</span> {sanitizeOutput(presentationData!.doneWhen ?? "")}
             </p>
           )}
           </div>
@@ -2692,19 +2622,19 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
             <div ref={executionScriptRef} style={{ background: "var(--bm-bg3)", border: "1px solid var(--bm-border)", borderRadius: "var(--r-xl)", padding: "var(--space-4)", display: "grid", gap: "var(--space-3)" }}>
               {actionData.missionLabel && (
                 <div style={{ fontSize: "var(--text-xs)", fontWeight: 700, color: "var(--bm-text3)" }}>
-                  Today is a {actionData.missionLabel.toLowerCase()} day{actionData.missionReasons?.[0] ? `: ${actionData.missionReasons[0]}` : ""}
+                  Today is a {actionData.missionLabel.toLowerCase()} day{presentationData!.missionReasons?.[0] ? `: ${presentationData!.missionReasons[0]}` : ""}
                 </div>
               )}
-              {actionData.firstStep && (
+              {presentationData!.firstStep && (
                 <div>
                   <div style={{ fontSize: "var(--text-xs)", fontWeight: 700, color: "var(--bm-text3)", marginBottom: 2 }}>Start with</div>
-                  <p style={{ margin: 0, fontSize: "var(--text-base)", color: "var(--bm-text)", lineHeight: "var(--leading-relaxed)" }}>{sanitizeOutput(actionData.firstStep)}</p>
+                  <p style={{ margin: 0, fontSize: "var(--text-base)", color: "var(--bm-text)", lineHeight: "var(--leading-relaxed)" }}>{sanitizeOutput(presentationData!.firstStep ?? "")}</p>
                 </div>
               )}
-              {actionData.doneWhen && (
+              {presentationData!.doneWhen && (
                 <div>
                   <div style={{ fontSize: "var(--text-xs)", fontWeight: 700, color: "var(--bm-text3)", marginBottom: 2 }}>Done when</div>
-                  <p style={{ margin: 0, fontSize: "var(--text-base)", color: "var(--bm-text2)", lineHeight: "var(--leading-relaxed)" }}>{sanitizeOutput(actionData.doneWhen)}</p>
+                  <p style={{ margin: 0, fontSize: "var(--text-base)", color: "var(--bm-text2)", lineHeight: "var(--leading-relaxed)" }}>{sanitizeOutput(presentationData!.doneWhen ?? "")}</p>
                 </div>
               )}
             </div>
@@ -2737,7 +2667,7 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
                 onBlur={e => { e.target.style.borderColor = "var(--bm-border2)"; }}
               />
             ) : (
-              <p style={{ fontSize: isMobile ? "var(--text-md)" : "var(--text-base)", color: "var(--bm-text2)", margin: 0, lineHeight: "var(--leading-relaxed)", fontStyle: "italic" }}>&ldquo;{sanitizeOutput(draftMessage ?? actionData.message)}&rdquo;</p>
+              <p style={{ fontSize: isMobile ? "var(--text-md)" : "var(--text-base)", color: "var(--bm-text2)", margin: 0, lineHeight: "var(--leading-relaxed)", fontStyle: "italic" }}>&ldquo;{sanitizeOutput(draftMessage ?? presentationData!.message)}&rdquo;</p>
             )}
           </div>
           )}
@@ -2786,7 +2716,7 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
           const channels = destinations.map(d => {
             const isEmail = d.label === "Email personally";
             const mailHref = isEmail
-              ? `mailto:?subject=${encodeURIComponent(project?.name ? `Quick question about ${project.name}` : "Quick question")}&body=${encodeURIComponent(draftMessage ?? actionData?.message ?? "")}`
+              ? `mailto:?subject=${encodeURIComponent(project?.name ? `Quick question about ${project.name}` : "Quick question")}&body=${encodeURIComponent(draftMessage ?? presentationData?.message ?? "")}`
               : undefined;
             const href = d.url ?? mailHref;
             return { ...d, href, inert: !href };
@@ -3301,7 +3231,7 @@ function TodayContent({ summaries, project, activeProjectId, isLoading }: {
         <MorningBriefingModal
           briefing={morningBriefing}
           isPaywalled={!planLoading && plan === "free"}
-          now={actionData?.action ? { text: actionData.action, time: actionData.time, href: workHref } : undefined}
+          now={presentationData?.action ? { text: presentationData.action, time: presentationData.time, href: workHref } : undefined}
           projectId={project?.id}
           onDismiss={() => {
             setShowBriefingModal(false);
