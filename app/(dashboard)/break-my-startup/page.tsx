@@ -19,10 +19,9 @@ import { usePlan } from "@/lib/usePlan";
 import { useLimitModal } from "@/components/LimitModal";
 import { updateAchievementStats, checkAndUnlockAchievements } from "@/lib/achievements";
 import { trackFunnelStep } from "@/lib/onboarding-analytics";
-import { Shield, ChevronDown, AlertTriangle } from "lucide-react";
+import { ChevronDown, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { BuildMindCalibrating } from "@/components/BuildMindCalibrating";
-import { Card } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { BreakResultView } from "@/components/break-my-startup/BreakResultView";
@@ -727,7 +726,7 @@ function StressTestView() {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-[820px] flex-col gap-4 px-0 py-4 sm:px-6 sm:py-6">
+    <div className="mx-auto flex w-full max-w-[820px] flex-col gap-3 px-0 py-3 sm:px-6 sm:py-6">
 
       {/* Header */}
       <motion.div
@@ -738,12 +737,13 @@ function StressTestView() {
         <PageHeader
           eyebrow="Adversarial review"
           title="Break My Startup"
-          subtitle="Find what breaks first before you invest more time. The useful answer is the uncomfortable one."
+          subtitle="Find what breaks first before you invest more time."
           action={
-            <span className="inline-flex h-8 items-center gap-2 rounded-[var(--r-sm)] border border-[var(--bm-red-bd)] bg-[var(--bm-red-dim)] px-3 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--bm-red)]">
-              <Shield size={15} />
-              Stress test
-            </span>
+            !result && !loading ? (
+              <a href="#bms-run-review" className="bm-readable-control inline-flex min-h-[44px] items-center gap-2 rounded-[var(--r-sm)] px-3 text-sm font-medium text-[var(--bm-accent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--bm-accent)]">
+                Review before running <ChevronDown size={15} aria-hidden="true" />
+              </a>
+            ) : undefined
           }
         />
       </motion.div>
@@ -756,11 +756,11 @@ function StressTestView() {
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
-            className="flex flex-col gap-4"
+            className="flex flex-col gap-3"
           >
             {/* Project selector */}
             {!projectsLoading && projects.length > 0 && (
-              <Card variant="data" className="flex flex-col gap-3 p-4">
+              <div className="flex flex-col gap-2">
                 <label htmlFor="bms-project" className="text-xs font-medium text-[var(--bm-text2)] uppercase tracking-widest">
                   Project (optional)
                 </label>
@@ -804,13 +804,7 @@ function StressTestView() {
                     style={{ color: "var(--bm-text3)" }}
                   />
                 </div>
-
-                {selectedProject && (
-                  <p className="text-xs text-[var(--bm-text3)] leading-relaxed line-clamp-2">
-                    {selectedProject.description ?? "No description"}
-                  </p>
-                )}
-              </Card>
+              </div>
             )}
 
             {/* Custom idea textarea */}
@@ -904,13 +898,13 @@ function StressTestView() {
             </details>
             {scanNote && <p role="status" className="text-xs text-[var(--bm-text2)]">{scanNote}</p>}
 
-            <section aria-label="Review stress test scope and usage" className="rounded-[var(--r-md)] border border-[var(--bm-border)] bg-[var(--bm-bg2)] p-3 text-sm text-[var(--bm-text2)]">
+            <section id="bms-run-review" tabIndex={-1} aria-label="Review stress test scope and usage" className="scroll-mt-4 rounded-[var(--r-md)] border border-[var(--bm-border)] bg-[var(--bm-bg2)] p-3 text-sm text-[var(--bm-text2)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--bm-accent)]">
               <h2 className="mb-1 font-medium text-[var(--bm-text)]">Review scope and usage</h2>
               <p><strong>Context:</strong> {selectedProjectId && (projectExplicitlySelected || customIdea.trim() === autofilledIdeaRef.current.trim()) ? "Selected project’s stored context" : "Written startup idea"}. {focusAreas.length ? `Focus: ${focusAreas.join(", ")}.` : "Focus: all areas."}</p>
               {selectedProjectId && projectExplicitlySelected && customIdea.trim() !== autofilledIdeaRef.current.trim() && <p className="mt-1 text-[var(--bm-amber)]">The selected project’s stored context takes precedence over edits to the idea. Choose custom idea to test the edited text instead.</p>}
-              <p className="mt-1">{planLoading ? "Your plan is being checked. The server determines access and usage." : plan === "builder" ? "Full Builder analysis uses your plan’s AI allowance and searches for competitors; the final review may require another request." : "Preview only: a limited assessment of the written idea, without live competitor search or full AI analysis. Builder unlocks the full test."}</p>
+              <p className="mt-1">{planLoading ? "Your plan is being checked. The server determines access and usage." : plan === "builder" ? "Full Builder analysis uses your plan’s AI allowance and live competitor search. Final review may require another request." : "Preview only: limited to the written idea, without live search or full AI analysis. Builder unlocks the full test."}</p>
               {knownCompetitors.trim() && <p className="mt-1">Named competitors are included in the request (up to eight); live search is part of Builder analysis.</p>}
-              <p className="mt-1">Focus Mode: {executionMode ? "on" : "off"}. Website scan is separate and starts only when you choose Scan.</p>
+              <p className="mt-1">Focus Mode: {executionMode ? "on" : "off"}. Website scan starts separately, only when you choose Scan.</p>
             </section>
 
             {/* Error */}
