@@ -1406,7 +1406,7 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
   // Everything that opens the prepared work goes to the Work page, on this exact project and, when one is found for this task, this
   // exact draft. Today has no channel choice it can trust (the older picker below is not saved anywhere), so none is passed.
   const workHref = workHrefFor(actionData, activeProjectId, draftShape);
-  const guide = firstWin(prepKind, Boolean(draftShape?.id && draftShape.instance && !draftShape.degraded));
+  const guide = firstWin(prepKind, Boolean(draftShape?.id && draftShape.instance && !draftShape.degraded), actionData?.action);
   usePublishTodayFocus(isLoading ? "pending" : !simple ? "full" : !project ? "project" :
     done ? "complete" : actionData?.action && !actionLoading ? "task" : "project");
   const mood = moodFor(actionData?.missionKind, prepKind);
@@ -2582,11 +2582,6 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
 
           <div className="mood-secondary"><RadarToday projectId={project?.id ?? null} /></div>
           </>}
-          {simple && !done && !actionLoading && <details className="first-win-options">
-            <summary>Change task or audience</summary>
-            {project?.id && <TaskAudience projectId={project.id} projectName={productName || "your project"} targetUsers={targetUsers} onChanged={() => { storage.remove(`bm_today_action_cache_${userId}`); setForceActionRefresh(n => n + 1); }} />}
-            <ReplaceWithReason taskText={actionData.action ?? ""} projectId={project?.id ?? null} busy={replacingTask} onReplace={handlePreTaskReplace} />
-          </details>}
           <div ref={hideLegacy ? executionScriptRef : undefined} style={{ scrollMarginTop: 16 }}>
           {actionData?.action && aiAction?.radarItemId && radar.signal.item?.id === aiAction.radarItemId && (
             <RadarItemCard item={radar.signal.item} onChange={radar.reload} />
@@ -3198,7 +3193,7 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
       </AnimatePresence>
 
       {/* Honest state when the briefing for this project could not be shown: the task above is unaffected. */}
-      {(briefingStatus === "stale" || briefingStatus === "failed") && (
+      {!simple && (briefingStatus === "stale" || briefingStatus === "failed") && (
         <div role="status" style={{ margin: "0 auto 12px", maxWidth: 720, padding: "10px 14px", border: "1px solid var(--bm-border2)", borderRadius: 10, fontSize: 13, color: "var(--bm-text2)", display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
           <span>{briefingStatus === "stale" ? "Your morning briefing was written for an earlier task, so it is hidden." : "Your morning briefing for this project could not be loaded."}</span>
           <button type="button" onClick={() => setBriefingTry((t) => ({ n: t.n + 1, refresh: briefingStatus === "stale", projectId: briefingProjectId }))} style={{ border: "1px solid var(--bm-border2)", background: "transparent", color: "var(--bm-text)", borderRadius: 99, padding: "4px 12px", fontSize: 12, cursor: "pointer" }}>
@@ -3206,7 +3201,7 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
           </button>
         </div>
       )}
-      {briefingStatus === "loading" && <div role="status" style={{ margin: "0 auto 12px", maxWidth: 720, fontSize: 12, color: "var(--bm-text3)" }}>Updating your morning briefing for this project…</div>}
+      {!simple && briefingStatus === "loading" && <div role="status" style={{ margin: "0 auto 12px", maxWidth: 720, fontSize: 12, color: "var(--bm-text3)" }}>Updating your morning briefing for this project…</div>}
 
       {/* ── Morning Briefing modal — first open of the day, server-gated ─── */}
       {!simple && showBriefingModal && (morningBriefing || briefingAvailable) && (

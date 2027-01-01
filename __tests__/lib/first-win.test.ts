@@ -18,6 +18,8 @@ describe("First dashboard", () => {
     expect(firstWin("pricing_test", false).evidence).toContain("committed");
     expect(firstWin("launch_plan", false).label).toContain("launch");
     expect(firstWin("build_plan", false).label).toContain("build");
+    expect(firstWin("action_plan", false, "Ask 3 founders what they tried").interview).toBe(true);
+    expect(firstWin("action_plan", true, "Ask 3 founders what they tried").interview).toBe(false);
     expect(firstWin(null, false).interview).toBe(false);
   });
 });

@@ -17,7 +17,12 @@ const guidance: Record<PrepKind, [string, string]> = {
   action_plan: ["Prepare my next step", "Write down what changed, even if you got stuck."],
 };
 
-export function firstWin(kind: PrepKind | null, saved: boolean) {
+export function firstWin(kind: PrepKind | null, saved: boolean, action?: string | null) {
+  // A generic action plan can still explicitly request a past-behavior interview.
+  // Only the local guide shortcut changes. The Today recommendation stays intact.
+  if (kind === "action_plan" && !saved && /\bask\b.{1,80}\bwhat they (?:tried|did|used)\b/i.test(action ?? "")) {
+    kind = "validation_kit";
+  }
   const [label, evidence] = guidance[kind ?? "action_plan"];
   return { label: saved ? "Open saved work" : label, evidence, interview: kind === "validation_kit" && !saved };
 }

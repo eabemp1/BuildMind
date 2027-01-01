@@ -48,6 +48,8 @@ async function check(label, width, height, device) {
     const btn = name => page.getByRole("button",{name,exact:true});
     const task = page.locator('[data-first-win="task"]');
     await task.waitFor();
+    assert.equal(await page.getByText("Change task or audience",{exact:true}).count(),1);
+    assert.match(await task.locator('[data-tour="today-work"]').innerText(),/interview guide/i);
     assert.equal(await task.locator('[data-tour="today-work"]').count(),1);
     assert.equal(await page.locator('[data-tour="today-start"]').count(),0);
     assert.equal(await page.locator("#checkin").isVisible(),false);
