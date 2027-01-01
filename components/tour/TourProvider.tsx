@@ -1,0 +1,25 @@
+"use client";
+
+import dynamic from "next/dynamic";
+import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
+
+const ProductTour = dynamic(() => import("./ProductTour"), { ssr: false });
+type Mode = "resume" | "restart";
+const TourContext = createContext<(mode: Mode) => void>(() => {});
+export const useProductTour = () => useContext(TourContext);
+
+// Today and Radar mount different app shells. Keep the explicit request alive
+// across those steps, but never restore a modal on a fresh document.
+export function TourProvider({ children }: { children: ReactNode }) {
+  const [request, setRequest] = useState<{ id: number; mode: Mode } | null>(null);
+  const open = useCallback((mode: Mode) => {
+    setRequest(previous => ({ id: (previous?.id ?? 0) + 1, mode }));
+  }, []);
+  const close = useCallback(() => setRequest(null), []);
+  return (
+    <TourContext.Provider value={open}>
+      {children}
+      {request && <ProductTour key={request.id} mode={request.mode} onClose={close} />}
+    </TourContext.Provider>
+  );
+}

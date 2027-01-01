@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { TOUR_STEPS, parseTourState, mergeTourState, nextState, shouldAutoStart, placePopover, padBox, type TourState } from "@/lib/tour/tour";
+import { TOUR_STEPS, parseTourState, mergeTourState, nextState, requestedTour, placePopover, padBox, type TourState } from "@/lib/tour/tour";
 
 const vp = { width: 1200, height: 800 };
 const size = { width: 360, height: 220 };
@@ -40,12 +40,12 @@ describe("tour state", () => {
     expect(nextState(s, "next").status).toBe("done");
     expect(nextState(s, "skip").status).toBe("skipped");
   });
-  it("auto-starts only for first-timers on Today", () => {
-    expect(shouldAutoStart(null, { firstTaskDone: false, pathname: "/today" })).toBe(true);
-    expect(shouldAutoStart(null, { firstTaskDone: true, pathname: "/today" })).toBe(false);
-    expect(shouldAutoStart(null, { firstTaskDone: false, pathname: "/progress" })).toBe(false);
-    expect(shouldAutoStart(st("skipped"), { firstTaskDone: false, pathname: "/today" })).toBe(false);
-    expect(shouldAutoStart(null, { firstTaskDone: false, pathname: "/today", disabled: true })).toBe(false);
+  it("resumes an unfinished tour only on request, otherwise starts at the beginning", () => {
+    const active = st("active", 4);
+    expect(requestedTour(active)).toBe(active);
+    for (const saved of [null, st("done", 8), st("skipped", 3)]) {
+      expect(requestedTour(saved)).toMatchObject({ status: "active", step: 0 });
+    }
   });
 });
 

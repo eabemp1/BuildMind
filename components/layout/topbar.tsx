@@ -7,6 +7,8 @@ import { motion } from "framer-motion";
 import { Input } from "@/components/ui/input";
 import { createClient } from "@/lib/supabase/client";
 import { signOutToLogin } from "@/lib/auth/sessionNavigation";
+import { useInstallOption } from "@/components/PwaProvider";
+import { useProductTour } from "@/components/tour/TourProvider";
 import NotificationBell from "@/components/NotificationBell";
 import CompanionButton from "@/components/companion/CompanionButton";
 import { syncTasksCompletedFromServer } from "@/lib/nav-config";
@@ -17,6 +19,8 @@ type TopbarProps = { onToggleSidebar?: () => void; navOpen?: boolean };
 export default function Topbar({ onToggleSidebar, navOpen = true }: TopbarProps) {
   const { pane, openPane, closePane } = useSidePane();
   const router = useRouter();
+  const install = useInstallOption();
+  const openTour = useProductTour();
   const pathname = usePathname();
   const [email, setEmail] = useState("");
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
@@ -173,7 +177,7 @@ export default function Topbar({ onToggleSidebar, navOpen = true }: TopbarProps)
               transition={{ duration: 0.12 }}
               style={{
                 position: "absolute", right: 0, marginTop: 6,
-                width: 200, zIndex: 70,
+                width: 200, zIndex: 70, maxHeight: "calc(100dvh - 68px)", overflowY: "auto",
                 background: "var(--bm-bg2)",
                 border: "1px solid var(--bm-border2)",
                 borderRadius: 10, padding: 5,
@@ -191,6 +195,21 @@ export default function Topbar({ onToggleSidebar, navOpen = true }: TopbarProps)
                   onMouseLeave={e => e.currentTarget.style.background = "none"}>
                   <span>Daily brief</span>
                   {briefCount > 0 && <span style={{ minWidth: 18, height: 18, borderRadius: 9, background: "var(--bm-accent)", color: "#15130a", fontSize: 10.5, fontWeight: 700, display: "grid", placeItems: "center", padding: "0 5px" }}>{briefCount}</span>}
+                </button>
+              )}
+              <button type="button" style={{ ...dropBtn, minHeight: 44, color: "var(--bm-text)" }}
+                onClick={() => { setOpen(false); openTour("resume"); }}>
+                Product tour
+              </button>
+              {install === "ios" ? (
+                <details style={{ ...dropBtn, minHeight: 44, color: "var(--bm-text)" }}>
+                  <summary>Install BuildMind</summary>
+                  <p style={{ margin: "8px 0", lineHeight: 1.5 }}>In Safari, tap Share, then Add to Home Screen.</p>
+                </details>
+              ) : install && (
+                <button type="button" style={{ ...dropBtn, minHeight: 44, color: "var(--bm-text)" }}
+                  onClick={() => { setOpen(false); void install(); }}>
+                  Install BuildMind
                 </button>
               )}
               <button type="button" onClick={() => { setOpen(false); router.push("/settings"); }} style={{ ...dropBtn, color: "var(--bm-text)" }}
