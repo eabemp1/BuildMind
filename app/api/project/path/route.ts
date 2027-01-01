@@ -8,7 +8,16 @@ export const dynamic="force-dynamic";
 const DAY=86_400_000;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const json=(body:object,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"no-store"}});
-const fields="project_id,user_id,vision,goal_label,goal_target,goal_current,ends_at,created_at,updated_at";
+const fields="project_id,user_id,vision,goal_label,goal_target,goal_current,ends_at,updated_at";
+function missingCreatedAt(error:{code?:string;message?:string}|null):boolean{
+  return error!==null&&["42703","PGRST204"].includes(error.code??"")&&/\bcreated_at\b/i.test(error.message??"");
+}
+function goalStart(g:Record<string,unknown>):number{
+  // The production table predates the migration: it stores started_at rather
+  // than created_at. Preserve the recorded timestamp; never synthesize an age.
+  const timestamp=Object.hasOwn(g,"created_at")?g.created_at:g.started_at;
+  return typeof timestamp==="string"?Date.parse(timestamp):NaN;
+}
 const revision=(x:unknown)=>typeof x==="string"&&x.length<=50&&Number.isFinite(Date.parse(x))&&/^\d{4}-\d{2}-\d{2}T/.test(x);
 
 async function owner(projectId:unknown){
@@ -28,10 +37,12 @@ function shape(g:Record<string,unknown>|null,projectId:string,ownerId:string,now
     typeof g.goal_target!=="number"||!Number.isSafeInteger(g.goal_target)||g.goal_target<1||g.goal_target>9999||
     typeof g.goal_current!=="number"||!Number.isSafeInteger(g.goal_current)||g.goal_current<0||g.goal_current>9999||
     !revision(g.updated_at)||!Number.isFinite(Date.parse(String(g.ends_at))))throw Error("Invalid goal state");
+  const started=goalStart(g);
+  if(!Number.isFinite(started))throw Error("Invalid goal start");
   return {
     vision:typeof g.vision==="string"?g.vision:"",label:g.goal_label,target:g.goal_target,current:g.goal_current,
     daysLeft:Math.max(0,Math.ceil((Date.parse(String(g.ends_at))-now)/DAY)),
-    daysIn:Number.isFinite(Date.parse(String(g.created_at)))?Math.max(0,Math.floor((now-Date.parse(String(g.created_at)))/DAY)):0,
+    daysIn:Math.max(0,Math.floor((now-started)/DAY)),
     revision:g.updated_at as string,
   };
 }
@@ -39,9 +50,11 @@ export async function GET(req:Request){
   try{
     const o=await owner(new URL(req.url).searchParams.get("project_id"));
     if("error" in o)return o.error;
-    const q=await o.admin.from("project_goals").select(fields).eq("project_id",o.projectId).eq("user_id",o.userId).maybeSingle();
+    const read=(column:"created_at"|"started_at")=>o.admin.from("project_goals").select(fields+","+column).eq("project_id",o.projectId).eq("user_id",o.userId).maybeSingle();
+    let q=await read("created_at");
+    if(missingCreatedAt(q.error))q=await read("started_at");
     if(q.error)return json({ok:false,error:"Could not check the goal."},503);
-    return json({ok:true,projectId:o.projectId,setup:false,goal:shape(q.data,o.projectId,o.userId),stage:o.stage,stages:STAGE_ORDER});
+    return json({ok:true,projectId:o.projectId,setup:false,goal:shape(q.data as unknown as Record<string,unknown>|null,o.projectId,o.userId),stage:o.stage,stages:STAGE_ORDER});
   }catch{return json({ok:false,error:"Goal information is temporarily unavailable."},503);}
 }
 async function mutate(req:Request,method:"set"|"delta"){

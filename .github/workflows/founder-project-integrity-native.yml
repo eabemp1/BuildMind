@@ -38,3 +38,4 @@ jobs:
           for timestamp_type in timestamp timestamptz; do
             BM_ROADMAP_TIMESTAMP_TYPE="$timestamp_type" bash scripts/qa/roadmap-native-concurrency.sh
           done
+          BM_ROADMAP_TIMESTAMP_TYPE=timestamp BM_ROADMAP_GOAL_LAYOUT=legacy bash scripts/qa/roadmap-native-concurrency.sh

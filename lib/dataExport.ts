@@ -26,6 +26,8 @@ export interface ExportCategory {
   label: string;
   /** Newest-first ordering column, when the table has one. */
   orderBy?: string;
+  /** Stable unique secondary ordering; required for owner-bound goal/review pagination. */
+  orderTieBreak?: string;
   /** Explicit minimal projection for server-side connection records. */
   columns?: string;
   /** Require the parent project to have the same verified owner as the row. */
@@ -46,8 +48,8 @@ export const EXPORT_CATEGORIES: ReadonlyArray<ExportCategory> = [
   { table: "tasks", ownerCol: "user_id", group: "work", label: "Tasks", orderBy: "created_at" },
   { table: "conversation_people", ownerCol: "user_id", group: "work", label: "Customer conversations (people and notes)", orderBy: "created_at", aiGenerated: false },
   { table: "offer_pages", ownerCol: "user_id", group: "work", label: "Offer pages (text, link and counts)", orderBy: "created_at" },
-  { table: "project_goals", ownerCol: "user_id", group: "work", label: "Goals and targets", orderBy: "created_at", aiGenerated: false, projectOwner: true },
-  { table: "monthly_reckonings", ownerCol: "user_id", group: "work", label: "Monthly goal review decisions", orderBy: "created_at", projectOwner: true },
+  { table: "project_goals", ownerCol: "user_id", group: "work", label: "Goals and targets", orderBy: "updated_at", orderTieBreak: "project_id", aiGenerated: false, projectOwner: true },
+  { table: "monthly_reckonings", ownerCol: "user_id", group: "work", label: "Monthly goal review decisions", orderBy: "created_at", orderTieBreak: "id", projectOwner: true },
   { table: "project_stage_evidence", ownerCol: "user_id", group: "work", label: "Stage evidence (proof attached to stage moves)", orderBy: "created_at" },
   { table: "break_runs", ownerCol: "user_id", group: "work", label: "Break My Startup history (past stress tests)", orderBy: "created_at", aiGenerated: true },
   { table: "demand_runs", ownerCol: "user_id", group: "work", label: "Demand checks you ran", orderBy: "created_at" },
@@ -224,12 +226,14 @@ async function readAll(admin: SupabaseClient, cat: ExportCategory, userId: strin
       let q = admin.from(cat.table).select(columns, { count: "exact" }).eq(cat.ownerCol, userId);
       if(cat.projectOwner)q=q.eq("project_owner.user_id",userId);
       if (ord) q = q.order(ord, { ascending: false });
+      if(cat.orderTieBreak) q=q.order(cat.orderTieBreak,{ascending:true});
       return q.range(from, from + PAGE_SIZE - 1);
     };
     let res = await run(order);
-    // An ordering column that does not exist must not lose the data: retry without ordering.
-    if (res.error && order) { order = undefined; res = await run(undefined); }
-    if (res.error) return { rows, total, error: res.error };
+    // Legacy categories may be missing an optional ordering column. For the
+    // two scoped receipt tables never page unsorted, which can omit records.
+    if (res.error && order && !cat.orderTieBreak) { order = undefined; res = await run(undefined); }
+    if (res.error) return { rows, total, error: cat.orderTieBreak && res.error.code==="42703" ? {code:"STABLE_ORDER_UNVERIFIED"} : res.error };
     if (typeof res.count === "number") total = res.count;
     const page = (res.data ?? []) as unknown[];
     if(cat.projectOwner){

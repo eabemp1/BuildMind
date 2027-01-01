@@ -5,7 +5,9 @@ umask 077
 : "${PG_BIN:?Set PG_BIN to a local PostgreSQL bin directory}"
 timestamp_type="${BM_ROADMAP_TIMESTAMP_TYPE:-timestamptz}"
 case "$timestamp_type" in timestamp|timestamptz) ;; *) exit 2 ;; esac
-echo "Timestamp fixture: $timestamp_type"
+goal_layout="${BM_ROADMAP_GOAL_LAYOUT:-modern}"
+case "$goal_layout" in modern|legacy) ;; *) exit 2 ;; esac
+echo "Timestamp fixture: $timestamp_type / goal layout: $goal_layout"
 for name in initdb pg_ctl psql; do test -x "$PG_BIN/$name"; done
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 scratch="$(mktemp -d /tmp/bm-roadmap-qa.XXXXXX)"
@@ -65,6 +67,12 @@ echo "Legacy UTC revision and exact context validated under non-UTC session."
 
 # Qualify monthly review creation and competing decisions against the native
 # server in the same disposable database, with no provider calls.
+if [[ "$goal_layout" == legacy ]]; then
+  # Production already has this receipt ledger and unique key.
+  sql <<'SQL_LEGACY_REVIEW'
+create table public.monthly_reckonings(id uuid primary key default gen_random_uuid(),user_id uuid not null references auth.users(id) on delete cascade,project_id uuid not null references projects(id) on delete cascade,milestone_id uuid references milestones(id) on delete set null,month_start date not null,milestone_title_snapshot text not null,days_stale_at_detection integer not null,status text not null default 'pending' check(status in ('pending','revived','killed')),resolved_at timestamptz,created_at timestamptz not null default now(),unique(project_id,month_start));
+SQL_LEGACY_REVIEW
+fi
 sql -f "$root/supabase/migrations/20270101030600_monthly_reckoning_integrity.sql" >/dev/null
 sql <<'SQL'
 truncate public.milestones cascade;
@@ -108,9 +116,19 @@ echo "Monthly review: 12 competing decisions, one resolution, five replays, six 
 
 # Goal reporting uses a revision receipt: concurrent clients cannot silently
 # count the same viewed state twice, nor overwrite a newer observation.
+if [[ "$goal_layout" == legacy ]]; then
+  # Actual production legacy table has started_at, not created_at.
+  sql <<'SQL_LEGACY_GOAL'
+create table public.project_goals(project_id uuid primary key references public.projects(id) on delete cascade,user_id uuid not null,vision text,goal_label text not null,goal_target integer not null check(goal_target between 1 and 9999),goal_current integer not null default 0 check(goal_current between 0 and 9999),ends_at timestamptz not null default(now()+interval '90 days'),started_at timestamptz not null default now(),updated_at timestamptz not null default now());
+SQL_LEGACY_GOAL
+fi
 sql -f "$root/supabase/migrations/20261030010000_project_goals.sql" >/dev/null
 sql -f "$root/supabase/migrations/20270101031200_project_goal_integrity.sql" >/dev/null
 sql -c "select public.mutate_owned_project_goal('aaaaaaaa-0000-4000-8000-000000000001','11111111-0000-4000-8000-000000000001',null,'set','Vision','Customer conversations',20,null)" >/dev/null
+# Check the returned row really carries the correct stored start column.
+start_column=created_at; if [[ "$goal_layout" == legacy ]]; then start_column=started_at; fi
+test "$(sql -c "select count(*) from information_schema.columns where table_schema='public' and table_name='project_goals' and column_name='$start_column'")" = 1
+start_and_deadline="$(sql -c "select $start_column::text||':'||ends_at::text from public.project_goals")"
 revision="$(sql -c 'select updated_at::text from public.project_goals')"
 cat > "$scratch/progress.sql" <<'SQL'
 select public.mutate_owned_project_goal('aaaaaaaa-0000-4000-8000-000000000001','11111111-0000-4000-8000-000000000001',:'version'::timestamptz,'delta',null,null,null,1);
@@ -127,4 +145,10 @@ test "$(sql -c 'select goal_current from public.project_goals')" = "1"
 revision="$(sql -c 'select updated_at::text from public.project_goals')"
 sql -v "version=$revision" -f "$scratch/progress.sql" >/dev/null
 test "$(sql -c 'select goal_current from public.project_goals')" = "2"
-echo "Goal progress: 12 concurrent changes to one revision, one applies; next deliberate change applies once."
+test "$(sql -c "select $start_column::text||':'||ends_at::text from public.project_goals")" = "$start_and_deadline"
+revision="$(sql -c 'select updated_at::text from public.project_goals')"
+sql <<SQL_EDIT
+select public.mutate_owned_project_goal('aaaaaaaa-0000-4000-8000-000000000001','11111111-0000-4000-8000-000000000001','$revision'::timestamptz,'set','Edited vision','Edited goal',30,null);
+SQL_EDIT
+test "$(sql -c "select goal_current::text||':'||$start_column::text||':'||ends_at::text from public.project_goals")" = "2:$start_and_deadline"
+echo "Goal progress: 12 concurrent changes to one revision, one applies; next deliberate change applies once; stored $start_column and deadline preserved on edit."

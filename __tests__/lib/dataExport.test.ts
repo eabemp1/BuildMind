@@ -9,15 +9,16 @@ type Behaviour = { rows?: unknown[]; error?: { code?: string; message?: string }
 function fakeAdmin(by: Record<string, Behaviour> = {}) {
   const calls: Array<{ table: string; col: string | null; val: unknown }> = [];
   const selections: Array<{ table: string; columns: string }> = [];
+  const orders: Array<{table:string;column:string;ascending:boolean}> = [];
   return {
-    calls, selections,
+    calls, selections, orders,
     from(table: string) {
       const b = by[table] ?? {};
       const state: { col: string | null; val: unknown; order: string | null; columns: string } = { col: null, val: undefined, order: null, columns: "*" };
       const chain: any = {
         select: (columns: string) => { state.columns = columns; selections.push({ table, columns }); return chain; },
         eq: (c: string, v: unknown) => { state.col = c; state.val = v; calls.push({ table, col: c, val: v }); return chain; },
-        order: (o: string) => { state.order = o; return chain; },
+        order: (o: string, options:{ascending:boolean}) => { state.order = o; orders.push({table,column:o,ascending:options.ascending}); return chain; },
         range: async (from: number, to: number) => {
           if (b.throws) throw new Error("boom: secret internal detail");
           if (b.badOrder && state.order) return { data: null, error: { code: "42703", message: "column does not exist" }, count: null };
@@ -76,6 +77,20 @@ describe("buildDataExport: user isolation", () => {
     expect(out.manifest.find(m=>m.table==="project_goals")?.status).toBe("failed");
     expect(JSON.stringify(out)).not.toContain("foreign private data");
     for(const table of ["monthly_reckonings","project_goals"])expect(admin.calls).toContainEqual({table,col:"project_owner.user_id",val:"u"});
+  });
+  it("exports legacy and modern stored timestamps as-is using common stable order",async()=>{
+    const legacy={user_id:"u",project_id:"p1",started_at:"2026-12-01T00:00:00Z",updated_at:"2027-01-01T00:00:00Z",project_owner:{user_id:"u"}};
+    const modern={user_id:"u",project_id:"p2",created_at:"2026-12-02T00:00:00Z",updated_at:"2027-01-01T00:00:00Z",project_owner:{user_id:"u"}};
+    const admin=fakeAdmin({project_goals:{rows:[legacy,modern]}});
+    const out=await buildDataExport(admin,{id:"u"});
+    expect(out.tables.project_goals).toEqual([{user_id:"u",project_id:"p1",started_at:legacy.started_at,updated_at:legacy.updated_at},{user_id:"u",project_id:"p2",created_at:modern.created_at,updated_at:modern.updated_at}]);
+    expect(admin.orders.filter((x:any)=>x.table==="project_goals")).toEqual([{table:"project_goals",column:"updated_at",ascending:false},{table:"project_goals",column:"project_id",ascending:true}]);
+    expect(admin.orders.filter((x:any)=>x.table==="monthly_reckonings")).toEqual([{table:"monthly_reckonings",column:"created_at",ascending:false},{table:"monthly_reckonings",column:"id",ascending:true}]);
+    const unavailable=fakeAdmin({project_goals:{badOrder:true,rows:[legacy]}});
+    const rejected=await buildDataExport(unavailable,{id:"u"});
+    expect(rejected.tables.project_goals).toBeUndefined();
+    expect(rejected.manifest.find(m=>m.table==="project_goals")?.status).toBe("failed");
+    expect(unavailable.orders.filter((x:any)=>x.table==="project_goals")).toHaveLength(2);
   });
   it("never reads credential tables", async () => {
     const admin = fakeAdmin();
