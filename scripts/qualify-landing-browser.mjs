@@ -119,8 +119,60 @@ async function visit({ width, height, dark, javascript = true, exercise = false 
     if(javascript) assert.equal(state.theme.includes("light-mode"),!dark);
     else assert.ok(state.theme.includes("light-mode"));
     console.log("PASS",suffix,JSON.stringify(state));
+    // Full page review: every essential section exists and is readable before
+    // hydration. Scroll through the actual compiled page, not isolated mocks.
+    const sections=[
+      ["how","#how","Turn uncertainty into the next decision."],
+      ["work","#work","Start with something ready to use."],
+      ["features","#features","Less scattered work. More evidence."],
+      ["break","#break","Find the assumption worth testing."],
+      ["feedback",'section[aria-labelledby="landing-feedback-title"]',"What people who tried it told us."],
+      ["pricing","#pricing","Start free. Upgrade when it helps."],
+      ["final",'section[aria-labelledby="landing-final-title"]',"Make the next decision count."],
+    ];
+    for(const [key,selector,label] of sections){
+      const section=page.locator(selector);
+      assert.equal(await section.count(),1,key);
+      const heading=section.getByRole("heading",{name:label,exact:true});
+      await heading.waitFor({state:"visible"});
+      await heading.scrollIntoViewIfNeeded();
+      assert.ok(await heading.evaluate(el=>{for(let p=el;p&&p.tagName!=="BODY";p=p.parentElement){const s=getComputedStyle(p);if(s.opacity==="0"||s.visibility==="hidden"||s.display==="none")return false;}return true;}),key+" hidden");
+      if(javascript&&dark&&(width===1440||width===390)&&["how","work","break","pricing"].includes(key))await section.screenshot({path:`landing-proof-${suffix}-section-${key}.png`,animations:"disabled"});
+    }
+    const footer=page.locator(".bm-landing-skin > footer");
+    await footer.scrollIntoViewIfNeeded();
+    assert.equal(await footer.getByRole("link",{name:"Privacy",exact:true}).getAttribute("href"),"/legal/privacy");
+    assert.equal(await footer.getByRole("link",{name:"Terms",exact:true}).getAttribute("href"),"/legal/terms");
+    assert.equal(await footer.getByRole("link",{name:"LinkedIn"}).count(),1);
+    assert.equal(await page.locator("#break form").getAttribute("action"),"/break");
+    assert.equal(await page.locator("#break form").getAttribute("method"),"get");
+    assert.equal(await page.locator("#landing-idea").getAttribute("name"),"idea");
+    assert.ok(await page.getByText("Feedback from friends and family",{exact:true}).isVisible());
+    assert.equal(await page.getByText("Most popular",{exact:true}).count(),0);
+    assert.ok(await page.getByRole("link",{name:"current pricing and supported payment options"}).isVisible());
+    const whole=await page.evaluate(()=>{
+      const shell=document.querySelector(".bm-landing-skin"),hero=shell.querySelector(".bm-hero-window"),sample=hero.querySelector("figure"),panel=sample.querySelector("h2").parentElement;
+      const overflows=[...shell.querySelectorAll("section h1,section h2,section h3,section p,section button,section a,section input,section textarea,footer a")].flatMap(e=>{const r=e.getBoundingClientRect();if(r.width<=0||r.height<=0)return [];return r.left<-.5||r.right>innerWidth+.5?[e.tagName+" "+(e.textContent||e.getAttribute("aria-label")||"").slice(0,40)]:[];});
+      return {height:document.documentElement.scrollHeight,viewport:innerWidth,scrollWidth:document.documentElement.scrollWidth,overflows,heroBorder:parseFloat(getComputedStyle(hero).borderTopWidth),sampleBorder:parseFloat(getComputedStyle(sample).borderTopWidth),panelBorder:parseFloat(getComputedStyle(panel).borderTopWidth)};
+    });
+    assert.deepEqual(whole.overflows,[],"content control or heading extends beyond viewport");
+    assert.equal(whole.scrollWidth,whole.viewport);
+    if(width<=390){assert.equal(whole.heroBorder,0,"mobile must not have nested hero frame");assert.equal(whole.panelBorder,0,"mobile sample must not have nested task border");assert.ok(whole.sampleBorder>0,"one intentional product surface");}
+    assert.ok(whole.height<(width===1440?7739:width===390?11252:12502),"full landing should be shorter than the cluttered baseline");
+    await page.evaluate(()=>scrollTo(0,0));
+    await page.screenshot({path:`landing-proof-${suffix}-full.png`,animations:"disabled",fullPage:true});
+    console.log("PASS full landing",suffix,JSON.stringify(whole));
     if (exercise) {
+      const journey=page.locator("#how"),details=journey.locator("#landing-timeline-detail");
+      for(const [label,heading] of [["Action","Choose one useful task."],["Reflect","Record what actually happened."],["Adapt","Let the next test follow the evidence."],["Context","Start with the real question."]]){
+        const step=journey.getByRole("button",{name:new RegExp("^"+label)});
+        await step.scrollIntoViewIfNeeded();await step.focus();await step.press("Enter");
+        assert.equal(await step.getAttribute("aria-pressed"),"true");
+        await details.getByRole("heading",{name:heading,exact:true}).waitFor();
+      }
+      console.log("PASS four-stage illustrative journey keyboard controls");
       const watch=hero.getByRole("button",{name:"Watch the 30-second demo"});
+      await watch.scrollIntoViewIfNeeded();
       await watch.focus();
       await watch.press("Enter");
       const dialog=page.getByRole("dialog",{name:"30-second demo"});

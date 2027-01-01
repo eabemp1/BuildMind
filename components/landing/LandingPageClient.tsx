@@ -24,56 +24,34 @@ import { LANDING_IDEA_SAMPLE, readLandingIdeaAnalysis, type LandingIdeaAnalysis 
 // ── "A Day With BuildMind" timeline data ──────────────────────────────────────
 const DAY_TIMELINE = [
   {
-    time: "7:00 AM",
-    event: "Morning Briefing arrives",
-    detail: "Agent A read your last reflection and built today's action overnight.",
-    title: "Your morning briefing is waiting.",
-    body: "While you slept, Agent A read your last reflection, your momentum trend, and what the YC Critic said last time. It built one action: the highest leverage thing you can do today. No list. No options. Just the move.",
-    chips: ["Momentum 81", "Streak 14d", "3-agent loop ran"],
-    color: "var(--bm-accent)",
-    icon: Sparkles,
+    label: "Context",
+    title: "Start with the real question.",
+    short: "A booking tool for independent cafés, still in validation.",
+    detail: "The sample founder wants to know whether café owners actually miss bookings. The idea and audience are known; customer behavior is still an assumption.",
+    note: "Input: goal, stage and audience",
   },
   {
-    time: "9:20 AM",
-    event: "Outreach draft copied",
-    detail: "Copied, not sent yet. Your check-in is what counts toward the streak.",
-    title: "Draft copied. Send it, then check in.",
-    body: "You copied the outreach script. Once you have messaged three founders and checked in, the streak holds at 14 days and momentum edges up. Copying alone logs nothing. The check-in feeds tonight's reflection loop.",
-    chips: ["Streak 14d", "Draft copied", "Check-in pending"],
-    color: "var(--bm-teal)",
-    icon: Activity,
+    label: "Action",
+    title: "Choose one useful task.",
+    short: "Interview three independent café owners.",
+    detail: "Instead of building more features, the sample recommendation is to ask about their last booking. Prepare questions, then have the conversation yourself.",
+    note: "Output: recommendation and prepared work",
   },
   {
-    time: "2:00 PM",
-    event: "Two replies received",
-    detail: "Momentum score rises from 74 → 81. Pattern detector notes traction.",
-    title: "Two replies received. Traction detected.",
-    body: "Pattern detector notes the second positive reply in 3 days. Momentum rises from 74 to 81. The YC Critic will be more generous tonight because you're showing signal.",
-    chips: ["Score 74 to 81", "Replies 2", "Pattern detected"],
-    color: "var(--bm-intel2)",
-    icon: TrendingUp,
+    label: "Reflect",
+    title: "Record what actually happened.",
+    short: "Example: an owner kept a paper booking log.",
+    detail: "The founder records the conversation and what they observed. It is reported evidence about one person, not a sale, a proven market or a completed task for everyone.",
+    note: "Input: example founder-reported outcome",
   },
   {
-    time: "6:00 PM",
-    event: "Evening check triggers",
-    detail: "Confidence at 4 — system notes 3rd consecutive strong day. No Recovery Mode needed.",
-    title: "Evening check: third strong day.",
-    body: "Confidence 4/5. Three consecutive days above threshold. No Recovery Mode needed. The system notes your cadence and will extend the streak target in tomorrow's briefing.",
-    chips: ["Confidence 4/5", "Day 3 of 3", "Recovery off"],
-    color: "var(--bm-blue)",
-    icon: Clock,
+    label: "Adapt",
+    title: "Let the next test follow the evidence.",
+    short: "Example next move: observe how the booking log is used.",
+    detail: "The next recommendation can change as the founder records results. In this illustrative scenario, observing the actual workflow is more useful than assuming a reminder feature is needed.",
+    note: "Output: illustrative next action, not a live result",
   },
-  {
-    time: "11:59 PM",
-    event: "Reflexion Loop queued",
-    detail: "Agents A, B, C scheduled to debate your outcome and prepare tomorrow's action.",
-    title: "Reflexion Loop queued for tonight.",
-    body: "Agents A, B, and C are scheduled. A will read today's outcome and yesterday's reflection. B will critique the next proposed action from three angles. C will refine. Tomorrow's move will be waiting at 7am.",
-    chips: ["Agents 3", "Queued 00:01", "Tomorrow ready"],
-    color: "#A78BFA",
-    icon: Brain,
-  },
-];
+] as const;
 
 // ── Reflexion Pipeline Animation ──────────────────────────────────────────────
 function ReflexionPipelineDemo() {
@@ -87,13 +65,13 @@ function ReflexionPipelineDemo() {
   const STEPS = [
     {
       agent: "01 · Frame",
-      color: "var(--bm-accent)",
+      color: "var(--bm-accent-text)",
       action: "Example: clarify the idea and its intended customer.",
       output: null,
     },
     {
       agent: "02 · Challenge",
-      color: "var(--bm-amber)",
+      color: "var(--bm-accent-text)",
       action: "Example: question the assumptions.",
       output: "Illustration: if the problem is too broad, make it testable first.",
     },
@@ -105,7 +83,7 @@ function ReflexionPipelineDemo() {
     },
     {
       agent: "04 · Prepare",
-      color: "#A78BFA",
+      color: "var(--bm-accent-text)",
       action: "Example: turn the test into a specific next step.",
       output: null,
     },
@@ -150,25 +128,26 @@ function ReflexionPipelineDemo() {
 
   return (
     <div
-      className="html-soft-panel ph-no-capture ph-mask"
+      className="html-soft-panel ph-no-capture ph-mask min-w-0"
       style={{
         background: "var(--bm-bg2)",
         border: "1px solid var(--bm-border)",
-        borderRadius: 18,
+        borderRadius: 16,
         overflow: "hidden",
       }}
     >
       {/* Header */}
       <div
+        className="sm:border-b sm:border-[var(--bm-border)]"
         style={{
-          padding: "14px 20px",
-          borderBottom: "1px solid var(--bm-border)",
+          padding: "14px 16px",
           display: "flex",
           alignItems: "center",
           gap: 8,
+          flexWrap: "wrap",
         }}
       >
-        <Brain size={14} color="var(--bm-accent)" />
+        <Brain size={14} color="var(--bm-accent-text)" />
         <span style={{ fontSize: 12, fontWeight: 700, color: "var(--bm-text2)", textTransform: "uppercase", letterSpacing: "0.07em" }}>
           Idea stress-test · illustrative sequence
         </span>
@@ -186,32 +165,31 @@ function ReflexionPipelineDemo() {
         )}
       </div>
 
-      <div style={{ padding: "20px" }}>
+      <div className="p-4 sm:p-5">
         {/* Input */}
         {!submitted && (
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} style={{ marginBottom: 16 }}>
-            <div style={{ fontSize: 12, color: "var(--bm-text3)", marginBottom: 8 }}>
-              Your startup idea (at least 10 characters):
-            </div>
-            <div style={{ display: "flex", gap: 8 }}>
+          <div>
+            <label htmlFor="landing-preview-idea" className="mb-2 block text-sm font-medium text-[var(--bm-text)]">Your startup idea (at least 10 characters)</label>
+            <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
               <input
+                id="landing-preview-idea"
                 aria-label="Your startup idea"
-                className="ph-no-capture ph-ignore-input ph-mask"
+                className="ph-no-capture ph-ignore-input ph-mask focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bm-accent-text)]"
                 value={idea}
                 onChange={(e) => setIdea(e.target.value)}
                 placeholder="e.g. B2B SaaS for SME compliance..."
                 style={{
-                  flex: 1, background: "var(--bm-bg3)", border: "1px solid var(--bm-border2)",
-                  borderRadius: 9, padding: "9px 13px", fontSize: 13, color: "var(--bm-text)",
-                  outline: "none", fontFamily: "inherit",
+                  minWidth: 0, width: "100%", minHeight: 44, background: "var(--bm-bg3)", border: "1px solid var(--bm-border2)",
+                  borderRadius: 9, padding: "9px 13px", fontSize: 14, color: "var(--bm-text)",
+                  fontFamily: "inherit",
                 }}
                 onKeyDown={(e) => e.key === "Enter" && runDemo()}
               />
-              <Button size="sm" onClick={runDemo}>
+              <Button size="sm" className="min-h-11" onClick={runDemo}>
                 Analyze idea <ArrowRight size={12} />
               </Button>
             </div>
-          </motion.div>
+          </div>
         )}
 
         {/* Pipeline steps */}
@@ -227,33 +205,32 @@ function ReflexionPipelineDemo() {
                       initial={{ opacity: 0, y: 8 }}
                       animate={{ opacity: 1, y: 0 }}
                       style={{
-                        background: "var(--bm-bg3)", border: `1px solid ${active ? step.color + "44" : "var(--bm-border)"}`,
+                        background: active ? "var(--bm-accent-dim)" : "transparent", border: "none",
                         borderRadius: 12, padding: "12px 14px",
                         transition: "border-color 0.3s",
                       }}
                     >
                       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: step.output && visible ? 8 : 0 }}>
                         <span style={{
-                          fontSize: 10, fontWeight: 700, color: step.color,
+                          fontSize: 12, fontWeight: 700, color: "var(--bm-accent-text)",
                           padding: "2px 8px", borderRadius: 12,
-                          background: step.color + "18", border: `1px solid ${step.color}33`,
+                          background: "transparent",
                         }}>{step.agent}</span>
-                        <span style={{ fontSize: 12, color: active ? "var(--bm-text2)" : "var(--bm-text3)" }}>
+                        <span style={{ fontSize: 13, color: "var(--bm-text2)" }}>
                           {step.action}
                         </span>
                         {active && (
-                          <span style={{ marginLeft: "auto", fontSize: 10, color: "var(--bm-text4)" }}>
+                          <span style={{ marginLeft: "auto", fontSize: 10, color: "var(--bm-text2)" }}>
                             Example step
                           </span>
                         )}
                         {visible && !active && (
-                          <span style={{ marginLeft: "auto", fontSize: 10, color: "var(--bm-text3)" }}>Shown</span>
+                          <span style={{ marginLeft: "auto", fontSize: 12, color: "var(--bm-text2)" }}>Shown</span>
                         )}
                       </div>
                       {step.output && visible && (
                         <div style={{
-                          fontSize: 11, color: "var(--bm-amber)", background: "rgba(232,160,32,0.06)",
-                          border: "1px solid rgba(232,160,32,0.15)", borderRadius: 8, padding: "8px 10px",
+                          fontSize: 11, color: "var(--bm-amber)", background: "var(--bm-bg3)", borderRadius: 8, padding: "8px 10px",
                           fontStyle: "italic",
                         }}>
                           {step.output}
@@ -274,11 +251,11 @@ function ReflexionPipelineDemo() {
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               style={{
-                padding: 1, borderRadius: 15,
+                padding: 0, borderRadius: 12,
                 background: "var(--bm-accent-dim)",
               }}
             >
-              <div style={{ background: "var(--bm-bg2)", borderRadius: 14, padding: "18px" }}>
+              <div style={{ background: "transparent", borderRadius: 12, padding: "14px" }}>
                 <div style={{ fontSize: 10, fontWeight: 700, color: "var(--bm-accent)", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 10 }}>
                   {finalOutput.heading}
                 </div>
@@ -286,20 +263,18 @@ function ReflexionPipelineDemo() {
                 <p style={{ fontSize: 14, fontWeight: 700, color: "var(--bm-text)", lineHeight: 1.5, marginBottom: 10 }}>
                   {finalOutput.action}
                 </p>
-                <div style={{ background: "var(--bm-bg3)", border: "1px solid var(--bm-border)", borderRadius: 9, padding: "10px 13px", marginBottom: 12 }}>
-                  <div style={{ fontSize: 10, color: "var(--bm-text3)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.07em", marginBottom: 4, display: "flex", alignItems: "center", gap: 4 }}>
+                <div style={{ background: "transparent", borderRadius: 9, padding: "0", marginBottom: 12 }}>
+                  <div style={{ fontSize: 12, color: "var(--bm-text2)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.07em", marginBottom: 4, display: "flex", alignItems: "center", gap: 4 }}>
                     <Brain size={9} color="var(--bm-accent)" /> Why test this
                   </div>
-                  <p style={{ fontSize: 12, color: "var(--bm-text2)", margin: 0, lineHeight: 1.6 }}>{finalOutput.why}</p>
+                  <p style={{ fontSize: 14, color: "var(--bm-text2)", margin: 0, lineHeight: 1.6 }}>{finalOutput.why}</p>
                 </div>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                  <span style={{ fontSize: 11, color: "var(--bm-text3)", display: "flex", alignItems: "center", gap: 4 }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+                  <span style={{ fontSize: 12, color: "var(--bm-text2)", display: "flex", alignItems: "center", gap: 4 }}>
                     <Clock size={10} /> No time estimate
                   </span>
-                  <Link href="/auth/login?tab=signup">
-                    <Button size="sm">
-                      Build yours free <ArrowRight size={11} />
-                    </Button>
+                  <Link href="/auth/login?tab=signup" onClick={()=>track("landing_cta_click")} className="inline-flex min-h-11 items-center gap-1 rounded-md px-3 text-sm font-semibold text-[var(--bm-accent-text)] focus-visible:outline focus-visible:outline-2">
+                    Build yours free <ArrowRight size={13} aria-hidden="true" />
                   </Link>
                 </div>
               </div>
@@ -311,384 +286,55 @@ function ReflexionPipelineDemo() {
   );
 }
 
-function HeroReflexionPipeline() {
-  return (
-    <div className="relative">
-      <style>{`
-        @keyframes bm-agent-active {
-          0%,100% { border-color: var(--bm-border2); box-shadow: none; }
-          50% { border-color: var(--bm-accent-bd); box-shadow: 0 0 24px rgba(92,200,138,0.13); }
-        }
-        @keyframes bm-travel-h {
-          0% { left: -8px; opacity: 0; }
-          10%,90% { opacity: 1; }
-          100% { left: calc(100% + 8px); opacity: 0; }
-        }
-        @keyframes bm-travel-v {
-          0% { top: -8px; opacity: 0; }
-          10%,90% { opacity: 1; }
-          100% { top: calc(100% + 8px); opacity: 0; }
-        }
-        @keyframes bm-output-appear {
-          from { opacity: 0; transform: translateY(10px) scale(.98); }
-          to { opacity: 1; transform: translateY(0) scale(1); }
-        }
-      `}</style>
-      <div
-        className="bm-glass-gold relative overflow-hidden"
-        style={{ borderRadius: 20, padding: "18px 18px 18px" }}
-      >
-        <div className="absolute left-0 right-0 top-0 h-px bg-gradient-to-r from-transparent via-[rgba(92,200,138,0.45)] to-transparent" />
-        <div className="mb-5 flex items-center gap-2 border-b border-[var(--bm-border)] pb-4">
-          <span className="flex-1 text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--bm-text4)]">Reflexion Loop: running now</span>
-          <span className="flex shrink-0 items-center gap-1.5 text-[10px] font-semibold text-[var(--bm-accent)]">
-            <span className="h-1.5 w-1.5 rounded-full bg-[var(--bm-accent)] shadow-[0_0_8px_rgba(92,200,138,0.8)] animate-pulse" />
-            Live
-          </span>
-        </div>
-
-        <div className="mb-5 flex items-stretch gap-0 min-w-0">
-          {[
-            { label: "Agent A", name: "Generator", status: "Reading context...", color: "var(--bm-accent)", bg: "rgba(232,197,71,0.10)", glow: "rgba(232,197,71,0.12)", delay: "0s" },
-            { label: "Agent B", name: "YC Critic", status: "Reviewing...", color: "var(--bm-amber)", bg: "rgba(232,160,32,0.10)", glow: "rgba(232,160,32,0.10)", delay: ".8s" },
-            { label: "Agent C", name: "Refiner", status: "Queued", color: "#9B7FE8", bg: "rgba(155,127,232,0.10)", glow: "rgba(155,127,232,0.08)", delay: "1.6s" },
-          ].map((agent, i, arr) => (
-            <div key={agent.label} className="contents">
-              <div
-                className="bm-float-card min-w-0 flex-1 rounded-[var(--r-xl)] border p-2.5 sm:p-3.5"
-                style={{
-                  background: "var(--glass-bg-light)",
-                  borderColor: "var(--glass-border)",
-                  backdropFilter: "blur(16px)",
-                  WebkitBackdropFilter: "blur(16px)",
-                  ["--node-color" as string]: agent.color + "55",
-                  ["--node-glow" as string]: agent.glow,
-                  ["--float-delay" as string]: `${0.1 + i * 0.12}s`,
-                  animation: `bm-float-in 0.7s ${0.1 + i * 0.12}s cubic-bezier(0.16, 1, 0.3, 1) both, bm-agent-active 2.5s ${agent.delay} ease-in-out infinite ${0.1 + i * 0.12 + 0.7}s, bm-card-drift ${5.5 + i * 0.7}s ease-in-out infinite ${0.8 + i * 0.3}s`,
-                }}
-              >
-                <div className="mb-1.5 flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-lg text-sm" style={{ background: agent.bg }}>
-                  {i === 0 ? "A" : i === 1 ? "B" : "C"}
-                </div>
-                <div className="mb-0.5 text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-[var(--bm-text3)]">{agent.label}</div>
-                <div className="text-[11px] sm:text-xs font-semibold leading-snug text-[var(--bm-text2)]">{agent.name}</div>
-                <div className="mt-1 text-[9px] sm:text-[10px]" style={{ color: i === 2 ? "var(--bm-text4)" : agent.color }}>{agent.status}</div>
-              </div>
-              {i < arr.length - 1 && (
-                <div className="relative mt-14 h-px w-4 sm:w-7 shrink-0 overflow-hidden bg-[var(--bm-border2)]">
-                  <span
-                    className="absolute top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full"
-                    style={{ background: agent.color, boxShadow: `0 0 8px ${agent.color}`, animation: `bm-travel-h 2.2s ${agent.delay} linear infinite` }}
-                  />
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-
-        <div className="relative mx-auto mb-0 flex h-6 w-px justify-center bg-gradient-to-b from-[var(--bm-accent-bd)] to-[var(--bm-border2)]">
-          <span className="absolute left-1/2 h-1.5 w-1.5 -translate-x-1/2 rounded-full bg-[var(--bm-accent)] shadow-[0_0_8px_rgba(92,200,138,0.7)]" style={{ animation: "bm-travel-v 1.6s 1s linear both" }} />
-        </div>
-
-        <div
-          className="bm-float-card relative overflow-hidden rounded-[var(--r-xl)] border p-4"
-          style={{
-            background: "var(--bm-bg3)",
-            borderColor: "var(--bm-accent-bd)",
-            ["--float-delay" as string]: "0.55s",
-            animation: "bm-float-in 0.7s 0.55s cubic-bezier(0.16, 1, 0.3, 1) both, bm-output-appear .5s 1.2s ease both, bm-card-drift 7s ease-in-out infinite 1.7s",
-          }}
-        >
-          <div className="mb-2.5 flex items-center justify-between">
-            <span className="rounded-md border border-[var(--bm-accent-bd)] bg-[var(--bm-accent-dim)] px-2 py-1 text-[9px] font-bold uppercase tracking-widest text-[var(--bm-accent)]">Tomorrow's action</span>
-            <span className="text-[10px] text-[var(--bm-text4)]">Example data, not your result</span>
-          </div>
-          <p className="mb-3 text-sm font-semibold leading-6 text-[var(--bm-text)]">Send a Loom to 5 founders. Ask one question.</p>
-          <div className="flex flex-wrap gap-2">
-            {["Score up to 81", "Streak 14d", "Confidence 4/5"].map((metric) => (
-              <span key={metric} className="rounded-lg border border-[var(--bm-border2)] bg-[var(--bm-bg4)] px-2.5 py-1 text-[10px] text-[var(--bm-text2)]">{metric}</span>
-            ))}
-          </div>
-        </div>
-      </div>
-      <div className="mt-3 text-center text-[11px] tracking-wide text-[var(--bm-text4)]">Runs overnight · Briefing waits at 7am · You just execute</div>
-    </div>
-  );
-}
-
-// ── "A Day With BuildMind" section ────────────────────────────────────────────
 function DayTimeline() {
-  const [active, setActive] = useState(2);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setActive((current) => (current + 1) % DAY_TIMELINE.length);
-    }, 3800);
-    return () => window.clearInterval(timer);
-  }, []);
-
+  const [active, setActive] = useState(0);
   const selected = DAY_TIMELINE[active];
 
   return (
-    <div className="grid gap-10 lg:grid-cols-[1fr_0.9fr] lg:gap-20">
-      <div>
-        <div className="mb-4 flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.14em] text-[var(--bm-text4)]">
-          <span className="h-px w-5 bg-[var(--bm-accent)]" />
-          An example day with BuildMind
-        </div>
-        <h2 className="mb-5 text-4xl font-bold leading-tight tracking-tight sm:text-5xl">
-          The system runs.
-          <br />
-          You execute.
-        </h2>
-        <p className="max-w-xl text-base leading-7 text-[var(--bm-text2)]">
-          BuildMind isn't a task manager you maintain. It's an operating rhythm that maintains itself. Three agents run every night. One action arrives every morning. Your job is to do it.
-        </p>
-
-        <div className="relative mt-10">
-          <div className="absolute bottom-0 left-[14px] top-0 w-px bg-gradient-to-b from-[var(--bm-accent)] via-[var(--bm-accent-bd)] to-transparent" />
-          <div className="flex flex-col">
-            {DAY_TIMELINE.map((item, i) => {
-              const isActive = active === i;
-              return (
-                <button
-                  key={item.time}
-                  type="button"
-                  onClick={() => setActive(i)}
-                  className="relative flex gap-5 py-4 text-left transition-opacity hover:opacity-85"
-                >
-                  <span className="flex w-7 shrink-0 justify-center pt-1">
-                    <span
-                      className="h-2 w-2 rounded-full transition-all"
-                      style={{
-                        background: isActive ? "var(--bm-accent)" : "var(--bm-bg4)",
-                        border: `1px solid ${isActive ? "var(--bm-accent)" : "var(--bm-border3)"}`,
-                        boxShadow: "none",
-                      }}
-                    />
-                  </span>
-                  <span>
-                    <span
-                      className="mb-1 block text-[10px] font-bold tracking-wide"
-                      style={{ color: isActive ? "var(--bm-accent)" : "var(--bm-text4)" }}
-                    >
-                      {item.time}
-                    </span>
-                    <span className="block text-sm font-semibold" style={{ color: isActive ? "var(--bm-text)" : "var(--bm-text2)" }}>
-                      {item.event}
-                    </span>
-                    <span className="mt-1 block text-xs leading-5 text-[var(--bm-text4)]">{item.detail}</span>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-
-      <AnimatePresence mode="wait">
-        <motion.div
-          key={selected.time}
-          initial={{ opacity: 0, y: 16, scale: 0.98 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: -10, scale: 0.98 }}
-          transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
-          className="bm-glass relative h-fit overflow-hidden lg:sticky lg:top-28"
-          style={{
-            borderRadius: 22,
-            padding: 28,
-            boxShadow: "0 32px 100px rgba(0,0,0,0.55), 0 2px 0 rgba(255,255,255,0.08) inset, 0 0 0 1px rgba(232,197,71,0.06), inset 0 0 60px rgba(232,197,71,0.025)",
-          }}
-        >
-          {/* Gold top accent line */}
-          <div style={{ position: "absolute", top: 0, left: 0, right: 0, height: 2, background: `linear-gradient(90deg, transparent 0%, ${selected.color} 40%, ${selected.color} 60%, transparent 100%)`, opacity: 0.7 }} />
-          <div style={{ marginBottom: 8, fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.12em", color: selected.color }}>{selected.time}</div>
-          <h3 style={{ marginBottom: 12, fontSize: 20, fontWeight: 700, lineHeight: 1.3, color: "var(--bm-text)" }}>{selected.title}</h3>
-          <p style={{ marginBottom: 20, fontSize: 13, lineHeight: 1.75, color: "var(--bm-text3)" }}>{selected.body}</p>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-            {selected.chips.map((chip) => (
-              <span key={chip} className="bm-chip">
-                {chip}
-              </span>
-            ))}
-          </div>
-        </motion.div>
-      </AnimatePresence>
-    </div>
-  );
-}
-
-// ── Hero dashboard mockup — upgraded to show "before vs after" ───────────────
-function HeroMockup() {
-  const [view, setView] = useState<"before" | "after">("before");
-
-  useEffect(() => {
-    const timer = setTimeout(() => setView("after"), 1800);
-    return () => clearTimeout(timer);
-  }, []);
-
-  return (
-    <div
-      className="relative overflow-hidden rounded-[var(--r-xl)] border border-[var(--bm-border2)] shadow-[0_18px_48px_rgba(0,0,0,0.45)] sm:rounded-[var(--r-xl)] sm:shadow-[0_32px_80px_rgba(0,0,0,0.6)]"
-      style={{ background: "var(--bm-bg2)" }}
-    >
-      {/* Topbar */}
-      <div
-        className="flex items-center gap-2 border-b border-[var(--bm-border)] px-3 py-3 sm:px-4"
-        style={{ background: "var(--bm-bg)" }}
-      >
-        <div className="hidden gap-1.5 min-[380px]:flex">
-          <span className="h-3 w-3 rounded-full bg-[#FF5F57] opacity-80" />
-          <span className="h-3 w-3 rounded-full bg-[#FFBD2E] opacity-80" />
-          <span className="h-3 w-3 rounded-full bg-[#28C840] opacity-80" />
-        </div>
-        {/* View toggle */}
-        <div
-          className="flex h-6 overflow-hidden rounded-md mx-auto sm:mx-4"
-          style={{ border: "1px solid var(--bm-border)", background: "var(--bm-bg3)" }}
-        >
-          {(["before", "after"] as const).map((v) => (
+    <div className="grid min-w-0 items-start gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.08fr)] lg:gap-14">
+      <ol className="m-0 grid list-none gap-2 p-0">
+        {DAY_TIMELINE.map((item, i) => (
+          <li key={item.label}>
             <button
-              key={v}
-              onClick={() => setView(v)}
-              style={{
-                padding: "0 10px",
-                fontSize: 9,
-                fontWeight: 700,
-                fontFamily: "inherit",
-                textTransform: "uppercase",
-                letterSpacing: "0.06em",
-                border: "none",
-                cursor: "pointer",
-                transition: "all 0.2s",
-                background: view === v ? "var(--bm-accent)" : "transparent",
-                color: view === v ? "var(--bm-text-inv)" : "var(--bm-text3)",
-              }}
+              type="button"
+              aria-pressed={active===i}
+              aria-controls="landing-timeline-detail"
+              onClick={() => setActive(i)}
+              className="flex min-h-12 w-full items-start gap-3 rounded-lg px-3 py-3 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bm-accent-text)]"
+              style={{background:active===i?"var(--bm-accent-dim)":"transparent"}}
             >
-              {v === "before" ? "Without" : "With BuildMind"}
+              <span aria-hidden="true" className="mt-0.5 shrink-0 text-xs font-semibold tabular-nums text-[var(--bm-accent-text)]">0{i+1}</span>
+              <span className="min-w-0">
+                <span className="block text-[15px] font-semibold text-[var(--bm-text)]">{item.label}</span>
+                <span className="mt-0.5 block text-sm leading-relaxed text-[var(--bm-text2)]">{item.short}</span>
+              </span>
             </button>
-          ))}
-        </div>
+          </li>
+        ))}
+      </ol>
+      <div id="landing-timeline-detail" aria-live="polite" className="rounded-2xl bg-[var(--bm-bg2)] p-5 sm:p-7" style={{border:"1px solid var(--bm-border)",boxShadow:"0 12px 32px rgba(0,0,0,.06)"}}>
+        <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--bm-accent-text)]">Illustrative journey · {selected.label}</p>
+        <h3 className="mb-3 text-xl font-semibold leading-snug tracking-tight text-[var(--bm-text)] sm:text-2xl">{selected.title}</h3>
+        <p className="mb-5 text-[15px] leading-relaxed text-[var(--bm-text2)]">{selected.detail}</p>
+        <p className="m-0 text-xs font-medium leading-relaxed text-[var(--bm-text2)]">{selected.note}</p>
+        <p className="mt-3 text-xs leading-relaxed text-[var(--bm-text2)]">Sample scenario only. No live model, real customer or recorded outcome in this example.</p>
+        <Link href="/try" prefetch={false} className="mt-5 inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-[var(--bm-accent-text)] underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
+          Try the interactive demo <ArrowRight size={15} aria-hidden="true" />
+        </Link>
       </div>
-
-      <AnimatePresence mode="wait">
-        {view === "before" ? (
-          <motion.div key="before" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            transition={{ duration: 0.25 }} className="flex flex-col gap-3 p-4 sm:p-5">
-            <p className="text-[10px] uppercase tracking-widest text-[var(--bm-text3)]">Your task list</p>
-            {[
-              "Write landing page",
-              "Fix pricing",
-              "Talk to users",
-              "Update roadmap",
-              "Research competitors",
-            ].map((task, i) => (
-              <div key={task} style={{
-                display: "flex", alignItems: "center", gap: 10,
-                padding: "10px 12px", borderRadius: 10,
-                background: "var(--bm-bg3)", border: "1px solid var(--bm-border)",
-                opacity: 1 - i * 0.12,
-              }}>
-                <div style={{ width: 14, height: 14, borderRadius: 4, border: "1.5px solid var(--bm-border3)", flexShrink: 0 }} />
-                <span style={{ fontSize: 12, color: "var(--bm-text3)" }}>{task}</span>
-              </div>
-            ))}
-            <p style={{ fontSize: 11, color: "var(--bm-text4)", textAlign: "center", marginTop: 4 }}>
-              5 tasks. No priority. Which one actually matters today?
-            </p>
-          </motion.div>
-        ) : (
-          <motion.div key="after" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-            transition={{ duration: 0.3 }} className="flex flex-col gap-4 p-4 sm:p-5">
-            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 2 }}>
-              <span style={{ fontSize: 10, padding: "2px 8px", borderRadius: 12, background: "var(--bm-accent-dim)", color: "var(--bm-accent)", border: "1px solid var(--bm-accent-bd)", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em" }}>
-                Prototype Stage
-              </span>
-              <span style={{ fontSize: 10, padding: "2px 8px", borderRadius: 12, border: "1px dashed var(--bm-border3)", color: "var(--bm-text3)", fontWeight: 700 }}>
-                Example data
-              </span>
-              <span style={{ fontSize: 10, padding: "2px 8px", borderRadius: 12, background: "rgba(167,139,250,0.10)", color: "#a78bfa", border: "1px solid rgba(167,139,250,0.25)", fontWeight: 700, display: "flex", alignItems: "center", gap: 3 }}>
-                <Brain size={8} /> 3-agent loop
-              </span>
-              <span style={{ fontSize: 10, padding: "2px 8px", borderRadius: 12, background: "rgba(74,184,176,0.08)", color: "var(--bm-teal)", border: "1px solid rgba(74,184,176,0.2)", fontWeight: 600 }}>
-                ✓ YC Partner
-              </span>
-            </div>
-            {/* Single action */}
-            <div style={{ padding: 0, borderRadius: "var(--r-xl)", border: "1px solid var(--bm-accent-bd)" }}>
-              <div style={{ background: "var(--bm-bg2)", borderRadius: 14, padding: "14px 16px" }}>
-                <p style={{ fontSize: 14, fontWeight: 700, color: "var(--bm-text)", lineHeight: 1.45, margin: "0 0 8px" }}>
-                  Record a 3-min Loom. Send to 5 founders. Today.
-                </p>
-                <p style={{ fontSize: 10, color: "var(--bm-accent)", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.07em", margin: "0 0 8px" }}>
-                  Step 1: Edit script below → Step 2: Copy → Step 3: Send to 3+ people
-                </p>
-                <div style={{ background: "var(--bm-bg3)", borderRadius: 9, padding: "10px 12px", fontSize: 11, color: "var(--bm-text3)", fontStyle: "italic" }}>
-                  "Hey — I built a rough prototype for [problem]. Watch 3 mins and tell me what breaks?"
-                </div>
-              </div>
-            </div>
-            {/* Metrics */}
-            <div className="grid grid-cols-3 gap-2">
-              {[{ label: "Score", val: "81" }, { label: "Streak", val: "14d" }, { label: "Confidence", val: "4/5" }].map((m) => (
-                <div key={m.label} style={{ padding: "8px 10px", borderRadius: 9, background: "var(--bm-bg3)", border: "1px solid var(--bm-border)" }}>
-                  <span style={{ fontSize: 9, color: "var(--bm-text3)", display: "block", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 2 }}>Example {m.label.toLowerCase()}</span>
-                  <span style={{ fontSize: 16, fontWeight: 800, color: "var(--bm-text)" }}>{m.val}</span>
-                </div>
-              ))}
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
     </div>
   );
 }
 
 // ── Feature cards ─────────────────────────────────────────────────────────────
 const FEATURES = [
-  {
-    icon: Target,
-    title: "One move a day, with the reasoning",
-    desc: "Not a task list. One specific action chosen from your stage, your history and what you have been avoiding, plus a plain explanation of why it was chosen.",
-    badge: "Daily",
-    badgeColor: "var(--bm-accent)",
-  },
-  {
-    icon: Flame,
-    title: "Break My Startup, built on evidence",
-    desc: "Up to five specialist agents attack your idea, then every claim is labelled evidence, inference or hypothesis. Contradictions are flagged and the score comes as a range with the tests that would prove it wrong.",
-    badge: "Stress-test",
-    badgeColor: "var(--bm-red)",
-  },
-  {
-    icon: Brain,
-    title: "A memory that calls out patterns",
-    desc: "Every outcome and reflection builds a record of how you execute: where you move fast, where you stall, what you keep postponing. It tells you, before the pattern costs you a month.",
-    badge: "Memory",
-    badgeColor: "var(--bm-intel2)",
-  },
-  {
-    icon: Shield,
-    title: "Stages that need proof, not ticks",
-    desc: "You move from Idea to Validation to MVP by attaching real evidence: interviews, commitments, usage. A completed checklist alone does not level you up.",
-    badge: "Evidence gates",
-    badgeColor: "var(--bm-teal)",
-  },
-  {
-    icon: TrendingUp,
-    title: "Momentum you can trust",
-    desc: "A score that rises when you act and decays when you do not. Streaks count only real work, and a lapsed streak says so instead of flattering you.",
-    badge: "Honest by design",
-    badgeColor: "var(--bm-amber)",
-  },
-  {
-    icon: Sparkles,
-    title: "A coach that already knows your business",
-    desc: "Ask anything and get answers grounded in your project, your numbers and your history, not generic startup advice. When confidence drops it shifts to smaller, steadier steps.",
-    badge: "AI Coach",
-    badgeColor: "#A78BFA",
-  },
-];
+  { icon: Target, title: "A clear daily priority", desc: "One action, a reason to do it, and a first move you can actually take.", label: "Today" },
+  { icon: Brain, title: "Context that carries forward", desc: "Use your recorded goals, actions and outcomes to see what moved and what needs another test.", label: "Memory" },
+  { icon: Shield, title: "Progress backed by evidence", desc: "Keep assumptions, reported observations and verified evidence distinct. Interest is not a sale.", label: "Experiments" },
+  { icon: TrendingUp, title: "See what you have learned", desc: "Review recorded activity and momentum to notice patterns, not just accumulate checkmarks.", label: "Progress" },
+  { icon: Sparkles, title: "A coach for decisions", desc: "Bring a question about your project and use its context to work through the next move.", label: "AI Coach" },
+  { icon: Flame, title: "Challenge the idea", desc: "Use the stress-test to surface risks and decide what to investigate; an estimate is not proof.", label: "Break My Startup" },
+] as const;
 
 // ── Demo Modal ────────────────────────────────────────────────────────────────
 function DemoModal({ onClose }: { onClose: () => void }) {
@@ -803,186 +449,149 @@ interface BreakPublicResponse {
 // ── Break My Startup — a short hook; the stress test itself lives on /break ──
 function BreakMyStartupSection() {
   return (
-    <section className="html-section px-5 py-[60px] sm:px-8 sm:py-24" style={{ borderTop: subtleSectionBorder }}>
-      <div className="max-w-3xl mx-auto">
-        <motion.div initial={{ opacity: 0, y: 20, scale: 0.94 }} whileInView={{ opacity: 1, y: 0, scale: 1 }} viewport={{ once: true, margin: "-60px" }} transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }} className="flex flex-col gap-6">
-          <div>
-            <Badge variant="danger" dot className="mb-4">Stress-Test Your Idea, Free</Badge>
-            <h2 className="mb-3 text-3xl font-bold tracking-tight text-[var(--bm-text)] sm:text-4xl">
-              Find the one thing most likely to kill your startup
-            </h2>
-            <p className="text-base leading-relaxed text-[var(--bm-text2)] sm:text-lg">
-              Describe your idea. You get the risks that matter most and your first task, on the full Break My Startup page.
-            </p>
-          </div>
-          <form action="/break" method="get" className="ph-no-capture ph-mask flex flex-col gap-3">
-            <label htmlFor="landing-idea" className="sr-only">Describe your startup idea</label>
-            <textarea
-              id="landing-idea"
-              name="idea"
-              maxLength={600}
-              placeholder="Describe your startup idea: what you're building, who it's for, how you make money..."
-              className="bm-break-textarea ph-no-capture ph-ignore-input ph-mask h-44 w-full resize-none rounded-[var(--r-xl)] p-4 text-base outline-none transition-all duration-150 sm:h-36 sm:text-sm"
-              style={{ background: "var(--glass-bg-light)", border: "1px solid var(--glass-border)", color: "var(--bm-text)", fontFamily: "inherit", backdropFilter: "blur(8px)" }}
-            />
-            <Button type="submit" size="lg" className="w-full self-start sm:w-auto">
-              <AlertTriangle size={16} />
-              Break My Startup <ArrowRight size={16} />
-            </Button>
-          </form>
-        </motion.div>
-      </div>
-    </section>
+    <div className="min-w-0">
+      <h3 className="mb-2 text-xl font-semibold tracking-tight text-[var(--bm-text)]">Go deeper with Break My Startup</h3>
+      <p className="mb-5 text-sm leading-relaxed text-[var(--bm-text2)]">Open the full stress-test to explore risks and possible next tests. Available results depend on the information and analysis; hypotheses are not verified evidence.</p>
+      <form action="/break" method="get" className="ph-no-capture ph-mask flex flex-col gap-3">
+        <label htmlFor="landing-idea" className="text-sm font-medium text-[var(--bm-text)]">Describe your startup idea</label>
+        <textarea
+          id="landing-idea"
+          name="idea"
+          maxLength={600}
+          placeholder="What are you building, who is it for, and what problem are you solving?"
+          className="bm-break-textarea ph-no-capture ph-ignore-input ph-mask min-h-32 w-full resize-y rounded-xl border border-[var(--bm-border2)] bg-[var(--bm-bg2)] p-3 text-base text-[var(--bm-text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bm-accent-text)]"
+        />
+        <p className="m-0 text-xs leading-relaxed text-[var(--bm-text2)]">Your idea is sent to the stress-test page only when you submit this form.</p>
+        <Button type="submit" size="lg" className="w-full self-start sm:w-auto">
+          Break My Startup <ArrowRight size={16} aria-hidden="true" />
+        </Button>
+      </form>
+    </div>
   );
 }
 
-// ── Work — what BuildMind writes for you, so the hard part is only sending it ──
 const WORK_EXAMPLES = [
-  { label: "Interview kit", blurb: "Questions to ask, and a message to book people" },
-  { label: "Outreach messages", blurb: "Three tailored messages and a follow-up" },
-  { label: "WhatsApp message", blurb: "A natural first message, and a follow-up if they go quiet" },
-  { label: "Where to find people", blurb: "Real places and live conversations" },
-  { label: "Short survey", blurb: "Questions that reveal what people actually do" },
-  { label: "Objection answers", blurb: "What people will push back on, and honest replies" },
-];
-
+  { label: "Interview kit", blurb: "Questions and a draft invitation" },
+  { label: "Outreach", blurb: "Messages and follow-ups to tailor" },
+  { label: "Customer discovery", blurb: "Potential places and people to investigate" },
+  { label: "Survey", blurb: "Questions about actual behavior" },
+  { label: "Offer and objections", blurb: "Prepare a testable proposition and honest replies" },
+  { label: "Launch planning", blurb: "Organize actions and prepared work for the next milestone" },
+] as const;
 function WorkSection() {
   return (
-    <section className="px-5 py-[60px] sm:px-8 sm:py-24" style={{ borderTop: subtleSectionBorder }}>
-      <div className="max-w-3xl mx-auto">
-        <h2 className="mb-3 text-3xl font-bold tracking-tight text-[var(--bm-text)] sm:text-4xl">The messages are written. You send them.</h2>
-        <p className="mb-8 text-base leading-relaxed text-[var(--bm-text2)] sm:text-lg">
-          Work drafts what you need to talk to real people, from what you told BuildMind about your idea. You read it, change it and send it yourself. Nothing is sent for you.
-        </p>
-        <ul className="grid gap-x-8 gap-y-5 sm:grid-cols-2">
-          {WORK_EXAMPLES.map((w) => (
-            <li key={w.label}>
-              <p className="text-sm font-semibold text-[var(--bm-text)]">{w.label}</p>
-              <p className="text-sm leading-relaxed text-[var(--bm-text2)]">{w.blurb}</p>
-            </li>
-          ))}
-        </ul>
-        <Link href="/auth/login?tab=signup" className="mt-8 inline-block">
-          <Button size="md">Start free <ArrowRight size={14} /></Button>
-        </Link>
+    <section id="work" aria-labelledby="landing-work-title" className="relative z-[1] bg-[var(--bm-bg)] px-5 py-12 sm:px-8 sm:py-20">
+      <div className="mx-auto grid max-w-[1080px] min-w-0 items-start gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)] lg:gap-16">
+        <div>
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--bm-accent-text)]">Work</p>
+          <h2 id="landing-work-title" className="mb-3 text-[clamp(1.75rem,3.6vw,2.5rem)] font-semibold leading-tight tracking-tight text-[var(--bm-text)]">Start with something ready to use.</h2>
+          <p className="mb-6 text-base leading-relaxed text-[var(--bm-text2)]">Prepare the questions, messages and plans you need for your next move. Review, edit and send them yourself. BuildMind does not contact people on your behalf.</p>
+          <ul className="m-0 grid list-none gap-x-6 gap-y-4 p-0 min-[380px]:grid-cols-2">
+            {WORK_EXAMPLES.map(w=>(
+              <li key={w.label} className="min-w-0">
+                <p className="mb-0.5 text-sm font-semibold text-[var(--bm-text)]">{w.label}</p>
+                <p className="m-0 text-sm leading-relaxed text-[var(--bm-text2)]">{w.blurb}</p>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <figure className="m-0 min-w-0 rounded-2xl bg-[var(--bm-bg2)] p-5 sm:p-7" style={{border:"1px solid var(--bm-border)",boxShadow:"0 12px 32px rgba(0,0,0,.06)"}}>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[15px] font-semibold text-[var(--bm-text)]">Interview kit</span>
+            <span className="text-xs text-[var(--bm-text2)]">Illustrative draft</span>
+          </div>
+          <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-[var(--bm-accent-text)]">Ask about the last booking</p>
+          <ol className="m-0 list-decimal space-y-3 pl-5 text-[15px] leading-relaxed text-[var(--bm-text)]">
+            <li>How did you handle your last reservation?</li>
+            <li>Where did you record it, and who checked it?</li>
+            <li>What happened the last time a booking was missed?</li>
+          </ol>
+          <figcaption className="mt-5 text-xs leading-relaxed text-[var(--bm-text2)]">Sample questions, not a newly generated result. Edit a sample in the interactive demo before creating your account.</figcaption>
+          <Link href="/try" prefetch={false} className="mt-4 inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-[var(--bm-accent-text)] underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
+            Explore the sample <ArrowRight size={15} aria-hidden="true" />
+          </Link>
+        </figure>
       </div>
     </section>
   );
 }
 
-// ── Pricing section ───────────────────────────────────────────────────────────
 function PricingSection() {
   return (
-    <section className="html-section px-5 py-[60px] sm:px-8 sm:py-24" style={{ borderTop: subtleSectionBorder }}>
-      <div className="mx-auto max-w-[740px]">
-        <motion.div initial={{ opacity: 0, y: 12, scale: 0.94 }} whileInView={{ opacity: 1, y: 0, scale: 1 }} viewport={{ once: true }} className="mb-10 text-center">
-          <h2 className="mb-3 text-3xl font-bold tracking-tight text-[var(--bm-text)]">
-            Start free. Upgrade when it has earned it.
-          </h2>
-          <p className="text-[var(--bm-text3)] text-base">Free shows you the method. Builder is the full operating partner for a founder who is serious about shipping.</p>
-        </motion.div>
-
-        <div className="mt-12 grid grid-cols-1 gap-4 md:grid-cols-2">
-          {/* Free */}
-          <motion.div initial={{ opacity: 0, y: 12, scale: 0.94 }} whileInView={{ opacity: 1, y: 0, scale: 1 }} viewport={{ once: true }} transition={{ delay: 0.05 }}>
-            <div className="bm-glass bm-glass-hover" style={{ borderRadius: 20, padding: 28, display: "flex", flexDirection: "column", gap: 20, height: "100%" }}>
-              <div>
-                <div style={{ fontSize: 10, fontWeight: 700, color: "var(--bm-text3)", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 6 }}>Free</div>
-                <div style={{ fontSize: 32, fontWeight: 800, color: "var(--bm-text)", letterSpacing: "-0.03em" }}>$0</div>
-                <p className="text-sm text-[var(--bm-text3)] mt-2 leading-relaxed">
-                  See the next move BuildMind would give you — no commitment, no signup required for the stress-test.
-                </p>
-              </div>
-              <ul className="flex flex-col gap-3 flex-1">
-                {[
-                  "Morning Briefing — 3 days/week",
-                  "One stress-test per session (Break My Startup)",
-                  `${PLAN_LIMITS.free.actionsPerWeek} actions per week`,
-                  "3 AI messages per day",
-                  "Momentum Score (Level 1)",
-                  "1 project",
-                ].map((f) => (
-                  <li key={f} className="flex items-start gap-2 text-sm text-[var(--bm-text2)]">
-                    <ChevronRight size={14} className="shrink-0 mt-0.5" style={{ color: "var(--bm-text3)" }} />
-                    {f}
-                  </li>
-                ))}
-              </ul>
-              <Link href="/auth/login?tab=signup">
-                <Button variant="secondary" size="md" className="w-full html-btn-secondary">
-                  Start Free
-                </Button>
-              </Link>
-            </div>
-          </motion.div>
-
-          {/* Builder */}
-          <motion.div initial={{ opacity: 0, y: 12, scale: 0.94 }} whileInView={{ opacity: 1, y: 0, scale: 1 }} viewport={{ once: true }} transition={{ delay: 0.1 }}>
-            <div className="bm-pricing-featured" style={{ padding: 28, display: "flex", flexDirection: "column", gap: 20 }}>
-              <div>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
-                  <span style={{ fontSize: 10, fontWeight: 700, color: "#09090A", textTransform: "uppercase", letterSpacing: "0.08em", background: "var(--bm-accent)", padding: "3px 10px", borderRadius: 10 }}>Builder</span>
-                  <span style={{ fontSize: 10, color: "var(--bm-text3)" }}>Most popular</span>
-                </div>
-                <div style={{ fontSize: 32, fontWeight: 800, color: "var(--bm-text)", letterSpacing: "-0.03em" }}><Price kind="amount" /> <span style={{ fontSize: 14, fontWeight: 400, color: "var(--bm-text3)" }}>/month</span></div>
-                <p className="text-sm text-[var(--bm-text2)] mt-2 leading-relaxed">
-                  The full system: daily move with reasoning, evidence-based stress-tests, stage gates that ask for proof, and a coach that knows your business.
-                </p>
-              </div>
-              <ul className="flex flex-col gap-3 flex-1">
-                {[
-                  "A new daily move every day, with the reasoning",
-                  "Full Break My Startup: up to 5 agents (a step that fails is shown as partial), evidence labels, contradictions, falsification tests",
-                  "Evidence-gated stage progression",
-                  "Founder memory that spots your avoidance patterns",
-                  "AI Coach grounded in your project, up to 80 messages a day",
-                  "Full Momentum Score with decay warnings",
-                  "Recovery mode when confidence drops",
-                  "Weekly report and coach tips",
-                  "Unlimited projects",
-                ].map((f) => (
-                  <li key={f} className="flex items-start gap-2 text-sm text-[var(--bm-text)]">
-                    <ChevronRight size={14} className="shrink-0 mt-0.5" style={{ color: "var(--bm-text3)" }} />
-                    {f}
-                  </li>
-                ))}
-              </ul>
-              <Link href="/auth/login?tab=signup">
-                <Button size="md" className="w-full">
-                  Go Builder — <Price /> <ArrowRight size={14} />
-                </Button>
-              </Link>
-              <p style={{ fontSize: 11, color: "var(--bm-text4)", textAlign: "center" }}>
-                BuildMind notices what you avoid — and calls it out.
-              </p>
-            </div>
-          </motion.div>
+    <section id="pricing" aria-labelledby="landing-pricing-title" className="relative z-[1] bg-[var(--bm-bg)] px-5 py-12 sm:px-8 sm:py-20">
+      <div className="mx-auto max-w-[1080px]">
+        <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--bm-accent-text)]">Pricing</p>
+        <h2 id="landing-pricing-title" className="mb-3 text-[clamp(1.75rem,3.6vw,2.5rem)] font-semibold leading-tight tracking-tight text-[var(--bm-text)]">Start free. Upgrade when it helps.</h2>
+        <p className="mb-7 max-w-2xl text-base leading-relaxed text-[var(--bm-text2)]">Try the example without an account, or start a free workspace. Review the current plan limits, payment options and price before choosing an upgrade.</p>
+        <div className="grid min-w-0 gap-5 md:grid-cols-2 md:gap-6">
+          <article className="flex min-w-0 flex-col rounded-2xl bg-[var(--bm-bg2)] p-5 sm:p-7" style={{border:"1px solid var(--bm-border)"}}>
+            <h3 className="mb-2 text-lg font-semibold text-[var(--bm-text)]">Free</h3>
+            <p className="mb-2 text-4xl font-semibold tracking-tight text-[var(--bm-text)]">$0</p>
+            <p className="mb-5 text-sm leading-relaxed text-[var(--bm-text2)]">A place to begin with one project and learn the execution method.</p>
+            <ul className="m-0 flex flex-1 list-none flex-col gap-3 p-0 text-sm leading-relaxed text-[var(--bm-text2)]">
+              {[
+                `${PLAN_LIMITS.free.actionsPerWeek} actions per week`,
+                `${PLAN_LIMITS.free.aiMessagesPerDay} AI messages per day`,
+                `${PLAN_LIMITS.free.morningBriefingDaysPerWeek} briefing days per week`,
+                `${PLAN_LIMITS.free.maxProjects} project`,
+                "Basic Momentum Score",
+              ].map(f=><li key={f} className="flex items-start gap-2"><ChevronRight size={14} aria-hidden="true" className="mt-0.5 shrink-0 text-[var(--bm-accent-text)]" />{f}</li>)}
+            </ul>
+            <Link href="/auth/login?tab=signup" onClick={()=>track("landing_cta_click")} className="mt-7 inline-flex min-h-12 items-center justify-center rounded-md border border-[var(--bm-border2)] px-4 text-sm font-semibold text-[var(--bm-text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
+              Start free
+            </Link>
+          </article>
+          <article className="flex min-w-0 flex-col rounded-2xl bg-[var(--bm-accent-dim)] p-5 sm:p-7" style={{border:"1px solid var(--bm-accent-bd)"}}>
+            <h3 className="mb-2 text-lg font-semibold text-[var(--bm-text)]">Builder</h3>
+            <p className="mb-2 text-4xl font-semibold tracking-tight text-[var(--bm-text)]"><Price kind="amount" /> <span className="text-sm font-normal text-[var(--bm-text2)]">/ month</span></p>
+            <p className="mb-5 text-sm leading-relaxed text-[var(--bm-text2)]">For founders who want more frequent guidance, more project context and higher usage limits.</p>
+            <ul className="m-0 flex flex-1 list-none flex-col gap-3 p-0 text-sm leading-relaxed text-[var(--bm-text)]">
+              {[
+                "Daily briefing and next-action reasoning",
+                `Up to ${PLAN_LIMITS.builder.aiMessagesPerDay} AI messages per day; other usage limits apply`,
+                "Full stress-test and evidence-based guidance",
+                "Founder memory, progress and recovery guidance",
+                PLAN_LIMITS.builder.maxProjects===-1?"Multiple projects (no plan project limit)":`${PLAN_LIMITS.builder.maxProjects} projects`,
+              ].map(f=><li key={f} className="flex items-start gap-2"><ChevronRight size={14} aria-hidden="true" className="mt-0.5 shrink-0 text-[var(--bm-accent-text)]" />{f}</li>)}
+            </ul>
+            <Link href="/auth/login?tab=signup" onClick={()=>track("landing_cta_click")} className="mt-7 inline-flex min-h-12 items-center justify-center gap-2 rounded-md px-4 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2" style={{background:"var(--bm-accent)",color:"var(--bm-on-accent)"}}>
+              Get started <ArrowRight size={15} aria-hidden="true" />
+            </Link>
+          </article>
         </div>
+        <p className="mt-4 max-w-3xl text-sm leading-relaxed text-[var(--bm-text2)]">The price displayed is a monthly plan reference. Check <Link href="/pricing" prefetch={false} className="font-semibold text-[var(--bm-accent-text)] underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">current pricing and supported payment options</Link> before you upgrade. Starting a workspace is not a paid checkout.</p>
       </div>
+    </section>
+  );
+}
 
-      {/* Founders already building — real week-one users */}
-      <div className="mt-14 border-t pt-12" style={{ borderColor: "var(--bm-border)" }}>
-        <p className="text-[11px] font-bold uppercase tracking-widest mb-2" style={{ color: "var(--bm-text3)" }}>What early testers say</p>
-        {/* FIX (checklist item): was "What founders say," presenting these
-            three as independent early adopters with no distinction from
-            strangers who found and chose the product. In reality they're
-            close friends and family who tried it as a favor — real
-            feedback, real people, but a different kind of evidence than
-            independent traction, and worth being upfront about rather than
-            letting the framing imply otherwise. Costs nothing to say
-            plainly and reads as more credible, not less. */}
-        <p className="text-[12px] mb-8" style={{ color: "var(--bm-text4)" }}>Early feedback from friends and family who tried an early build.</p>
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-          {[
-            { quote: "BuildMind helped me move from scattered ideas to a focused daily execution rhythm.", name: "Julius Abbey" },
-            { quote: "The milestones made the next step obvious, so I spent less time guessing and more time shipping.", name: "Israel Akortia" },
-            { quote: "It feels like having a calm operator beside me, keeping the work practical and measurable.", name: "Samuel Bempong" },
-          ].map((t) => (
-            <blockquote key={t.name} className="m-0 rounded-[var(--r-xl)] p-5" style={{ background: "var(--bm-bg2)", border: "1px solid var(--bm-border2)" }}>
-              <p className="text-sm font-medium leading-relaxed text-[var(--bm-text)]">"{t.quote}"</p>
-              <footer className="mt-5 text-xs font-semibold text-[var(--bm-text3)]">{t.name}</footer>
-            </blockquote>
-          ))}
+function EarlyFeedback() {
+  return (
+    <section aria-labelledby="landing-feedback-title" className="relative z-[1] bg-[var(--bm-bg)] px-5 py-12 sm:px-8 sm:py-20">
+      <div className="mx-auto max-w-[1080px]">
+        <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--bm-accent-text)]">Early feedback</p>
+        <h2 id="landing-feedback-title" className="mb-6 text-[clamp(1.75rem,3.6vw,2.5rem)] font-semibold leading-tight tracking-tight text-[var(--bm-text)]">What people who tried it told us.</h2>
+        <figure className="m-0 max-w-4xl">
+          <blockquote className="m-0 text-xl font-medium leading-relaxed tracking-tight text-[var(--bm-text)] sm:text-2xl">
+            &ldquo;BuildMind is a highly encouraging platform, and highly useful for founders. The way it replied didn&rsquo;t sound rigid or programmed. It spoke like it knew the vision and the value of my product.&rdquo;
+          </blockquote>
+          <figcaption className="mt-4 text-sm leading-relaxed text-[var(--bm-text2)]">Chinaza Success Joseph, Founder of Chixus</figcaption>
+        </figure>
+        <div className="mt-10">
+          <h3 className="mb-2 text-[15px] font-semibold text-[var(--bm-text)]">Feedback from friends and family</h3>
+          <p className="mb-5 max-w-2xl text-sm leading-relaxed text-[var(--bm-text2)]">They tried an early build as a favor. These comments are feedback, not independent traction or verified business results.</p>
+          <div className="grid min-w-0 gap-6 lg:grid-cols-3">
+            {[
+              { quote: "BuildMind helped me move from scattered ideas to a focused daily execution rhythm.", name: "Julius Abbey" },
+              { quote: "The milestones made the next step obvious, so I spent less time guessing and more time shipping.", name: "Israel Akortia" },
+              { quote: "It feels like having a calm operator beside me, keeping the work practical and measurable.", name: "Samuel Bempong" },
+            ].map(t=>(
+              <blockquote key={t.name} className="m-0 min-w-0">
+                <p className="m-0 text-[15px] leading-relaxed text-[var(--bm-text)]">&ldquo;{t.quote}&rdquo;</p>
+                <footer className="mt-3 text-xs font-medium text-[var(--bm-text2)]">{t.name}</footer>
+              </blockquote>
+            ))}
+          </div>
         </div>
       </div>
     </section>
@@ -2255,9 +1864,9 @@ export default function LandingPageClient() {
 
       {/* Hero: show a representative Today output and the no-account path before
           any lower-page social proof, animation or optional walkthrough. */}
-      <section aria-labelledby="landing-hero-title" className="html-section px-3 pb-10 pt-4 max-[359px]:px-2 max-[359px]:pt-3 sm:px-8 sm:pb-14 sm:pt-10 lg:px-12">
-        <div className="bm-hero-window mx-auto w-full max-w-[1200px] p-4 max-[359px]:p-3 sm:p-8 lg:p-10">
-          <div className="bm-hero-window-glow-line" />
+      <section aria-labelledby="landing-hero-title" className="html-section px-4 pb-6 pt-5 max-[359px]:px-3 max-[359px]:pt-4 sm:px-8 sm:pb-14 sm:pt-10 lg:px-12">
+        <div className="bm-hero-window mx-auto w-full max-w-[1200px] p-1 max-sm:!rounded-none max-sm:!border-0 max-sm:!bg-none max-sm:!bg-transparent max-sm:!shadow-none max-sm:!backdrop-blur-none sm:p-8 lg:p-10">
+          <div className="bm-hero-window-glow-line hidden sm:block" />
           <div className="relative z-[3] grid w-full min-w-0 items-center gap-5 max-[359px]:gap-3 sm:gap-7 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:gap-10">
             {/* SSR-first: no opacity/visibility gates, no API-dependent text. */}
             <div className="flex min-w-0 flex-col gap-3 sm:gap-5">
@@ -2294,7 +1903,7 @@ export default function LandingPageClient() {
 
             <LandingProductProof />
 
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-3 border-t border-[var(--bm-border)] pt-4 text-sm text-[var(--bm-text2)] lg:col-span-2">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-3 pt-3 text-sm text-[var(--bm-text2)] sm:border-t sm:border-[var(--bm-border)] sm:pt-4 lg:col-span-2">
               <Link href="/break" className="underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">Free startup stress-test</Link>
               <button type="button" onClick={() => { track("demo_play"); setDemoOpen(true); }} className="inline-flex items-center gap-2 underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
                 <Play size={13} aria-hidden="true" /> Watch the 30-second demo
@@ -2302,204 +1911,84 @@ export default function LandingPageClient() {
             </div>
           </div>
         </div>
-        <p className="mx-auto mt-4 max-w-[1200px] text-center text-xs leading-relaxed text-[var(--bm-text3)]">
+        <p className="mx-auto mt-5 max-w-[1200px] text-center text-xs leading-relaxed text-[var(--bm-text2)]">
           Early access. Built by a solo founder in Ghana, with real founders shaping what comes next.
         </p>
       </section>
 
-      {/* How it works: what you give it, what it does, what you do. Only things that exist today. */}
-      <section aria-labelledby="how-it-works-title" className="px-5 py-12 sm:px-8 sm:py-16" style={{ borderTop: subtleSectionBorder }}>
+      {/* A single illustrative founder journey: context, action, reflection, adaptation. */}
+      <section id="how" aria-labelledby="landing-how-title" className="relative z-[1] bg-[var(--bm-bg)] px-5 py-12 sm:px-8 sm:py-20">
         <div className="mx-auto max-w-[1080px]">
-          <h2 id="how-it-works-title" className="mb-2 text-2xl font-bold tracking-tight text-[var(--bm-text)] sm:text-3xl">How BuildMind works</h2>
-          <p className="mb-8 max-w-2xl text-[15px] leading-relaxed text-[var(--bm-text2)]">You give it what you know. It works out the next step and shows why. You decide what to do and do it yourself.</p>
-          <ol className="m-0 grid list-none gap-4 p-0 md:grid-cols-3">
-            {[
-              { n: "1", title: "You provide", lead: "What you type in", items: ["Your idea, your stage and your goals", "A short daily check-in: what you did and what you skipped", "What happened when you reached out: replies, interest, payments", "Optional: connect GitHub, Notion or Linear so it can see activity there"] },
-              { n: "2", title: "BuildMind helps you decide", lead: "What it works out", items: ["One action for today, with the reasons", "What is checked, what you reported and what is only an assumption", "A stress-test of your idea that says where the evidence is thin"] },
-              { n: "3", title: "You take action", lead: "What you do next", items: ["Read the drafts, change them and send them yourself. Nothing is sent for you", "Record what happened. Interest is not counted as a sale", "The next step follows from what you recorded"] },
-            ].map((c) => (
-              <li key={c.n} className="rounded-2xl p-5" style={{ border: "1px solid var(--bm-border)", background: "var(--bm-bg2)" }}>
-                <div className="mb-1 text-[12px] text-[var(--bm-text3)]">Step {c.n}</div>
-                <h3 className="mb-1 text-[17px] font-semibold text-[var(--bm-text)]">{c.title}</h3>
-                <p className="mb-3 text-[13px] text-[var(--bm-text3)]">{c.lead}</p>
-                <ul className="m-0 flex list-disc flex-col gap-2 pl-5 text-[14px] leading-[1.55] text-[var(--bm-text2)]">
-                  {c.items.map((it) => <li key={it}>{it}</li>)}
-                </ul>
-              </li>
-            ))}
-          </ol>
-          <p className="mt-5 max-w-2xl text-[13px] leading-relaxed text-[var(--bm-text3)]">BuildMind only knows what you enter or connect. It does not watch your screen or guess what you did, and it does not message anyone for you.</p>
-        </div>
-      </section>
-
-      {/* A real founder's words, used with his permission */}
-      <section aria-label="What a founder said" className="px-5 py-10 sm:px-8 sm:py-14" style={{ borderTop: subtleSectionBorder }}>
-        <figure className="mx-auto max-w-[680px] text-center">
-          <blockquote className="text-[18px] leading-[1.6] text-[var(--bm-text)] sm:text-[21px]">
-            &ldquo;BuildMind is a highly encouraging platform, and highly useful for founders. The way it replied didn&rsquo;t sound rigid or programmed. It spoke like it knew the vision and the value of my product.&rdquo;
-          </blockquote>
-          <figcaption className="mt-4 text-[14px] text-[var(--bm-text3)]">
-            Chinaza Success Joseph, Founder of Chixus
-          </figcaption>
-        </figure>
-      </section>
-
-      <section id="how" className="html-section px-5 py-[60px] sm:px-8 sm:py-24" style={{ borderTop: subtleSectionBorder }}>
-        <div className="mx-auto max-w-[1100px]">
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--bm-accent-text)]">How BuildMind works</p>
+          <h2 id="landing-how-title" className="mb-3 text-[clamp(1.75rem,3.6vw,2.5rem)] font-semibold leading-tight tracking-tight text-[var(--bm-text)]">Turn uncertainty into the next decision.</h2>
+          <p className="mb-7 max-w-2xl text-base leading-relaxed text-[var(--bm-text2)]">Give BuildMind your goal and current stage, act on a recommendation, then record what happened. Your own context and evidence guide the next move.</p>
           <DayTimeline />
+          <p className="mt-5 max-w-3xl text-sm leading-relaxed text-[var(--bm-text2)]">BuildMind uses what you enter or choose to connect. It does not watch your screen, send messages for you, or guess that work is complete.</p>
         </div>
       </section>
-
-      {/* Existing idea-analysis entry, not the adaptive Today/Reflect journey */}
-      <section className="html-section px-5 py-[60px] sm:px-8 sm:py-24" style={{ borderTop: subtleSectionBorder }}>
-        <div className="max-w-3xl mx-auto">
-          <motion.div initial={{ opacity: 0, y: 12, scale: 0.94 }} whileInView={{ opacity: 1, y: 0, scale: 1 }} viewport={{ once: true }} className="mb-8">
-            <Badge variant="info" dot className="mb-4">Explore a free example — no account needed</Badge>
-            <h2 className="text-3xl font-bold tracking-tight text-[var(--bm-text)] mb-3">
-              See how an idea becomes a next step
-            </h2>
-            <p className="text-[var(--bm-text2)] text-base leading-relaxed">
-              Enter an idea for a wording-only preview or an available stress-test. The sequence is illustrative, not a record of agents, prior check-ins or completed work. This analyzes the idea you enter; it does not adapt to an outcome you record.
-            </p>
-          </motion.div>
-          <motion.div initial={{ opacity: 0, y: 10, scale: 0.94 }} whileInView={{ opacity: 1, y: 0, scale: 1 }} viewport={{ once: true }} transition={{ delay: 0.1 }}>
-            <ReflexionPipelineDemo />
-          </motion.div>
-        </div>
-      </section>
-
-      {/* Feature Grid */}
-      <section id="features" className="html-section px-5 py-[60px] sm:px-8 sm:py-24" style={{ borderTop: subtleSectionBorder }}>
-        <div className="mx-auto max-w-[1100px]">
-          <motion.div initial={{ opacity: 0, y: 12, scale: 0.94 }} whileInView={{ opacity: 1, y: 0, scale: 1 }} viewport={{ once: true }} className="mb-10 text-left sm:mb-14 sm:text-center">
-            <h2 className="mb-3 text-3xl font-bold tracking-tight sm:text-3xl">
-              Built for the founder who is alone with every decision.
-            </h2>
-            <p className="text-base leading-relaxed text-[var(--bm-text2)]">
-              No co-founder to push back, no advisor on call. BuildMind is the part of a good team you were missing: it remembers, it challenges you, and it asks for proof.
-            </p>
-          </motion.div>
-
-          <div
-            className="mt-14 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3"
-            style={{ gap: 12 }}
-          >
-            {FEATURES.map((f, i) => {
-              const Icon = f.icon;
-              return (
-                <motion.div
-                  key={f.title}
-                  initial={{ opacity: 0, y: 16, scale: 0.97 }}
-                  whileInView={{ opacity: 1, y: 0, scale: 1 }}
-                  viewport={{ once: true, margin: "-40px" }}
-                  transition={{ delay: i * 0.07, duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-                  whileHover={{ y: -4, transition: { duration: 0.2 } }}
-                  className="bm-glass bm-glass-hover"
-                  style={{ borderRadius: 16, padding: "24px", display: "flex", flexDirection: "column", gap: 12 }}
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="bm-feature-icon-wrap">
-                      <Icon size={20} />
-                    </div>
-                      <span style={{ fontSize: 9, fontWeight: 700, color: f.badgeColor, background: f.badgeColor + "18", border: `1px solid ${f.badgeColor}40`, padding: "2px 8px", borderRadius: 10, textTransform: "uppercase", letterSpacing: "0.06em", backdropFilter: "blur(4px)" }}>
-                        {f.badge}
-                      </span>
-                    </div>
-                    <h3 style={{ fontSize: 13, fontWeight: 600, letterSpacing: "-0.01em", color: "var(--bm-text)", margin: 0 }}>{f.title}</h3>
-                    <p style={{ fontSize: 12, lineHeight: 1.65, color: "var(--bm-text3)", margin: 0 }}>{f.desc}</p>
-                </motion.div>
-              );
-            })}
-          </div>
-        </div>
-      </section>
-
-      {/* Who it is for + what changes — premium, founder-specific */}
-      <section className="html-section px-5 py-[60px] sm:px-8 sm:py-24" style={{ borderTop: subtleSectionBorder }}>
-        <div className="mx-auto grid max-w-[1100px] gap-10 md:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] md:gap-16">
-          <motion.div initial={{ opacity: 0, y: 12 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }}>
-            <h2 className="text-3xl font-bold leading-tight tracking-tight text-[var(--bm-text)] sm:text-4xl">
-              Most founders do not fail from a bad idea. They fail from drifting.
-            </h2>
-            <p className="mt-4 text-base leading-relaxed text-[var(--bm-text2)]">
-              Weeks go into research, design and tooling while the one conversation that would settle everything keeps getting postponed. BuildMind exists to close that gap.
-            </p>
-            <Link href="/auth/login?tab=signup" className="mt-6 inline-block">
-              <Button size="md">Start free <ArrowRight size={14} /></Button>
-            </Link>
-          </motion.div>
-          <div className="flex flex-col divide-y" style={{ borderColor: "var(--bm-border)" }}>
-            {[
-              { before: "A to-do list that grows faster than you can clear it", after: "One action today, chosen for your stage and explained" },
-              { before: "Advice from tools that forget you after every chat", after: "A memory of what you shipped, avoided and learned" },
-              { before: "An idea that feels right because nobody has pushed back", after: "A stress-test that shows its evidence, and where it disagrees with itself" },
-              { before: "Moving to the next stage because the checklist is done", after: "Moving on because real customers gave you proof" },
-            ].map((row) => (
-              <div key={row.after} className="grid gap-1 py-5 first:pt-0 sm:grid-cols-2 sm:gap-6">
-                <p className="text-sm leading-relaxed text-[var(--bm-text4)] line-through decoration-[var(--bm-border2)]">{row.before}</p>
-                <p className="text-sm font-medium leading-relaxed text-[var(--bm-text)]">{row.after}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* Break My Startup — interactive hook, no login needed */}
-      <div id="break"><BreakMyStartupSection /></div>
 
       <WorkSection />
 
-      {/* §4 Pricing + Testimonials */}
-      <div id="pricing"><PricingSection /></div>
-
-      {/* Final CTA */}
-      <section
-        className="relative overflow-hidden px-5 py-[60px] text-center sm:px-8 sm:py-24"
-        style={{ borderTop: "1px solid var(--bm-border)" }}
-      >
-        <div
-          aria-hidden
-          className="bm-cta-section-bg pointer-events-none"
-        />
-        <motion.div
-          initial={{ opacity: 0, y: 12, scale: 0.94 }}
-          whileInView={{ opacity: 1, y: 0, scale: 1 }}
-          viewport={{ once: true }}
-          transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
-          className="relative z-[1] mx-auto max-w-[560px]"
-        >
-          <h2
-            className="font-display italic text-[clamp(2rem,4vw,3.2rem)] font-bold leading-[1.1] tracking-tight text-[var(--bm-text)]"
-            style={{ marginBottom: 16 }}
-          >
-            Build the thing
-            <br />
-            that is actually true.
-          </h2>
-          <p className="mx-auto mb-8 text-[15px] leading-[1.65] text-[var(--bm-text2)]">
-            Your first move is waiting. Free to start, and your stress-test shows its evidence.
-          </p>
-          <div className="flex flex-wrap justify-center gap-3">
-            <Link href="/auth/login?tab=signup">
-              <button
-                className="bm-cta-primary inline-flex h-[46px] items-center gap-1.5 rounded-[var(--r-xl)] px-7 text-[15px] font-semibold transition-all hover:brightness-108 active:scale-95"
-                style={{ background: "var(--grad-primary)", color: "#0C0C0D" }}
-              >
-                Start free <ArrowRight size={16} />
-              </button>
-            </Link>
+      {/* Useful product capabilities, grouped by founder jobs rather than a wall of badges. */}
+      <section id="features" aria-labelledby="landing-features-title" className="relative z-[1] bg-[var(--bm-bg)] px-5 py-12 sm:px-8 sm:py-20">
+        <div className="mx-auto max-w-[1080px]">
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--bm-accent-text)]">One workspace, practical tools</p>
+          <h2 id="landing-features-title" className="mb-3 text-[clamp(1.75rem,3.6vw,2.5rem)] font-semibold leading-tight tracking-tight text-[var(--bm-text)]">Less scattered work. More evidence.</h2>
+          <p className="mb-8 max-w-2xl text-base leading-relaxed text-[var(--bm-text2)]">Keep the next action, conversations, experiments and what you learned together. The goal is informed action, not a longer to-do list.</p>
+          <div className="grid min-w-0 gap-x-9 gap-y-7 sm:grid-cols-2 lg:grid-cols-3">
+            {FEATURES.map(({icon:Icon,title,desc,label})=>(
+              <article key={title} className="min-w-0">
+                <Icon size={21} aria-hidden="true" className="mb-3 text-[var(--bm-accent-text)]" />
+                <p className="mb-1 text-xs font-medium text-[var(--bm-text2)]">{label}</p>
+                <h3 className="mb-1.5 text-[17px] font-semibold leading-snug tracking-tight text-[var(--bm-text)]">{title}</h3>
+                <p className="m-0 text-[15px] leading-relaxed text-[var(--bm-text2)]">{desc}</p>
+              </article>
+            ))}
           </div>
-        </motion.div>
+        </div>
+      </section>
+
+      {/* Preserve both existing stress-test entry points. The fixed sequence is illustrative, not the adaptive loop. */}
+      <section id="break" aria-labelledby="landing-break-title" className="relative z-[1] bg-[var(--bm-bg)] px-5 py-12 sm:px-8 sm:py-20">
+        <div className="mx-auto max-w-[1080px]">
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--bm-accent-text)]">Pressure-test the idea</p>
+          <h2 id="landing-break-title" className="mb-3 text-[clamp(1.75rem,3.6vw,2.5rem)] font-semibold leading-tight tracking-tight text-[var(--bm-text)]">Find the assumption worth testing.</h2>
+          <p className="mb-7 max-w-3xl text-base leading-relaxed text-[var(--bm-text2)]">Try an idea preview here, or open the full stress-test. The illustrated sequence is not a live record of agents, past check-ins or completed work; this tool analyzes the idea you enter, rather than adapting to an outcome you record.</p>
+          <div className="grid min-w-0 items-start gap-9 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)] lg:gap-14">
+            <div className="min-w-0"><ReflexionPipelineDemo /></div>
+            <BreakMyStartupSection />
+          </div>
+        </div>
+      </section>
+
+      <EarlyFeedback />
+      <PricingSection />
+
+      {/* A small final invitation, not a second hero or a purchase gate. */}
+      <section aria-labelledby="landing-final-title" className="relative z-[1] bg-[var(--bm-bg)] px-5 py-12 sm:px-8 sm:py-20">
+        <div className="mx-auto max-w-[760px] text-center">
+          <h2 id="landing-final-title" className="font-display italic text-[clamp(2rem,4vw,3rem)] font-bold leading-[1.1] tracking-tight text-[var(--bm-text)]">Make the next decision count.</h2>
+          <p className="mx-auto mb-6 mt-4 max-w-xl text-[15px] leading-relaxed text-[var(--bm-text2)]">Explore an example now, or start a workspace when you are ready to work on your own startup.</p>
+          <div className="flex flex-wrap justify-center gap-3">
+            <Link href="/try" className="inline-flex min-h-12 items-center justify-center gap-2 rounded-md px-5 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2" style={{background:"var(--bm-accent)",color:"var(--bm-on-accent)"}}>Try interactive demo <ArrowRight size={15} aria-hidden="true" /></Link>
+            <Link href="/auth/login?tab=signup" onClick={()=>track("landing_cta_click")} className="inline-flex min-h-12 items-center justify-center rounded-md border border-[var(--bm-border2)] px-5 text-sm font-semibold text-[var(--bm-text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">Start free</Link>
+          </div>
+        </div>
       </section>
 
       {/* Footer */}
-      <footer className="py-10 px-6 text-center text-xs" style={{ borderTop: subtleSectionBorder, color: "var(--bm-text3)", background: theme === "light" ? "rgba(255,252,246,0.6)" : "rgba(9,9,10,0.6)", backdropFilter: "blur(8px)" }}>
-        <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: "6px 20px", marginBottom: 16 }}>
-          <a href="/founder-execution-intelligence" style={{ color: "var(--bm-text3)", textDecoration: "none" }}>Founder Execution Intelligence</a>
-          <a href="/founder-drift" style={{ color: "var(--bm-text3)", textDecoration: "none" }}>Founder Drift</a>
-          <a href="/execution-memory" style={{ color: "var(--bm-text3)", textDecoration: "none" }}>Execution Memory</a>
-          <a href="/startup-cognitive-load" style={{ color: "var(--bm-text3)", textDecoration: "none" }}>Startup Cognitive Load</a>
-        </div>
+      <footer className="relative z-[1] bg-[var(--bm-bg)] px-5 py-10 text-center text-sm text-[var(--bm-text2)] sm:px-8 sm:py-12">
+        <div className="mx-auto max-w-[1080px]">
+        <p className="mb-3 font-semibold text-[var(--bm-text)]">BuildMind</p>
+        <p className="mb-5 text-sm leading-relaxed text-[var(--bm-text2)]">Built for founders taking the next honest step.</p>
+        <nav aria-label="BuildMind resources" className="mb-5 flex flex-wrap justify-center gap-x-4 gap-y-3 text-sm">
+          <a href="/founder-execution-intelligence" style={{ color: "var(--bm-text2)" }}>Founder Execution Intelligence</a>
+          <a href="/founder-drift" style={{ color: "var(--bm-text2)" }}>Founder Drift</a>
+          <a href="/execution-memory" style={{ color: "var(--bm-text2)" }}>Execution Memory</a>
+          <a href="/startup-cognitive-load" style={{ color: "var(--bm-text2)" }}>Startup Cognitive Load</a>
+          <a href="/legal/privacy" className="text-[var(--bm-text2)]">Privacy</a>
+          <a href="/legal/terms" className="text-[var(--bm-text2)]">Terms</a>
+        </nav>
         <nav aria-label="BuildMind social media" className="mb-3 flex flex-wrap items-center justify-center gap-x-2">
           {/* Brand icon paths: Font Awesome Free 7.3.1 by Fonticons, Inc. (https://fontawesome.com), CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). */}
           {[
@@ -2523,7 +2012,8 @@ export default function LandingPageClient() {
             </a>
           ))}
         </nav>
-        © {new Date().getFullYear()} BuildMind. Built for founders who ship.
+        <p className="mt-3 text-xs text-[var(--bm-text2)]">© {new Date().getFullYear()} BuildMind.</p>
+        </div>
       </footer>
 
       {demoOpen && <DemoModal onClose={() => setDemoOpen(false)} />}
