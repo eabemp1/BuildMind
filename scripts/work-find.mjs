@@ -29,6 +29,7 @@ async function check(width, height) {
     outcome:i >= 33 ? "reply" : null, updated_at:new Date().toISOString()
   }));
   items[1] = {...items[1], id:"prep:"+id(1), source:"prep", task:"Prepare a launch", title:"Launch notes"};
+  items[34].kind = "evidence_test";
   const reads = [];
   let listMode = "ready";
   const see = text => page.getByText(text,{exact:false}).first().waitFor();
@@ -56,6 +57,7 @@ async function check(width, height) {
         return route.fulfill({json:{ok:true,items:listMode==="empty"?[]:items,project}});
       }
       reads.push(key);
+      if (key===id(34) && reads.length===2) return route.fulfill({json:{ok:true,projectName:"Cedar",item:{...items[34],payload:{title:"Checkout interviews",variants:[{text:"Which payment step took the longest?"}]}}}});
       return route.fulfill({status:404,json:{ok:false,error:"Saved example unavailable"}});
     }
     return route.continue();
@@ -112,11 +114,22 @@ async function check(width, height) {
     await row.press("Enter");
     await page.getByText("Saved example unavailable").waitFor();
     assert.deepEqual(reads,[id(34)]);
+    await row.press("Enter");
+    await see("Which payment step took the longest?");
+    await shot("reopened");
+    await button("Back to Work").press("Enter");
+    await page.waitForFunction(()=>document.activeElement?.textContent?.includes("Checkout interviews"));
+    assert.equal(await library.getAttribute("aria-selected"),"true");
+    assert.equal(await field("Search saved work").inputValue(),"checkout");
+    assert.equal(await field("Saved project").inputValue(),id(111));
+    assert.equal(await field("Recorded result").inputValue(),"reply");
+    await page.getByText("1 of 35 loaded").waitFor();
     await field("Search saved work").fill("unrelated");
     await page.getByText("No matching saved work").waitFor();
     await button("Clear filters").click();
     await warnAndCancel();
-    assert.deepEqual(reads,[id(34)]);
+    assert.deepEqual(reads,[id(34),id(34)]);
+    console.log("PASS",width,"missing draft recovery, successful open, Back restores filters and keyboard focus");
     listMode="error";
     await page.reload({waitUntil:"domcontentloaded",timeout:60000});
     await button("Retry").waitFor();

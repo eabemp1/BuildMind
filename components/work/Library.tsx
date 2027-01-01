@@ -15,7 +15,7 @@ function toolLabel(row: LibraryRow) {
 
 const filterStyle = { ...input, fontSize: 16, flex: "1 1 145px", minWidth: 0, minHeight: 44 };
 
-export default function Library({ rows, setup, state = "ready", onRetry, onOpen }: { rows: LibraryRow[]; setup: boolean; state?: "loading" | "ready" | "error"; onRetry?: () => void; onOpen: (id: string, row?: LibraryRow) => void }) {
+export default function Library({ rows, setup, state = "ready", onRetry, onOpen }: { rows: LibraryRow[]; setup: boolean; state?: "loading" | "ready" | "error"; onRetry?: () => void; onOpen: (id: string, row: LibraryRow, origin: HTMLButtonElement) => void }) {
   const [filters, setFilters] = React.useState(false);
   const [all, setAll] = React.useState(false);
   const [query, setQuery] = React.useState("");
@@ -46,7 +46,7 @@ export default function Library({ rows, setup, state = "ready", onRetry, onOpen 
         {state === "error" && onRetry && <button type="button" onClick={onRetry} className="wk-btn bm-readable-control" style={{ ...muted, marginTop: 8, border: "1px solid var(--bm-border2)", borderRadius: 8, padding: "8px 14px", background: "transparent", cursor: "pointer" }}>Retry library</button>}
         {rows.length > 0 && <p style={{ ...muted, marginTop: notice ? 8 : 0 }}>Newest first · Results are self-reported.</p>}
         {!!rows.length && <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10 }} onChange={() => setAll(false)}>
-          <input className="wk-search" type="search" aria-label="Search saved work" placeholder="Search by title, task or tool" value={query} onChange={e => setQuery(e.target.value)} style={{ ...input, fontSize: 16, minWidth: 0 }} />
+          <input className="wk-search" type="search" aria-label="Search saved work" placeholder="Search saved work" value={query} onChange={e => setQuery(e.target.value)} style={{ ...input, fontSize: 16, minWidth: 0 }} />
           <button type="button" style={btn()} className="wk-btn" aria-expanded={filters} aria-controls="saved-filters" onClick={() => setFilters(!filters)}>Filters{(project || status || result) && " · " + [project,status,result].filter(Boolean).length}</button>
           <div id="saved-filters" hidden={!filters} className="wd-choices">
           <select className="wk-search" aria-label="Saved project" style={filterStyle} value={project} onChange={e => setProject(e.target.value)}>
@@ -71,7 +71,7 @@ export default function Library({ rows, setup, state = "ready", onRetry, onOpen 
       </div>
       <div className="wd-items">
       {shown.map((r) => (
-        <button key={r.id} type="button" className="wk-row" onClick={() => onOpen(r.id, r)}>
+        <button key={r.id} type="button" className="wk-row" onClick={event => onOpen(r.id, r, event.currentTarget)}>
           <span style={{ minWidth: 0 }}>
             <span style={{ display: "block", fontSize: "var(--text-md)", fontWeight: 600, color: "var(--bm-text)", overflowWrap: "anywhere" }}>{r.title}</span>
             {r.source === "prep" && <span style={muted}>Prepared plan · May regenerate</span>}

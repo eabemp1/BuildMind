@@ -40,6 +40,8 @@ export default function WorkApp({ missionPreview = false, outcomePilotEnabled = 
   const projectId = useActiveProjectId();
   const [tab, setTab] = React.useState<"new" | "library" | "missions">(missionPreview ? "missions" : "new");
   const [found, setFound] = React.useState<CatalogEntry>();
+  // Keep the current search and return to its row after reading a saved item.
+  const libraryOrigin = React.useRef<HTMLButtonElement | null>(null);
   const foundTitle = React.useRef<HTMLHeadingElement>(null);
   const [view, setView] = React.useState<View>({ name: "catalog" });
   const [rows, setRows] = React.useState<LibraryRow[]>([]);
@@ -207,6 +209,10 @@ export default function WorkApp({ missionPreview = false, outcomePilotEnabled = 
     if (openVersion.current !== version || getActiveProjectId() !== selected) return;
     if (!r.ok || r.data?.item?.id?.toLowerCase() !== id.toLowerCase()) { setError(r.error ?? "Could not open that."); return; }
     const { item, projectName } = r.data;
+    if (item.kind !== "evidence_test" && !SPEC_BY_ID[item.kind]) {
+      setError("This saved format is unavailable. Choose another item.");
+      return;
+    }
     // The same private artifact opens from a receipt or the all-project Library.
     // Opening an evidence draft does not switch the founder's current project.
     if (item.kind !== "evidence_test" && row && item.project_id && item.project_id !== selected) setActiveProjectId(item.project_id);
@@ -239,6 +245,11 @@ export default function WorkApp({ missionPreview = false, outcomePilotEnabled = 
     openVersion.current++;
     if ((view.name === "existing" || view.name === "interview") && view.fromToday) { try { window.history.replaceState(null, "", "/work"); } catch { /* ignore */ } }
     setView({ name: "catalog" }); setError(""); void load();
+    const origin = libraryOrigin.current;
+    libraryOrigin.current = null;
+    if (origin) requestAnimationFrame(() => {
+      if (origin.isConnected && !origin.closest("[hidden]")) origin.focus();
+    });
   };
 
   if (accountBlocked) return <div role="status" style={{ ...muted, padding: 24 }}>Your account session changed or could not be verified. Reload Work to continue.</div>;
@@ -308,10 +319,10 @@ export default function WorkApp({ missionPreview = false, outcomePilotEnabled = 
           recent={rows.slice(0, 3)} onOpenItem={row => void openItem(row.id, row)}
           extras={<><Link href="/work/conversations" className="wk-row">Track customer conversations <span aria-hidden>→</span></Link><VoiceSample /></>} />
       )}
-      {home && tab === "library" && <>
-        <Library rows={rows} setup={setup} state={libraryState} onRetry={() => void load()} onOpen={(id, row) => void openItem(id, row)} />
-        {libraryState === "ready" && !setup && !rows.length && interview}
-      </>}
+      {tab === "library" && <div hidden={!home}>
+        <Library rows={rows} setup={setup} state={libraryState} onRetry={() => void load()} onOpen={(id, row, origin) => { libraryOrigin.current = origin; void openItem(id, row); }} />
+        {libraryState === "ready" && !setup && !rows.length && <div style={{marginTop: 16}}>{interview}</div>}
+      </div>}
 
       {view.name === "interview" && (
         projectId && (!view.requestedProjectId || view.requestedProjectId === projectId) && scopedProject?.name
