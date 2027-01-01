@@ -62,6 +62,8 @@ async function visit({ width, height, dark, javascript = true, exercise = false 
     await sample.waitFor({state:"visible"});
     await task.waitFor({state:"visible"});
     await reason.waitFor({state:"visible"});
+    // Wait only for the critical CSS to apply, not the deliberately delayed optional fonts.
+    await page.waitForFunction(()=>{const a=document.querySelector('.bm-hero-window a[href="/try"]');return a&&getComputedStyle(a).backgroundColor!=="rgba(0, 0, 0, 0)"&&getComputedStyle(a).backgroundColor!=="transparent";},{},{timeout:15000});
     assert.ok(await sample.getByText("Illustrative sample",{exact:true}).isVisible());
     assert.ok(await sample.getByText("Sample project, not a live workspace.",{exact:false}).isVisible());
     assert.equal(await sample.locator("img, button, a, input, [role=button]").count(),0);
@@ -74,14 +76,27 @@ async function visit({ width, height, dark, javascript = true, exercise = false 
       const hero=document.querySelector(".bm-hero-window"), figure=hero.querySelector("figure"), primary=hero.querySelector('a[href="/try"]');
       const task=figure.querySelector("h2"), reason=Array.from(figure.querySelectorAll("p")).find(el=>el.textContent==="Confirm real behavior, not just interest.");
       const panel=task.parentElement;
-      function pixel(...layers){const c=document.createElement("canvas");c.width=c.height=1;const ctx=c.getContext("2d");for(const color of layers){ctx.fillStyle=color;ctx.fillRect(0,0,1,1);}return Array.from(ctx.getImageData(0,0,1,1).data).slice(0,3);}
+      // Parse resolved CSS sRGB values directly. Canvas readback is not reliable
+      // in a JavaScript-disabled document; explicitly composite alpha instead.
+      function parse(value){
+        const parts=(value.match(/-?\d+(?:\.\d+)?/g)||[]).map(Number);
+        if(value.startsWith("color(srgb "))return [...parts.slice(0,3).map(v=>v*255),parts[3]??1];
+        if(value.startsWith("rgb(")||value.startsWith("rgba("))return [...parts.slice(0,3),parts[3]??1];
+        throw Error("Unresolved CSS color: "+value);
+      }
+      function pixel(...layers){
+        let r=0,g=0,b=0,a=0;
+        for(const value of layers){const [nr,ng,nb,na]=parse(value);const alpha=na+a*(1-na);if(alpha){r=(nr*na+r*a*(1-na))/alpha;g=(ng*na+g*a*(1-na))/alpha;b=(nb*na+b*a*(1-na))/alpha;}a=alpha;}
+        if(a<.999)throw Error("Contrast requires opaque computed colors, got "+layers.join(" + "));
+        return [r,g,b];
+      }
       function lum(c){return c.map(v=>v/255).map(v=>v<=0.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0);}
       function contrast(a,b){const colors=[lum(a),lum(b)].sort((a,b)=>b-a);return (colors[0]+.05)/(colors[1]+.05);}
       const fbg=getComputedStyle(figure).backgroundColor,pbg=getComputedStyle(panel).backgroundColor;
       const pb=pixel(fbg,pbg), tb=pixel(getComputedStyle(primary).backgroundColor);
       const fr=figure.getBoundingClientRect(), dr=primary.getBoundingClientRect(), tr=task.getBoundingClientRect(), rr=reason.getBoundingClientRect();
       return {viewport:innerWidth, scrollWidth:document.documentElement.scrollWidth, proofTop:Math.round(fr.top),proofLeft:Math.round(fr.left),proofRight:Math.round(fr.right),taskTop:Math.round(tr.top),taskBottom:Math.round(tr.bottom),reasonBottom:Math.round(rr.bottom),demoBottom:Math.round(dr.bottom),theme:document.documentElement.className, contrast:contrast(tb,pixel(getComputedStyle(primary).color)),taskContrast:contrast(pb,pixel(getComputedStyle(task).color)),reasonContrast:contrast(pb,pixel(getComputedStyle(reason).color)),taskFont:parseFloat(getComputedStyle(task).fontSize),
-        navBackground:getComputedStyle(document.querySelector(".bm-landing-skin nav")).backgroundColor, fontMedia:document.getElementById("bm-webfonts")?.media, fcp:Math.round(performance.getEntriesByName("first-contentful-paint")[0]?.startTime??0)};
+        colors:{cta:getComputedStyle(primary).color,ctaBackground:getComputedStyle(primary).backgroundColor,figure:fbg,panel:pbg}, navBackground:getComputedStyle(document.querySelector(".bm-landing-skin nav")).backgroundColor, fontMedia:document.getElementById("bm-webfonts")?.media, fcp:Math.round(performance.getEntriesByName("first-contentful-paint")[0]?.startTime??0)};
     });
     await capture(page,suffix);
     assert.equal(state.scrollWidth,state.viewport);
