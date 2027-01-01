@@ -6,9 +6,9 @@ const ip = process.argv[2];
 assert.match(ip, /^\d+\.\d+\.\d+\.\d+$/);
 const base = "http://" + ip + ":3000";
 const browser = await chromium.launch({args:["--no-proxy-server"]});
-const markers = ["PrivateAudience88", "PrivateGoal77", "EditOnly66"];
+const markers = ["PrivateDescription55","PrivateNote44","PrivateAudience88", "PrivateGoal77", "EditOnly66"];
 const stages = ["Idea", "Validation", "Launch", "Growth", "Revenue"];
-const titles = ["Customer interview guide","One-person trial test","Launch invitation","Channel experiment","Pricing conversation"];
+const titles = ["Problem interview guide","One-person trial test","First-use QA checklist","Channel experiment","Pricing worksheet"];
 const bounded = (page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
   [...document.querySelectorAll("main button,main input,main textarea,header a")].every(el=>{
     const r=el.getBoundingClientRect();
@@ -44,58 +44,96 @@ async function check(width, height, dark=false) {
   const route = base+"/try?utm_source=fixture&utm_medium=private&utm_campaign=sample";
   try {
     const start=Date.now();
+    page.setDefaultTimeout(12000);
     await page.goto(route,{waitUntil:"domcontentloaded",timeout:60000});
+    await button("Use sample startup").waitFor();
+    for(let i=0; i<100 && !events.some(e=>e.step==="action_preview_view");i++) await page.waitForTimeout(100);
+    assert.ok(events.some(e=>e.step==="action_preview_view"));
+    await page.waitForFunction(()=>document.documentElement.classList.contains("light-mode")===!localStorage.getItem("bm_theme")?.includes("dark"));
+    const click = async label=> button(label).click();
+    const description = page.locator("#kit-description"), note=page.locator("#observation"), next=page.locator("#adapted-action");
+    await shot("context");
+    await button("Use sample startup").press("Enter");
     await draft.waitFor();
-    await page.waitForFunction(()=>document.querySelector("#sample-draft")?.value.includes("Walk me through"));
     const ready=Date.now()-start;
     assert.ok(ready<60000);
-    await page.waitForFunction(()=>document.documentElement.classList.contains("light-mode")===!localStorage.getItem("bm_theme")?.includes("dark"));
-    // The first-touch fixture event doubles as a check that React is mounted.
-    for(let i=0; i<100 && !events.some(e=>e.step==="action_preview_view"); i++) await page.waitForTimeout(100);
-    assert.ok(events.some(e=>e.step==="action_preview_view"));
-    const copyBottom=await button("Copy draft").evaluate(el=>Math.ceil(el.getBoundingClientRect().bottom));
-    assert.ok(copyBottom<=height,"Initial copy button below the viewport at "+name+" bottom "+copyBottom);
-    console.log("PASS",name,"initial copy bottom",copyBottom,"viewport height",height);
-    await shot("idea");
+    await page.waitForFunction(()=>document.activeElement?.tagName==="H1");
+    await shot("sample");
+    console.log("PASS",name,"sample ready in ms",ready);
+    await click("Edit context");
+    await description.fill("   ");
+    await click("Show my action");
+    assert.equal(await description.getAttribute("aria-invalid"),"true");
+    await description.fill("Duka helps independent shops to check inventory.");
+    await goal.fill("Find out why shops abandon their first stock count");
+    await page.locator("summary").first().click();
+    await audience.fill("Independent shops");
+    const journeyStart = requests.length;
+    const actions = new Set();
     for(const [i,stage] of stages.entries()){
-      await button(stage).click();
+      await button(stage).press("Enter");
       assert.equal(await button(stage).getAttribute("aria-pressed"),"true");
+      if(i===0) {
+        await page.keyboard.press("Tab");
+        assert.equal(await page.evaluate(()=>document.activeElement.textContent.trim()),"Validation");
+      }
+      if(stage==="Launch")await shot("brief");
+      await click("Show my action");
+      await draft.waitFor();
       assert.equal(await page.locator("#draft-label").innerText(),titles[i]);
-      assert.ok(await bounded(page),stage+" overflows at "+width);
+      assert.ok(await bounded(page));
       const value=await draft.inputValue();
-      assert.ok(value.length>200);
-      await button("Copy draft").click();
+      assert.ok(value.includes("Duka")&&value.includes("Independent shops")&&value.includes("first stock count"));
+      assert.ok((await page.locator("#sample-action").textContent()).includes("check inventory"));
+      if(stage==="Launch"||stage==="Revenue") await shot(stage.toLowerCase());
+      await click("Copy draft");
+      await page.getByText(/Copied\. Paste/).waitFor();
       assert.equal(await page.evaluate(()=>window.syntheticClip),value);
-      if (i===1) console.log("PASS",name,"usable default ms",ready,"stage + copy within two clicks");
+      await click("Reflect and adapt");
+      assert.equal(await next.count(),0);
+      assert.equal(await note.inputValue(),"");
+      for(const state of ["No reply","Positive response","Completed","Partly done","Blocked","Learned something"]){
+        await click(state);
+        await next.waitFor();
+        actions.add(await next.textContent());
+        assert.ok(await bounded(page));
+        if(stage==="Launch"&&(state==="No reply"||state==="Partly done")){
+          await note.fill(state==="No reply"?"Nobody answered the invitation.":"A tester stopped at the unit selector.");
+          await shot(state==="No reply"?"silence":"partial");
+        }
+      }
+      await note.fill("PrivateNote44");
+      await click("Edit context");
     }
-    await button("Idea").press("Enter");
-    await audience.fill("   ");
-    await goal.fill("   ");
-    assert.ok((await draft.inputValue()).includes("Independent tutors"));
-    await audience.fill("X".repeat(900));
+    assert.equal(actions.size,30);
+    const during=requests.slice(journeyStart).filter(r=>r.includes("/api/")&&!r.includes("/api/analytics/funnel-event"));
+    assert.deepEqual(during,[]);
+    await description.fill("X".repeat(900));
+    await audience.fill("Y".repeat(900));
     await goal.fill("Q".repeat(900));
+    assert.equal((await description.inputValue()).length,200);
     assert.equal((await audience.inputValue()).length,80);
     assert.equal((await goal.inputValue()).length,140);
     assert.ok(await bounded(page));
+    await description.fill("PrivateDescription55 inventory for shops");
     await audience.fill('PrivateAudience88 <img src=x onerror=alert(1)> 🥭');
     await goal.fill("PrivateGoal77 • 了解需求");
-    await button("Launch").press("Enter");
+    await click("Launch"); await click("Show my action");
     assert.ok((await draft.inputValue()).includes("PrivateGoal77 • 了解需求"));
     assert.equal(await page.locator('img[src="x"]').count(),0);
-    assert.ok(await page.evaluate(()=>document.activeElement.textContent.includes("Launch")));
-    await page.keyboard.press("Tab");
-    assert.equal(await page.evaluate(()=>document.activeElement.textContent.trim()),"Growth");
     const edit="EditOnly66 🌻\n"+await draft.inputValue();
     await draft.fill(edit);
-    await button("Growth").click();
-    await button("Launch").click();
-    await goal.fill("PrivateGoal77 updated");
+    await click("Edit context"); await click("Growth"); await click("Show my action");
+    await click("Edit context"); await click("Launch"); await goal.fill("PrivateGoal77 updated");
+    await click("Show my action");
     assert.equal(await draft.inputValue(),edit);
-    await button("Use updated draft").click();
+    assert.ok(await button("Reflect and adapt").isDisabled());
+    await click("Use updated draft"); await click("Keep edits");
+    assert.equal(await draft.inputValue(),edit);
+    await click("Use updated draft"); await click("Replace edits");
     assert.ok((await draft.inputValue()).includes("updated"));
-    await button("Undo reset").click();
-    assert.equal(await draft.inputValue(),edit);
-    await button("Copy draft").click();
+    await click("Undo reset"); assert.equal(await draft.inputValue(),edit);
+    await click("Copy draft");
     assert.equal(await page.evaluate(()=>window.syntheticClip),edit);
     const downloaded=page.waitForEvent("download");
     await button("Save .txt").click();
@@ -108,12 +146,12 @@ async function check(width, height, dark=false) {
     assert.ok(await draft.evaluate(el=>el===document.activeElement && el.selectionStart===0 && el.selectionEnd===el.value.length));
     await draft.fill("   ");
     assert.ok(await button("Copy draft").isDisabled() && await button("Save .txt").isDisabled());
-    await button("Idea").click();
-    await audience.fill("Independent bookshops");
-    await goal.fill("How do staff handle special orders?");
-    await button("Growth").click();
-    await shot("growth");
-    assert.ok(await bounded(page));
+    await click("Start over"); await click("Keep working");
+    assert.equal(await draft.inputValue(),"   ");
+    await click("Start over"); await click("Clear everything");
+    assert.equal(await description.inputValue(),"");
+    await click("Use sample startup");
+    assert.ok(!(await draft.inputValue()).includes("Private"));
     const signup=page.locator('a[href="/auth/login?tab=signup"]');
     assert.equal(await signup.count(),2);
     assert.equal(page.url(),route);
@@ -131,7 +169,7 @@ async function check(width, height, dark=false) {
     assert.ok(markers.every(m=>!traffic.includes(m)));
     assert.ok(!requests.some(r=>r.includes("/api/ai/")));
     assert.deepEqual(errors,[]);
-    console.log("PASS",name,"5 templates, bounds, blanks, Unicode, literal HTML, keyboard, edits, undo, exact text download, clipboard mock + denial, privacy and signup attribution");
+    console.log("PASS",name,"5 stages, 30 unique next actions, bounds, blanks, Unicode, literal HTML, keyboard, edits, undo, exact text download, clipboard mock + denial, privacy and signup attribution");
   } catch(error) {
     await shot("failure").catch(()=>{});
     console.error("Observed events",events.map(e=>e.step),"browser errors",errors);
@@ -139,6 +177,14 @@ async function check(width, height, dark=false) {
   } finally {await context.close();}
 }
 try {
+  const plain=await browser.newContext({javaScriptEnabled:false,serviceWorkers:"block"});
+  await plain.route("**/*",r=>new URL(r.request().url()).origin===base?r.continue():r.abort());
+  const fallback=await plain.newPage();
+  await fallback.goto(base+"/try",{timeout:60000,waitUntil:"domcontentloaded"});
+  await fallback.screenshot({path:"try-nojs.png",fullPage:true});
+  assert.ok((await fallback.locator("body").innerText()).includes("Walk me through"));
+  await plain.close();
+  console.log("PASS no-JS example");
   for(const [w,h,dark] of [[1440,960,false],[390,844,false],[320,740,false],[390,844,true]])
     await check(w,h,dark);
 } finally {await browser.close();}

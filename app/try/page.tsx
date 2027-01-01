@@ -2,18 +2,25 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, Copy, Download, RotateCcw, Check, PencilLine, LockKeyhole } from "lucide-react";
+import { ArrowRight, Copy, Download, RotateCcw, Check, PencilLine, LockKeyhole, ArrowLeft } from "lucide-react";
 import { BrandMark } from "@/components/layout/logo";
 import { Button } from "@/components/ui/button";
 import { SAMPLE_STAGES, STAGE_SAMPLES, type SampleStage } from "@/lib/preview/stageSample";
 import { trackActionPreviewStep } from "@/lib/funnel/source";
-import { AUDIENCE_LIMIT, GOAL_LIMIT, EXAMPLE_AUDIENCE, KIT, customerKit, limitField } from "@/lib/preview/customerKit";
+import { AUDIENCE_LIMIT, GOAL_LIMIT, DESCRIPTION_LIMIT, EXAMPLE, KIT, NOTE_LIMIT, adapt, briefFor, customerKit, limitField, outcomes, recommendation, type Outcome } from "@/lib/preview/customerKit";
 import styles from "./kit.module.css";
 
 const PRIVATE = "ph-no-capture ph-mask ph-ignore-input rr-block rr-mask";
 const SIGNUP = "/auth/login?tab=signup";
 
 export default function TryPage() {
+  const [step, setStep] = useState(0);
+  const [description, setDescription] = useState("");
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [notes, setNotes] = useState<Partial<Record<SampleStage, { context: string; text: string }>>>({});
+  const [confirm, setConfirm] = useState<"draft" | "all" | null>(null);
+  const [invalid, setInvalid] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
   const [stage, setStage] = useState<SampleStage>("Idea");
   const [audience, setAudience] = useState("");
   const [goal, setGoal] = useState("");
@@ -27,10 +34,29 @@ export default function TryPage() {
   const signupClicked = useRef(false);
   const payload = STAGE_SAMPLES[stage];
   const kit = KIT[stage];
-  const template = customerKit(stage, audience, goal);
+  const brief = briefFor(stage, audience, goal, description);
+  const plan = recommendation(brief);
+  const result = outcome ? adapt(brief, outcome) : null;
+  const template = customerKit(stage, audience, goal, description);
+  const contextKey = JSON.stringify([stage, brief.startup, brief.group, brief.focus]);
+  const entry = notes[stage];
+  const note = entry?.context === contextKey ? entry.text : "";
   const edit = drafts[stage];
   const draft = edit?.text ?? template;
   const changed = edit && edit.template !== template;
+  const progress = ["Your context", "Today’s action", "Reflect and adapt"];
+  const safe = { className: PRIVATE, autoComplete: "off", spellCheck: false };
+
+  function move(next: number) {
+    resetCopy();
+    setConfirm(null);
+    setInvalid(false);
+    setStep(next);
+    requestAnimationFrame(() => {
+      heading.current?.focus({ preventScroll: true });
+      if (document.scrollingElement) document.scrollingElement.scrollTop = 0;
+    });
+  }
 
   useEffect(() => {
     if (!viewed.current) {
@@ -94,111 +120,187 @@ export default function TryPage() {
     }
   }
 
-  function changeContext(which: "audience" | "goal", value: string) {
+  function clearResult() {
     resetCopy();
-    if (which === "audience") setAudience(limitField(value, AUDIENCE_LIMIT));
-    else setGoal(limitField(value, GOAL_LIMIT));
+    setConfirm(null);
+    setOutcome(null);
+    setInvalid(false);
+  }
+
+  function clearAll() {
+    setDescription("");
+    setAudience("");
+    setGoal("");
+    setNotes({});
+    setOutcome(null);
+    setStage("Idea");
+    setDrafts({});
+    setUndo(null);
+    move(0);
   }
 
   function restore() {
-    resetCopy();
+    clearResult();
     setDrafts(prev => ({ ...prev, [stage]: undo ?? undefined }));
     setUndo(edit ?? null);
     textarea.current?.focus();
   }
 
+  const reset = <button type="button" className={styles.link} onClick={() => setConfirm("all")}>
+    <RotateCcw aria-hidden size={14} /> Start over
+  </button>;
+
   return (
     <div className={styles.page}>
       <header className={styles.bar}>
         <div><BrandMark size={26} href="/" /><Link href="/">BuildMind</Link></div>
-        <Link href={SIGNUP} onClick={signup}>Create account <ArrowRight size={15} aria-hidden /></Link>
+        <Link href={SIGNUP} prefetch={false} onClick={signup}>Create account <ArrowRight size={15} aria-hidden /></Link>
       </header>
-      <main className={styles.main}>
-        <p className={styles.eyebrow}>Free sample · No account needed</p>
-        <h1>First customer toolkit</h1>
-        <p className={styles.intro}>Pick a stage and edit a sample. This is a template, not an AI-generated recommendation.</p>
+      <main className={styles.main + " " + PRIVATE}>
+        <noscript>
+          <style>{".try-interactive{display:none!important}"}</style>
+          <h1>Try a problem interview</h1>
+          <p>Illustrative sample · No signup. Enable JavaScript to edit or change stage.</p>
+          <p>{plan.action} {plan.why}</p>
+          <pre className={styles.plain}>{template}</pre>
+          <p>If nobody answers, ask for a warm introduction. If someone agrees, book an interview. An invitation is still an open question.</p>
+        </noscript>
+        <div className="try-interactive" data-step={step}>
+          <div className={styles.rail}>
+            <ol aria-label="Demo progress">
+              {progress.map((label, i) => <li key={label} aria-current={step === i ? "step" : undefined}>
+                <span>{i < step ? <Check size={15} aria-hidden /> : i + 1}</span>{label}
+              </li>)}
+            </ol>
+            {(step !== 0 || description || goal || audience || Object.keys(drafts).length > 0) && reset}
+          </div>
+          {confirm === "all" && <div className={styles.alert} role="group" aria-label="Confirm reset">
+            <strong>Clear all local inputs, edits and notes?</strong>
+            <button type="button" autoFocus onClick={() => setConfirm(null)}>Keep working</button>
+            <button type="button" onClick={clearAll}>Clear everything</button>
+          </div>}
+          <div className={styles.top}>
+            <p className={styles.kicker}>Interactive demo · No signup</p>
+            <h1 ref={heading} tabIndex={-1}>{["What should you do next?", "Your next move", "What happened?"][step]}</h1>
+            <p>This demo uses fixed rules, no live AI. Your inputs stay on this page.</p>
+          </div>
 
-        <fieldset className={styles.stages}>
-          <legend className="sr-only">Your startup stage</legend>
-          {SAMPLE_STAGES.map(s => (
-            <button key={s} type="button" aria-pressed={stage === s} aria-controls="kit-output"
-              onClick={() => {
-                if (s === stage) return;
-                resetCopy();
-                setUndo(null);
-                setStage(s);
-              }}>
-              {stage === s && <Check size={15} aria-hidden />}{s}
-            </button>
-          ))}
-        </fieldset>
+          {step === 0 && <div className={styles.grid}>
+            <section className={styles.panel} aria-label="Startup context">
+              {brief.sample && <button type="button" className={styles.sample} onClick={() => move(1)}>Use sample startup <ArrowRight size={15} aria-hidden /></button>}
+              <label htmlFor="kit-description">Describe your startup in one sentence</label>
+              <textarea {...safe} id="kit-description" rows={3} maxLength={DESCRIPTION_LIMIT} value={description}
+                placeholder="We help shop owners to check inventory before they reorder."
+                aria-invalid={invalid} aria-describedby="input-hint"
+                onChange={e => { clearResult(); setDescription(limitField(e.target.value, DESCRIPTION_LIMIT)); }} />
+              <small id="input-hint">{invalid ? "Enter a short description or use the sample startup." : "Include who you help and what they need to do. Omit private details."}</small>
+              <fieldset className={styles.stages}>
+                <legend>Stage</legend>
+                {SAMPLE_STAGES.map(s => <button key={s} type="button" aria-pressed={stage === s}
+                  onClick={() => { if (s !== stage) { clearResult(); setUndo(null); setStage(s); } }}>{s}</button>)}
+              </fieldset>
+              <label htmlFor="kit-goal">Current goal <small>Optional</small></label>
+              <input {...safe} type="text" id="kit-goal" maxLength={GOAL_LIMIT} value={goal} placeholder={kit.fallback}
+                onChange={e => { clearResult(); setGoal(limitField(e.target.value, GOAL_LIMIT)); }} />
+              <details open={!!audience || undefined}>
+                <summary>{audience ? "Audience · " + audience : "Specify an audience"}</summary>
+                <label className="sr-only" htmlFor="kit-audience">Audience</label>
+                <input {...safe} type="text" id="kit-audience" maxLength={AUDIENCE_LIMIT} value={audience} placeholder="e.g. independent shop owners"
+                  onChange={e => { clearResult(); setAudience(limitField(e.target.value, AUDIENCE_LIMIT)); }} />
+              </details>
+              <div className={styles.actions}>
+                <Button type="button" onClick={() => {
+                  if (!description.trim()) { setInvalid(true); document.getElementById("kit-description")?.focus(); return; }
+                  move(1);
+                }}>Show my action <ArrowRight size={16} aria-hidden /></Button>
 
-        <div className={styles.workspace}>
-          <section aria-labelledby="sample-action" className={styles.context}>
-            <h2 id="sample-action">{payload.action}</h2>
-            <p className={styles.reason}>{payload.why}</p>
-            <div className={PRIVATE + " " + styles.inputs}>
-              <label htmlFor="kit-audience">Audience <span>Optional</span></label>
-              <input id="kit-audience" type="text" className={PRIVATE} autoComplete="off" spellCheck={false}
-                placeholder={EXAMPLE_AUDIENCE} maxLength={AUDIENCE_LIMIT} value={audience}
-                aria-describedby="kit-privacy" onChange={e => changeContext("audience", e.target.value)} />
-              <label htmlFor="kit-goal">Learning goal <span>Optional</span></label>
-              <input id="kit-goal" type="text" className={PRIVATE} autoComplete="off" spellCheck={false}
-                placeholder="What do you want to learn?" maxLength={GOAL_LIMIT} value={goal}
-                aria-describedby="kit-privacy" onChange={e => changeContext("goal", e.target.value)} />
-              <p id="kit-privacy"><LockKeyhole aria-hidden size={14} />Your text stays on this page. Copy or download it before leaving.</p>
-            </div>
-          </section>
+              </div>
+              {!brief.sample && <small>Start over to switch to the sample startup.</small>}
+            </section>
+            <aside className={styles.summary}>
+              <p className={styles.kicker}>{stage} · {kit.time}</p>
+              <h2>{brief.sample ? "Try LessonLoop" : "Your first action"}</h2>
+              <p>{brief.sample ? EXAMPLE : brief.startup}</p>
+              <div className={styles.callout}>
+                <strong>{plan.action}</strong>
+                <p>{plan.why}</p>
+              </div>
+              <p>You’ll get an editable <strong>{kit.title.toLowerCase()}</strong> and see how your result changes the next step.</p>
+            </aside>
+          </div>}
 
-          <section id="kit-output" className={styles.output} aria-labelledby="draft-label">
-            <div className={styles.title}>
-              <label id="draft-label" htmlFor="sample-draft" aria-live="polite">{kit.title}</label>
-              <PencilLine size={18} aria-hidden />
-            </div>
-            <div className={styles.actions}>
-              <Button type="button" onClick={copy} disabled={!draft.trim()}>
-                <Copy size={16} aria-hidden /> Copy draft
-              </Button>
-              <Button type="button" variant="secondary" onClick={download} disabled={!draft.trim()}>
-                <Download size={16} aria-hidden /> Save .txt
-              </Button>
-              {(edit || undo) && <button type="button" onClick={restore}><RotateCcw size={14} aria-hidden />
-                {undo ? "Undo reset" : changed ? "Use updated draft" : "Reset draft"}
-              </button>}
-            </div>
-            <p role="status" className={styles.status}>{copyStatus}</p>
-            <p id="draft-help" aria-live="polite">{changed ? "Your edits are protected. Use the updated draft to apply the new details." :
-              edit ? "Your edits stay with this stage until you leave." :
-              stage === "Launch" ? "Edit the invitation and add your product link before sending." :
-              stage === "Revenue" ? "Replace the brackets with your offer before the conversation." :
-              "Edit any part of this draft before you use it."}</p>
-            <div className={PRIVATE}>
-              <textarea key={stage} ref={textarea} id="sample-draft" aria-describedby="draft-help" rows={11} value={draft}
-                autoComplete="off" spellCheck={false} className={PRIVATE}
+          {step > 0 && <div className={step === 2 ? styles.review : styles.actionGrid}>
+            <section className={styles.summary} aria-label="Your brief">
+              <div className={styles.row}>
+                <span className={styles.kicker}>{brief.sample ? "Sample" : "Your brief"} · {stage}</span>
+                <button type="button" className={styles.link} onClick={() => move(0)}><PencilLine size={15} aria-hidden /> Edit context</button>
+              </div>
+              <p>{brief.startup}</p>
+              <h2 id="sample-action">{plan.action}</h2>
+              <div className={styles.callout}><strong>Why this action</strong><p>{plan.why}</p></div>
+              {step === 1 ? <details><summary>What to record</summary><p>{payload.evidence}</p></details> :
+                <button type="button" className={styles.link} onClick={() => move(1)}><ArrowLeft size={16} aria-hidden /> Back to worksheet</button>}
+            </section>
+            {step === 1 ? <section className={styles.panel} aria-labelledby="draft-label">
+              <div className={styles.row}>
+                <label id="draft-label" htmlFor="sample-draft">{kit.title}</label>
+                <span className={styles.kicker}>Editable</span>
+              </div>
+              {changed && <p role="alert">Your edits belong to an earlier brief. Keep them or update the worksheet before reflecting.</p>}
+              <div className={styles.actions + " " + styles.export}>
+                <button type="button" onClick={copy} disabled={!draft.trim()}><Copy size={16} aria-hidden /> Copy draft</button>
+                <button type="button" onClick={download} disabled={!draft.trim()}><Download size={16} aria-hidden /> Save .txt</button>
+                {(edit || undo) && <button type="button" onClick={() => undo ? restore() : setConfirm("draft")}>
+                  {undo ? "Undo reset" : changed ? "Use updated draft" : "Reset draft"}
+                </button>}
+              </div>
+              {confirm === "draft" && <div className={styles.alert} role="group" aria-label="Confirm replacement">
+                <p>Replace your edits with the current template?</p>
+                <button type="button" autoFocus onClick={() => setConfirm(null)}>Keep edits</button>
+                <button type="button" onClick={restore}>Replace edits</button>
+              </div>}
+              <p role="status" className={styles.status}>{copyStatus}</p>
+              <textarea {...safe} ref={textarea} id="sample-draft" rows={12} value={draft}
                 onChange={e => {
                   const text = e.target.value;
-                  resetCopy();
+                  clearResult();
                   setUndo(null);
                   setDrafts(prev => ({ ...prev, [stage]: text === template ? undefined : { text, template: edit?.template ?? template } }));
                 }} />
-            </div>
-          </section>
-          <div className={styles.evidence}>
-            <p className={styles.mobileReason}>{payload.why}</p>
-            <h3>What to record afterwards</h3>
-            <p>{payload.evidence}</p>
-            <details key={stage}><summary>Original example · {payload.draftLabel}</summary><p>{payload.draft}</p></details>
-          </div>
-        </div>
+              {changed && <button type="button" className={styles.link} onClick={() => setDrafts(prev => ({ ...prev, [stage]: { text: draft, template } }))}>Keep edits for this brief</button>}
+              <Button type="button" disabled={!!changed} onClick={() => move(2)}>Reflect and adapt <ArrowRight size={16} aria-hidden /></Button>
+              <small>Use an actual observation or explore a hypothetical result.</small>
+            </section> : <section className={styles.panel} aria-label="Reflection">
+              <fieldset className={styles.outcomes}>
+                <legend>Choose a result to explore</legend>
+                {Object.entries(outcomes).map(([key, label]) => <button key={key} type="button" aria-pressed={outcome === key}
+                  onClick={() => setOutcome(key as Outcome)}>{label}</button>)}
+              </fieldset>
+              <div aria-live="polite">
+                {result && outcome && <div className={styles.next}>
+                  <p className={styles.kicker}>{outcomes[outcome]} · Suggested next action</p>
+                  <h2 id="adapted-action">{result.next}</h2>
+                  <strong>Why it changed</strong>
+                  <p>{result.reason}</p>
+                  <p>Keep testing “{result.goal}” with {result.audience}.</p>
 
-        <section className={styles.signup} aria-labelledby="personalized">
-          <div>
-            <h2 id="personalized">Ready for your own next action?</h2>
-            <p>Create a free account for project recommendations and check-ins. No card required.</p>
-          </div>
-          <Link href={SIGNUP} onClick={signup}>Start free <ArrowRight size={16} aria-hidden /></Link>
-        </section>
-        <Link href="/break" className={styles.more}>Or try the startup stress-test</Link>
+                </div>}
+              </div>
+              <label htmlFor="observation">One observation <small>Optional</small></label>
+              <textarea {...safe} id="observation" maxLength={NOTE_LIMIT} rows={2} value={note}
+                placeholder="What did you notice?" onChange={e => {
+                  const text = limitField(e.target.value, NOTE_LIMIT);
+                  setNotes(prev => ({ ...prev, [stage]: { context: contextKey, text } }));
+                }} />
+              <small>The selected result changes the example. Notes are private and aren’t analyzed.</small>
+            </section>}
+          </div>}
+          <footer className={styles.footer}>
+            <small><LockKeyhole size={14} aria-hidden /> Copy or save your work before leaving.</small>
+            <Link prefetch={false} href={SIGNUP} onClick={signup}>Start free <ArrowRight size={15} aria-hidden /></Link>
+            <Link prefetch={false} href="/break">Startup stress-test</Link>
+          </footer>
+        </div>
       </main>
     </div>
   );

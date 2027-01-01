@@ -1,8 +1,9 @@
-name: First customer toolkit
+name: Founder journey browser
 on:
   pull_request:
     paths:
       - 'app/try/**'
+      - '__tests__/components/TryActionPreview.test.tsx'
       - 'lib/preview/customerKit.ts'
       - 'lib/preview/stageSample.ts'
       - 'scripts/try-toolkit.mjs'

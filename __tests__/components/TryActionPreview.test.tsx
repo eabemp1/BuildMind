@@ -2,10 +2,10 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { customerKit, KIT, limitField } from "@/lib/preview/customerKit";
+import { customerKit, KIT, limitField, adapt, briefFor, recommendation, outcomes, type Outcome } from "@/lib/preview/customerKit";
 import TryPage from "@/app/try/page";
 import { trackActionPreviewStep } from "@/lib/funnel/source";
-import { SAMPLE_STAGES, STAGE_SAMPLES } from "@/lib/preview/stageSample";
+import { SAMPLE_STAGES } from "@/lib/preview/stageSample";
 
 vi.mock("@/components/layout/logo", () => ({ BrandMark: () => null }));
 vi.mock("@/lib/funnel/source", () => ({ trackActionPreviewStep: vi.fn() }));
@@ -40,136 +40,141 @@ afterEach(async () => {
   Reflect.deleteProperty(navigator, "clipboard");
 });
 
-describe("public founder action sample", () => {
-  it("shows a fixed free useful example and all five stages, with real outcome distinctions", async () => {
-    expect(host.textContent).toContain("not an AI-generated recommendation");
-    // Protect edited founder text from both autocapture and default session replay.
-    for (const cls of ["ph-no-capture", "ph-mask", "ph-ignore-input", "rr-block", "rr-mask"]) expect(draft().classList.contains(cls)).toBe(true);
+const button = (label:string) => [...host.querySelectorAll("button")].find(b=>b.textContent?.trim()===label)!;
+const click = (label:string) => act(async()=>{ button(label).click(); });
+const sample = () => click("Use sample startup");
+const text = (id: string) => host.querySelector("#"+id)?.textContent;
+async function enter(id: string, value: string) {
+  const el = host.querySelector<HTMLInputElement | HTMLTextAreaElement>("#"+id)!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+describe("local Reflexion demo", () => {
+  it("offers the sample immediately and distinguishes all five exercises", async () => {
+    expect(host.textContent).toContain("no live AI");
     expect(track.mock.calls).toEqual([["action_preview_view"]]);
-    for (const s of SAMPLE_STAGES) {
-      await act(async () => stage(s)!.click());
-      expect(stage(s)?.getAttribute("aria-pressed")).toBe("true");
-      expect(host.querySelector("#sample-action")?.textContent).toBe(STAGE_SAMPLES[s].action);
+    for (const [i,s] of SAMPLE_STAGES.entries()) {
+      await click(s);
+      expect(stage(s).getAttribute("aria-pressed")).toBe("true");
+      await sample();
+      expect(text("draft-label")).toBe(KIT[s].title);
+      expect(text("sample-action")).toBe(recommendation(briefFor(s)).action);
       expect(draft().value).toBe(customerKit(s));
-      expect(host.querySelector("details")?.textContent).toContain(STAGE_SAMPLES[s].draft);
-      expect(host.querySelector("#draft-label")?.textContent).toBe(KIT[s].title);
-      expect(host.textContent).toContain(STAGE_SAMPLES[s].evidence);
+      expect(draft().value).toMatch([/workaround/,/Pass if/,/First pause/,/Conversion/,/Monthly cost/][i]);
+      expect(customerKit(s,"  ","\n")).toBe(customerKit(s));
+      expect(customerKit(s,"Designers")).not.toMatch(/tutors|lesson/i);
+      expect(customerKit(s,"","Learn X")).toContain("Learn X");
+      await click("Edit context");
     }
     expect(host.querySelectorAll('a[href="/auth/login?tab=signup"]')).toHaveLength(2);
     expect(host.querySelector('a[href="/break"]')).not.toBeNull();
   });
-  it("copies edited text, preserves stage-local drafts and emits one copy event without content", async () => {
-    await edit("An edited synthetic draft");
-    await act(async () => copy().click());
-    expect(writeText).toHaveBeenCalledWith("An edited synthetic draft");
-    expect(host.querySelector('[role="status"]')?.textContent).toContain("Copied.");
-    await act(async () => copy().click());
-    await act(async () => stage("Growth")!.click());
-    expect(host.querySelector('[role="status"]')?.textContent).toBe("");
-    await act(async () => stage("Idea")!.click());
-    expect(draft().value).toBe("An edited synthetic draft");
-    expect(track.mock.calls).toEqual([["action_preview_view"], ["action_preview_copy"]]);
+  it("changes the next move and rationale for every stage and outcome", () => {
+    const all = new Set<string>();
+    for (const stage of SAMPLE_STAGES) {
+      const brief = briefFor(stage,"Bookshops","Find a bottleneck","Order tracker");
+      const explanations = new Set<string>();
+      for (const key of Object.keys(outcomes) as Outcome[]) {
+        const branch = adapt(brief,key);
+        expect(branch.next).not.toBe(recommendation(brief).action);
+        expect(branch.audience).toBe("Bookshops");
+        expect(branch.goal).toBe("Find a bottleneck");
+        explanations.add(branch.reason);
+        all.add(branch.next);
+      }
+      expect(explanations.size).toBe(6);
+    }
+    expect(all.size).toBe(30);
   });
-  it("never claims success when clipboard fails and selects the draft instead", async () => {
-    writeText.mockRejectedValueOnce(new Error("denied"));
-    await act(async () => copy().click());
-    expect(host.querySelector('[role="status"]')?.textContent).toContain("Couldn’t copy automatically");
-    expect(document.activeElement).toBe(draft());
-    expect(draft().selectionStart).toBe(0);
-    expect(draft().selectionEnd).toBe(draft().value.length);
+  it("uses explicit startup context without silently inventing a market", () => {
+    const invoice = briefFor("Launch","","","Daily helps makers to prepare an invoice.");
+    expect(invoice.group).toBe("makers");
+    expect(recommendation(invoice).action).toContain("prepare an invoice");
+    expect(recommendation(briefFor("Launch","","","Inventory tool for shops")).action).toContain("restocking");
+    expect(briefFor("Idea","","","未知").group).toBe("one intended user");
+    expect(limitField("a🥭",2)).toBe("a");
+  });
+  it("keeps markup literal, bounds inputs and excludes them from tracking and URLs", async () => {
+    const literal = '<img src=x onerror=alert(1)> 🥭 $&';
+    await enter("kit-description",literal);
+    await enter("kit-audience","y".repeat(320));
+    await enter("kit-goal","x".repeat(500));
+    await click("Show my action");
+    expect(draft().value).toContain(literal);
+    expect(draft().value).toContain("y".repeat(80));
+    expect(draft().value).not.toContain("x".repeat(141));
+    expect(host.querySelector("img")).toBeNull();
+    for(const cls of ["ph-no-capture","ph-mask","ph-ignore-input","rr-block","rr-mask"]) expect(draft().classList.contains(cls)).toBe(true);
+    expect(draft().getAttribute("autocomplete")).toBe("off");
+    await click("Copy draft");
+    await click("Copy draft");
+    expect(writeText).toHaveBeenCalledWith(draft().value);
+    expect(track.mock.calls).toEqual([["action_preview_view"],["action_preview_copy"]]);
+    expect([...host.querySelectorAll("a")].some(a=>a.href.includes("onerror"))).toBe(false);
+  });
+  it("does not classify a copy as a result or carry a result to another brief", async () => {
+    await sample();
+    await click("Copy draft");
+    await click("Reflect and adapt");
+    expect(text("adapted-action")).toBeUndefined();
+    await click("No reply");
+    await enter("observation","Private observation");
+    const first = text("adapted-action");
+    await click("Positive response");
+    expect(text("adapted-action")).not.toBe(first);
+    await click("Edit context");
+    await click("Growth");
+    await sample();
+    await click("Reflect and adapt");
+    expect(text("adapted-action")).toBeUndefined();
+    expect(draft().value).toBe("");
+    expect(track.mock.calls).toEqual([["action_preview_view"],["action_preview_copy"]]);
+  });
+  it("preserves edits per stage, protects stale work and supports undo", async () => {
+    await sample(); await edit("Edited guide");
+    await click("Edit context"); await click("Launch"); await sample();
+    expect(draft().value).not.toBe("Edited guide");
+    await click("Edit context"); await click("Idea");
+    await enter("kit-description","Scheduling for clinics");
+    await click("Show my action");
+    expect(draft().value).toBe("Edited guide");
+    expect(button("Reflect and adapt").disabled).toBe(true);
+    await click("Use updated draft"); await click("Keep edits");
+    expect(draft().value).toBe("Edited guide");
+    await click("Use updated draft"); await click("Replace edits");
+    expect(draft().value).toContain("clinics");
+    await click("Undo reset");
+    expect(draft().value).toBe("Edited guide");
+    await edit(""); expect(copy().disabled).toBe(true);
+    await click("Start over"); await click("Clear everything"); await sample();
+    expect(draft().value).toBe(customerKit("Idea"));
+  });
+  it("ignores a stale clipboard response", async () => {
+    await sample();
+    let resolve!: () => void;
+    writeText.mockImplementationOnce(()=>new Promise<void>(r=>{resolve=r;}));
+    await click("Copy draft"); await click("Edit context"); await click("Launch"); await sample();
+    await act(async()=>resolve());
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("");
     expect(track.mock.calls).toEqual([["action_preview_view"]]);
   });
-  it("does not show a stale clipboard success after a stage switch or allow copying empty edits", async () => {
-    let resolve!: () => void;
-    writeText.mockImplementationOnce(() => new Promise<void>(r => { resolve = r; }));
-    await act(async () => copy().click());
-    await act(async () => stage("Revenue")!.click());
-    await act(async () => resolve());
-    expect(host.querySelector('[role="status"]')?.textContent).toBe("");
-    await edit("  ");
-    expect(copy().disabled).toBe(true);
-  });
-});
-
-async function enter(id: string, value: string) {
-  const input = host.querySelector<HTMLInputElement>("#kit-" + id)!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-}
-
-const clickButton = (label: string) => act(async () => {
-  [...host.querySelectorAll("button")].find(b => b.textContent?.includes(label))!.click();
-});
-
-describe("first customer toolkit", () => {
-  it("provides five actionable defaults and handles whitespace and partial context", () => {
-    const actions = [/5\. What did you do/, /Tuesday or Thursday/, /\[product link\]/, /48 hours/, /\[amount\]/];
-    SAMPLE_STAGES.forEach((s, i) => {
-      expect(customerKit(s, "  ", "\n")).toMatch(actions[i]);
-      expect(customerKit(s, "  ", "\n")).toBe(customerKit(s));
-      expect(customerKit(s, "Designers")).not.toMatch(/tutors|lesson/i);
-      expect(customerKit(s, "", "Learn X")).toContain("Learn X");
-    });
-  });
-
-  it("keeps optional fields private and copies only the edited stage text", async () => {
-    const literal = '<img src=x onerror=alert(1)> 🥭 $&';
-    await enter("audience", literal);
-    await enter("goal", "了解需求 • Accra");
-    for (const s of SAMPLE_STAGES) {
-      await act(async () => stage(s).click());
-      expect(draft().value).toContain(literal);
-      expect(draft().value).toContain("了解需求 • Accra");
-      expect(host.querySelector("img")).toBeNull();
-    }
-    for (const field of host.querySelectorAll("input,textarea")) {
-      expect(field.classList.contains("ph-no-capture")).toBe(true);
-      expect(field.classList.contains("rr-block")).toBe(true);
-      expect(field.getAttribute("autocomplete")).toBe("off");
-    }
-    await clickButton("Copy draft");
-    expect(writeText).toHaveBeenCalledWith(draft().value);
-    expect(track.mock.calls).toEqual([["action_preview_view"], ["action_preview_copy"]]);
-    expect([...host.querySelectorAll("a")].some(a => a.href.includes("Accra"))).toBe(false);
-  });
-
-  it("bounds pasted context without splitting Unicode or treating it as markup", async () => {
-    expect(limitField("a🥭", 2)).toBe("a");
-    await enter("audience", "y".repeat(300));
-    await enter("goal", "x".repeat(500));
-    expect(draft().value).toContain("y".repeat(80));
-    expect(draft().value).not.toContain("y".repeat(81));
-    expect(draft().value).not.toContain("x".repeat(141));
-  });
-
-  it("does not overwrite manual edits, including a deliberately cleared field", async () => {
-    await edit("Interview A");
-    await enter("audience", "Makers");
-    expect(draft().value).toBe("Interview A");
-    await clickButton("Use updated draft");
-    expect(draft().value).toContain("Makers");
-    await clickButton("Undo reset");
-    expect(draft().value).toBe("Interview A");
-    await edit("");
-    await enter("goal", "Find out why");
-    expect(draft().value).toBe("");
-    expect(copy().disabled).toBe(true);
-    expect(host.querySelectorAll("button:disabled")).toHaveLength(2);
-  });
-
-  it("falls back to selected text with absent clipboard or file support", async () => {
-    Reflect.deleteProperty(navigator, "clipboard");
-    await clickButton("Copy draft");
+  it("selects text on denial or missing clipboard and file support", async () => {
+    await sample();
+    writeText.mockRejectedValueOnce(new Error("denied"));
+    await click("Copy draft");
+    expect(document.activeElement).toBe(draft());
     expect(draft().selectionEnd).toBe(draft().value.length);
+    Reflect.deleteProperty(navigator,"clipboard");
+    await click("Copy draft"); expect(draft().selectionStart).toBe(0);
     const old = URL.createObjectURL;
     try {
-      URL.createObjectURL = () => { throw Error("unavailable"); };
-      await clickButton("Save .txt");
+      URL.createObjectURL=()=>{throw Error("unsupported");};
+      await click("Save .txt");
       expect(host.querySelector('[role="status"]')?.textContent).toContain("Download unavailable");
-      expect(document.activeElement).toBe(draft());
-      expect(track.mock.calls).toEqual([["action_preview_view"]]);
-    } finally { URL.createObjectURL = old; }
+    } finally { URL.createObjectURL=old; }
+    expect(track.mock.calls).toEqual([["action_preview_view"]]);
   });
 });
