@@ -71,7 +71,8 @@ async function assertQuietEntry(){
  console.log("PASS unobstructed first Today, on-demand product tour and normal dismissal");
 }
 async function logout(){
- await page.getByRole("button",{name:"Account menu"}).click({timeout:60000});
+ const account=page.getByRole("button",{name:"Account menu"});
+ await account.click({timeout:60000});
  await page.getByRole("button",{name:"Logout",exact:true}).click();
  await page.waitForURL(url=>url.origin===app&&url.pathname==="/auth/login",{timeout:90000});
  const auth=(await context.cookies(app)).filter(c=>c.name.includes("-auth-token")&&!c.name.includes("code-verifier"));

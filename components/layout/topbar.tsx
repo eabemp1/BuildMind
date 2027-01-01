@@ -22,6 +22,7 @@ export default function Topbar({ onToggleSidebar, navOpen = true }: TopbarProps)
   const install = useInstallOption();
   const openTour = useProductTour();
   const pathname = usePathname();
+  const [menuReady, setMenuReady] = useState(false);
   const [email, setEmail] = useState("");
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [avatarBroken, setAvatarBroken] = useState(false);
@@ -61,7 +62,12 @@ export default function Topbar({ onToggleSidebar, navOpen = true }: TopbarProps)
     await signOutToLogin();
   };
 
-  useEffect(() => { setOpen(false); }, [pathname]);
+  // The header is present in the initial HTML. Do not accept a lost click
+  // before hydration or while the first route effect resets the dropdown.
+  useEffect(() => {
+    setOpen(false);
+    setMenuReady(true);
+  }, [pathname]);
   useEffect(() => {
     const show = () => setBriefOpen(true);
     window.addEventListener("bm:open-brief", show);
@@ -151,7 +157,7 @@ export default function Topbar({ onToggleSidebar, navOpen = true }: TopbarProps)
         <div style={{ position: "relative" }} ref={menuRef}>
           <button
             onClick={() => setOpen(s => !s)}
-            aria-label="Account menu" aria-expanded={open}
+            aria-label="Account menu" aria-expanded={open} disabled={!menuReady}
             style={{
               width: 40, height: 40, borderRadius: 8,
               border: "1px solid var(--bm-border2)",
