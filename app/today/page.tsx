@@ -11,6 +11,10 @@ import PathCard from "@/components/today/PathCard";
 import EnergyCheck from "@/components/today/EnergyCheck";
 import TrackedLinks from "@/components/today/TrackedLinks";
 import { inferSource, needsTrackedLink } from "@/lib/linkNudge";
+import { usePublishTodayFocus } from "@/components/layout/TodayFocus";
+import { useTourActive } from "@/components/tour/TourProvider";
+import { firstWin } from "@/lib/today/firstWin";
+import "./first-win.css";
 import { prepKindFor } from "@/lib/prep/kinds";
 import { interviewStarterHref } from "@/lib/work/interviewStarter";
 import { newActionInstance } from "@/lib/actionId";
@@ -525,6 +529,10 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
   const accountAgeDays = daysSince(accountCreatedAt);
   // A founder in their first days with nothing finished yet sees the task and nothing else.
   const firstRun = accountCreatedAt !== null && accountAgeDays < 3 && (project?.tasksCompleted ?? 0) === 0;
+  const [showEverything, setShowEverything] = useState(false);
+  const [checkInOpen, setCheckInOpen] = useState(false);
+  const tourActive = useTourActive();
+  const simple = firstRun && !showEverything && !tourActive;
   const executionScriptRef = useRef<HTMLDivElement | null>(null);
   // The "How did it go?" card sits below the task. A button that follows the founder until they reach it
   // means nobody has to hunt for the check-in.
@@ -1398,6 +1406,9 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
   // Everything that opens the prepared work goes to the Work page, on this exact project and, when one is found for this task, this
   // exact draft. Today has no channel choice it can trust (the older picker below is not saved anywhere), so none is passed.
   const workHref = workHrefFor(actionData, activeProjectId, draftShape);
+  const guide = firstWin(prepKind, Boolean(draftShape?.id && draftShape.instance && !draftShape.degraded));
+  usePublishTodayFocus(isLoading ? "pending" : !simple ? "full" : !project ? "project" :
+    done ? "complete" : actionData?.action && !actionLoading ? "task" : "project");
   const mood = moodFor(actionData?.missionKind, prepKind);
   // Active mood layer (lib/today/mood.ts): focus engages the page, calm moods fold the extras away,
   // and every mood change replays the entrance.
@@ -2210,7 +2221,7 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
   });
 
   return (
-    <div className="today-mood" data-mood={mood} data-tick={moodTick} data-engaged={engaged ? "true" : "false"} data-calm={calm && !engaged ? "true" : "false"} style={{ maxWidth: founderBrief ? "1120px" : "var(--mood-max, 920px)", width: "100%", minWidth: 0, boxSizing: "border-box", margin: "0 auto", padding: isMobile ? "0 2px 28px" : "20px 8px 48px", overflowX: "clip", paddingBottom: !checkinInView && !done && actionData?.action ? 96 : undefined }}>
+    <div data-view={simple ? "guided" : "full"} className="today-mood" data-mood={mood} data-tick={moodTick} data-engaged={engaged ? "true" : "false"} data-calm={calm && !engaged ? "true" : "false"} style={{ maxWidth: founderBrief ? "1240px" : "var(--mood-max, 920px)", width: "100%", minWidth: 0, boxSizing: "border-box", margin: "0 auto", padding: isMobile ? "0 2px 28px" : "20px 8px 48px", overflowX: "clip", paddingBottom: !simple && !checkinInView && !done && actionData?.action ? 96 : undefined }}>
 
       {/* Task-first top of page. Only the Lite/Pro toggle lives here: streak, momentum,
           stage progress and the weekly picture are in the Morning Briefing and the
@@ -2222,7 +2233,12 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
         style={{ marginBottom: 14 }}
       >
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 10 }}>
-          <MoodStrip mood={mood} engaged={engaged} />
+          {firstRun && !tourActive ? <div className="first-win-header">
+            <strong>{simple ? "One step for today" : "Today"}</strong>
+            <button type="button" aria-pressed={showEverything} onClick={() => setShowEverything(previous => !previous)}>
+              {showEverything ? "Simplify dashboard" : "Show full dashboard"}
+            </button>
+          </div> : <MoodStrip mood={mood} engaged={engaged} />}
           {firstRun ? null : <UIModeToggle mode={uiMode} onChange={setUIMode} />}
         </div>
 
@@ -2404,6 +2420,13 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
               </p>
             )}
             <TodayCommandCenter
+              guided={simple ? {
+                evidence: presentationData?.doneWhen ? sanitizeOutput(presentationData.doneWhen) : guide.evidence,
+                checkIn: () => {
+                  setCheckInOpen(true);
+                  requestAnimationFrame(() => checkinEl?.focus());
+                }
+              } : undefined}
               action={linkifyChannels(sanitizeOutput(presentationData!.action))}
               lowConfidence={actionData.isLowConfidence}
               rationale={[sanitizeOutput(presentationRationale), lessonFor(actionData.missionKind, accountAgeDays, project?.tasksCompleted ?? 0)].filter(Boolean).join(" ")}
@@ -2412,10 +2435,10 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
               kicker={actionData.missionLabel}
               accent={missionAccent(actionData.missionKind)}
               reasons={presentationData!.missionReasons}
-              executeLabel={draftLabel(draftShape)}
+              executeLabel={simple ? guide.label : draftLabel(draftShape)}
               whyNow={whyNowLine}
               whyNowHref={whyNowLink}
-              onExecute={() => router.push(workHref)}
+              onExecute={() => router.push(simple && guide.interview && activeProjectId ? interviewStarterHref(activeProjectId) : workHref)}
               actionTitle={presentationData?.action ? sanitizeOutput(presentationData.action) : null}
               timeText={actionData?.action && statedMinutes(actionData.action) ? `${statedMinutes(actionData.action)} min` : (actionData?.time ?? null)}
               done={done}
@@ -2424,10 +2447,10 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
               firstStep={presentationData?.firstStep ?? null}
               onEngage={setTimerRunning}
             />
-            {activeProjectId && prepKind === "validation_kit" && !done && !actionLoading && !replacingTask && (
+            {!simple && activeProjectId && prepKind === "validation_kit" && !done && !actionLoading && !replacingTask && (
               <button type="button" onClick={()=>router.push(interviewStarterHref(activeProjectId))} style={{display:"block",marginTop:8,minHeight:44,border:"1px solid var(--bm-border2)",borderRadius:9,background:"transparent",color:"var(--bm-text)",fontSize:"var(--text-sm)",fontWeight:600,padding:"8px 12px",cursor:"pointer"}}>Start a customer interview</button>
             )}
-            {userId && activeProjectId && aiAction?.action && !done && !actionLoading && !replacingTask && !aiAction.radarItemId && (
+            {!simple && userId && activeProjectId && aiAction?.action && !done && !actionLoading && !replacingTask && !aiAction.radarItemId && (
               <TodayConnectorSuggestion userId={userId} projectId={activeProjectId} task={sanitizeOutput(presentationData!.action)} />
             )}
 
@@ -2435,6 +2458,7 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
 
 
 
+          {!simple && <>
           {/* Meta row — simplified */}
           <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "4px 10px", marginBottom: 12 }}>
             {project?.startup_stage && (
@@ -2474,6 +2498,9 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
             </span>
           </div>
 
+          </>}
+          <details className="first-win-options" key={simple ? "focus" : "expanded"} open={!simple}>
+            <summary hidden={!simple}>Change task or audience</summary>
           {project?.id && (
             <TaskAudience projectId={project.id} projectName={productName || "your project"} targetUsers={targetUsers} onChanged={() => { storage.remove(`bm_today_action_cache_${userId}`); setForceActionRefresh((n) => n + 1); }} />
           )}
@@ -2487,7 +2514,9 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
             />
             </div>
           )}
+          </details>
 
+          {!simple && <>
           {/* Script instruction (only when there is no prepared work to show instead) */}
           {!prepKind && <div style={{
             display: "flex", alignItems: "center", gap: "var(--space-2)", marginBottom: "var(--space-3)",
@@ -2552,11 +2581,17 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
           )}
 
           <div className="mood-secondary"><RadarToday projectId={project?.id ?? null} /></div>
+          </>}
+          {simple && !done && !actionLoading && <details className="first-win-options">
+            <summary>Change task or audience</summary>
+            {project?.id && <TaskAudience projectId={project.id} projectName={productName || "your project"} targetUsers={targetUsers} onChanged={() => { storage.remove(`bm_today_action_cache_${userId}`); setForceActionRefresh(n => n + 1); }} />}
+            <ReplaceWithReason taskText={actionData.action ?? ""} projectId={project?.id ?? null} busy={replacingTask} onReplace={handlePreTaskReplace} />
+          </details>}
           <div ref={hideLegacy ? executionScriptRef : undefined} style={{ scrollMarginTop: 16 }}>
           {actionData?.action && aiAction?.radarItemId && radar.signal.item?.id === aiAction.radarItemId && (
             <RadarItemCard item={radar.signal.item} onChange={radar.reload} />
           )}
-          {presentationData?.action && presentationData.doneWhen && (
+          {!simple && presentationData?.action && presentationData.doneWhen && (
             <p style={{ margin: "8px 2px 0", fontSize: "var(--text-sm)", color: "var(--bm-text3)", lineHeight: 1.5 }}>
               <span style={{ fontWeight: 700 }}>Done when:</span> {sanitizeOutput(presentationData!.doneWhen ?? "")}
             </p>
@@ -2727,11 +2762,12 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
       )}
 
       {/* ── Check-in ── */}
-      <motion.div id="checkin" ref={setCheckinEl} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.16 }}
+      <motion.div id="checkin" tabIndex={-1} aria-label="Record outcome"
+        hidden={simple && !timerRunning && !checkInOpen && !pendingTodayCheckIn && !saveError && !pendingReceiptMessage && !swapStatus && !quickDoneOpen} ref={setCheckinEl} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.16 }}
         style={{ background: "var(--bm-bg2)", border: "1px solid var(--bm-border2)", borderRadius: "var(--r-3xl)", padding: isMobile ? "var(--space-5)" : "var(--space-5) var(--space-6)", scrollMarginTop: 80 }}>
 
         {/* Stage motivator */}
-        {project?.startup_stage && (
+        {!simple && project?.startup_stage && (
           <p
             style={{
               fontSize: "var(--text-sm)",
@@ -2823,9 +2859,9 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
             </button>
           ))}
         </div>
-        <TrackedLinks projectId={project?.id} suggestedSource={inferSource(actionData?.action)} nudge={needsTrackedLink(actionData?.action)} />
+        {!simple && <TrackedLinks projectId={project?.id} suggestedSource={inferSource(actionData?.action)} nudge={needsTrackedLink(actionData?.action)} />}
       </motion.div>
-      {userId && activeProjectId && <EvidenceMilestonePanel userId={userId} projectId={activeProjectId} />}
+      {!simple && userId && activeProjectId && <EvidenceMilestonePanel userId={userId} projectId={activeProjectId} />}
       </>} details={<>
       {/* Critical risks are named in the compact visible summary in both modes.
           The complete alert, evidence and recommended response are retained here. */}
@@ -3003,7 +3039,7 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
       ) : null}
 
       </>} />
-      {!checkinInView && scrolledPastFold && !done && !actionLoading && actionData?.action && (
+      {!simple && !checkinInView && scrolledPastFold && !done && !actionLoading && actionData?.action && (
         <button
           type="button"
           onClick={() => checkinEl?.scrollIntoView({ behavior: "smooth", block: "center" })}
@@ -3029,7 +3065,7 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
           </div>
         )}
 
-      {project?.id && <RecoverySkipPilot projectId={project.id} action={
+      {!simple && project?.id && <RecoverySkipPilot projectId={project.id} action={
         !done && !actionLoading && !replacingTask && swapStatus===null && !pendingTodayCheckIn && aiAction?.action &&
         !aiAction.radarItemId && !aiAction.pinId && aiAction.log_row_id &&
         aiAction.intelligence?.recommendation_id===aiAction.log_row_id && actionData?.action===aiAction.action
@@ -3072,7 +3108,7 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
 
       </div>
       {/* Beyond the 3 changes — Loop Narrative (the 8.5 unlock) */}
-      <LoopNarrative
+      {!simple && <LoopNarrative
         reflectionCount={(() => {
           try {
             return parseInt(storage.get(`bm_reflection_count_${localDayKey()}`) ?? "0", 10);
@@ -3081,7 +3117,7 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
           }
         })()}
         tasksCompleted={project?.tasksCompleted ?? 0}
-      />
+      />}
 
       {/* ── Push permission prompt ─────────────────────────────────────────── */}
       <AnimatePresence>
@@ -3173,7 +3209,7 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
       {briefingStatus === "loading" && <div role="status" style={{ margin: "0 auto 12px", maxWidth: 720, fontSize: 12, color: "var(--bm-text3)" }}>Updating your morning briefing for this project…</div>}
 
       {/* ── Morning Briefing modal — first open of the day, server-gated ─── */}
-      {showBriefingModal && (morningBriefing || briefingAvailable) && (
+      {!simple && showBriefingModal && (morningBriefing || briefingAvailable) && (
         <MorningBriefingModal
           briefing={morningBriefing}
           isPaywalled={!planLoading && plan === "free"}
@@ -3198,7 +3234,7 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
           }}
         />
       )}
-      {project?.id && !recoveryActive && (
+      {!simple && project?.id && !recoveryActive && (
         <div style={{ maxWidth: 820, margin: "0 auto", padding: "0 24px 24px" }}>
           <SignalCaptureForm
             projectId={project.id}

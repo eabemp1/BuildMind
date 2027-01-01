@@ -5,6 +5,8 @@ import { createContext, useCallback, useContext, useRef, useState, type ReactNod
 
 const ProductTour = dynamic(() => import("./ProductTour"), { ssr: false });
 type Mode = "resume" | "restart";
+const TourActive = createContext(false);
+export const useTourActive = () => useContext(TourActive);
 const TourContext = createContext<(mode: Mode, trigger?: HTMLElement | null) => void>(() => {});
 export const useProductTour = () => useContext(TourContext);
 
@@ -25,7 +27,7 @@ export function TourProvider({ children }: { children: ReactNode }) {
   }, []);
   return (
     <TourContext.Provider value={open}>
-      {children}
+      <TourActive.Provider value={Boolean(request)}>{children}</TourActive.Provider>
       {request && <ProductTour key={request.id} mode={request.mode} onClose={close} />}
     </TourContext.Provider>
   );

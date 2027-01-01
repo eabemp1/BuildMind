@@ -11,6 +11,7 @@
  */
 "use client";
 
+import { useTodayFocus, visibleTodayLink } from "./TodayFocus";
 import { cachedRead } from "@/lib/shellCache";
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
@@ -226,6 +227,10 @@ export function SidebarContent({ onNavClick, onSignOut }: { onNavClick?: () => v
     return () => controller.abort();
   }, []);
 
+  const focus = useTodayFocus();
+  const [browse, setBrowse] = useState(false);
+  useEffect(() => { setBrowse(false); }, [focus, activeProjectId]);
+  const compact = focus !== "full" && !browse;
   const renderedSections = new Set<string>();
 
   return (
@@ -234,7 +239,7 @@ export function SidebarContent({ onNavClick, onSignOut }: { onNavClick?: () => v
       <SidebarLogo streakDays={streakDays} />
 
       <nav className="flex-1 overflow-y-auto py-5" style={{ scrollbarWidth: "none" }}>
-        {NAV.filter((i) => i.enabled && !i.hidden).map((item) => {
+        {NAV.filter((i) => i.enabled && !i.hidden && (!compact || visibleTodayLink(i.href, focus))).map((item) => {
           // Hide the "Upgrade" nav item for users already on a paid plan.
           if (item.href === "/upgrade" && plan !== "free") return null;
           const sectionLabel = item.section && !renderedSections.has(item.section)
@@ -257,7 +262,7 @@ export function SidebarContent({ onNavClick, onSignOut }: { onNavClick?: () => v
             }
             return (
               <React.Fragment key={item.href}>
-                {sectionLabel && <SectionLabel label={sectionLabel} />}
+                {!compact && sectionLabel && <SectionLabel label={sectionLabel} />}
                 <div
                   className="mx-2 rounded-md px-4 py-[9px] select-none"
                   title={`Complete ${tasksNeeded} more task${tasksNeeded !== 1 ? "s" : ""} to unlock ${item.label}`}
@@ -286,10 +291,10 @@ export function SidebarContent({ onNavClick, onSignOut }: { onNavClick?: () => v
           const liveBadge = crossPageBadges[item.href];
           return (
             <React.Fragment key={item.href}>
-              {sectionLabel && <SectionLabel label={sectionLabel} />}
+              {!compact && sectionLabel && <SectionLabel label={sectionLabel} />}
               <NavItem
                 href={item.href} label={item.label} icon={item.icon as React.ElementType}
-                active={active} badge={liveBadge ?? item.badge} showLock={showLock}
+                active={active} badge={compact ? null : liveBadge ?? item.badge} showLock={showLock}
                 showDot={item.showDot} reflectPending={reflectPending}
                 unseenBadges={unseenBadges} onClick={onNavClick}
               />
@@ -297,6 +302,15 @@ export function SidebarContent({ onNavClick, onSignOut }: { onNavClick?: () => v
           );
         })}
 
+        {focus !== "full" && (
+          <button type="button" className="mx-2 flex items-center justify-center gap-2 rounded-md"
+            aria-expanded={browse} title={browse ? "Fewer tools" : "More tools"} aria-label={browse ? "Fewer tools" : "More tools"}
+            style={{ width: "calc(100% - 16px)", minHeight: 44, color: "var(--bm-text2)", fontSize: 13 }}
+            onClick={() => setBrowse(value => !value)}>
+            <ChevronDown size={16} aria-hidden style={{ transform: browse ? "rotate(180deg)" : undefined }} />
+            {!rail && (browse ? "Fewer tools" : "More tools")}
+          </button>
+        )}
         {isAdmin && (
           <>
             <SectionLabel label="ADMIN" />
@@ -318,7 +332,7 @@ export function SidebarContent({ onNavClick, onSignOut }: { onNavClick?: () => v
       </nav>
 
       <div className="flex shrink-0 flex-col gap-2 pb-4 pt-3" style={{ borderTop: "1px solid var(--bm-border)" }}>
-        {!rail && plan === "free" && (
+        {!compact && !rail && plan === "free" && (
           <div className="px-2"><AIUsageBadge /></div>
         )}
 
