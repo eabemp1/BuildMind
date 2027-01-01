@@ -31,6 +31,7 @@ const DURATION: Record<MascotMove, number> = { idle: 0, wave: 2400, cheer: 2600,
 const SLEEP_AFTER_MS = 25000;
 
 const body: Variants = {
+  still: { y: 0, rotate: 0, scaleY: 1, scaleX: 1, transition: { duration: 0 } },
   idle: { y: [0, -3, 0], rotate: 0, scaleY: 1, scaleX: 1, transition: { duration: 3, repeat: Infinity, ease: "easeInOut" } },
   sleep: { y: [2, 4, 2], rotate: 3, scaleY: [1, 0.98, 1], scaleX: 1, transition: { duration: 4.5, repeat: Infinity, ease: "easeInOut" } },
   wave: { y: 0, rotate: [0, -2, 0], transition: { duration: 2.4, ease: "easeInOut" } },
@@ -44,6 +45,7 @@ const body: Variants = {
 };
 
 const armLeft: Variants = {
+  still: { rotate: 0, transition: { duration: 0 } },
   idle: { rotate: [0, 3, 0], transition: { duration: 3, repeat: Infinity, ease: "easeInOut" } },
   sleep: { rotate: 4 },
   wave: { rotate: 0 },
@@ -56,6 +58,7 @@ const armLeft: Variants = {
   startle: { rotate: [0, 40, 0], transition: { duration: 0.6 } },
 };
 const armRight: Variants = {
+  still: { rotate: 0, transition: { duration: 0 } },
   idle: { rotate: [0, -3, 0], transition: { duration: 3, repeat: Infinity, ease: "easeInOut" } },
   sleep: { rotate: -4 },
   wave: { rotate: [0, -145, -115, -145, -115, -145, 0], transition: { duration: 2.4 } },
@@ -88,7 +91,13 @@ export default function AchievementMascot({
   levelUpKey?: number;
   onTap?: (move: MascotMove) => void;
 }) {
-  const reduce = useReducedMotion();
+  const prefersReducedMotion = useReducedMotion();
+  // The server cannot know the browser\u2019s motion preference. Render a stable,
+  // static mascot on the server and the first client render; otherwise the
+  // optional orbit-ring DOM differs and React discards hydration for reduced motion.
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => { setHydrated(true); }, []);
+  const reduce = !hydrated || prefersReducedMotion === true;
   const ref = useRef<HTMLButtonElement>(null);
   const [move, setMove] = useState<MascotMove>("idle");
   const [asleep, setAsleep] = useState(false);
@@ -195,7 +204,7 @@ export default function AchievementMascot({
     onTap?.(next);
   };
 
-  const stateKey = reduce ? "idle" : asleep ? "sleep" : move;
+  const stateKey = reduce ? "still" : asleep ? "sleep" : move;
   const happy = move === "cheer" || move === "dance" || move === "levelup";
   const grin = move === "cheer" || move === "levelup";
   const trophy = move === "proud" || move === "cheer";
@@ -214,7 +223,7 @@ export default function AchievementMascot({
       <motion.div
         aria-hidden
         animate={grin && !reduce ? { scaleX: [1, 0.6, 1, 0.6, 1], opacity: [0.35, 0.15, 0.35, 0.15, 0.35] } : { scaleX: 1, opacity: 0.3 }}
-        transition={{ duration: 2.2 }}
+        transition={{ duration: reduce ? 0 : 2.2 }}
         style={{ position: "absolute", left: "22%", right: "22%", bottom: size * 0.04, height: size * 0.07, borderRadius: "50%", background: "#000", filter: "blur(4px)" }}
       />
 
@@ -256,7 +265,7 @@ export default function AchievementMascot({
             <rect x="28" y="58" width="44" height="42" rx="16" fill="#e9e9ee" stroke="#c9c9d4" strokeWidth="1.5" />
             <motion.rect
               x="40" y="72" width="20" height="4" rx="2" fill="var(--bm-accent, #E8C547)"
-              animate={reduce ? undefined : { opacity: asleep ? [0.2, 0.45, 0.2] : [0.6, 1, 0.6] }} transition={{ duration: asleep ? 4.5 : 2.4, repeat: Infinity }}
+              animate={reduce ? { opacity: 1 } : { opacity: asleep ? [0.2, 0.45, 0.2] : [0.6, 1, 0.6] }} transition={reduce ? { duration: 0 } : { duration: asleep ? 4.5 : 2.4, repeat: Infinity }}
             />
 
             {/* head follows the pointer with a gentle tilt */}
@@ -266,7 +275,7 @@ export default function AchievementMascot({
               <circle cx="82" cy="40" r="4" fill="var(--bm-intel, #9B87F5)" opacity={asleep ? 0.35 : 0.9} />
               <rect x="32" y="28" width="36" height="26" rx="10" fill="#15131e" />
 
-              {crown && (
+              {crown && !reduce && (
                 <motion.g initial={{ y: -12, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ type: "spring", stiffness: 300, damping: 14, delay: 0.25 }}>
                   <path d="M36 14 l5 -9 5 6 4 -8 4 8 5 -6 5 9 z" fill="var(--bm-accent, #E8C547)" stroke="#b8941f" strokeWidth="1" strokeLinejoin="round" />
                 </motion.g>
@@ -285,11 +294,11 @@ export default function AchievementMascot({
                   <path d="M52 42 Q56.5 35 61 42" stroke="var(--bm-accent, #E8C547)" strokeWidth="2.4" strokeLinecap="round" />
                 </>
               ) : (
-                <motion.g style={reduce ? undefined : { x: eyeX, y: eyeY }}>
+                <motion.g style={reduce ? { x: 0, y: 0 } : { x: eyeX, y: eyeY }}>
                   <motion.circle cx="43" cy="39" r={surprised ? 4.4 : 3.4} fill="var(--bm-accent, #E8C547)"
-                    animate={reduce ? undefined : { scaleY: [1, 1, 0.1, 1] }} transition={{ duration: 4, repeat: Infinity, times: [0, 0.92, 0.96, 1] }} style={{ transformOrigin: "43px 39px" }} />
+                    animate={reduce ? { scaleY: 1 } : { scaleY: [1, 1, 0.1, 1] }} transition={reduce ? { duration: 0 } : { duration: 4, repeat: Infinity, times: [0, 0.92, 0.96, 1] }} style={{ transformOrigin: "43px 39px" }} />
                   <motion.circle cx="57" cy="39" r={surprised ? 4.4 : 3.4} fill="var(--bm-accent, #E8C547)"
-                    animate={reduce ? undefined : { scaleY: [1, 1, 0.1, 1] }} transition={{ duration: 4, repeat: Infinity, times: [0, 0.92, 0.96, 1] }} style={{ transformOrigin: "57px 39px" }} />
+                    animate={reduce ? { scaleY: 1 } : { scaleY: [1, 1, 0.1, 1] }} transition={reduce ? { duration: 0 } : { duration: 4, repeat: Infinity, times: [0, 0.92, 0.96, 1] }} style={{ transformOrigin: "57px 39px" }} />
                 </motion.g>
               )}
 

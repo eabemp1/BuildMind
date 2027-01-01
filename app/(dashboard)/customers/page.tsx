@@ -363,19 +363,17 @@ export default function CustomersPage() {
 
   return (
     <div className="mx-auto max-w-[760px] px-4 py-6 sm:px-6 sm:py-8">
-      <PageHeader title="Find customers" subtitle="Real businesses, pages and groups in your own area, with a first message for each." />
+      <PageHeader title="Find customers" subtitle="Choose who to reach and where. Review public prospects and their contact evidence." />
 
       {(waitingForSelection || (summariesLoading && summaries.length === 0)) ? (
         <p role="status" className="mt-6 text-[14px] text-[var(--bm-text3)]">Loading your projects…</p>
       ) : summaries.length === 0 ? (
         <p className="mt-6 text-[14px] text-[var(--bm-text3)]">Create a project first, then come back. <Link href="/projects/new" className="underline">New project</Link></p>
       ) : (
-        <Card className="mt-5 p-4 sm:p-5">
-          <div className="mb-4 rounded-[10px] p-3.5" style={{ background: "var(--bm-bg3)" }}>
-            <p className="text-[13px] text-[var(--bm-text3)]">Searching for: <strong className="font-semibold text-[var(--bm-text)]">{productName || "a product you describe below"}</strong></p>
-            {productWhat && <p className="mt-1 break-words text-[13px] leading-relaxed text-[var(--bm-text2)]">{productWhat.length > 160 ? `${productWhat.slice(0, 157)}...` : productWhat}</p>}
-            <label className="mt-3 block text-[12px] text-[var(--bm-text3)]">Product
-              <select
+        <Card className="mt-4 p-4 sm:p-5">
+          <div className="mb-4">
+            <label htmlFor="customer-product" className="block text-[13px] text-[var(--bm-text3)]">Product
+              <select id="customer-product" aria-label="Product"
                 className={`${inputCls} mt-1`}
                 value={oneoff ? (savedOneoffs.some((o) => o.name.toLowerCase() === oneoff.name.trim().toLowerCase()) ? `o:${oneoff.name.trim().toLowerCase()}` : "new") : project ? `p:${project.id}` : ""}
                 onChange={(e) => {
@@ -398,44 +396,36 @@ export default function CustomersPage() {
             {!oneoff && missingSelectedProject && (
               <p role="status" className="mt-2 text-[12px] text-[var(--bm-text3)]">Your selected project isn’t available in this list yet. Wait for it or choose a different product.</p>
             )}
-            <div className="mt-3 grid gap-2">
-              <label htmlFor="customer-website" className="text-[12px] text-[var(--bm-text3)]">Product website (optional)
-                <input id="customer-website" className={`${inputCls} mt-1`} value={website} onChange={(e) => { setWebsite(e.target.value); setWebsiteNote(""); }}
-                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void readWebsite(); } }}
-                  disabled={websiteBusy} placeholder="yourapp.com" inputMode="url" autoCapitalize="none" autoCorrect="off" maxLength={240} />
-              </label>
-              <Button type="button" variant="secondary" size="sm" className="min-h-[44px] justify-self-start" onClick={() => void readWebsite()} disabled={websiteBusy || !website.trim()}>
-                {websiteBusy ? "Reading…" : "Read website"}
-              </Button>
-              {!oneoff && <p className="text-[12px] text-[var(--bm-text3)]">Use the public homepage to start a one-off brief. Your project stays unchanged.</p>}
-              {websiteNote && <p role="status" className="text-[12px] text-[var(--bm-text3)]">{websiteNote}</p>}
-            </div>
             {oneoff && (
               <div className="mt-3 grid gap-3">
-                <label className="text-[12px] text-[var(--bm-text3)]">Product name
-                  <input className={`${inputCls} mt-1`} value={oneoff.name} onChange={(e) => setOneoff({ ...oneoff, name: e.target.value })} placeholder="PLAYFORGE" maxLength={80} />
+                <label className="text-[12px] text-[var(--bm-text3)]">Product name (required for a one-off)
+                  <input className={`${inputCls} mt-1`} value={oneoff.name} onChange={(e) => setOneoff({ ...oneoff, name: e.target.value })} aria-required="true" placeholder="Product name" maxLength={80} />
                 </label>
-                <label className="text-[12px] text-[var(--bm-text3)]">What it does, in one or two sentences
+                <label className="text-[12px] text-[var(--bm-text3)]">What it does, in one or two sentences (optional)
                   <textarea className={`${inputCls} mt-1 min-h-[72px]`} value={oneoff.what} onChange={(e) => setOneoff({ ...oneoff, what: e.target.value })} maxLength={400} placeholder="What it is and what problem it solves for your customers" />
                 </label>
                 <p className="text-[12px] text-[var(--bm-text3)]">This brief is used for this search only{project ? `. Your active project, ${String(project.name ?? project.title)}, is not changed` : ""}. It is saved with the results, so Find more keeps using it.</p>
               </div>
             )}
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="text-[13px] text-[var(--bm-text3)]">Country
-              <input className={`${inputCls} mt-1`} value={country} onChange={(e) => setCountry(e.target.value)} placeholder="Ghana" maxLength={60} />
+          <div role="group" aria-label="Target audience and location" className="grid gap-3">
+            <label className="block text-[13px] text-[var(--bm-text3)]">Who are your customers? (required)
+              <input className={`${inputCls} mt-1`} value={customer} onChange={(e) => setCustomer(e.target.value)} aria-required="true" placeholder="e.g. café owners who manage bookings manually" maxLength={160} />
             </label>
-            <label className="text-[13px] text-[var(--bm-text3)]">City or area (optional)
-              <input className={`${inputCls} mt-1`} value={city} onChange={(e) => setCity(e.target.value)} placeholder="Accra" maxLength={60} />
-            </label>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="text-[13px] text-[var(--bm-text3)]">Country (required)
+                <input className={`${inputCls} mt-1`} value={country} onChange={(e) => setCountry(e.target.value)} aria-required="true" placeholder="Ghana" maxLength={60} />
+              </label>
+              <label className="text-[13px] text-[var(--bm-text3)]">City or area (optional)
+                <input className={`${inputCls} mt-1`} value={city} onChange={(e) => setCity(e.target.value)} placeholder="Accra" maxLength={60} />
+              </label>
+            </div>
           </div>
-          <label className="mt-3 block text-[13px] text-[var(--bm-text3)]">Who are your customers?
-            <input className={`${inputCls} mt-1`} value={customer} onChange={(e) => setCustomer(e.target.value)} placeholder="Chop bar owners who track sales on paper" maxLength={160} />
-          </label>
-          <Button className="mt-4 w-full sm:w-auto" disabled={!ready} onClick={() => void start()}>
+          <Button className="mt-4 w-full sm:w-auto" disabled={!ready} aria-describedby="customer-search-help" onClick={() => void start()}>
             {busy || running ? <><Loader2 size={14} className="animate-spin" /> Searching…</> : "Find my first customers"}
           </Button>
+          <p id="customer-search-help" className="mt-2 text-[12px] leading-relaxed text-[var(--bm-text3)]">Search public sources for potential prospects. Review their evidence before contacting anyone; BuildMind does not send outreach.</p>
+          {hasProduct && status === "loading" && !busy && !running && <p role="status" className="mt-2 text-[13px] text-[var(--bm-text3)]">Checking saved results before starting a new search…</p>}
           {running && <p className="mt-2 text-[13px] leading-relaxed text-[var(--bm-text2)]">Searching and reading real pages. This takes a few minutes. You can use other pages and come back; the results will be here.</p>}
           {hasProduct && status === "failed" && (
             <div className="mt-3" role="alert">
@@ -444,6 +434,27 @@ export default function CustomersPage() {
             </div>
           )}
           {error && <p role="alert" className="mt-3 text-[13px] text-[var(--bm-red)]">{error}</p>}
+          <details className="mt-4 rounded-[10px] border border-[var(--bm-border)] px-3 py-1">
+            <summary className="min-h-[44px] cursor-pointer py-2 text-[13px] font-semibold leading-relaxed text-[var(--bm-text2)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--bm-accent-bd)]">
+              {websiteBusy ? "Optional details · reading website…" : "Optional product details & website"}
+            </summary>
+            {!oneoff && productName && <p className="text-[12px] text-[var(--bm-text3)]">Product context: <strong className="font-semibold text-[var(--bm-text)]">{productName}</strong></p>}
+            {!oneoff && productWhat && <p className="mt-1 break-words text-[13px] leading-relaxed text-[var(--bm-text2)]">{productWhat.length > 160 ? `${productWhat.slice(0, 157)}...` : productWhat}</p>}
+            <p className="mt-2 text-[12px] leading-relaxed text-[var(--bm-text3)]">
+              {!oneoff ? "Use the public homepage to start a one-off brief. Your project stays unchanged." : "Use the public homepage to fill only empty fields in this one-off brief."} The website is only read when you choose Read website.
+            </p>
+            <div className="mt-2 grid gap-2 pb-2">
+              <label htmlFor="customer-website" className="text-[12px] text-[var(--bm-text3)]">Product website (optional)
+                <input id="customer-website" className={`${inputCls} mt-1`} value={website} onChange={(e) => { setWebsite(e.target.value); setWebsiteNote(""); }}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void readWebsite(); } }}
+                  disabled={websiteBusy} placeholder="yourapp.com" inputMode="url" autoCapitalize="none" autoCorrect="off" maxLength={240} />
+              </label>
+              <Button type="button" variant="secondary" size="sm" className="min-h-[44px] justify-self-start" onClick={() => void readWebsite()} disabled={websiteBusy || !website.trim()}>
+                {websiteBusy ? "Reading…" : "Read website"}
+              </Button>
+            </div>
+          </details>
+          {websiteNote && <p role="status" className="mt-2 text-[12px] text-[var(--bm-text3)]">{websiteNote}</p>}
         </Card>
       )}
 

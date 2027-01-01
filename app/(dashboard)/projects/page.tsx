@@ -10,6 +10,9 @@ import {
   useFounderStandingBatchQuery,
 } from "@/lib/queries";
 import { getLimits } from "@/lib/plan";
+import { createClient } from "@/lib/supabase/client";
+import { storage } from "@/lib/storage";
+import { deriveProjectHealth, projectListTrust, type ProjectHealth } from "@/lib/projects/listTrust";
 import { usePlan } from "@/lib/usePlan";
 import { useLimitModal } from "@/components/LimitModal";
 import {
@@ -67,32 +70,13 @@ function normalizeStage(input: string): StartupStage {
 //    co-founder mascot read — this list used to recompute that from
 //    lastActivity/score locally, which is exactly the kind of duplicate
 //    verdict this whole redesign has been removing. ──────────────────────
-type ProjectHealth = "completed" | "healthy" | "at-risk" | "stalled";
-
 const HEALTH_META: Record<ProjectHealth, { label: string; variant: "success" | "warning" | "danger" | "neutral"; dot: string }> = {
   completed: { label: "Completed", variant: "success", dot: "var(--bm-green)" },
   healthy:   { label: "Healthy",   variant: "success", dot: "var(--bm-green)" },
   "at-risk": { label: "At risk",   variant: "warning", dot: "var(--bm-amber)" },
   stalled:   { label: "Stalled",   variant: "danger",  dot: "var(--bm-red)" },
+  unknown:   { label: "Not assessed", variant: "neutral", dot: "var(--bm-text3)" },
 };
-
-// FIX (checklist item): deriveProjectHealth's recency branch used to
-// recompute engagement itself (days-since-activity thresholds) — a
-// second, locally-owned copy of exactly what standing.engagement (see
-// lib/server/founderStanding.ts) already provides. "completed" is kept
-// as its own local, presentational check — task-completion state isn't
-// part of engagement and doesn't belong in the shared signal — but the
-// stalled/at-risk/healthy branch now takes engagement directly rather
-// than recomputing it, so this list can't disagree with Execution or the
-// mascot about the same project's engagement again.
-function deriveProjectHealth(
-  s: { tasksCompleted?: number | null; tasksTotal?: number | null },
-  engagement: "healthy" | "at-risk" | "stalled" | undefined,
-): ProjectHealth {
-  const completed = s.tasksTotal && s.tasksTotal > 0 && s.tasksCompleted === s.tasksTotal;
-  if (completed) return "completed";
-  return engagement ?? "healthy"; // "healthy" only as a pre-load fallback, never a real verdict
-}
 
 function ProgressBar({ value, max }: { value: number; max: number }) {
   const pct = max > 0 ? Math.min(100, (value / max) * 100) : 0;
@@ -113,9 +97,48 @@ function LoadingState() {
 }
 
 export default function ProjectsPage() {
-  const { plan } = usePlan();
+  const [owner, setOwner] = useState<string | null>(null);
+  const [checked, setChecked] = useState(false);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    const supabase = createClient();
+    let live = true, sequence = 0, expected: string | null | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const verify = () => {
+      const n = ++sequence;
+      void supabase.auth.getUser().then(({data,error}) => {
+        if (!live || n !== sequence) return;
+        const id = !error && data.user && (expected === undefined || expected === data.user.id) ? data.user.id : null;
+        if (id) { expected = id; storage.onSignIn(id); }
+        setOwner(id); setChecked(true);
+      }).catch(() => { if (live && n === sequence) { setOwner(null); setChecked(true); } });
+    };
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event,session) => {
+      const next = session?.user?.id ?? null;
+      if (expected === undefined && event === "INITIAL_SESSION") { expected = next; return; }
+      if (expected === next) return;
+      expected = next; ++sequence; clearTimeout(timer);
+      setOwner(null); setChecked(!next);
+      if (next) timer = setTimeout(verify,0);
+    });
+    verify();
+    return () => { live = false; ++sequence; clearTimeout(timer); subscription.unsubscribe(); };
+  }, [retry]);
+  if (!owner) return <div className="mx-auto max-w-[760px] px-4 py-6 sm:px-6 sm:py-8">
+    <PageHeader title="Your projects" subtitle="Each project holds a startup idea and the steps to test it."/>
+    {checked ? <Card className="mt-6 p-5" role="alert">
+      <p className="text-[var(--text-base)] font-semibold">Could not verify your account.</p>
+      <p className="mt-2 text-[var(--text-sm)] text-[var(--bm-text2)]">Your saved projects are not shown until we can verify the account.</p>
+      <Button className="mt-4" onClick={() => {setChecked(false); setRetry(n=>n+1);}}>Retry</Button>
+    </Card> : <LoadingState/>}
+  </div>;
+  return <OwnedProjects key={owner} owner={owner}/>;
+}
+function OwnedProjects({owner}:{owner:string}) {
+  const { plan, userId:planOwner, isVerified:planVerified, isVerifying:planVerifying, refresh:refreshPlan } = usePlan(owner);
   const { showLimitModal } = useLimitModal();
-  const { data: summaries = [], isLoading } = useProjectSummariesQuery();
+  const { data, isLoading, isFetching, isError, refetch } = useProjectSummariesQuery(owner,true);
+  const summaries=data??[];
   const deleteMut = useDeleteProjectMutation();
 
   const [activeId, setActiveId] = useState<string>("");
@@ -126,7 +149,9 @@ export default function ProjectsPage() {
 
   const limits = getLimits(plan);
   const hasUnlimitedProjects = limits.maxProjects === -1 || limits.maxProjects === Infinity;
-  const canCreateProject = hasUnlimitedProjects || summaries.length < limits.maxProjects;
+  const trust=projectListTrust({hasData:data!==undefined,isLoading,isFetching,isError,projectCount:summaries.length,planVerified:planVerified&&planOwner===owner&&!planVerifying,maxProjects:limits.maxProjects});
+  const canCreateProject=trust.canCreate;
+  function retryAll() { void refetch(); void refreshPlan(); }
 
   useEffect(() => {
     const id = getActiveProjectId();
@@ -134,12 +159,14 @@ export default function ProjectsPage() {
   }, []);
 
   async function handleDelete(id: string) {
+    if (!trust.fresh || !summaries.some(s=>s.id===id)) return;
     await deleteMut.mutateAsync(id);
     if (activeId === id) setActiveId("");
     setDeleteConfirm(null);
   }
 
   async function handleSetActive(id: string) {
+    if (!trust.fresh || !summaries.some(s=>s.id===id)) return;
     await setActiveProjectId(id);
     setActiveId(id);
     setMenuOpen(null);
@@ -169,7 +196,7 @@ export default function ProjectsPage() {
   function handleCreateClick(e: React.MouseEvent) {
     if (!canCreateProject) {
       e.preventDefault();
-      showLimitModal("projects");
+      if (trust.atLimit) showLimitModal("projects");
     }
   }
 
@@ -178,7 +205,7 @@ export default function ProjectsPage() {
       <PageHeader
         title="Your projects"
         subtitle={summaries.length > 0
-          ? `${summaries.length} ${summaries.length === 1 ? "project" : "projects"}${hasUnlimitedProjects ? "" : ` · ${limits.maxProjects} allowed on your plan`}. Open one to see what to do next.`
+          ? `${summaries.length} ${summaries.length === 1 ? "project" : "projects"}${trust.limitKnown&&!hasUnlimitedProjects ? ` · ${limits.maxProjects} allowed on your plan` : ""}. Open one to see what to do next.`
           : "Each project holds one startup idea and the steps to test it."}
         action={
           <Link href={createHref ?? "#"} onClick={handleCreateClick} className="block w-full sm:w-auto">
@@ -190,7 +217,7 @@ export default function ProjectsPage() {
         }
       />
 
-      {!isLoading && !hasUnlimitedProjects && !canCreateProject && (
+      {trust.atLimit && (
         <div className="mt-5 rounded-[var(--r-lg)] p-4" style={{ background: "var(--bm-accent-dim)", border: "1px solid var(--bm-accent-bd)" }}>
           <p className="text-[13px] font-semibold text-[var(--bm-text)]">
             {summaries.length > limits.maxProjects ? `You have ${summaries.length} existing projects; your current plan allows ${limits.maxProjects}.` : `You have reached your plan limit of ${limits.maxProjects} ${limits.maxProjects === 1 ? "project" : "projects"}.`}
@@ -200,9 +227,24 @@ export default function ProjectsPage() {
         </div>
       )}
 
-      {isLoading && <LoadingState />}
+      {trust.status==="loading" && <LoadingState />}
+      {trust.status==="unavailable" && <Card className="mt-6 p-5" role="alert">
+        <p className="text-[var(--text-base)] font-semibold">Could not load your projects.</p>
+        <p className="mt-2 text-[var(--text-sm)] leading-relaxed text-[var(--bm-text2)]">This is a connection or data-read issue, not an empty project list. Your existing records have not been confirmed absent.</p>
+        <Button className="mt-4" onClick={retryAll}>Retry</Button>
+      </Card>}
+      {trust.status==="stale" && <Card className="mt-5 p-4" role="status">
+        <p className="text-[var(--text-base)] font-semibold">{isFetching?"Refreshing your projects…":"Could not refresh your projects."}</p>
+        <p className="mt-1 text-[var(--text-sm)] text-[var(--bm-text2)]">Showing the last verified list for your account. Creating or changing projects is paused until the list is confirmed.</p>
+        {!isFetching && <Button variant="secondary" className="mt-3" onClick={retryAll}>Retry</Button>}
+      </Card>}
+      {trust.fresh&&!trust.limitKnown && <Card className="mt-5 p-4" role="status">
+        <p className="text-[var(--text-base)] font-semibold">{planVerifying?"Checking your plan limits…":"Could not verify your plan limits."}</p>
+        <p className="mt-1 text-[var(--text-sm)] text-[var(--bm-text2)]">You can still open your projects. New project is paused until your plan is confirmed.</p>
+        {!planVerifying && <Button variant="secondary" className="mt-3" onClick={() => void refreshPlan()}>Retry</Button>}
+      </Card>}
 
-      {!isLoading && summaries.length === 0 && (
+      {trust.confirmedEmpty && (
         <div className="mt-6">
           <EmptyState
             icon={FolderKanban}
@@ -217,7 +259,7 @@ export default function ProjectsPage() {
         </div>
       )}
 
-      {!isLoading && summaries.length > 0 && (
+      {data!==undefined && summaries.length > 0 && (
         <>
           {stagesPresent.length > 1 && (
             <div className="-mx-4 mt-5 overflow-x-auto px-4 sm:mx-0 sm:px-0">
@@ -260,12 +302,13 @@ export default function ProjectsPage() {
                             type="button"
                             aria-label={`More options for ${name}`}
                             aria-expanded={menuOpen === s.id}
+                            disabled={!trust.fresh}
                             onClick={() => setMenuOpen(menuOpen === s.id ? null : s.id)}
                             className="flex h-10 w-10 items-center justify-center rounded-lg text-[var(--bm-text3)] hover:bg-[var(--bm-bg3)]"
                           >
                             <MoreHorizontal size={18} />
                           </button>
-                          {menuOpen === s.id && (
+                          {trust.fresh && menuOpen === s.id && (
                             <div className="absolute right-0 top-11 z-20 w-48 overflow-hidden rounded-[10px] border border-[var(--bm-border)] bg-[var(--bm-bg2)] py-1 shadow-lg">
                               {!isActive && (
                                 <button type="button" onClick={() => void handleSetActive(s.id)} className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-[13px] text-[var(--bm-text2)] hover:bg-[var(--bm-bg3)]">
@@ -302,7 +345,7 @@ export default function ProjectsPage() {
                     </div>
 
                     <AnimatePresence>
-                      {confirming && (
+                      {trust.fresh && confirming && (
                         <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} style={{ overflow: "hidden", borderTop: "1px solid var(--bm-border)" }}>
                           <div className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between" style={{ background: "rgba(224,85,85,0.04)" }}>
                             <span className="text-[13px]" style={{ color: "var(--bm-red)" }}>Delete &quot;{name}&quot;? This cannot be undone.</span>

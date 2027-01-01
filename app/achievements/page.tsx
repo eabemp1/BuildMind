@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence, useReducedMotion, useMotionValue, useSpring } from "framer-motion";
 import {
-  ACHIEVEMENTS, RARITY_COLORS, RARITY_LABELS, getUnlocked, getAchievementTracks, getTrackLevel,
+  ACHIEVEMENTS, RARITY_COLORS, RARITY_LABELS, getUnlocked, getAchievementTracks,
   getProgressState, xpToLevel,
   type Achievement, type AchievementStats, type AchievementTrack,
 } from "@/lib/achievements";
@@ -15,6 +15,7 @@ import ConfettiBurst from "@/components/achievements/ConfettiBurst";
 import { VisualBoard } from "@/components/visuals/VisualBoard";
 import { buildAchievementsVisual } from "@/lib/visuals/achievementsVisual";
 import { OpenBesideButton } from "@/components/layout/OpenBesideButton";
+import { getTrackPresentation } from "@/components/achievements/trackPresentation";
 
 const EMPTY_STATS: AchievementStats = {
   streak: 0, maxStreak: 0, checkInsDone: 0, aiMessages: 0, projectsCreated: 0,
@@ -218,22 +219,18 @@ function AchievementCard({ a, unlocked, unlockedAt, stats }: {
 }
 
 function TrackCard({ track, stats, unlocked }: { track: AchievementTrack; stats: AchievementStats | null; unlocked: Set<string> }) {
-  const { level, isMaxed, next, progress } = getTrackLevel(track, stats ?? EMPTY_STATS, unlocked);
+  const { level, isMaxed, shown, heldTier, secretNext, progress, near, cardState, statusLabel, progressLabel, medalState } = getTrackPresentation(track, stats, unlocked);
   const tiers = track.achievements;
-  const shown = isMaxed ? tiers[tiers.length - 1] : next!;
-  const heldTier = level > 0 ? tiers[level - 1] : null;
-  const secretNext = !isMaxed && !!next?.secret;
-  const near = !isMaxed && progress ? progress.current / progress.target >= 0.8 : false;
   const rc = RARITY_COLORS[(heldTier ?? shown).rarity];
   return (
     <div
       className="ach-card ach-track"
-      data-state={isMaxed ? "unlocked" : near ? "nearly_there" : level > 0 ? "in_progress" : "locked"}
+      data-state={cardState}
       style={{ borderColor: level > 0 ? rc.border : near ? "var(--bm-amber, #d9a441)" : "var(--bm-border)" }}
     >
       <div style={{ display: "flex", gap: 14 }}>
         <Medal emoji={(heldTier ?? shown).emoji} badgeImage={heldTier?.badgeImage} rarity={(heldTier ?? shown).rarity}
-          state={level > 0 ? "unlocked" : progress ? "progress" : "locked"} secretLocked={level === 0 && secretNext} />
+          state={medalState} secretLocked={level === 0 && secretNext} />
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
             <h3 style={{ fontSize: 15, fontWeight: 700, margin: 0, color: level > 0 ? "var(--bm-text)" : "var(--bm-text2)" }}>
@@ -243,8 +240,8 @@ function TrackCard({ track, stats, unlocked }: { track: AchievementTrack; stats:
               Level {level}/{tiers.length}
             </span>
           </div>
-          <p style={{ fontSize: "var(--text-xs)", fontWeight: 600, color: "var(--bm-text2)", margin: "4px 0" }}>{unlocked ? "Earned" : "Locked"}</p>
-        <p style={{ fontSize: "var(--text-base)", color: "var(--bm-text3)", lineHeight: 1.6, margin: "3px 0 8px", overflowWrap: "anywhere" }}>
+          <p style={{ fontSize: "var(--text-xs)", fontWeight: 600, color: "var(--bm-text2)", margin: "4px 0" }}>{statusLabel}</p>
+          <p style={{ fontSize: "var(--text-base)", color: "var(--bm-text3)", lineHeight: 1.6, margin: "3px 0 8px", overflowWrap: "anywhere" }}>
             {secretNext ? "The final tier stays hidden until you reach it." : shown.description}
           </p>
         </div>
@@ -267,10 +264,10 @@ function TrackCard({ track, stats, unlocked }: { track: AchievementTrack; stats:
 
       {progress && !isMaxed && !secretNext && (
         <div style={{ marginBottom: 8 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, marginBottom: 5,
+          <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "baseline", flexWrap: "wrap", fontSize: 12, marginBottom: 5,
             color: near ? "var(--bm-amber, #d9a441)" : "var(--bm-text3)" }}>
-            <span>{near ? "Almost there" : "Next tier"}</span>
-            <span className="bm-data">{Math.min(progress.current, progress.target)} / {progress.target}</span>
+            <span>{progressLabel}</span>
+            <span className="bm-data">{progress.current} / {progress.target}</span>
           </div>
           <Bar pct={(progress.current / progress.target) * 100} color={near ? "var(--bm-amber, #d9a441)" : "var(--grad-primary, var(--bm-accent))"} />
         </div>

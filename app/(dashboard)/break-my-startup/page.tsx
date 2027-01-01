@@ -19,10 +19,9 @@ import { usePlan } from "@/lib/usePlan";
 import { useLimitModal } from "@/components/LimitModal";
 import { updateAchievementStats, checkAndUnlockAchievements } from "@/lib/achievements";
 import { trackFunnelStep } from "@/lib/onboarding-analytics";
-import { Shield, ChevronDown, AlertTriangle } from "lucide-react";
+import { ChevronDown, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { BuildMindCalibrating } from "@/components/BuildMindCalibrating";
-import { Card } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { BreakResultView } from "@/components/break-my-startup/BreakResultView";
@@ -727,7 +726,7 @@ function StressTestView() {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-[820px] flex-col gap-6 px-0 py-5 sm:px-6 sm:py-8">
+    <div className="mx-auto flex w-full max-w-[820px] flex-col gap-3 px-0 py-3 sm:px-6 sm:py-6">
 
       {/* Header */}
       <motion.div
@@ -738,50 +737,16 @@ function StressTestView() {
         <PageHeader
           eyebrow="Adversarial review"
           title="Break My Startup"
-          subtitle="Find what breaks first before you invest more time. The useful answer is the uncomfortable one."
+          subtitle="Find what breaks first before you invest more time."
           action={
-            <span className="inline-flex h-8 items-center gap-2 rounded-[var(--r-sm)] border border-[var(--bm-red-bd)] bg-[var(--bm-red-dim)] px-3 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--bm-red)]">
-              <Shield size={15} />
-              Stress test
-            </span>
+            !result && !loading ? (
+              <a href="#bms-run-review" className="bm-readable-control inline-flex min-h-[44px] items-center gap-2 rounded-[var(--r-sm)] px-3 text-sm font-medium text-[var(--bm-accent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--bm-accent)]">
+                Review before running <ChevronDown size={15} aria-hidden="true" />
+              </a>
+            ) : undefined
           }
         />
       </motion.div>
-
-      {/* Past runs */}
-      {!result && !loading && pastRuns.length > 0 && (
-        <Card className="flex flex-col gap-1 p-4">
-          <p className="text-[13px] font-medium text-[var(--bm-text)]">Past stress tests</p>
-          <p className="mb-2 text-[var(--text-sm)] text-[var(--bm-text3)]">Open one to read it again. It costs no AI usage.</p>
-          <ul className="flex flex-col">
-            {pastRuns.slice(0, 8).map((r) => (
-              <li key={r.id} className="flex items-center gap-2 border-t border-[var(--bm-border)] py-2 first:border-t-0">
-                <button
-                  type="button"
-                  onClick={() => openPastRun(r.id)}
-                  disabled={openingRun === r.id}
-                  className="bm-readable-control flex min-w-0 flex-1 flex-col items-start justify-center text-left"
-                >
-                  <span className="bm-readable-copy w-full text-[var(--text-base)] leading-relaxed text-[var(--bm-text)]">{r.idea}</span>
-                  <span className="text-[var(--text-xs)] text-[var(--bm-text3)]">
-                    {new Date(r.created_at).toLocaleDateString(undefined, { day: "numeric", month: "short" })}
-                    {typeof r.survival === "number" ? `, ${r.survival}% survival` : ""}
-                    {openingRun === r.id ? ", opening…" : ""}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => deletePastRun(r.id)}
-                  aria-label={`Delete stress test: ${r.idea}`}
-                  className="bm-readable-control min-w-[44px] px-2 text-[var(--text-sm)] text-[var(--bm-text3)] hover:text-[var(--bm-red)]"
-                >
-                  Delete
-                </button>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      )}
 
       {/* Input panel */}
       <AnimatePresence mode="wait">
@@ -791,16 +756,17 @@ function StressTestView() {
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
-            className="flex flex-col gap-5"
+            className="flex flex-col gap-3"
           >
             {/* Project selector */}
             {!projectsLoading && projects.length > 0 && (
-              <Card variant="data" className="flex flex-col gap-3 p-4">
-                <label className="text-xs font-medium text-[var(--bm-text2)] uppercase tracking-widest">
-                  Select a Project (optional)
+              <div className="flex flex-col gap-2">
+                <label htmlFor="bms-project" className="text-xs font-medium text-[var(--bm-text2)] uppercase tracking-widest">
+                  Project (optional)
                 </label>
                 <div className="relative">
                   <select
+                    id="bms-project"
                     value={selectedProjectId}
                     onChange={(e) => {
                       setSelectedProjectId(e.target.value);
@@ -818,7 +784,7 @@ function StressTestView() {
                       // ever hit submit. Never force-clear text the founder
                       // typed themselves.
                     }}
-                    className="h-10 w-full cursor-pointer appearance-none rounded-[var(--r-sm)] pl-3 pr-8 text-sm outline-none"
+                    className="min-h-[44px] w-full cursor-pointer appearance-none rounded-[var(--r-sm)] pl-3 pr-8 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--bm-accent)]"
                     style={{
                       background: "var(--bm-bg3)",
                       border: "1px solid var(--bm-border2)",
@@ -838,61 +804,31 @@ function StressTestView() {
                     style={{ color: "var(--bm-text3)" }}
                   />
                 </div>
-
-                {selectedProject && (
-                  <p className="text-xs text-[var(--bm-text3)] leading-relaxed line-clamp-2">
-                    {selectedProject.description ?? "No description"}
-                  </p>
-                )}
-              </Card>
-            )}
-
-            {/* Scan a live site to pre-fill the brief */}
-            <div className="flex flex-col gap-2">
-              <label htmlFor="bms-domain" className="text-xs font-medium text-[var(--bm-text2)] uppercase tracking-widest">Already live? Scan your site (optional)</label>
-              <div className="flex gap-2">
-                <input id="bms-domain" value={scanDomain} onChange={(e) => setScanDomain(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void handleScan(); } }}
-                  placeholder="yourapp.com" inputMode="url" autoCapitalize="none" autoCorrect="off"
-                  className="flex-1 min-w-0 rounded-lg border border-[var(--bm-border2)] bg-transparent px-3 py-2.5 text-sm text-[var(--bm-text)] outline-none" />
-                <button type="button" onClick={handleScan} disabled={scanning || scanDomain.trim().length < 4}
-                  className="min-h-[44px] rounded-lg border border-[var(--bm-border3)] px-4 text-sm font-semibold text-[var(--bm-text)] disabled:opacity-50">{scanning ? "Reading…" : "Scan"}</button>
               </div>
-              {scanNote && <p role="status" className="text-xs text-[var(--bm-text3)] m-0">{scanNote}</p>}
-            </div>
+            )}
 
             {/* Custom idea textarea */}
             <Textarea
+              id="bms-idea"
               label={selectedProjectId ? "Startup context to stress-test" : "Describe your startup idea"}
-              helperText={selectedProjectId ? "Loaded from your selected project. You can edit or add domain-specific context before running the test." : undefined}
+              helperText={selectedProjectId ? "Loaded from your selected project. Review the selected scope before running." : undefined}
               placeholder="What are you building? Who is it for? How do you plan to make money? Paste your pitch, business model, domain, or current strategy..."
               value={customIdea}
               onChange={(e) => setCustomIdea(e.target.value)}
-              rows={6}
+              rows={3}
             />
-
-            {/* Known competitors — grounds the Competitor agent's search in
-                real, named tools you already know about, instead of leaving
-                it entirely to generic keyword search results. */}
-            <Textarea
-              label="Known competitors (optional)"
-              helperText="Name any tools you already know compete with you, comma-separated (e.g. validator.ai, Notion AI). We'll look these up directly alongside the general market search."
-              placeholder="validator.ai, Notion AI, ..."
-              value={knownCompetitors}
-              onChange={(e) => setKnownCompetitors(e.target.value)}
-              rows={1}
-            />
-
 
             {/* Focus areas */}
             <div className="flex flex-col gap-2">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <label className="text-xs font-medium text-[var(--bm-text2)] uppercase tracking-widest">
-                  Focus Areas (optional)
-                </label>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p id="bms-focus-label" className="text-xs font-medium text-[var(--bm-text2)] uppercase tracking-widest">
+                  Focus areas (optional)
+                </p>
                 <button
                   type="button"
+                  aria-pressed={executionMode}
                   onClick={() => setExecutionMode((value) => !value)}
-                      className="w-full rounded-[var(--r-sm)] px-3 py-1.5 text-xs font-semibold sm:w-auto"
+                      className="min-h-9 rounded-[var(--r-sm)] px-3 py-1.5 text-xs font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--bm-accent)]"
                   style={{
                     border: "1px solid var(--bm-border)",
                     background: executionMode ? "rgba(92,200,138,0.12)" : "var(--bm-bg3)",
@@ -902,14 +838,16 @@ function StressTestView() {
                   Focus Mode {executionMode ? "On" : "Off"}
                 </button>
               </div>
-              <div className="flex flex-wrap gap-2">
+              <div role="group" aria-labelledby="bms-focus-label" className="flex flex-wrap gap-2">
                 {FOCUS_AREAS.map((area) => {
                   const active = focusAreas.includes(area);
                   return (
                     <button
                       key={area}
+                      type="button"
+                      aria-pressed={active}
                       onClick={() => toggleFocus(area)}
-                      className="rounded-[var(--r-sm)] border px-3 py-1.5 text-xs font-medium transition-all duration-150"
+                      className="min-h-9 rounded-[var(--r-sm)] border px-3 py-1.5 text-xs font-medium transition-all duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--bm-accent)]"
                       style={{
                         background: active ? "rgba(92,200,138,0.10)" : "var(--bm-bg3)",
                         borderColor: active ? "var(--bm-green-bd)" : "var(--bm-border)",
@@ -922,15 +860,59 @@ function StressTestView() {
                 })}
               </div>
               <p className="text-xs text-[var(--bm-text3)]">
-                Leave empty to stress-test everything. Focus Mode turns the result into an execution-first plan.
+                Leave empty for all areas. Focus Mode prioritizes execution.
               </p>
             </div>
+
+            <details className="rounded-[var(--r-md)] border border-[var(--bm-border)] bg-[var(--bm-bg2)] px-3 py-2">
+              <summary className="bm-readable-control cursor-pointer text-sm font-medium text-[var(--bm-text)]">Optional research inputs{knownCompetitors.trim() ? " · competitors added" : ""}{scanNote && customIdea.trim() ? " · site scan activity" : ""}</summary>
+              <div className="mt-3 flex flex-col gap-4">
+            {/* Scan a live site to pre-fill the brief */}
+            <div className="flex flex-col gap-2">
+              <label htmlFor="bms-domain" className="text-xs font-medium text-[var(--bm-text2)] uppercase tracking-widest">Read a public website (optional)</label>
+              <p className="text-xs text-[var(--bm-text2)]">Scan fetches public pages and may use your plan’s AI allowance to draft a brief. A successful scan replaces the current idea and clears its selected project; review the result before running.</p>
+              <div className="flex gap-2">
+                <input id="bms-domain" value={scanDomain} onChange={(e) => setScanDomain(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void handleScan(); } }}
+                  placeholder="yourapp.com" inputMode="url" autoCapitalize="none" autoCorrect="off"
+                  className="flex-1 min-w-0 rounded-lg border border-[var(--bm-border2)] bg-transparent px-3 py-2.5 text-sm text-[var(--bm-text)] outline-none" />
+                <button type="button" onClick={handleScan} disabled={scanning || scanDomain.trim().length < 4}
+                  className="min-h-[44px] rounded-lg border border-[var(--bm-border3)] px-4 text-sm font-semibold text-[var(--bm-text)] disabled:opacity-50">{scanning ? "Reading…" : "Scan"}</button>
+              </div>
+            </div>
+
+            {/* Known competitors — grounds the Competitor agent's search in
+                real, named tools you already know about, instead of leaving
+                it entirely to generic keyword search results. */}
+            <Textarea
+              label="Known competitors (optional)"
+              helperText="Name any tools you already know compete with you, comma-separated (e.g. validator.ai, Notion AI). Builder analysis looks these up alongside the general market search."
+              placeholder="validator.ai, Notion AI, ..."
+              value={knownCompetitors}
+              onChange={(e) => setKnownCompetitors(e.target.value)}
+              rows={1}
+            />
+
+
+
+              </div>
+            </details>
+            {scanNote && <p role="status" className="text-xs text-[var(--bm-text2)]">{scanNote}</p>}
+
+            <section id="bms-run-review" tabIndex={-1} aria-label="Review stress test scope and usage" className="scroll-mt-4 rounded-[var(--r-md)] border border-[var(--bm-border)] bg-[var(--bm-bg2)] p-3 text-sm text-[var(--bm-text2)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--bm-accent)]">
+              <h2 className="mb-1 font-medium text-[var(--bm-text)]">Review scope and usage</h2>
+              <p><strong>Context:</strong> {selectedProjectId && (projectExplicitlySelected || customIdea.trim() === autofilledIdeaRef.current.trim()) ? "Selected project’s stored context" : "Written startup idea"}. {focusAreas.length ? `Focus: ${focusAreas.join(", ")}.` : "Focus: all areas."}</p>
+              {selectedProjectId && projectExplicitlySelected && customIdea.trim() !== autofilledIdeaRef.current.trim() && <p className="mt-1 text-[var(--bm-amber)]">The selected project’s stored context takes precedence over edits to the idea. Choose custom idea to test the edited text instead.</p>}
+              <p className="mt-1">{planLoading ? "Your plan is being checked. The server determines access and usage." : plan === "builder" ? "Full Builder analysis uses your plan’s AI allowance and live competitor search. Final review may require another request." : "Preview only: limited to the written idea, without live search or full AI analysis. Builder unlocks the full test."}</p>
+              {knownCompetitors.trim() && <p className="mt-1">Named competitors are included in the request (up to eight); live search is part of Builder analysis.</p>}
+              <p className="mt-1">Focus Mode: {executionMode ? "on" : "off"}. Website scan starts separately, only when you choose Scan.</p>
+            </section>
 
             {/* Error */}
             {error && (
               <motion.div
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
+                role="alert"
                 className="flex items-center gap-2 text-sm p-3 rounded-lg"
                 style={{
                   background: "rgba(224,85,85,0.08)",
@@ -994,6 +976,41 @@ function StressTestView() {
           </motion.div>
         )}
       </AnimatePresence>
+      {/* Past runs */}
+      {!result && !loading && pastRuns.length > 0 && (
+        <details className="rounded-[var(--r-md)] border border-[var(--bm-border)] bg-[var(--bm-bg2)] p-4">
+          <summary className="bm-readable-control cursor-pointer font-medium text-[var(--bm-text)]">Past stress tests ({pastRuns.length})</summary>
+          <p className="mb-2 text-[var(--text-sm)] text-[var(--bm-text3)]">Open one to read it again. It costs no AI usage.</p>
+          <ul className="flex flex-col">
+            {pastRuns.slice(0, 8).map((r) => (
+              <li key={r.id} className="flex items-center gap-2 border-t border-[var(--bm-border)] py-2 first:border-t-0">
+                <button
+                  type="button"
+                  onClick={() => openPastRun(r.id)}
+                  disabled={openingRun === r.id}
+                  className="bm-readable-control flex min-w-0 flex-1 flex-col items-start justify-center text-left"
+                >
+                  <span className="bm-readable-copy w-full text-[var(--text-base)] leading-relaxed text-[var(--bm-text)]">{r.idea}</span>
+                  <span className="text-[var(--text-xs)] text-[var(--bm-text3)]">
+                    {new Date(r.created_at).toLocaleDateString(undefined, { day: "numeric", month: "short" })}
+                    {typeof r.survival === "number" ? `, ${r.survival}% survival` : ""}
+                    {openingRun === r.id ? ", opening…" : ""}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => deletePastRun(r.id)}
+                  aria-label={`Delete stress test: ${r.idea}`}
+                  className="bm-readable-control min-w-[44px] px-2 text-[var(--text-sm)] text-[var(--bm-text3)] hover:text-[var(--bm-red)]"
+                >
+                  Delete
+                </button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+
     </div>
   );
   }
