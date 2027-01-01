@@ -7,7 +7,7 @@ import LandingPageClient from "@/components/landing/LandingPageClient";
 
 (globalThis as unknown as { React: typeof React }).React = React;
 
-it("renders the problem, result, both first-value entries and actual product proof before hydration", () => {
+it("renders the problem, result, both first-value entries and native illustrative product proof before hydration", () => {
   const html = renderToStaticMarkup(<LandingPageClient />);
   const document = new JSDOM(html).window.document;
   const hero = document.querySelector(".bm-hero-window")!;
@@ -16,8 +16,8 @@ it("renders the problem, result, both first-value entries and actual product pro
   const signup = hero.querySelector('a[href="/auth/login?tab=signup"]');
   const stressTest = hero.querySelector('a[href="/break"]');
   const proof = hero.querySelector("figure");
-  const image = proof?.querySelector("img");
-  for (const el of [heading, preview, signup, stressTest, proof, image]) {
+  const action = proof?.querySelector("h2");
+  for (const el of [heading, preview, signup, stressTest, proof, action]) {
     expect(el).toBeTruthy();
     for (let ancestor: Element | null | undefined = el; ancestor && ancestor !== hero; ancestor = ancestor.parentElement) {
       expect(ancestor.getAttribute("style") ?? "").not.toMatch(/(?:^|;)\s*opacity:\s*0(?:;|$)/);
@@ -29,13 +29,13 @@ it("renders the problem, result, both first-value entries and actual product pro
   expect(preview?.textContent).toContain("Try interactive demo");
   expect(preview?.querySelector("button")).toBeNull();
   expect(signup?.querySelector("button")).toBeNull();
-  expect(proof?.textContent).toContain("Actual app · sample project");
-  expect(proof?.textContent).toContain("Captured with synthetic data; cropped to the action area.");
-  expect(image?.getAttribute("src")).toBe("/demo/buildmind-today-preview.webp");
-  expect(image?.getAttribute("width")).toBe("390");
-  expect(image?.getAttribute("height")).toBe("500");
-  expect(image?.getAttribute("fetchPriority")?.toLowerCase()).toBe("high");
-  expect(image?.getAttribute("alt")).toContain("interview three independent café owners");
+  expect(proof?.textContent).toContain("Illustrative sample");
+  expect(proof?.textContent).toContain("Sample project, not a live workspace.");
+  expect(action?.textContent).toContain("Interview three independent café owners.");
+  expect(proof?.textContent).toContain("Confirm real behavior, not just interest.");
+  expect(proof?.textContent).toContain("Evidence to record");
+  expect(proof?.querySelector("img, button, a, input, [role=button]")).toBeNull();
+  expect(proof?.textContent).not.toContain("Live");
   expect(hero.textContent).not.toContain("Founders signed up");
   expect(hero.textContent).not.toContain("Projects created");
   expect(document.querySelector('input[aria-label="Your startup idea"]')?.classList.contains("ph-ignore-input")).toBe(true);
@@ -44,11 +44,9 @@ it("renders the problem, result, both first-value entries and actual product pro
   expect(document.querySelector("#landing-idea")?.closest(".ph-no-capture")).toBeTruthy();
 });
 
-it("ships the bounded local product capture and retains the public canonical without a stats lookup", () => {
-  const asset = readFileSync(new URL("../../public/demo/buildmind-today-preview.webp", import.meta.url));
-  expect(asset.subarray(0, 4).toString()).toBe("RIFF");
-  expect(asset.subarray(8, 12).toString()).toBe("WEBP");
-  expect(asset.byteLength).toBeLessThan(120 * 1024);
+it("ships the native, read-only preview without an image asset and retains the public canonical without a stats lookup", () => {
+  const proof = readFileSync(new URL("../../components/landing/LandingProductProof.tsx", import.meta.url), "utf8");
+  expect(proof).not.toMatch(/\bfetch\(|\buseEffect\(|\blocalStorage\b|<img\b/);
   const page = readFileSync(new URL("../../app/page.tsx", import.meta.url), "utf8");
   const client = readFileSync(new URL("../../components/landing/LandingPageClient.tsx", import.meta.url), "utf8");
   expect(page).toContain('canonical: "https://buildmind.live"');

@@ -2267,12 +2267,12 @@ export default function LandingPageClient() {
         </div>
       </nav>
 
-      {/* Hero: show the actual product and the no-account path before
+      {/* Hero: show a representative Today output and the no-account path before
           any lower-page social proof, animation or optional walkthrough. */}
       <section aria-labelledby="landing-hero-title" className="html-section px-3 pb-10 pt-4 sm:px-8 sm:pb-14 sm:pt-10 lg:px-12">
-        <div className="bm-hero-window mx-auto w-full max-w-[1200px] p-4 sm:p-8 lg:p-10 xl:p-12">
+        <div className="bm-hero-window mx-auto w-full max-w-[1200px] p-4 sm:p-8 lg:p-10">
           <div className="bm-hero-window-glow-line" />
-          <div className="relative z-[3] grid w-full min-w-0 items-center gap-7 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:gap-10 xl:gap-14">
+          <div className="relative z-[3] grid w-full min-w-0 items-center gap-5 sm:gap-7 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:gap-10">
             {/* SSR-first: no opacity/visibility gates, no API-dependent text. */}
             <div className="flex min-w-0 flex-col gap-3 sm:gap-5">
               <span className="bm-hero-badge self-start">For solo founders</span>

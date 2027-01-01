@@ -44,37 +44,45 @@ async function visit({ width, height, dark, javascript = true, exercise = false 
     const headline = hero.getByRole("heading", {level:1});
     const demo = hero.getByRole("link",{name:"Try interactive demo"});
     const signup = hero.getByRole("link",{name:"Start free",exact:true});
-    const shot = hero.locator("img[src='/demo/buildmind-today-preview.webp']");
+    const sample = hero.locator("figure[aria-labelledby='landing-proof-title']");
+    const task = sample.getByRole("heading",{name:"Interview three independent café owners."});
+    const reason = sample.getByText("Confirm real behavior, not just interest.",{exact:true});
     await headline.waitFor({state:"visible",timeout:30000});
     await demo.waitFor({state:"visible"});
     await signup.waitFor({state:"visible"});
-    await shot.waitFor({state:"visible"});
-    await shot.evaluate(img => img.decode());
-    assert.ok(await hero.getByText("Actual app · sample project",{exact:true}).isVisible());
-    assert.ok(await hero.getByText("Captured with synthetic data;",{exact:false}).isVisible());
+    await sample.waitFor({state:"visible"});
+    await task.waitFor({state:"visible"});
+    await reason.waitFor({state:"visible"});
+    assert.ok(await sample.getByText("Illustrative sample",{exact:true}).isVisible());
+    assert.ok(await sample.getByText("Sample project, not a live workspace.",{exact:false}).isVisible());
+    assert.equal(await sample.locator("img, button, a, input, [role=button]").count(),0);
     assert.equal(await demo.getAttribute("href"),"/try");
     assert.equal(await signup.getAttribute("href"),"/auth/login?tab=signup");
     assert.equal(await demo.locator("button").count(),0);
     assert.equal(await signup.locator("button").count(),0);
     assert.equal(await hero.getByText("Founders signed up",{exact:true}).count(),0);
     const state=await page.evaluate(()=>{
-      const hero=document.querySelector(".bm-hero-window"), image=hero.querySelector("img"), primary=hero.querySelector('a[href="/try"]');
-      function rgb(value){return (value.match(/\d+(?:\.\d+)?/g)||[]).slice(0,3).map(Number);}
+      const hero=document.querySelector(".bm-hero-window"), figure=hero.querySelector("figure"), primary=hero.querySelector('a[href="/try"]');
+      const task=figure.querySelector("h2"), reason=Array.from(figure.querySelectorAll("p")).find(el=>el.textContent==="Confirm real behavior, not just interest.");
+      const panel=task.parentElement;
+      function pixel(...layers){const c=document.createElement("canvas");c.width=c.height=1;const ctx=c.getContext("2d");for(const color of layers){ctx.fillStyle=color;ctx.fillRect(0,0,1,1);}return Array.from(ctx.getImageData(0,0,1,1).data).slice(0,3);}
       function lum(c){return c.map(v=>v/255).map(v=>v<=0.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0);}
-      const colors=[lum(rgb(getComputedStyle(primary).color)),lum(rgb(getComputedStyle(primary).backgroundColor))].sort((a,b)=>b-a);
-      const ir=image.getBoundingClientRect(), dr=primary.getBoundingClientRect();
-      return { viewport:innerWidth, scrollWidth:document.documentElement.scrollWidth, imageTop:Math.round(ir.top), imageLeft:Math.round(ir.left), imageRight:Math.round(ir.right), imageHeight:Math.round(ir.height), demoBottom:Math.round(dr.bottom), imageWidth:image.naturalWidth, imageNativeHeight:image.naturalHeight, theme:document.documentElement.className, contrast:(colors[0]+.05)/(colors[1]+.05),
-        navBackground:getComputedStyle(document.querySelector(".bm-landing-skin nav")).backgroundColor, fontMedia:document.getElementById("bm-webfonts")?.media, fcp:Math.round(performance.getEntriesByName("first-contentful-paint")[0]?.startTime??0) };
+      function contrast(a,b){const colors=[lum(a),lum(b)].sort((a,b)=>b-a);return (colors[0]+.05)/(colors[1]+.05);}
+      const fbg=getComputedStyle(figure).backgroundColor,pbg=getComputedStyle(panel).backgroundColor;
+      const pb=pixel(fbg,pbg), tb=pixel(getComputedStyle(primary).backgroundColor);
+      const fr=figure.getBoundingClientRect(), dr=primary.getBoundingClientRect(), tr=task.getBoundingClientRect(), rr=reason.getBoundingClientRect();
+      return {viewport:innerWidth, scrollWidth:document.documentElement.scrollWidth, proofTop:Math.round(fr.top),proofLeft:Math.round(fr.left),proofRight:Math.round(fr.right),taskTop:Math.round(tr.top),taskBottom:Math.round(tr.bottom),reasonBottom:Math.round(rr.bottom),demoBottom:Math.round(dr.bottom),theme:document.documentElement.className, contrast:contrast(tb,pixel(getComputedStyle(primary).color)),taskContrast:contrast(pb,pixel(getComputedStyle(task).color)),reasonContrast:contrast(pb,pixel(getComputedStyle(reason).color)),taskFont:parseFloat(getComputedStyle(task).fontSize),
+        navBackground:getComputedStyle(document.querySelector(".bm-landing-skin nav")).backgroundColor, fontMedia:document.getElementById("bm-webfonts")?.media, fcp:Math.round(performance.getEntriesByName("first-contentful-paint")[0]?.startTime??0)};
     });
     await capture(page,suffix);
     assert.equal(state.scrollWidth,state.viewport);
-    assert.equal(state.imageWidth,390);
-    assert.equal(state.imageNativeHeight,500);
-    assert.ok(state.imageLeft>=0 && state.imageRight<=state.viewport);
+    assert.ok(state.proofLeft>=0 && state.proofRight<=state.viewport);
     assert.ok(state.contrast>=4.5, `CTA contrast ${state.contrast}`);
-    assert.ok(state.imageTop < height*.9, `product proof below first viewport: ${state.imageTop}`);
+    assert.ok(state.taskContrast>=4.5 && state.reasonContrast>=4.5, `preview contrast ${JSON.stringify(state)}`);
+    assert.ok(state.taskFont>=18,`preview headline not readable: ${state.taskFont}`);
+    assert.ok(state.proofTop < height*.9, `product proof below first viewport: ${state.proofTop}`);
     assert.ok(state.demoBottom < height);
-    if(width<=390) assert.ok(state.imageTop + state.imageHeight*(210/500) < height, `actual task/reason/focus CTA below first viewport: ${JSON.stringify(state)}`);
+    assert.ok(state.taskBottom < height && state.reasonBottom < height, `example task or reason below first viewport: ${JSON.stringify(state)}`);
     assert.equal(state.navBackground,dark&&javascript?"rgba(9, 9, 10, 0.75)":"rgba(255, 252, 246, 0.72)");
     if(javascript) assert.equal(state.theme.includes("light-mode"),!dark);
     else assert.ok(state.theme.includes("light-mode"));
@@ -123,9 +131,11 @@ async function visit({ width, height, dark, javascript = true, exercise = false 
 }
 try {
   await visit({width:1440,height:900,dark:true,exercise:true});
+  await visit({width:1440,height:900,dark:false});
   await visit({width:390,height:844,dark:true});
   await visit({width:390,height:844,dark:false});
   await visit({width:320,height:720,dark:false});
+  await visit({width:320,height:720,dark:true});
   await visit({width:320,height:720,dark:false,javascript:false});
   assert.equal(attemptedStats,0,"landing must not fetch public stats");
   assert.equal(attemptedFunnelWrites,0,"QA browser must never write acquisition events");
