@@ -119,8 +119,10 @@ export async function loadBehavioralContext(
   momentumScore = 50,
   founderName: string | null = null,
   briefing: MorningBriefing | null = null,
+  sharedReflectionSnapshot?: { rows: Array<Record<string, any>>; now: Date },
 ): Promise<BehavioralContext> {
-  const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+  const asOf = sharedReflectionSnapshot?.now.getTime() ?? Date.now();
+  const thirtyDaysAgo = new Date(asOf - 30 * 24 * 60 * 60 * 1000).toISOString();
 
   // ── Parallel data fetch ──────────────────────────────────────────────────
   const [activityRes, reflectionsRes, contextRes, memoryRes, briefingCacheRes] =
@@ -135,7 +137,7 @@ export async function loadBehavioralContext(
         .limit(500),
 
       // B) Reflections for linguistic + outcome + mirror
-      supabase
+      sharedReflectionSnapshot ? Promise.resolve({ data: sharedReflectionSnapshot.rows }) : supabase
         .from("reflections")
         .select(
           "today_action, note, blocker, confidence, outcome, created_at, what_tried, what_happened, what_learned",
@@ -234,7 +236,7 @@ export async function loadBehavioralContext(
   const firstReflection = reflectionRows[reflectionRows.length - 1];
   const daysSinceStart = firstReflection
     ? Math.floor(
-        (Date.now() - new Date(firstReflection.created_at).getTime()) / 86400000,
+        (asOf - new Date(firstReflection.created_at).getTime()) / 86400000,
       )
     : 0;
 
@@ -270,11 +272,11 @@ export async function loadBehavioralContext(
   const executionScore = (memoryRow as { execution_score?: number } | null)?.execution_score ?? 50;
   const streakCount = (contextRow as { streak?: number } | null)?.streak ?? 0;
   const completedThisWeek = taskRecords.filter((r) => {
-    const age = Date.now() - new Date(r.created_at).getTime();
+    const age = asOf - new Date(r.created_at).getTime();
     return r.completed && age < 7 * 86400000;
   }).length;
   const totalThisWeek = taskRecords.filter((r) => {
-    const age = Date.now() - new Date(r.created_at).getTime();
+    const age = asOf - new Date(r.created_at).getTime();
     return age < 7 * 86400000;
   }).length;
 

@@ -265,6 +265,8 @@ export interface FounderIntelligenceInput {
   activityEvents?: SessionEvent[];
   actionLogs?: Array<Record<string, any>>;
   now?: Date;
+  /** Read-only reporting must not seed the Today decision cache. */
+  writeDecisionCache?: boolean;
   /** Reviewed Agent crew findings (see lib/agentToToday.ts). */
   agentEvidence?: AgentTodayEvidence | null;
   /** FIX (task-repeat bug): a task the founder just explicitly rejected
@@ -1550,7 +1552,7 @@ export async function loadFounderIntelligence(
       result.decision.state_level !== cachedDecision?.decision?.state_level ||
       (result.decision.recovery_key ?? "") !== (cachedDecision?.decision?.recovery_key ?? "") ||
       !sameDecisionCacheScope(result.decision.cache_scope, cachedDecision?.decision?.cache_scope);
-    if (wasFreshCompute && result.decision.cache_scope) {
+    if (preloaded.writeDecisionCache !== false && wasFreshCompute && result.decision.cache_scope) {
       Promise.resolve(
         supabase.from("founder_context").update({
           decision_cache: result.decision,

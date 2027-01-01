@@ -146,6 +146,24 @@ async function visit({ width, height, dark, javascript = true, exercise = false 
       if(javascript&&(width===1440||width===390)&&["how","work","break","pricing"].includes(key))await section.screenshot({path:`landing-proof-${suffix}-section-${key}.png`,animations:"disabled"});
     }
     for(const scene of ["work","reflect"]){const photo=page.locator(`img[src="/demo/product/${scene}.png"]`);await photo.scrollIntoViewIfNeeded();let ready=false;for(let i=0;i<75;i++){ready=await photo.evaluate(el=>el.complete&&el.naturalWidth>0);if(ready)break;await pause(200);}assert.ok(ready,"product screen "+scene);}
+    const geometry=await page.evaluate(()=>{
+      const devices=[...document.querySelectorAll("[data-landing-device]")];
+      return devices.map(el=>{
+        const r=el.getBoundingClientRect(), figure=el.closest("figure"), f=figure.getBoundingClientRect();
+        return {scene:el.getAttribute("data-landing-device"),transform:getComputedStyle(el).transform,
+          width:Math.round(r.width),height:Math.round(r.height),left:Math.round(r.left),right:Math.round(r.right),
+          frameFits:r.left>=f.left-1&&r.right<=f.right+1&&r.top>=f.top-1&&r.bottom<=f.bottom+1,
+          captionUntransformed:getComputedStyle(figure.querySelector("figcaption")).transform==="none"};
+      });
+    });
+    assert.equal(geometry.length,3);
+    for(const g of geometry){
+      assert.notEqual(g.transform,"none","device has perspective "+g.scene);
+      assert.ok(g.width>120&&g.height>95&&g.left>=0&&g.right<=width&&g.frameFits&&g.captionUntransformed,JSON.stringify(g));
+    }
+    assert.equal(await demo.evaluate(el=>getComputedStyle(el).transform),"none");
+    assert.equal(await headline.evaluate(el=>getComputedStyle(el).transform),"none");
+    console.log("PASS static device perspective",suffix,JSON.stringify(geometry));
     const footer=page.locator(".bm-landing-skin > footer");
     await footer.scrollIntoViewIfNeeded();
     assert.equal(await footer.getByRole("link",{name:"Privacy",exact:true}).getAttribute("href"),"/legal/privacy");

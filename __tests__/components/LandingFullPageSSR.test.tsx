@@ -26,6 +26,8 @@ it("renders all landing sections without hidden entry animations or duplicated l
   expect(timeline.textContent).toContain("Sample scenario only. No live model");
   expect(timeline.textContent).toContain("A booking tool for independent cafés");
   expect(timeline.querySelector('img[src="/demo/product/reflect.png"]')).toBeTruthy();
+  expect([...doc.querySelectorAll("[data-landing-device]")].map(el=>el.getAttribute("data-landing-device"))).toEqual(["today","reflect","work"]);
+  expect(doc.querySelector("[data-landing-device] h2")).toBeNull();
   expect(doc.querySelector('#work img[src="/demo/product/work.png"]')).toBeTruthy();
   expect(doc.querySelector("#work")?.textContent).toContain("Sample questions, not a newly generated result.");
   expect(doc.body.textContent).toContain("Feedback from friends and family");

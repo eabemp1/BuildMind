@@ -10,20 +10,23 @@ export function ProductScreen({ scene, className = "" }: { scene: "work" | "refl
     reflect: "BuildMind Reflect screen asking what happened, with outcome choices and an evidence field.",
   }[scene];
   return (
-    <div className={`relative mx-auto min-w-0 ${phone ? "max-w-[250px]" : "w-full"} ${className}`}>
+    <div className={`relative mx-auto min-w-0 ${phone ? "max-w-[250px] px-1 py-3 sm:py-4" : "w-full px-3 py-2 sm:px-7 sm:py-5"} ${className}`}>
+      <div data-landing-device={scene} className={`relative origin-center ${phone ? "[transform:perspective(1000px)_rotateY(-8deg)_rotateX(2deg)_rotateZ(-6deg)]" : "[transform:perspective(1000px)_rotateY(7deg)_rotateX(2deg)_rotateZ(3deg)] sm:[transform:perspective(1200px)_rotateY(11deg)_rotateX(3deg)_rotateZ(4deg)]"}`}>
       <div className={`relative overflow-hidden bg-[#14171c] shadow-[0_24px_54px_-22px_rgba(0,0,0,.5)] ${phone ? "rounded-[24px] p-[7px]" : "rounded-[12px] p-[5px] sm:rounded-[17px] sm:p-[8px]"}`}>
         <div aria-hidden="true" className="absolute left-1/2 top-[2px] z-10 h-[3px] w-[3px] -translate-x-1/2 rounded-full bg-[#545a64]" />
         {/* eslint-disable-next-line @next/next/no-img-element -- fixed, same-origin, unmodified screenshot; no optimizer/server work. */}
         <img src={`/demo/product/${scene}.png`} alt={alt} width={phone ? 390 : 1440} height={phone ? 844 : 900} loading="lazy" decoding="async" className={`block h-auto w-full ${phone ? "rounded-[17px]" : "rounded-[6px] sm:rounded-[9px]"}`} />
       </div>
       {!phone && <div aria-hidden="true" className="relative mx-auto h-[6px] w-[106%] -translate-x-[2.8%] rounded-b-[50%] rounded-t-sm bg-gradient-to-b from-[#878d95] via-[#565b64] to-[#252a30] shadow-sm sm:h-[9px]"><div className="absolute left-1/2 top-0 h-[2px] w-1/6 -translate-x-1/2 rounded-b bg-[#252a30]" /></div>}
+      </div>
     </div>
   );
 }
 
 function TodayDevice() {
   return (
-    <div className="relative order-2 mx-auto w-full min-w-0 max-w-[220px] min-[360px]:max-sm:order-none sm:order-none sm:max-w-none">
+    <div className="relative order-2 mx-auto w-full min-w-0 max-w-[220px] px-1 py-2 min-[360px]:max-sm:order-none sm:order-none sm:max-w-none sm:px-6 sm:py-4">
+      <div data-landing-device="today" className="relative origin-center [transform:perspective(900px)_rotateY(-5deg)_rotateX(1deg)_rotateZ(-3.5deg)_scale(.95)] sm:[transform:perspective(1200px)_rotateY(-11deg)_rotateX(3deg)_rotateZ(-4deg)]">
       <div className="relative overflow-hidden rounded-[24px] bg-[#14171c] p-[7px] shadow-[0_24px_54px_-22px_rgba(0,0,0,.5)] sm:rounded-[17px] sm:p-[8px]">
         <div aria-hidden="true" className="absolute left-1/2 top-[2px] z-10 h-[3px] w-[3px] -translate-x-1/2 rounded-full bg-[#545a64]" />
         <picture>
@@ -33,6 +36,7 @@ function TodayDevice() {
         </picture>
       </div>
       <div aria-hidden="true" className="relative mx-auto hidden h-[9px] w-[106%] -translate-x-[2.8%] rounded-b-[50%] rounded-t-sm bg-gradient-to-b from-[#878d95] via-[#565b64] to-[#252a30] shadow-sm sm:block"><div className="absolute left-1/2 top-0 h-[2px] w-1/6 -translate-x-1/2 rounded-b bg-[#252a30]" /></div>
+      </div>
     </div>
   );
 }
