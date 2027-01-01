@@ -627,9 +627,14 @@ function LoginContent() {
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe,   setRememberMe  ] = useState(false);
   const [loading,      setLoading     ] = useState(false);
+  const [authReady,    setAuthReady   ] = useState(false);
   const [oauthLoading, setOauthLoading] = useState(false);
   const [error,        setError       ] = useState<string | null>(null);
   const [successMsg,   setSuccessMsg  ] = useState<string | null>(null);
+
+  // The server-rendered form can be visible before React attaches handlers.
+  // Prevent an unhandled native submission or lost first click while it hydrates.
+  useEffect(() => { setAuthReady(true); }, []);
 
   useEffect(() => { setError(null); setSuccessMsg(null); setPassword(""); }, [tab]);
 
@@ -646,6 +651,7 @@ function LoginContent() {
 
   async function handleEmailAuth(e: React.FormEvent) {
     e.preventDefault();
+    if (!authReady || loading) return;
     setError(null); setSuccessMsg(null); setLoading(true);
     try {
       if (tab === "signin") {
@@ -698,6 +704,7 @@ function LoginContent() {
   }
 
   function handleGoogleOAuth() {
+    if (!authReady || oauthLoading) return;
     setOauthLoading(true);
     setError(null);
     // Navigate to the server-side OAuth route.
@@ -844,7 +851,7 @@ function LoginContent() {
                 key={label}
                 type="button"
                 onClick={handleGoogleOAuth}
-                disabled={oauthLoading}
+                disabled={!authReady || oauthLoading}
                 style={{
                   flex: 1, height: 42, borderRadius: 11,
                   border: "1px solid var(--bm-border2, #282830)",
@@ -852,10 +859,10 @@ function LoginContent() {
                   color: "var(--bm-text2, #828292)",
                   fontFamily: "'Syne', sans-serif", fontSize: 12, fontWeight: 600,
                   display: "flex", alignItems: "center", justifyContent: "center", gap: 7,
-                  cursor: "pointer",
+                  cursor: authReady && !oauthLoading ? "pointer" : "not-allowed",
                   transition: "all .18s",
                   boxShadow: "0 1px 4px rgba(0,0,0,.3)",
-                  opacity: oauthLoading ? 0.5 : 1,
+                  opacity: !authReady || oauthLoading ? 0.5 : 1,
                 }}
               >
                 {icon}{oauthLoading ? "Connecting..." : "Continue with Google"}
@@ -874,7 +881,9 @@ function LoginContent() {
           </div>
 
           {/* Form */}
-          <form onSubmit={handleEmailAuth} className="flex flex-col gap-4">
+          <form method="post" onSubmit={handleEmailAuth} aria-busy={!authReady || loading} className="flex flex-col gap-4">
+            {!authReady && <span role="status" className="sr-only">Preparing secure sign-in</span>}
+            <fieldset disabled={!authReady} className="m-0 min-w-0 border-0 p-0 flex flex-col gap-4">
             <Input label="Email" type="email" placeholder="you@example.com"
               value={email} onChange={(e) => setEmail(e.target.value)}
               required autoComplete="email" />
@@ -911,12 +920,13 @@ function LoginContent() {
             )}
 
             <Button
-              type="submit" fullWidth loading={loading} className="mt-1"
+              type="submit" fullWidth loading={loading} disabled={!authReady} className="mt-1"
               style={{ background: "var(--bm-accent)", color: "var(--bm-text-inv)" }}
             >
-              {tab === "signin" ? "Sign In" : "Create Account"}
-              {!loading && <ArrowRight size={14} />}
+              {!authReady ? "Getting ready…" : tab === "signin" ? "Sign In" : "Create Account"}
+              {authReady && !loading && <ArrowRight size={14} />}
             </Button>
+            </fieldset>
           </form>
 
           {/* Security badges */}

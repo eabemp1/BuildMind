@@ -33,11 +33,13 @@ async function diagnostics(){
 }
 
 page.on("framenavigated",frame=>{if(frame===page.mainFrame())navigations.push(new URL(frame.url()).origin);});
-async function login(target,expected){
+async function login(target,expected,keyboard=false){
  await page.goto(app+target,{waitUntil:"domcontentloaded",timeout:60000});
+ assert.equal(await page.locator("form").getAttribute("method"),"post","Native fallback must never put credentials in URLs");
  await page.getByLabel(/^Email$/i).fill("qa@fixture.invalid",{timeout:60000});
  await page.getByLabel(/^Password$/i).fill("fixture-password-not-real");
- await page.locator("form").getByRole("button",{name:"Sign In",exact:true}).click();
+ if(keyboard) await page.getByLabel(/^Password$/i).press("Enter");
+ else await page.locator("form").getByRole("button",{name:"Sign In",exact:true}).click();
  try { await page.waitForURL(url=>url.origin===app&&url.pathname===expected,{timeout:45000,waitUntil:"domcontentloaded"}); } catch(e) {await diagnostics();throw e;}
 }
 async function logout(){
@@ -48,11 +50,23 @@ async function logout(){
  assert.equal(auth.length,0,"Auth cookies must be removed on the document boundary");
 }
 try {
+ const noJs=await browser.newContext({javaScriptEnabled:false,ignoreHTTPSErrors:true,viewport:{width:412,height:915},isMobile:true,hasTouch:true});
+ const cold=await noJs.newPage();
+ await cold.goto(app+"/auth/login",{waitUntil:"domcontentloaded",timeout:60000});
+ if(await cold.locator("form").count()){
+  assert.equal(await cold.locator("form").getAttribute("method"),"post");
+  assert.ok(await cold.locator("form fieldset").isDisabled());
+  assert.ok(await cold.locator("form button[type=submit]").isDisabled());
+ }
+ const google=cold.getByRole("button",{name:"Continue with Google"});
+ if(await google.count()) assert.ok(await google.isDisabled());
+ await noJs.close();
+ console.log("PASS cold HTML cannot submit or launch OAuth without hydrated handlers");
  await page.goto(app+"/today",{waitUntil:"domcontentloaded",timeout:60000});
  await page.waitForURL(url=>url.origin===app&&url.pathname==="/auth/login",{timeout:60000});
  await login("/auth/login","/today");console.log("PASS first password sign-in behind private listener");
  await logout();console.log("PASS sign-out cleared cookies and reached same-origin login");
- await login("/auth/login?next="+encodeURIComponent("/settings?section=profile"),"/settings");
+ await login("/auth/login?next="+encodeURIComponent("/settings?section=profile"),"/settings",true);
  assert.equal(new URL(page.url()).searchParams.get("section"),"profile");
  console.log("PASS first attempt after logout preserves approved origin and next query");
  await logout();
