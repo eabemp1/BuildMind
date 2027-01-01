@@ -63,7 +63,15 @@ async function visit({ width, height, dark, javascript = true, exercise = false 
     await task.waitFor({state:"visible"});
     await reason.waitFor({state:"visible"});
     // Wait only for the critical CSS to apply, not the deliberately delayed optional fonts.
-    await page.waitForFunction(()=>{const a=document.querySelector('.bm-hero-window a[href="/try"]');return a&&getComputedStyle(a).backgroundColor!=="rgba(0, 0, 0, 0)"&&getComputedStyle(a).backgroundColor!=="transparent";},{},{timeout:15000});
+    // Playwright's in-document RAF polling is disabled in some true
+    // no-JavaScript Chromium contexts; poll computed CSS from the host.
+    let cssReady=false;
+    for(let attempt=0;attempt<75;attempt++){
+      cssReady=await page.evaluate(()=>{const a=document.querySelector('.bm-hero-window a[href="/try"]');return a&&getComputedStyle(a).backgroundColor!=="rgba(0, 0, 0, 0)"&&getComputedStyle(a).backgroundColor!=="transparent";});
+      if(cssReady)break;
+      await pause(200);
+    }
+    assert.ok(cssReady,"critical landing CSS did not apply");
     assert.ok(await sample.getByText("Illustrative sample",{exact:true}).isVisible());
     assert.ok(await sample.getByText("Sample project, not a live workspace.",{exact:false}).isVisible());
     assert.equal(await sample.locator("img, button, a, input, [role=button]").count(),0);
