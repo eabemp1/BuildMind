@@ -12,7 +12,7 @@ create table public.work_missions (
  goal text not null default 'first_customers' check(goal='first_customers'),
  request jsonb not null check(jsonb_typeof(request)='object' and octet_length(request::text)<=2048
    and request->'testOnly' is not distinct from 'true'::jsonb and request->'maxSpendMicros' is not distinct from '0'::jsonb),
- project_snapshot jsonb not null check(jsonb_typeof(project_snapshot)='object'),
+ project_snapshot jsonb not null check(jsonb_typeof(project_snapshot)='object' and octet_length(project_snapshot::text)<=16384),
  test_only boolean not null default true check(test_only),
  max_spend_micros integer not null default 0 check(max_spend_micros=0),
  state text not null default 'queued' check(state in ('queued','running','needs_input','ready_for_review','canceled','reviewed','expired')),
@@ -53,7 +53,7 @@ declare s jsonb; mode jsonb;
 begin
  select jsonb_build_object('name',name,'description',description,'problem',problem,'targetUsers',target_users,'stage',startup_stage)
  into s from public.projects where id=p_project and user_id=p_user for share;
- if not found then return null; end if;
+ if not found or octet_length(s::text)>16384 then return null; end if;
  select value into mode from public.user_behavior_state where user_id=p_user and key='test_mode' for share;
  if not found or mode->'on' is distinct from 'true'::jsonb then return null; end if;
  return s;
