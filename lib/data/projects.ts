@@ -205,7 +205,7 @@ export async function getProjectsForCurrentUser(): Promise<BuildMindProject[]> {
   }));
 }
 
-export async function getProjectSummaries(expectedOwnerId?: string): Promise<ProjectSummary[]> {
+export async function getProjectSummaries(expectedOwnerId?: string, requireComplete = false): Promise<ProjectSummary[]> {
   if (!expectedOwnerId && isLocalDevAuth()) {
     const project = getLocalDevProject();
     return project ? [project] : [];
@@ -216,14 +216,20 @@ export async function getProjectSummaries(expectedOwnerId?: string): Promise<Pro
   if (!user) return [];
   const supabase = createClient();
 
-  let { data: projects, error: projectsError } = await supabase
+  let { data: projects, error: projectsError, count: projectsCount } = await supabase
     .from("projects")
-    .select("*")
+    .select("*", requireComplete ? { count: "exact" } : undefined)
     .eq("user_id", user.id)
     .order("created_at", { ascending: false });
 
   if (projectsError) throw projectsError;
-  if (!projects?.length) return [];
+  if (requireComplete && (!Array.isArray(projects) || projectsCount !== projects.length ||
+    projects.some(p => p.user_id !== user.id || typeof p.id !== "string") ||
+    new Set(projects.map(p => p.id)).size !== projects.length)) throw Error("Project list incomplete");
+  if (!projects?.length) {
+    if (requireComplete && (await getCurrentUser())?.id !== user.id) throw Error("Project owner changed");
+    return [];
+  }
 
   const projectIds = projects.map((p) => p.id);
   
@@ -237,15 +243,20 @@ export async function getProjectSummaries(expectedOwnerId?: string): Promise<Pro
   const milestoneResults = await Promise.all(projectBatches.map((batchIds) => {
     const milestonesQuery = supabase
       .from("milestones")
-      .select("id, title, project_id, status, order_index, stage");
+      .select("id, title, project_id, status, order_index, stage", requireComplete ? { count: "exact" } : undefined);
+    if (requireComplete) milestonesQuery.eq("user_id", user.id);
     return batchIds.length === 1
       ? milestonesQuery.eq("project_id", batchIds[0])
       : milestonesQuery.in("project_id", batchIds);
   }));
+  if (requireComplete && milestoneResults.some(result => result.error || !Array.isArray(result.data) || result.count !== result.data.length))
+    throw Error("Project milestones incomplete");
   const allMilestones: Array<{ id: string; title: string; project_id: string; status?: string | null; order_index?: number | null; stage?: string | null }> =
     milestoneResults.flatMap((result) => result.data ?? []);
 
   const milestoneIds = allMilestones.map((m) => m.id);
+  if (requireComplete && (new Set(milestoneIds).size !== milestoneIds.length ||
+    allMilestones.some(m => !projectIds.includes(m.project_id) || typeof m.id !== "string"))) throw Error("Project milestones out of scope");
   let allTasks: Array<{ id: string; title?: string | null; milestone_id: string; is_completed: boolean; created_at: string }> = [];
   
   if (milestoneIds.length > 0) {
@@ -256,13 +267,19 @@ export async function getProjectSummaries(expectedOwnerId?: string): Promise<Pro
     const taskResults = await Promise.all(milestoneBatches.map((batchIds) => {
       const tasksQuery = supabase
         .from("tasks")
-        .select("id, title, milestone_id, is_completed, created_at");
+        .select("id, title, milestone_id, is_completed, created_at", requireComplete ? { count: "exact" } : undefined);
+      if (requireComplete) tasksQuery.eq("user_id", user.id);
       return batchIds.length === 1
         ? tasksQuery.eq("milestone_id", batchIds[0])
         : tasksQuery.in("milestone_id", batchIds);
     }));
+    if (requireComplete && taskResults.some(result => result.error || !Array.isArray(result.data) || result.count !== result.data.length))
+      throw Error("Project tasks incomplete");
     allTasks = taskResults.flatMap((result) => result.data ?? []);
   }
+  if (requireComplete && (new Set(allTasks.map(t => t.id)).size !== allTasks.length ||
+    allTasks.some(t => !milestoneIds.includes(t.milestone_id) || typeof t.id !== "string" || typeof t.is_completed !== "boolean"))) throw Error("Project tasks out of scope");
+  if (requireComplete && (await getCurrentUser())?.id !== user.id) throw Error("Project owner changed");
   const { data: tasks } = { data: allTasks };
 
   const milestoneToProject = new Map<string, string>();
