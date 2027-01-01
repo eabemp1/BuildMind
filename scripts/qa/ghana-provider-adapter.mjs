@@ -3,6 +3,9 @@ import {approval,exactOrigin,exactTemporaryEndpoint,fingerprint,WEBHOOK} from '.
 const API='https://api.paystack.co/integration/webhooks', END='/endpoints';
 const CODE=/^WHK_[A-Za-z0-9_-]{1,100}$/;
 const fail=(code)=>{throw new Error(code);};
+// Closed vocabulary only. Never propagate a remote response or exception text.
+const SAFE=new Set(['merchant-deadline','merchant-http-failed','merchant-body-missing','merchant-body-oversized','merchant-status-failed','merchant-response-failed','endpoint-shape-invalid','event-groups-invalid','event-catalog-invalid','required-event-unavailable','inventory-changed-before-create','created-endpoint-mismatch','unexpected-existing-code','created-detail-mismatch','endpoint-code-invalid','endpoint-code-mismatch','ping-not-confirmed','signed-ping-not-observed','session-timeout','inventory-page-invalid','inventory-duplicate','inventory-cursor-invalid','inventory-page-limit','inventory-changed-during-read']);
+const diagnosticError=e=>SAFE.has(e?.message)?e.message:'other';
 function shape(r,events){
  if(!r||!CODE.test(r.webhook_url_code??'')||typeof r.name!=='string'||typeof r.webhook_url!=='string'||typeof r.enabled!=='boolean'||!Number.isSafeInteger(r.event_count)||r.event_count!==events.length||new Set(events).size!==events.length||events.some(x=>typeof x!=='string'||!x))fail('endpoint-shape-invalid');
  return {code:r.webhook_url_code,name:r.name,url:r.webhook_url,enabled:r.enabled,events:[...events].sort()};
@@ -31,7 +34,7 @@ export function createMerchantAdapter({env,request=fetch,clock=Date.now}){
    const result=JSON.parse(Buffer.concat(chunks).toString('utf8'));
    if(result?.status!==true)fail('merchant-status-failed');
    return result;
-  }catch{fail('merchant-response-failed');}
+  }catch(e){fail(diagnosticError(e)==='other'?'merchant-response-failed':diagnosticError(e));}
  }
  async function detail(code,deadline){
   if(!CODE.test(code))fail('endpoint-code-invalid');
@@ -67,32 +70,38 @@ export function createMerchantAdapter({env,request=fetch,clock=Date.now}){
   const start=clock(), before=await inventory(start+90000);
   if(fingerprint(before)!==plan.expectedFingerprint)fail('prior-inventory-mismatch');
   if(before.some(r=>r.name===plan.label||r.url===url))fail('temporary-endpoint-already-exists');
-  let attempted=false,code=null,proof={mode:'test',instrument:plan.instrument,label:plan.label,ping:false,cleaned:false,priorUnchanged:false,sessionCompleted:false};
+  let attempted=false,code=null,proof={mode:'test',instrument:plan.instrument,label:plan.label,ping:false,cleaned:false,priorUnchanged:false,sessionCompleted:false,diagnostic:{phase:'catalog',reason:null,pingOk:null,pingHttpStatus:null}};
   try{
    const cat=grouped((await call('GET','/events-catalog',undefined,start+90000)).data,true);
    if(want.some(x=>!cat.includes(x)))fail('required-event-unavailable');
+   proof.diagnostic.phase='precreate-inventory';
    // Recheck before mutation, no create retry. A malformed response is ambiguous.
    if(fingerprint(await inventory(start+90000))!==plan.expectedFingerprint)fail('inventory-changed-before-create');
-   attempted=true;
+   proof.diagnostic.phase='endpoint-create';attempted=true;
    const created=(await call('POST',END,{name:plan.label,url,events:want},start+120000)).data;
+   proof.diagnostic.phase='create-response-shape';
    const row=shape(created,created?.events??[]);
    if(row.name!==plan.label||row.url!==url||row.enabled!==true||row.events.join(',')!==[...want].sort().join(','))fail('created-endpoint-mismatch');
    code=row.code;
    if(before.some(x=>x.code===code))fail('unexpected-existing-code');
+   proof.diagnostic.phase='endpoint-detail';
    const d=await detail(code,start+120000);
    if(d.name!==plan.label||d.url!==url||!d.enabled||d.events.join(',')!==row.events.join(','))fail('created-detail-mismatch');
+   proof.diagnostic.phase='ping';
    const receipt=await observePing(async()=>{
     const {data}=await call('POST',END+'/'+code+'/ping',undefined,start+120000);
+    proof.diagnostic.pingOk=typeof data?.ok==='boolean'?data.ok:null;
+    proof.diagnostic.pingHttpStatus=Number.isInteger(data?.http_status)&&data.http_status>=100&&data.http_status<=599?data.http_status:null;
     if(data?.ok!==true||data.http_status!==200)fail('ping-not-confirmed');
    });
    if(receipt!==true)fail('signed-ping-not-observed');
-   proof.ping=true;
+   proof.ping=true;proof.diagnostic.phase='session';
    // Session must be bounded and cancellation-aware; no checkout is built into adapter.
    const signal=AbortSignal.timeout(8*60*1000);
    await Promise.race([session({signal}),new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(new Error('session-timeout')),{once:true}))]);
    if(signal.aborted)fail('session-timeout');
-   proof.sessionCompleted=true;
-  }catch{proof.sessionCompleted=false;}
+   proof.sessionCompleted=true;proof.diagnostic.phase='complete';
+  }catch(e){proof.sessionCompleted=false;proof.diagnostic.reason=diagnosticError(e);}
   finally{
    if(attempted){
     try{await seal();}catch{proof.sessionCompleted=false;}

@@ -12,7 +12,7 @@ import {FIXTURE_MARKER} from './ghana-local-schema.mjs';
 const need=(x,label)=>{if(!x)throw Error(label);return x};
 const p=path.resolve(process.argv[2]??'');const config=path.join(p,'start.json'),ready=path.join(p,'handoff.enc'),done=path.join(p,'result.json');
 const appPort=3017,app='http://127.0.0.1:'+appPort,env={...process.env,PAYSTACK_PROVIDER_MODE:'test',PAYSTACK_SECRET_KEY:process.env.PAYSTACK_TEST_KEY,BM_QA_LEGACY_SIGNATURE:'1',BM_TEST_PLAN_CODE:'PLN_qfvtr25djo7sobv',BM_TEST_AMOUNT_MINOR:'200'};
-const result={stage:'start',failurePhase:null,failureReason:null,checkoutInitialized:false,signedReceipt:false,verified:false,canonicalFree:false,endpointCleanup:false,fixtureCleanup:false,success:false};
+const result={stage:'start',failurePhase:null,failureReason:null,merchantDiagnostic:null,ingressDiagnostic:null,checkoutInitialized:false,signedReceipt:false,verified:false,canonicalFree:false,endpointCleanup:false,fixtureCleanup:false,success:false};
 function phase(s){result.stage=s;console.log('Ghana Test-only phase: '+s)}
 function setDone(){writeFileSync(done+'.tmp',JSON.stringify(result),{mode:0o600});renameSync(done+'.tmp',done);console.log(JSON.stringify(result));}
 let owner,server,closed=false;
@@ -73,6 +73,7 @@ async function main(){
    const sub=await admin.from('subscriptions').select('plan,status,provider').eq('user_id',owner.id).single();need(!sub.error&&sub.data.plan==='free'&&sub.data.status==='free'&&sub.data.provider===null,'live-entitlement-not-free');result.canonicalFree=true;
    const cards=await admin.from('paystack_paid_receipts').select('*',{count:'exact',head:true});need(!cards.error&&cards.count===0,'unexpected-card-receipt');
   }});
+  result.merchantDiagnostic=proof?.proof?.diagnostic??null;result.ingressDiagnostic=proof?.ingressDiagnostic??null;
   result.endpointCleanup=proof?.proof?.cleaned===true&&proof?.proof?.priorUnchanged===true;result.fixtureCleanup=proof?.cleanup?.fixture===true&&closed;
   result.success=Boolean(result.checkoutInitialized&&result.signedReceipt&&result.verified&&result.canonicalFree&&result.endpointCleanup&&result.fixtureCleanup&&proof?.proof?.sessionCompleted===true&&proof?.cleanup?.tunnel===true&&proof?.cleanup?.proxy===true);phase(result.success?'complete':'held');
  }finally{await terminate();if(owner)try{await owner.cleanup()}catch{}}

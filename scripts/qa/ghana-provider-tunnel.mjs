@@ -51,13 +51,18 @@ export async function createRestrictedProxy({env,appPort,guardToken=randomBytes(
  const legacyKey=env.GITHUB_REF_NAME==='test/ghana-paystack-actual-20270101'&&env.BM_QA_LEGACY_SIGNATURE==='1'&&/^sk_test_[A-Za-z0-9_-]{12,}$/.test(env.PAYSTACK_SECRET_KEY??'')&&!env.PAYSTACK_WEBHOOK_SIGNING_SECRET?env.PAYSTACK_SECRET_KEY:undefined;
  if(env.PAYSTACK_PROVIDER_MODE!=='test'||(!legacyKey&&!/^whsec_[A-Za-z0-9_-]{12,}$/.test(env.PAYSTACK_WEBHOOK_SIGNING_SECRET??''))||!Number.isInteger(appPort)||appPort<1024||appPort>65535||!/^[a-f0-9]{64}$/.test(guardToken))throw Error('proxy-test-config-invalid');
  let origin=null,ref=null,pings=0;const sockets=new Set();
+ const counts={exactWebhookRequests:0,wrongHost:0,modernPresent:0,legacyPresent:0,duplicateSignature:0,unauthenticated:0,authenticatedPing:0,upstreamPing200:0,upstreamPingNon200:0,upstreamPingError:0};
+ const inc=k=>{counts[k]=Math.min(1000,counts[k]+1);};
  const server=serverFactory(async(req,res)=>{
   const stop=(status)=>{if(!res.headersSent)res.writeHead(status,{'Cache-Control':'no-store'});res.end();};
   try{
    let bytes=0,chunks=[];
    for await(const chunk of req){bytes+=chunk.length;if(bytes>MAX){stop(413);req.destroy();return;}chunks.push(chunk);}
    const body=Buffer.concat(chunks);
+   const exactWebhook=req.method==='POST'&&req.url===WEBHOOK;
+   if(exactWebhook){inc('exactWebhookRequests');if(!origin||single(req.rawHeaders,'host')!==new URL(origin).host)inc('wrongHost');const a=single(req.rawHeaders,'paystack-signature'),b=single(req.rawHeaders,'x-paystack-signature');if(a!==undefined)inc('modernPresent');if(b!==undefined)inc('legacyPresent');if(a===null||b===null)inc('duplicateSignature');}
    const d=routeDecision({origin,method:req.method,target:req.url,rawHeaders:req.rawHeaders,body,secret:env.PAYSTACK_WEBHOOK_SIGNING_SECRET,guardToken,reference:ref,legacyKey});
+   if(exactWebhook&&d.kind==='unauthenticated')inc('unauthenticated');if(d.kind==='ping')inc('authenticatedPing');
    if(d.kind==='deny'||d.kind==='unauthenticated'){stop(d.kind==='deny'?404:401);return;}
    if(d.kind==='ignore'){stop(200);return;}
    const host=new URL(origin).host;
@@ -66,13 +71,13 @@ export async function createRestrictedProxy({env,appPort,guardToken=randomBytes(
    else headers[d.signatureHeader]=d.sig;
    if(req.method==='POST')headers['content-type']='application/json';
    const upstream=forward({hostname:'127.0.0.1',port:appPort,path:d.path,method:req.method,headers,timeout:10000},r=>{
-    if(d.kind==='ping'&&r.statusCode===200)pings++;
+    if(d.kind==='ping'){if(r.statusCode===200){pings++;inc('upstreamPing200');}else inc('upstreamPingNon200');}
     // No redirects, raw Set-Cookie, or unexpected upstream headers forwarded.
     if(r.statusCode>=300&&r.statusCode<400){r.resume();stop(502);return;}
     res.writeHead(r.statusCode??502,{'content-type':r.headers['content-type']??'application/octet-stream','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
     r.pipe(res);
    });
-   upstream.once('error',()=>stop(502));upstream.once('timeout',()=>upstream.destroy());upstream.end(body);
+   upstream.once('error',()=>{if(d.kind==='ping')inc('upstreamPingError');stop(502);});upstream.once('timeout',()=>upstream.destroy());upstream.end(body);
   }catch{stop(502);}
  });
  server.requestTimeout=15000;server.headersTimeout=10000;
@@ -83,6 +88,7 @@ export async function createRestrictedProxy({env,appPort,guardToken=randomBytes(
   setOrigin(v){if(origin)throw Error('origin-already-set');origin=exactOrigin(v);},
   setReference(v){if(ref||!/^bm-(?:momo-)?[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(v))throw Error('reference-invalid-or-already-set');ref=v;},
   async observePing(send){const before=pings;await send();return pings===before+1;},
+  diagnostic(){return Object.freeze({...counts});},
   freeze(){origin=null;ref=null;for(const s of sockets)s.destroy();},
   async close(){origin=null;ref=null;for(const s of sockets)s.destroy();await new Promise(resolve=>server.close(resolve));}
  });

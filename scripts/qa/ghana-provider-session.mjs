@@ -33,5 +33,5 @@ export async function runPreparedSession({env,appPort,bin,cwd,legacyConfirmed,fi
   if(proxy)try{await proxy.close();cleanup.proxy=true;}catch{}
   try{await fixture.cleanup();cleanup.fixture=true;}catch{}
  }
- return Object.freeze({mode:'test',instrument:p.instrument,label:p.label,proof,cleanup});
+ return Object.freeze({mode:'test',instrument:p.instrument,label:p.label,proof,cleanup,ingressDiagnostic:proxy?.diagnostic?.()??null});
 }
