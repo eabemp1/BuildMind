@@ -1,0 +1,26 @@
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { JSDOM } from "jsdom";
+import { expect, it } from "vitest";
+import { PLAN_LIMITS, TRIAL_DURATION_DAYS } from "@/lib/plan";
+import { CORE_DAILY_LIMITS, CORE_MONTHLY_LIMITS, PLAN_DAILY_LIMITS, PLAN_MONTHLY_LIMITS } from "@/lib/aiLimits";
+import { PLAN_PRICE_MONTHLY } from "@/lib/pricing";
+import PricingPage from "@/app/pricing/page";
+(globalThis as unknown as { React: typeof React }).React = React;
+it("renders public pricing with source-derived limits, qualified benefits and signup links without JS", () => {
+  const doc = new JSDOM(renderToStaticMarkup(<PricingPage />)).window.document;
+  const content = doc.body.textContent ?? "";
+  expect(content).toContain(`$${PLAN_PRICE_MONTHLY.builder}`);
+  expect(content).toContain(`${PLAN_LIMITS.free.actionsPerWeek} AI-powered daily tasks per week`);
+  expect(content).toContain(`up to ${PLAN_LIMITS.free.morningBriefingDaysPerWeek} days per week`);
+  expect(content).toContain(`${PLAN_DAILY_LIMITS.free} general AI uses per day, ${PLAN_MONTHLY_LIMITS.free} per month`);
+  expect(content).toContain(`${PLAN_DAILY_LIMITS.builder}/day and ${PLAN_MONTHLY_LIMITS.builder}/month`);
+  expect(content).toContain(`${CORE_DAILY_LIMITS.builder}/day and ${CORE_MONTHLY_LIMITS.builder}/month`);
+  expect(content).toContain(`${TRIAL_DURATION_DAYS}-day trial for eligible new accounts`);
+  expect(content).not.toMatch(/Most popular|By week 3|Mon & Thu|twice a week|90 days after cancellation/);
+  const signup = Array.from(doc.querySelectorAll("a")).filter(a => /start free|started free/i.test(a.textContent ?? ""));
+  expect(signup.length).toBe(3);
+  expect(signup.every(a => a.getAttribute("href") === "/auth/login?tab=signup")).toBe(true);
+  expect(doc.querySelector('a[href="/upgrade"]')?.textContent).toContain("View Builder options");
+  expect(doc.querySelector("form")).toBeNull();
+});
