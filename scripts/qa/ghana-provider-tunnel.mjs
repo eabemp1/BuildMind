@@ -97,24 +97,56 @@ export function tunnelOriginFromLog(s){
  const matches=[...new Set(String(s).match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com(?![.a-zA-Z0-9_-])/g)??[])];
  if(matches.length!==1)return null;return exactOrigin(matches[0]);
 }
+// Await only the exact quick-tunnel origin from the pinned process. The two
+// output streams have independent partial lines; interleaving must never
+// corrupt a hostname or accidentally synthesize one across stream boundaries.
+// Consume/discard later output to keep pipes drained, never log it.
+export function waitForQuickTunnelOrigin(child,timeoutMs=25000){
+ return new Promise((resolve,reject)=>{
+  let settled=false;
+  const buffers={stdout:'',stderr:''};
+  const finish=(error,value)=>{
+   if(settled)return;settled=true;clearTimeout(timer);buffers.stdout='';buffers.stderr='';
+   if(error)reject(Error(error));else resolve(value);
+  };
+  const timer=setTimeout(()=>finish('tunnel-origin-timeout'),timeoutMs);
+  const line=value=>{
+   if(settled)return;
+   try{const origin=tunnelOriginFromLog(value);if(origin)finish(null,origin);}
+   catch{finish('tunnel-log-invalid');}
+  };
+  const scan=side=>chunk=>{
+   if(settled)return;
+   try{
+    const parts=(buffers[side]+chunk.toString()).slice(-32768).split('\n');
+    buffers[side]=parts.pop()??'';
+    for(const item of parts)line(item);
+   }catch{finish('tunnel-log-invalid');}
+  };
+  child.once('exit',()=>finish('tunnel-exited'));
+  child.once('error',()=>finish('tunnel-start-failed'));
+  child.stdout.on('data',scan('stdout'));child.stderr.on('data',scan('stderr'));
+  // A final unterminated line is only considered once its own stream ends.
+  child.stdout.once('end',()=>line(buffers.stdout));child.stderr.once('end',()=>line(buffers.stderr));
+ });
+}
 // Read/hash pinned executable before spawn; no secret environment, private cwd,
 // no configuration inherited. Caller must close on every exit path.
 export async function startQuickTunnel({env,bin,cwd,port,spawnFn=spawn,read=readFile}){
  approval(env);
- if(env.PAYSTACK_PROVIDER_MODE!=='test'||!Number.isInteger(port)||port<1024||port>65535||!bin.startsWith('/')||!cwd.startsWith('/'))throw Error('tunnel-config-invalid');
- if(createHash('sha256').update(await read(bin)).digest('hex')!==PIN)throw Error('cloudflared-checksum-mismatch');
- const child=spawnFn(bin,['tunnel','--no-autoupdate','--url','http://127.0.0.1:'+port],{cwd,env:{PATH:'/usr/bin:/bin',HOME:cwd},stdio:['ignore','pipe','pipe']});
- let buffer='',ended=false;
+ if(env.PAYSTACK_PROVIDER_MODE!=='test'||!Number.isInteger(port)||port<1024||port>65535||typeof bin!=='string'||!bin.startsWith('/')||typeof cwd!=='string'||!cwd.startsWith('/'))throw Error('tunnel-config-invalid');
+ let digest;
+ try{digest=createHash('sha256').update(await read(bin)).digest('hex');}
+ catch{throw Error('tunnel-binary-read-failed');}
+ if(digest!==PIN)throw Error('cloudflared-checksum-mismatch');
+ let child;
+ try{child=spawnFn(bin,['tunnel','--no-autoupdate','--url','http://127.0.0.1:'+port],{cwd,env:{PATH:'/usr/bin:/bin',HOME:cwd},stdio:['ignore','pipe','pipe']});}
+ catch{throw Error('tunnel-start-failed');}
+ let ended=false;child.once('exit',()=>{ended=true;});
  const close=async()=>{if(ended)return;child.kill('SIGTERM');await new Promise(resolve=>{const timer=setTimeout(()=>{if(!ended)child.kill('SIGKILL');resolve();},2000);child.once('exit',()=>{clearTimeout(timer);resolve();});});};
  try{
-  const origin=await new Promise((resolve,reject)=>{
-   const timer=setTimeout(()=>reject(Error('tunnel-origin-timeout')),25000);
-   const settle=(fn,v)=>{clearTimeout(timer);fn(v);};
-   child.once('exit',()=>{ended=true;settle(reject,Error('tunnel-exited'));});
-   child.once('error',()=>settle(reject,Error('tunnel-start-failed')));
-   const scan=chunk=>{buffer=(buffer+chunk.toString()).slice(-32768);const lines=buffer.split('\n');buffer=lines.pop()??'';for(const line of lines){const u=tunnelOriginFromLog(line);if(u)settle(resolve,u);}};
-   child.stdout.on('data',scan);child.stderr.on('data',scan);
-  });
+  const origin=await waitForQuickTunnelOrigin(child);
+  if(ended)throw Error('tunnel-exited');
   return Object.freeze({origin,close});
  }catch(e){await close();throw e;}
 }
