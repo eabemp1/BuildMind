@@ -22,9 +22,23 @@ async function contrast(locator){
  const a=luminance(rgb(c.foreground)),b=luminance(rgb(c.background));
  return {...c,ratio:(Math.max(a,b)+0.05)/(Math.min(a,b)+0.05)};
 }
+async function dismissOptionalOverlays(page){
+ const install=page.getByText("Install BuildMind for daily reminders",{exact:true});
+ const tour=page.getByRole("button",{name:"Skip tour",exact:true});
+ if(await install.isVisible())await install.locator("..").getByRole("button",{name:"Not now",exact:true}).click();
+ if(await tour.isVisible())await tour.click();
+}
 async function contextFor(theme,width,variant){
  const c=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width,height:width<600?844:900},isMobile:width<600,hasTouch:width<600,serviceWorkers:"block"});
- await c.addCookies(cookies);await c.addInitScript(theme=>{localStorage.setItem("bm_theme",theme);},theme);
+ await c.addCookies(cookies);await c.addInitScript(theme=>{
+  const uid="cccccccc-0000-4000-8000-000000000000", pid="cccccccc-1111-4111-8111-111111111111", prefix="bm_u:"+uid+":";
+  localStorage.setItem("bm_theme",theme);
+  // The fixture is a returning founder who has already dismissed onboarding overlays.
+  localStorage.setItem(prefix+"buildmind_tour_seen","1");
+  localStorage.setItem(prefix+"bm_tour_v3",JSON.stringify({status:"skipped",step:0,at:new Date().toISOString(),v:1}));
+  localStorage.setItem(prefix+"bm_install_prompt_shown_"+uid,"1");
+  localStorage.setItem(prefix+"buildmind_active_project_id",pid);
+ },theme);
  let availabilityReads=0;
  await c.route("**/*",async route=>{
   const r=route.request(),u=new URL(r.url());
@@ -60,6 +74,7 @@ try{
     await page.goto(app+"/upgrade",{waitUntil:"domcontentloaded",timeout:60000});
     const check=page.getByRole("checkbox",{name:"Use Ghana cedi checkout (Paystack)"});
     await check.waitFor({state:"visible",timeout:60000});
+    await dismissOptionalOverlays(page);
     assert.equal(new URL(page.url()).pathname,"/upgrade");
     const expectedLight=theme==="light";assert.equal(await page.locator("html").evaluate(el=>el.classList.contains("light-mode")),expectedLight);
     if(variant==="server-held"){
@@ -72,14 +87,14 @@ try{
     }else if(variant==="ghana"){
      await page.getByText("Local checkout price and eligibility are confirmed before redirect.",{exact:true}).waitFor({state:"visible",timeout:60000});
      assert.ok(await check.isEnabled());assert.ok(await page.getByRole("button",{name:"Checkout unavailable",exact:true}).isDisabled());
-     await check.check();assert.ok(await page.getByRole("button",{name:"Upgrade to Builder",exact:true}).isEnabled());
+     await dismissOptionalOverlays(page);await check.check();assert.ok(await page.getByRole("button",{name:"Upgrade to Builder",exact:true}).isEnabled());
     }else if(variant==="sandbox"){
      await page.getByText("International checkout is Sandbox only; no live entitlement.",{exact:true}).waitFor({state:"visible",timeout:60000});
      assert.ok(await check.isDisabled());assert.ok(await page.getByRole("button",{name:"Check test checkout",exact:true}).isEnabled());
     }else{
      await page.getByText("Payment options could not be checked.",{exact:false}).waitFor({state:"visible",timeout:60000});
      assert.ok(await check.isDisabled());assert.ok(await page.getByRole("button",{name:"Checkout unavailable",exact:true}).isDisabled());
-     await page.getByRole("button",{name:"Check payment options again"}).click();
+     await dismissOptionalOverlays(page);await page.getByRole("button",{name:"Check payment options again"}).click();
      await page.getByText("International checkout: $39/month",{exact:false}).waitFor({state:"visible",timeout:60000});
      assert.ok(await page.getByRole("button",{name:"Upgrade to Builder",exact:true}).isEnabled());assert.equal(reads(),2);
     }
