@@ -18,6 +18,7 @@ import { sanitizeOutput } from "@/lib/sanitizeOutput";
 import { Price } from "@/components/Price";
 import { PLAN_LIMITS } from "@/lib/plan";
 import { firstTouch, isQaBrowser } from "@/lib/funnel/source";
+import LandingProductProof from "@/components/landing/LandingProductProof";
 
 // ── "A Day With BuildMind" timeline data ──────────────────────────────────────
 const DAY_TIMELINE = [
@@ -139,23 +140,18 @@ function ReflexionPipelineDemo() {
       .then((r) => (r.ok ? r.json() : Promise.reject()))
       .then((json) => {
         const data = json?.data;
-        if (data) {
-          const actionText = typeof data.brutal_advice === "string" && data.brutal_advice.trim()
-            ? data.brutal_advice.trim()
-            : typeof data.verdict === "string" && data.verdict.trim()
-              ? data.verdict.trim()
-              : FALLBACK_OUTPUT.action;
-          const whyText = Array.isArray(data.kill_reasons) && data.kill_reasons.length > 0
-            ? data.kill_reasons[0]
-            : typeof data.verdict === "string" && data.verdict.trim()
-              ? data.verdict.trim()
-              : FALLBACK_OUTPUT.why;
-          setLiveResult({
-            action: actionText,
-            why: whyText,
-            time: "~90 min",
-          });
-        }
+        const verdict = typeof data?.verdict === "string" ? data.verdict.trim() : "";
+        const advice = typeof data?.brutal_advice === "string" ? data.brutal_advice.trim() : "";
+        const reason = Array.isArray(data?.kill_reasons)
+          ? data.kill_reasons.find((value: unknown) => typeof value === "string" && value.trim())
+          : "";
+        // Never pass generic sample advice off as a result for someone's idea.
+        if (!advice && !verdict) { setApiError(true); return; }
+        setLiveResult({
+          action: advice || verdict,
+          why: reason || verdict || "Review this suggestion and test whether it fits your actual customer.",
+          time: "Not estimated",
+        });
       })
       .catch(() => setApiError(true));
 
@@ -168,7 +164,7 @@ function ReflexionPipelineDemo() {
 
   return (
     <div
-      className="html-soft-panel"
+      className="html-soft-panel ph-no-capture ph-mask"
       style={{
         background: "var(--bm-bg2)",
         border: "1px solid var(--bm-border)",
@@ -188,7 +184,7 @@ function ReflexionPipelineDemo() {
       >
         <Brain size={14} color="var(--bm-accent)" />
         <span style={{ fontSize: 12, fontWeight: 700, color: "var(--bm-text2)", textTransform: "uppercase", letterSpacing: "0.07em" }}>
-          Live Reflexion Loop
+          Illustrative decision sequence
         </span>
         {running && (
           <span style={{
@@ -199,7 +195,7 @@ function ReflexionPipelineDemo() {
               display: "inline-block", width: 6, height: 6, borderRadius: "50%",
               background: "var(--bm-accent)", animation: "bm-pulse 1s ease-in-out infinite",
             }} />
-            Agents running
+            Demo running
           </span>
         )}
       </div>
@@ -209,10 +205,12 @@ function ReflexionPipelineDemo() {
         {!submitted && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} style={{ marginBottom: 16 }}>
             <div style={{ fontSize: 12, color: "var(--bm-text3)", marginBottom: 8 }}>
-              Your startup idea (or leave blank to use a sample):
+              Your startup idea (at least 10 characters):
             </div>
             <div style={{ display: "flex", gap: 8 }}>
               <input
+                aria-label="Your startup idea"
+                className="ph-no-capture ph-ignore-input ph-mask"
                 value={idea}
                 onChange={(e) => setIdea(e.target.value)}
                 placeholder="e.g. B2B SaaS for SME compliance..."
@@ -296,8 +294,9 @@ function ReflexionPipelineDemo() {
             >
               <div style={{ background: "var(--bm-bg2)", borderRadius: 14, padding: "18px" }}>
                 <div style={{ fontSize: 10, fontWeight: 700, color: "var(--bm-accent)", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 10 }}>
-                  ✓ Reflexion output — ready for today
+                  {liveResult ? "Suggested next step from the stress-test" : "Sample next step — not personalised"}
                 </div>
+                {apiError && <p role="status" className="mb-2 text-xs text-[var(--bm-text2)]">The stress-test was unavailable. This is an illustrative example, not a result for your idea.</p>}
                 <p style={{ fontSize: 14, fontWeight: 700, color: "var(--bm-text)", lineHeight: 1.5, marginBottom: 10 }}>
                   {finalOutput.action}
                 </p>
@@ -309,7 +308,7 @@ function ReflexionPipelineDemo() {
                 </div>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                   <span style={{ fontSize: 11, color: "var(--bm-text3)", display: "flex", alignItems: "center", gap: 4 }}>
-                    <Clock size={10} /> Est. {finalOutput.time}
+                    <Clock size={10} /> {liveResult ? "No time estimate" : `Example: ${finalOutput.time}`}
                   </span>
                   <Link href="/auth/login?tab=signup">
                     <Button size="sm">
@@ -321,21 +320,6 @@ function ReflexionPipelineDemo() {
             </motion.div>
           )}
         </AnimatePresence>
-      </div>
-    </div>
-  );
-}
-
-function HeroTodayCard() {
-  return (
-    <div className="mx-auto w-full max-w-[460px] rounded-2xl p-5 sm:p-6" style={{ background: "var(--bm-bg2)", border: "1px solid var(--bm-border2)" }}>
-      <div style={{ fontFamily: "'DM Mono', monospace", fontSize: 11, letterSpacing: "0.12em", color: "var(--bm-accent)" }}>TODAY&apos;S MOVE · EXAMPLE</div>
-      <p style={{ fontFamily: "'Syne', sans-serif", fontWeight: 700, fontSize: 22, lineHeight: 1.3, margin: "10px 0 8px", color: "var(--bm-text)" }}>Send your working link to one person who has the problem. Ask what breaks.</p>
-      <p style={{ fontSize: 13, color: "var(--bm-text3)", margin: 0 }}>10 min · Talk to a real user</p>
-      <div style={{ borderTop: "1px solid var(--bm-border)", marginTop: 14, paddingTop: 12, fontSize: 14, lineHeight: 1.7, color: "var(--bm-text2)" }}>
-        <div><span style={{ color: "var(--bm-accent)" }}>✓</span> 6 build tasks finished this month</div>
-        <div><span style={{ color: "var(--bm-accent)" }}>✓</span> 0 conversations with a real user</div>
-        <div><span style={{ color: "var(--bm-accent)" }}>→</span> The next best move is one outside opinion</div>
       </div>
     </div>
   );
@@ -723,6 +707,18 @@ const FEATURES = [
 // ── Demo Modal ────────────────────────────────────────────────────────────────
 function DemoModal({ onClose }: { onClose: () => void }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const closeRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (dialog && !dialog.open) dialog.showModal();
+    closeRef.current?.focus();
+    return () => {
+      if (dialog?.open) dialog.close();
+      trigger?.focus();
+    };
+  }, []);
   const [playing, setPlaying] = useState(false);
 
   async function handlePlay() {
@@ -735,14 +731,20 @@ function DemoModal({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center px-3 py-5 sm:px-6" style={{ background: "rgba(0,0,0,0.72)", backdropFilter: "blur(8px)" }}>
-      <motion.div initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} className="w-full max-w-6xl max-h-[92vh] overflow-y-auto rounded-[var(--r-xl)]" style={{ background: "var(--bm-bg2)", border: "1px solid var(--bm-border)" }}>
+    <dialog
+      ref={dialogRef}
+      aria-labelledby="landing-demo-title"
+      onCancel={(event) => { event.preventDefault(); onClose(); }}
+      className="m-auto w-[calc(100%_-_24px)] max-w-5xl max-h-[92vh] overflow-y-auto rounded-[var(--r-xl)] p-0 text-[var(--bm-text)] backdrop:bg-black/70"
+      style={{ background: "var(--bm-bg2)", border: "1px solid var(--bm-border2)" }}
+    >
+      <div>
         <div className="flex items-center justify-between px-5 py-4" style={{ borderBottom: "1px solid var(--bm-border)" }}>
           <div>
-            <div className="text-xs font-bold uppercase tracking-widest text-[var(--bm-accent)]">30-second demo</div>
+            <div id="landing-demo-title" className="text-xs font-bold uppercase tracking-widest text-[var(--bm-accent)]">30-second demo</div>
             <div className="text-sm text-[var(--bm-text3)]">BuildMind product walkthrough</div>
           </div>
-          <button onClick={onClose} className="p-2 rounded-lg text-[var(--bm-text3)] hover:text-[var(--bm-text)] hover:bg-[var(--bm-bg3)]" aria-label="Close demo">
+          <button ref={closeRef} type="button" onClick={onClose} className="p-2 rounded-lg text-[var(--bm-text3)] hover:text-[var(--bm-text)] hover:bg-[var(--bm-bg3)]" aria-label="Close demo">
             <X size={18} />
           </button>
         </div>
@@ -751,6 +753,8 @@ function DemoModal({ onClose }: { onClose: () => void }) {
             <button
               type="button"
               onClick={handlePlay}
+              tabIndex={playing ? -1 : 0}
+              aria-hidden={playing}
               className={`absolute inset-0 z-10 flex items-center justify-center transition-opacity ${playing ? "pointer-events-none opacity-0" : "opacity-100"}`}
               style={{ background: "rgba(0,0,0,0.28)" }}
               aria-label="Play demo video"
@@ -761,7 +765,7 @@ function DemoModal({ onClose }: { onClose: () => void }) {
             </button>
             <video
               ref={videoRef}
-              className="block w-full aspect-video min-h-[260px] sm:min-h-[420px] bg-black"
+              className="block h-auto w-full aspect-video bg-black"
               src="/demo/buildmind_demo_30s.mp4"
               controls
               playsInline
@@ -780,15 +784,16 @@ function DemoModal({ onClose }: { onClose: () => void }) {
                 See how one move for today is picked, explained, and remembered. An illustrative example.
               </p>
             </div>
-            <Link href="/auth/login?tab=signup" className="shrink-0">
-              <Button size="sm">
-                Start Building Free <ArrowRight size={12} />
-              </Button>
-            </Link>
+            <div className="flex flex-wrap items-center gap-3">
+              <a href="/demo/buildmind_demo_30s.mp4" download className="inline-flex min-h-10 items-center rounded-md border border-[var(--bm-border2)] px-3 text-sm font-medium text-[var(--bm-text2)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">Download walkthrough</a>
+              <Link href="/auth/login?tab=signup" className="inline-flex min-h-10 items-center gap-2 rounded-md px-3 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2" style={{ background: "var(--bm-accent)", color: "var(--bm-on-accent)" }}>
+                Start free <ArrowRight size={14} aria-hidden="true" />
+              </Link>
+            </div>
           </div>
         </div>
-      </motion.div>
-    </div>
+      </div>
+    </dialog>
   );
 }
 
@@ -808,7 +813,6 @@ interface BreakPublicResponse {
   success?: boolean; error?: string;
   data?: { verdict?: string; kill_reasons?: string[]; brutal_advice?: string; survival_probability?: number; differentiation_plan?: string[]; };
 }
-interface PublicStats { founders?: number; projects?: number; milestones?: number; weekly_tasks?: number; }
 
 // ── Break My Startup — a short hook; the stress test itself lives on /break ──
 function BreakMyStartupSection() {
@@ -825,14 +829,14 @@ function BreakMyStartupSection() {
               Describe your idea. You get the risks that matter most and your first task, on the full Break My Startup page.
             </p>
           </div>
-          <form action="/break" method="get" className="flex flex-col gap-3">
+          <form action="/break" method="get" className="ph-no-capture ph-mask flex flex-col gap-3">
             <label htmlFor="landing-idea" className="sr-only">Describe your startup idea</label>
             <textarea
               id="landing-idea"
               name="idea"
               maxLength={600}
               placeholder="Describe your startup idea: what you're building, who it's for, how you make money..."
-              className="bm-break-textarea h-44 w-full resize-none rounded-[var(--r-xl)] p-4 text-base outline-none transition-all duration-150 sm:h-36 sm:text-sm"
+              className="bm-break-textarea ph-no-capture ph-ignore-input ph-mask h-44 w-full resize-none rounded-[var(--r-xl)] p-4 text-base outline-none transition-all duration-150 sm:h-36 sm:text-sm"
               style={{ background: "var(--glass-bg-light)", border: "1px solid var(--glass-border)", color: "var(--bm-text)", fontFamily: "inherit", backdropFilter: "blur(8px)" }}
             />
             <Button type="submit" size="lg" className="w-full self-start sm:w-auto">
@@ -997,18 +1001,6 @@ function PricingSection() {
       </div>
     </section>
   );
-}
-
-// ── Stats floor — used only if the server/API cannot return live counts ───────
-const STATS_FLOOR = { founders: 1, projects: 1, milestones: 0, weekly_tasks: 0 };
-
-function normalizePublicStats(stats?: PublicStats) {
-  return {
-    founders:     Math.max(stats?.founders     ?? 0, STATS_FLOOR.founders),
-    projects:     Math.max(stats?.projects     ?? 0, STATS_FLOOR.projects),
-    milestones:   Math.max(stats?.milestones   ?? 0, STATS_FLOOR.milestones),
-    weekly_tasks: stats?.weekly_tasks ?? STATS_FLOOR.weekly_tasks,
-  };
 }
 
 // ── Main landing page ─────────────────────────────────────────────────────────
@@ -1356,6 +1348,7 @@ function LandingAestheticLayer() {
         overflow-x: hidden;
 
         /* Glass system */
+        --landing-nav-bg: rgba(9,9,10,0.75);
         --glass-bg:       rgba(12,12,16,0.55);
         --glass-bg-light: rgba(255,255,255,0.038);
         --glass-border:   rgba(255,255,255,0.092);
@@ -1391,6 +1384,7 @@ function LandingAestheticLayer() {
 
       /* ── LIGHT THEME token overrides — sunrise glass instead of dark glass ─── */
       .light-mode .bm-landing-skin {
+        --landing-nav-bg: rgba(255,252,246,0.72);
         --glass-bg:       rgba(255,255,255,0.60);
         --glass-bg-light: rgba(255,255,255,0.55);
         --glass-border:   rgba(120,80,20,0.10);
@@ -1415,6 +1409,12 @@ function LandingAestheticLayer() {
         --gold-border:    rgba(201,162,39,0.32);
         --gold-glow:      rgba(201,162,39,0.18);
       }
+
+      /* The saved theme is applied before React hydrates. Never display the
+         opposite decorative canvas or an unreadable navbar in that interval. */
+      .bm-landing-skin .bm-ambient-light { display: none; }
+      .light-mode .bm-landing-skin .bm-ambient-light { display: block; }
+      .light-mode .bm-landing-skin .bm-ambient-dark { display: none; }
 
       /* ── Global transition base ───────────────────────────────────────────── */
       .bm-landing-skin button,
@@ -2200,12 +2200,10 @@ function track(step: string) {
   } catch { /* analytics must never break the page */ }
 }
 
-export default function LandingPageClient({ initialStats }: { initialStats?: PublicStats }) {
+export default function LandingPageClient() {
   const { theme } = useTheme();
-  const [stats, setStats] = useState(() => normalizePublicStats(initialStats));
   const [demoOpen, setDemoOpen] = useState(false);
   useEffect(() => { track("landing_view"); }, []);
-  const showStats = stats.founders >= 25; // small counters read as weak proof, so show them only once they are impressive
   const [scrollProgress, setScrollProgress] = useState(0);
   const [navScrolled, setNavScrolled] = useState(false);
 
@@ -2220,46 +2218,6 @@ export default function LandingPageClient({ initialStats }: { initialStats?: Pub
     return () => window.removeEventListener("scroll", handleScroll);
   }, []);
 
-  // Fix #9: Fetch stats immediately on mount (no stale module-level promise),
-  // then subscribe to Supabase realtime for instant live updates.
-  useEffect(() => {
-    // 1. Fetch current counts immediately
-    fetch("/api/public/stats", { cache: "no-store" })
-      .then((r) => r.json())
-      .then((d: PublicStats) =>
-        setStats(normalizePublicStats(d))
-      )
-      .catch(() => {});
-
-    // 2. Subscribe to realtime changes — re-fetch on any project/milestone insert
-    let channel: { unsubscribe: () => void } | null = null;
-    import("@/lib/supabase/client").then(({ createClient }) => {
-      const supabase = createClient();
-      const refresh = () =>
-        fetch("/api/public/stats", { cache: "no-store" })
-          .then((r) => r.json())
-          .then((d: PublicStats) =>
-            setStats((prev) => ({
-              ...normalizePublicStats(d),
-              weekly_tasks: d.weekly_tasks ?? prev.weekly_tasks,
-            }))
-          )
-          .catch(() => {});
-
-      channel = supabase
-        .channel("public-stats-live")
-        .on("postgres_changes", { event: "INSERT", schema: "public", table: "projects" }, refresh)
-        .on("postgres_changes", { event: "INSERT", schema: "public", table: "milestones" }, refresh)
-        .subscribe();
-    }).catch(() => {});
-
-    return () => {
-      import("@/lib/supabase/client").then(({ createClient }) => {
-        if (channel) channel.unsubscribe();
-      }).catch(() => {});
-    };
-  }, []);
-
   return (
     <div className="bm-landing-skin min-h-screen flex flex-col" style={landingShellStyle}>
       <LandingAestheticLayer />
@@ -2271,13 +2229,15 @@ export default function LandingPageClient({ initialStats }: { initialStats?: Pub
       />
 
       {/* ── Ambient atmosphere: dark = deep space, light = sunrise + neural network ── */}
-      {theme === "light" ? <NeuralDawnCanvas /> : <WorldCanvas />}
+      <div className={theme === "light" ? "bm-ambient-light" : "bm-ambient-dark"} aria-hidden="true">
+        {theme === "light" ? <NeuralDawnCanvas /> : <WorldCanvas />}
+      </div>
 
       {/* Navbar */}
       <nav
         className={`sticky top-0 z-50 flex h-16 items-center justify-between gap-3 px-4 sm:px-6${navScrolled ? " bm-nav-scrolled" : ""}`}
         style={{
-          background: theme === "light" ? "rgba(255,252,246,0.72)" : "rgba(9,9,10,0.75)",
+          background: "var(--landing-nav-bg)",
           backdropFilter: "blur(20px) saturate(150%)",
           WebkitBackdropFilter: "blur(20px) saturate(150%)",
           borderBottom: subtleSectionBorder,
@@ -2299,166 +2259,66 @@ export default function LandingPageClient({ initialStats }: { initialStats?: Pub
         </div>
 
         <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-          <Link href="/auth/login" className="hidden sm:block">
-            <Button variant="ghost" size="sm">Log in</Button>
-          </Link>
-          <Link href="/auth/login?tab=signup">
-            <Button size="sm">
-              <span className="sm:hidden">Start</span>
-              <span className="hidden sm:inline">Get Started →</span>
-            </Button>
+          <Link href="/auth/login" className="hidden min-h-9 items-center rounded-md border border-[var(--bm-border2)] px-3 text-sm text-[var(--bm-text2)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 sm:inline-flex">Log in</Link>
+          <Link href="/auth/login?tab=signup" className="inline-flex min-h-9 items-center rounded-md border border-[var(--bm-border2)] px-3 text-sm font-medium text-[var(--bm-text)] hover:bg-[var(--bm-bg3)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
+            <span className="sm:hidden">Start</span>
+            <span className="hidden sm:inline">Get Started →</span>
           </Link>
         </div>
       </nav>
 
-      {/* Hero */}
-      <section className="html-section flex min-h-[calc(100vh-64px)] items-center px-4 pb-12 pt-10 sm:px-8 sm:pb-20 sm:pt-20 md:px-12 lg:px-20 lg:pb-24 xl:px-28">
-        {/* Ambient glow — hidden on mobile via max-width to prevent overflow */}
-        <div className="bm-hero-glow hidden sm:block" style={{ width: 700, height: 700, top: "0%", right: "-12%", background: "radial-gradient(ellipse, rgba(232,197,71,0.09) 0%, rgba(74,184,176,0.04) 45%, transparent 70%)" }} />
-        <div className="bm-hero-glow hidden sm:block" style={{ width: 450, height: 450, bottom: "5%", left: "25%", background: "radial-gradient(ellipse, rgba(91,108,240,0.06) 0%, transparent 70%)" }} />
-        <div className="bm-hero-glow hidden sm:block" style={{ width: 300, height: 300, top: "20%", left: "-5%", background: "radial-gradient(ellipse, rgba(155,127,232,0.05) 0%, transparent 70%)" }} />
-
-        <div className="bm-hero-window mx-auto w-full max-w-[1080px] px-4 py-8 sm:px-10 sm:py-16 lg:px-14 lg:py-20">
+      {/* Hero: show the actual product and the no-account path before
+          any lower-page social proof, animation or optional walkthrough. */}
+      <section aria-labelledby="landing-hero-title" className="html-section px-3 pb-10 pt-4 sm:px-8 sm:pb-14 sm:pt-10 lg:px-12">
+        <div className="bm-hero-window mx-auto w-full max-w-[1200px] p-4 sm:p-8 lg:p-10 xl:p-12">
           <div className="bm-hero-window-glow-line" />
-          <div className="bm-hero-burst" />
+          <div className="relative z-[3] grid w-full min-w-0 items-center gap-7 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:gap-10 xl:gap-14">
+            {/* SSR-first: no opacity/visibility gates, no API-dependent text. */}
+            <div className="flex min-w-0 flex-col gap-3 sm:gap-5">
+              <span className="bm-hero-badge self-start">For solo founders</span>
 
-          <div className="relative z-[3] grid w-full items-center gap-8 sm:gap-12 md:grid-cols-2 lg:gap-16" style={{ isolation: "isolate" }}>
-          {/* Keep the first-value entry points visible in SSR, even before hydration. */}
-          <div className="flex flex-col gap-5 sm:gap-6">
-            {/* Live pill */}
-            <span className="bm-hero-badge">
-              <span className="bm-live-dot" />
-              For solo founders
-            </span>
+              <h1 id="landing-hero-title" className="m-0" style={{ fontSize: "clamp(1.875rem,4vw,3.65rem)", fontWeight: 800, lineHeight: 1.06, letterSpacing: "-0.035em", color: "var(--bm-text)" }}>
+                Stuck on your startup?
+                <br />
+                <span className="font-display italic gradient-text">Get one clear task.</span>
+              </h1>
 
-            <h1 style={{ fontSize: "clamp(2rem,4.5vw,4rem)", fontWeight: 800, lineHeight: 1.06, letterSpacing: "-0.03em", color: "var(--bm-text)" }}>
-              One clear move
-              <br />
-              <span className="font-display italic gradient-text">for your startup, every day.</span>
-            </h1>
+              <p className="m-0 max-w-[470px] text-[15px] leading-[1.55] text-[var(--bm-text2)] sm:text-lg sm:leading-relaxed">
+                Tell BuildMind your goal: it recommends one task and explains why, prepares drafts, questions or plans, and adapts as you record what happened.
+              </p>
 
-            <p style={{ maxWidth: 460, fontSize: 17, lineHeight: 1.65, color: "var(--bm-text2)" }}>
-              You tell BuildMind where your startup is and what you did today. It picks the one action to take next and shows you why. Free to start.
-            </p>
-
-            <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
-              <Link href="/auth/login?tab=signup" onClick={() => track("landing_cta_click")} className="w-full sm:w-auto">
-                <Button size="lg" className="w-full sm:w-auto">
-                  Start free <ArrowRight size={16} />
-                </Button>
-              </Link>
-              <Link href="/try" className="html-btn-secondary inline-flex h-12 w-full items-center justify-center rounded-md border border-[var(--bm-border2)] px-6 text-sm font-medium text-[var(--bm-text2)] transition-colors hover:bg-[var(--bm-bg3)] hover:text-[var(--bm-text)] sm:w-auto">
-                Try an action, no signup
-              </Link>
-              <div className="flex w-full flex-wrap items-center gap-4 text-sm text-[var(--bm-text2)]">
-                <Link href="/break" className="underline-offset-4 hover:underline">Free startup stress-test</Link>
-                <button type="button" onClick={() => { track("demo_play"); setDemoOpen(true); }} className="inline-flex items-center gap-2 underline-offset-4 hover:underline">
-                  <Play size={12} /> Watch the 30-second demo
-                </button>
+              <div className="grid min-w-0 grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] gap-2 sm:flex sm:flex-wrap sm:gap-3">
+                <Link
+                  href="/try"
+                  className="inline-flex min-h-12 items-center justify-center gap-2 rounded-md px-3 text-center text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bm-text)] sm:px-5"
+                  style={{ background: "var(--bm-accent)", color: "var(--bm-on-accent)" }}
+                >
+                  Try interactive demo <ArrowRight size={15} aria-hidden="true" className="hidden shrink-0 min-[360px]:inline" />
+                </Link>
+                <Link
+                  href="/auth/login?tab=signup"
+                  onClick={() => track("landing_cta_click")}
+                  className="inline-flex min-h-12 items-center justify-center rounded-md border border-[var(--bm-border2)] px-3 text-center text-sm font-semibold text-[var(--bm-text)] hover:bg-[var(--bm-bg3)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bm-text)] sm:px-5"
+                >
+                  Start free
+                </Link>
               </div>
+              <p className="m-0 text-xs leading-relaxed text-[var(--bm-text3)]">Pick a stage and edit a sample draft. No account needed.</p>
             </div>
 
-            {showStats ? (
-            <div className="flex flex-wrap gap-2 pt-1 sm:pt-2">
-              {[
-                { label: "Founders signed up", val: stats.founders },
-                { label: "Projects created", val: stats.projects },
-                { label: "Milestones created", val: stats.milestones },
-              ].map((s) => (
-                <div
-                  key={s.label}
-                  className="bm-proof-pill"
-                >
-                  <span style={{ fontWeight: 600, color: "var(--bm-text)" }}>{s.val.toLocaleString()}</span>
-                  <span style={{ color: "var(--bm-text3)" }}>{s.label}</span>
-                </div>
-              ))}
-              {stats.weekly_tasks >= 10 && (
-                <div
-                  className="bm-proof-pill"
-                  style={{ background: "rgba(232,197,71,0.07)", border: "1px solid rgba(232,197,71,0.22)" }}
-                >
-                  <span className="bm-live-dot" style={{ width: 5, height: 5 }} />
-                  <span style={{ fontWeight: 600, color: "var(--bm-accent)" }}>
-                    {stats.weekly_tasks.toLocaleString()}
-                  </span>
-                  <span style={{ color: "var(--bm-text3)" }}>daily tasks completed this week</span>
-                </div>
-              )}
-            </div>
-            ) : (
-              <p style={{ fontSize: 13, color: "var(--bm-text3)", margin: 0 }}>Early access. Built by a solo founder in Ghana, with real founders shaping what comes next.</p>
-            )}
-          </div>
+            <LandingProductProof />
 
-          {/* Right — example founder action, visible without JavaScript */}
-          <div className="relative mt-2 md:mt-0">
-            <div className="absolute inset-0 -z-10" style={{ background: "transparent", filter: "blur(20px)", transform: "scale(1.2)" }} />
-            <HeroTodayCard />
-          </div>
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-3 border-t border-[var(--bm-border)] pt-4 text-sm text-[var(--bm-text2)] lg:col-span-2">
+              <Link href="/break" className="underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">Free startup stress-test</Link>
+              <button type="button" onClick={() => { track("demo_play"); setDemoOpen(true); }} className="inline-flex items-center gap-2 underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
+                <Play size={13} aria-hidden="true" /> Watch the 30-second demo
+              </button>
+            </div>
           </div>
         </div>
-
-        {showStats && (<>
-        {/* Floating ambient widgets — real live stats, not decoration.
-            Zoom+fade in on mount via .bm-float-card, then drift forever
-            via .bm-drift — both classes already power the agent pipeline
-            above; reused here so the whole hero moves as one system. */}
-        <div
-          className="bm-float-card bm-drift bm-glass-gold absolute z-[2] hidden rounded-2xl px-4 py-3 lg:block"
-          style={{
-            top: "8%",
-            left: "1%",
-            ["--float-delay" as string]: "0.9s",
-            ["--drift-duration" as string]: "7.5s",
-          }}
-        >
-          <div className="mb-1 flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-[0.1em] text-[var(--bm-text4)]">
-            <span className="bm-live-dot" style={{ width: 5, height: 5 }} />
-            Founders signed up
-          </div>
-          <div className="font-display text-2xl font-bold text-[var(--bm-text)]">
-            {stats.founders.toLocaleString()}
-          </div>
-        </div>
-
-        <div
-          className="bm-float-card bm-drift bm-glass absolute z-[2] hidden rounded-2xl px-4 py-3 xl:block"
-          style={{
-            top: "4%",
-            right: "3%",
-            ["--float-delay" as string]: "1.15s",
-            ["--drift-duration" as string]: "6.2s",
-          }}
-        >
-          <div className="mb-1 text-[9px] font-bold uppercase tracking-[0.1em] text-[var(--bm-text4)]">
-            Projects created
-          </div>
-          <div className="font-display text-2xl font-bold text-[var(--bm-text)]">
-            {stats.projects.toLocaleString()}
-          </div>
-        </div>
-
-        {stats.weekly_tasks >= 10 && (
-          <div
-            className="bm-float-card bm-drift bm-glass absolute z-[2] hidden rounded-2xl px-4 py-3 lg:block"
-            style={{
-              bottom: "10%",
-              right: "2%",
-              ["--float-delay" as string]: "1.4s",
-              ["--drift-duration" as string]: "8s",
-            }}
-          >
-            <div className="mb-1 flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-[0.1em] text-[var(--bm-text4)]">
-              <span className="bm-live-dot" style={{ width: 5, height: 5 }} />
-              Tasks completed this week
-            </div>
-            <div className="font-display text-2xl font-bold text-[var(--bm-accent)]">
-              {stats.weekly_tasks.toLocaleString()}
-            </div>
-          </div>
-        )}
-        </>)}
+        <p className="mx-auto mt-4 max-w-[1200px] text-center text-xs leading-relaxed text-[var(--bm-text3)]">
+          Early access. Built by a solo founder in Ghana, with real founders shaping what comes next.
+        </p>
       </section>
 
       {/* How it works: what you give it, what it does, what you do. Only things that exist today. */}
@@ -2508,12 +2368,12 @@ export default function LandingPageClient({ initialStats }: { initialStats?: Pub
       <section className="html-section px-5 py-[60px] sm:px-8 sm:py-24" style={{ borderTop: subtleSectionBorder }}>
         <div className="max-w-3xl mx-auto">
           <motion.div initial={{ opacity: 0, y: 12, scale: 0.94 }} whileInView={{ opacity: 1, y: 0, scale: 1 }} viewport={{ once: true }} className="mb-8">
-            <Badge variant="info" dot className="mb-4">Try it live — no account needed</Badge>
+            <Badge variant="info" dot className="mb-4">Explore a free example — no account needed</Badge>
             <h2 className="text-3xl font-bold tracking-tight text-[var(--bm-text)] mb-3">
-              Watch the system decide your next move
+              See how an idea becomes a next step
             </h2>
             <p className="text-[var(--bm-text2)] text-base leading-relaxed">
-              This is the same loop that runs every night while you sleep. Enter your startup idea and watch it generate the one action you should take tomorrow — then go verify it yourself.
+              Enter an idea to request a free stress-test and a suggested next step. The animated sequence illustrates the process; it is not a live record of agents or completed work.
             </p>
           </motion.div>
           <motion.div initial={{ opacity: 0, y: 10, scale: 0.94 }} whileInView={{ opacity: 1, y: 0, scale: 1 }} viewport={{ once: true }} transition={{ delay: 0.1 }}>

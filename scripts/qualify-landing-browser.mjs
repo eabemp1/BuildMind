@@ -1,0 +1,135 @@
+import assert from "node:assert/strict";
+import { chromium } from "@playwright/test";
+
+// Only loopback or an explicitly isolated RFC1918 Docker bridge is allowed.
+// Never point this QA harness at a production or hosted app.
+const origin = process.argv[2];
+assert.match(origin ?? "", /^http:\/\/(?:localhost|127\.0\.0\.1|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}):\d+$/);
+const browser = await chromium.launch({
+  ...(process.env.BM_QA_CHROMIUM ? { executablePath: process.env.BM_QA_CHROMIUM } : {}),
+  headless: true, args: ["--no-sandbox", "--no-proxy-server", "--disable-background-networking"],
+});
+const marker = "synthetic-landing-input-not-a-real-idea-qa";
+let blockedAI = 0, attemptedFunnelWrites = 0, attemptedStats = 0, leakedMarker = 0;
+const capture = (page, name) => page.screenshot({ path: `landing-proof-${name}.png`, animations: "disabled" });
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+async function visit({ width, height, dark, javascript = true, exercise = false }) {
+  const suffix = `${width}-${dark ? "dark" : "light"}${javascript ? "" : "-noscript"}`;
+  const context = await browser.newContext({ viewport: {width,height}, deviceScaleFactor: 1,
+    isMobile: width < 500, hasTouch: width < 500, javaScriptEnabled: javascript,
+    reducedMotion: "reduce", serviceWorkers: "block", acceptDownloads: true });
+  if (javascript) await context.addInitScript(dark => {
+    localStorage.setItem("bm_theme", dark ? "dark" : "light");
+    localStorage.setItem("bm_qa", "1");
+  }, dark);
+  await context.route("**/*", async route => {
+    const req = route.request(), url = new URL(req.url());
+    if (req.postData()?.includes(marker) || url.href.includes(marker)) leakedMarker++;
+    if (url.hostname === "fonts.googleapis.com") {
+      await pause(3500);
+      return route.fulfill({contentType:"text/css",body:"/* controlled late optional typography */ :root{--landing-qa-font-loaded:yes}"});
+    }
+    if (url.origin === origin && !url.pathname.startsWith("/api/") && req.method() === "GET") return route.continue();
+    if (url.pathname.startsWith("/api/ai/") && req.method() !== "GET") blockedAI++;
+    if (url.pathname === "/api/analytics/funnel-event") attemptedFunnelWrites++;
+    if (url.pathname === "/api/public/stats") attemptedStats++;
+    return route.abort();
+  });
+  const page = await context.newPage();
+  try {
+    const response = await page.goto(origin + "/?qa=1", {waitUntil:"commit",timeout:60000});
+    assert.equal(response.status(),200);
+    const hero = page.locator(".bm-hero-window");
+    const headline = hero.getByRole("heading", {level:1});
+    const demo = hero.getByRole("link",{name:"Try interactive demo"});
+    const signup = hero.getByRole("link",{name:"Start free",exact:true});
+    const shot = hero.locator("img[src='/demo/buildmind-today-preview.webp']");
+    await headline.waitFor({state:"visible",timeout:30000});
+    await demo.waitFor({state:"visible"});
+    await signup.waitFor({state:"visible"});
+    await shot.waitFor({state:"visible"});
+    await shot.evaluate(img => img.decode());
+    assert.ok(await hero.getByText("Actual app · sample project",{exact:true}).isVisible());
+    assert.ok(await hero.getByText("Captured with synthetic data;",{exact:false}).isVisible());
+    assert.equal(await demo.getAttribute("href"),"/try");
+    assert.equal(await signup.getAttribute("href"),"/auth/login?tab=signup");
+    assert.equal(await demo.locator("button").count(),0);
+    assert.equal(await signup.locator("button").count(),0);
+    assert.equal(await hero.getByText("Founders signed up",{exact:true}).count(),0);
+    const state=await page.evaluate(()=>{
+      const hero=document.querySelector(".bm-hero-window"), image=hero.querySelector("img"), primary=hero.querySelector('a[href="/try"]');
+      function rgb(value){return (value.match(/\d+(?:\.\d+)?/g)||[]).slice(0,3).map(Number);}
+      function lum(c){return c.map(v=>v/255).map(v=>v<=0.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0);}
+      const colors=[lum(rgb(getComputedStyle(primary).color)),lum(rgb(getComputedStyle(primary).backgroundColor))].sort((a,b)=>b-a);
+      const ir=image.getBoundingClientRect(), dr=primary.getBoundingClientRect();
+      return { viewport:innerWidth, scrollWidth:document.documentElement.scrollWidth, imageTop:Math.round(ir.top), imageLeft:Math.round(ir.left), imageRight:Math.round(ir.right), imageHeight:Math.round(ir.height), demoBottom:Math.round(dr.bottom), imageWidth:image.naturalWidth, imageNativeHeight:image.naturalHeight, theme:document.documentElement.className, contrast:(colors[0]+.05)/(colors[1]+.05),
+        navBackground:getComputedStyle(document.querySelector(".bm-landing-skin nav")).backgroundColor, fontMedia:document.getElementById("bm-webfonts")?.media, fcp:Math.round(performance.getEntriesByName("first-contentful-paint")[0]?.startTime??0) };
+    });
+    await capture(page,suffix);
+    assert.equal(state.scrollWidth,state.viewport);
+    assert.equal(state.imageWidth,390);
+    assert.equal(state.imageNativeHeight,500);
+    assert.ok(state.imageLeft>=0 && state.imageRight<=state.viewport);
+    assert.ok(state.contrast>=4.5, `CTA contrast ${state.contrast}`);
+    assert.ok(state.imageTop < height*.9, `product proof below first viewport: ${state.imageTop}`);
+    assert.ok(state.demoBottom < height);
+    if(width<=390) assert.ok(state.imageTop + state.imageHeight*(210/500) < height, `actual task/reason/focus CTA below first viewport: ${JSON.stringify(state)}`);
+    assert.equal(state.navBackground,dark&&javascript?"rgba(9, 9, 10, 0.75)":"rgba(255, 252, 246, 0.72)");
+    if(javascript) assert.equal(state.theme.includes("light-mode"),!dark);
+    else assert.ok(state.theme.includes("light-mode"));
+    console.log("PASS",suffix,JSON.stringify(state));
+    if (exercise) {
+      const watch=hero.getByRole("button",{name:"Watch the 30-second demo"});
+      await watch.focus();
+      await watch.press("Enter");
+      const dialog=page.getByRole("dialog",{name:"30-second demo"});
+      await dialog.waitFor({state:"visible"});
+      assert.equal(await dialog.getByRole("button",{name:"Close demo"}).evaluate(el=>el===document.activeElement),true);
+      const downloadLink=dialog.getByRole("link",{name:"Download walkthrough"});
+      assert.equal(await downloadLink.getAttribute("href"),"/demo/buildmind_demo_30s.mp4");
+      const transfer=page.waitForEvent("download",{timeout:30000});
+      await downloadLink.click();
+      const download=await transfer;
+      assert.match(download.suggestedFilename(),/buildmind_demo_30s\.mp4$/);
+      assert.equal(await download.failure(),null);
+      assert.equal(await dialog.getByRole("link",{name:"Start free",exact:true}).getAttribute("href"),"/auth/login?tab=signup");
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({state:"detached"});
+      assert.equal(await watch.evaluate(el=>el===document.activeElement),true);
+      const privateInput=page.locator(".html-soft-panel.ph-no-capture").getByRole("textbox",{name:"Your startup idea",exact:true});
+      await privateInput.scrollIntoViewIfNeeded();
+      await privateInput.fill(marker);
+      await privateInput.blur();
+      assert.ok(await privateInput.evaluate(el=>el.classList.contains("ph-ignore-input")&&!!el.closest(".ph-no-capture")));
+      const stressInput=page.locator("#landing-idea");
+      await stressInput.scrollIntoViewIfNeeded();
+      await stressInput.fill(marker);
+      await stressInput.blur();
+      assert.ok(await stressInput.evaluate(el=>el.classList.contains("ph-ignore-input")&&!!el.closest(".ph-no-capture")));
+      // Do not submit an idea; this test never invokes any live inference.
+      await page.waitForTimeout(500);
+      await demo.scrollIntoViewIfNeeded();await demo.focus();await demo.press("Enter");
+      await page.waitForURL(url=>url.pathname==="/try",{timeout:30000});
+      await page.getByRole("heading",{name:"Try one action for your startup."}).waitFor({timeout:30000});
+      assert.ok(await page.getByText("Free example · no signup",{exact:true}).isVisible());
+      await page.goto(origin+"/?qa=1",{waitUntil:"domcontentloaded",timeout:60000});
+      await signup.focus();await signup.press("Enter");
+      await page.waitForURL(url=>url.pathname==="/auth/login"&&url.searchParams.get("tab")==="signup",{timeout:30000});
+      await page.getByRole("heading",{name:"Create your account"}).waitFor({timeout:30000});
+      console.log("PASS keyboard preview, video download, Escape/focus return, signup and masked input (no submission)");
+    }
+  } finally { await context.close(); }
+}
+try {
+  await visit({width:1440,height:900,dark:true,exercise:true});
+  await visit({width:390,height:844,dark:true});
+  await visit({width:390,height:844,dark:false});
+  await visit({width:320,height:720,dark:false});
+  await visit({width:320,height:720,dark:false,javascript:false});
+  assert.equal(attemptedStats,0,"landing must not fetch public stats");
+  assert.equal(attemptedFunnelWrites,0,"QA browser must never write acquisition events");
+  assert.equal(blockedAI,0,"public landing and navigation must not invoke AI");
+  assert.equal(leakedMarker,0,"unsubmitted idea must never leave browser");
+  console.log("PASS privacy and no new provider requests",JSON.stringify({attemptedStats,attemptedFunnelWrites,blockedAI,leakedMarker}));
+} finally {await browser.close();}
