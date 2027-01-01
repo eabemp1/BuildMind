@@ -10,7 +10,7 @@ const browser = await chromium.launch({
   headless: true, args: ["--no-sandbox", "--no-proxy-server", "--disable-background-networking"],
 });
 const marker = "synthetic-landing-input-not-a-real-idea-qa";
-let blockedAI = 0, attemptedFunnelWrites = 0, attemptedStats = 0, leakedMarker = 0;
+let blockedAI = 0, attemptedFunnelWrites = 0, attemptedStats = 0, leakedMarker = 0, fixtureAnalyses = 0;
 const capture = (page, name) => page.screenshot({ path: `landing-proof-${name}.png`, animations: "disabled" });
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -23,6 +23,8 @@ async function visit({ width, height, dark, javascript = true, exercise = false 
     localStorage.setItem("bm_theme", dark ? "dark" : "light");
     localStorage.setItem("bm_qa", "1");
   }, dark);
+  let ideaFixture = null;
+  const demoIdea = "Synthetic booking test for independent cafés.";
   await context.route("**/*", async route => {
     const req = route.request(), url = new URL(req.url());
     if (req.postData()?.includes(marker) || url.href.includes(marker)) leakedMarker++;
@@ -31,6 +33,13 @@ async function visit({ width, height, dark, javascript = true, exercise = false 
       return route.fulfill({contentType:"text/css",body:"/* controlled late optional typography */ :root{--landing-qa-font-loaded:yes}"});
     }
     if (url.origin === origin && !url.pathname.startsWith("/api/") && req.method() === "GET") return route.continue();
+    if (ideaFixture && url.origin === origin && url.pathname === "/api/ai/break-public" && req.method() === "POST") {
+      assert.deepEqual(req.postDataJSON(),{idea:demoIdea});
+      fixtureAnalyses++;
+      const preview=ideaFixture==="preview";
+      ideaFixture=null;
+      return route.fulfill({status:preview?200:503,contentType:"application/json",body:JSON.stringify(preview?{success:true,status:"preview",preview:true,competitors_scraped:false,data:{verdict:"A wording-only preview. No live assessment or competitor scan ran.",kill_reasons:[],brutal_advice:"Ask an owner about their last booking."}}:{success:false,status:"retry"})});
+    }
     if (url.pathname.startsWith("/api/ai/") && req.method() !== "GET") blockedAI++;
     if (url.pathname === "/api/analytics/funnel-event") attemptedFunnelWrites++;
     if (url.pathname === "/api/public/stats") attemptedStats++;
@@ -117,6 +126,29 @@ async function visit({ width, height, dark, javascript = true, exercise = false 
       assert.ok(await stressInput.evaluate(el=>el.classList.contains("ph-ignore-input")&&!!el.closest(".ph-no-capture")));
       // Do not submit an idea; this test never invokes any live inference.
       await page.waitForTimeout(500);
+      // This fixture response is fulfilled in Chromium; the real endpoint is
+      // never reached and the privacy marker typed above is never submitted.
+      for(const mode of ["preview","unavailable"]){
+        await page.goto(origin+"/?qa=1",{waitUntil:"domcontentloaded",timeout:60000});
+        ideaFixture=mode;
+        const panel=page.locator(".html-soft-panel.ph-no-capture").filter({has:page.getByRole("textbox",{name:"Your startup idea",exact:true})});
+        const input=panel.getByRole("textbox",{name:"Your startup idea",exact:true});
+        await input.scrollIntoViewIfNeeded();
+        await input.fill(demoIdea);
+        await panel.getByRole("button",{name:"Analyze idea"}).click();
+        // The locator's has-filter no longer matches when input is replaced.
+        const result=page.locator(".html-soft-panel.ph-no-capture").filter({hasText:"Idea stress-test · illustrative sequence"});
+        if(mode==="preview"){
+          await result.getByText("Wording-only preview — suggested next step",{exact:true}).waitFor({timeout:20000});
+          assert.ok(await result.getByText("No live assessment or competitor scan ran. Test this suggestion with real people.",{exact:true}).isVisible());
+        }else{
+          await result.getByText("Sample next step — not personalised",{exact:true}).waitFor({timeout:20000});
+          assert.equal(await result.getByRole("status").innerText(),"The analysis was unavailable. This is an illustrative example, not a result for your idea.");
+        }
+        assert.equal(await result.getByText(/yesterday's reflection|last check-in|current confidence level/i).count(),0);
+        assert.ok(await result.getByText("Example: clarify the idea and its intended customer.",{exact:true}).isVisible());
+      }
+      console.log("PASS intercepted wording-only and unavailable result labels; no live provider call");
       await demo.scrollIntoViewIfNeeded();await demo.focus();await demo.press("Enter");
       await page.waitForURL(url=>url.pathname==="/try",{timeout:30000});
       await page.getByRole("heading",{name:"Try one action for your startup."}).waitFor({timeout:30000});
@@ -140,6 +172,7 @@ try {
   assert.equal(attemptedStats,0,"landing must not fetch public stats");
   assert.equal(attemptedFunnelWrites,0,"QA browser must never write acquisition events");
   assert.equal(blockedAI,0,"public landing and navigation must not invoke AI");
+  assert.equal(fixtureAnalyses,2,"exactly two synthetic responses intercepted in browser");
   assert.equal(leakedMarker,0,"unsubmitted idea must never leave browser");
-  console.log("PASS privacy and no new provider requests",JSON.stringify({attemptedStats,attemptedFunnelWrites,blockedAI,leakedMarker}));
+  console.log("PASS privacy and no new provider requests",JSON.stringify({attemptedStats,attemptedFunnelWrites,blockedAI,leakedMarker,fixtureAnalyses}));
 } finally {await browser.close();}

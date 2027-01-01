@@ -19,6 +19,7 @@ import { Price } from "@/components/Price";
 import { PLAN_LIMITS } from "@/lib/plan";
 import { firstTouch, isQaBrowser } from "@/lib/funnel/source";
 import LandingProductProof from "@/components/landing/LandingProductProof";
+import { LANDING_IDEA_SAMPLE, readLandingIdeaAnalysis, type LandingIdeaAnalysis } from "@/components/landing/landingIdeaAnalysis";
 
 // ── "A Day With BuildMind" timeline data ──────────────────────────────────────
 const DAY_TIMELINE = [
@@ -80,48 +81,43 @@ function ReflexionPipelineDemo() {
   const [running, setRunning] = useState(false);
   const [idea, setIdea] = useState("");
   const [submitted, setSubmitted] = useState(false);
-  const [liveResult, setLiveResult] = useState<{ action: string; why: string; time: string } | null>(null);
+  const [ideaResult, setIdeaResult] = useState<LandingIdeaAnalysis | null>(null);
   const [apiError, setApiError] = useState(false);
 
   const STEPS = [
     {
-      agent: "A — Generator",
+      agent: "01 · Frame",
       color: "var(--bm-accent)",
-      action: "Reading your startup stage + yesterday's reflection…",
+      action: "Example: clarify the idea and its intended customer.",
       output: null,
     },
     {
-      agent: "B — Critic (YC Partner)",
+      agent: "02 · Challenge",
       color: "var(--bm-amber)",
-      action: "Reviewing Generator output for logical flaws…",
-      output: "Rejected: \"Too vague — no specific channel or person named.\" Sending back.",
+      action: "Example: question the assumptions.",
+      output: "Illustration: if the problem is too broad, make it testable first.",
     },
     {
-      agent: "A — Generator (v2)",
+      agent: "03 · Narrow",
       color: "var(--bm-accent)",
-      action: "Rebuilding task with Critic's rejection applied…",
+      action: "Example: select one concrete test.",
       output: null,
     },
     {
-      agent: "C — Refiner",
+      agent: "04 · Prepare",
       color: "#A78BFA",
-      action: "Calibrating emotional register for your current confidence level…",
+      action: "Example: turn the test into a specific next step.",
       output: null,
     },
   ];
 
-  const FALLBACK_OUTPUT = {
-    action: `Message 3 founders who built in your space before you. Ask: "What was the first thing that convinced you it was real?" Not a pitch — pure intel.`,
-    why: "You have signal from your last check-in that the idea resonates but you haven't stress-tested it against people who already tried. This closes that gap in under 2 hours.",
-    time: "90 min",
-  };
 
   async function runDemo() {
     if (idea.trim().length < 10) return;
     setSubmitted(true);
     setRunning(true);
     setActiveStep(0);
-    setLiveResult(null);
+    setIdeaResult(null);
     setApiError(false);
 
     // Run the step animation in parallel with the API call
@@ -139,19 +135,9 @@ function ReflexionPipelineDemo() {
     })
       .then((r) => (r.ok ? r.json() : Promise.reject()))
       .then((json) => {
-        const data = json?.data;
-        const verdict = typeof data?.verdict === "string" ? data.verdict.trim() : "";
-        const advice = typeof data?.brutal_advice === "string" ? data.brutal_advice.trim() : "";
-        const reason = Array.isArray(data?.kill_reasons)
-          ? data.kill_reasons.find((value: unknown) => typeof value === "string" && value.trim())
-          : "";
-        // Never pass generic sample advice off as a result for someone's idea.
-        if (!advice && !verdict) { setApiError(true); return; }
-        setLiveResult({
-          action: advice || verdict,
-          why: reason || verdict || "Review this suggestion and test whether it fits your actual customer.",
-          time: "Not estimated",
-        });
+        const result = readLandingIdeaAnalysis(json);
+        if (!result) { setApiError(true); return; }
+        setIdeaResult(result);
       })
       .catch(() => setApiError(true));
 
@@ -159,7 +145,7 @@ function ReflexionPipelineDemo() {
     setRunning(false);
   }
 
-  const finalOutput = liveResult ?? FALLBACK_OUTPUT;
+  const finalOutput = ideaResult ?? LANDING_IDEA_SAMPLE;
   const done = !running && activeStep === STEPS.length && submitted;
 
   return (
@@ -184,7 +170,7 @@ function ReflexionPipelineDemo() {
       >
         <Brain size={14} color="var(--bm-accent)" />
         <span style={{ fontSize: 12, fontWeight: 700, color: "var(--bm-text2)", textTransform: "uppercase", letterSpacing: "0.07em" }}>
-          Illustrative decision sequence
+          Idea stress-test · illustrative sequence
         </span>
         {running && (
           <span style={{
@@ -195,7 +181,7 @@ function ReflexionPipelineDemo() {
               display: "inline-block", width: 6, height: 6, borderRadius: "50%",
               background: "var(--bm-accent)", animation: "bm-pulse 1s ease-in-out infinite",
             }} />
-            Demo running
+            Requesting analysis
           </span>
         )}
       </div>
@@ -222,7 +208,7 @@ function ReflexionPipelineDemo() {
                 onKeyDown={(e) => e.key === "Enter" && runDemo()}
               />
               <Button size="sm" onClick={runDemo}>
-                Run Loop <ArrowRight size={12} />
+                Analyze idea <ArrowRight size={12} />
               </Button>
             </div>
           </motion.div>
@@ -257,11 +243,11 @@ function ReflexionPipelineDemo() {
                         </span>
                         {active && (
                           <span style={{ marginLeft: "auto", fontSize: 10, color: "var(--bm-text4)" }}>
-                            thinking…
+                            Example step
                           </span>
                         )}
                         {visible && !active && (
-                          <span style={{ marginLeft: "auto", fontSize: 10, color: "var(--bm-green)" }}>✓</span>
+                          <span style={{ marginLeft: "auto", fontSize: 10, color: "var(--bm-text3)" }}>Shown</span>
                         )}
                       </div>
                       {step.output && visible && (
@@ -294,21 +280,21 @@ function ReflexionPipelineDemo() {
             >
               <div style={{ background: "var(--bm-bg2)", borderRadius: 14, padding: "18px" }}>
                 <div style={{ fontSize: 10, fontWeight: 700, color: "var(--bm-accent)", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 10 }}>
-                  {liveResult ? "Suggested next step from the stress-test" : "Sample next step — not personalised"}
+                  {finalOutput.heading}
                 </div>
-                {apiError && <p role="status" className="mb-2 text-xs text-[var(--bm-text2)]">The stress-test was unavailable. This is an illustrative example, not a result for your idea.</p>}
+                {apiError ? <p role="status" className="mb-2 text-xs text-[var(--bm-text2)]">{finalOutput.scopeNote}</p> : <p className="mb-2 text-xs text-[var(--bm-text2)]">{finalOutput.scopeNote}</p>}
                 <p style={{ fontSize: 14, fontWeight: 700, color: "var(--bm-text)", lineHeight: 1.5, marginBottom: 10 }}>
                   {finalOutput.action}
                 </p>
                 <div style={{ background: "var(--bm-bg3)", border: "1px solid var(--bm-border)", borderRadius: 9, padding: "10px 13px", marginBottom: 12 }}>
                   <div style={{ fontSize: 10, color: "var(--bm-text3)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.07em", marginBottom: 4, display: "flex", alignItems: "center", gap: 4 }}>
-                    <Brain size={9} color="var(--bm-accent)" /> Why this, why today
+                    <Brain size={9} color="var(--bm-accent)" /> Why test this
                   </div>
                   <p style={{ fontSize: 12, color: "var(--bm-text2)", margin: 0, lineHeight: 1.6 }}>{finalOutput.why}</p>
                 </div>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                   <span style={{ fontSize: 11, color: "var(--bm-text3)", display: "flex", alignItems: "center", gap: 4 }}>
-                    <Clock size={10} /> {liveResult ? "No time estimate" : `Example: ${finalOutput.time}`}
+                    <Clock size={10} /> No time estimate
                   </span>
                   <Link href="/auth/login?tab=signup">
                     <Button size="sm">
@@ -2364,7 +2350,7 @@ export default function LandingPageClient() {
         </div>
       </section>
 
-      {/* Interactive Reflexion Loop Demo */}
+      {/* Existing idea-analysis entry, not the adaptive Today/Reflect journey */}
       <section className="html-section px-5 py-[60px] sm:px-8 sm:py-24" style={{ borderTop: subtleSectionBorder }}>
         <div className="max-w-3xl mx-auto">
           <motion.div initial={{ opacity: 0, y: 12, scale: 0.94 }} whileInView={{ opacity: 1, y: 0, scale: 1 }} viewport={{ once: true }} className="mb-8">
@@ -2373,7 +2359,7 @@ export default function LandingPageClient() {
               See how an idea becomes a next step
             </h2>
             <p className="text-[var(--bm-text2)] text-base leading-relaxed">
-              Enter an idea to request a free stress-test and a suggested next step. The animated sequence illustrates the process; it is not a live record of agents or completed work.
+              Enter an idea for a wording-only preview or an available stress-test. The sequence is illustrative, not a record of agents, prior check-ins or completed work. This analyzes the idea you enter; it does not adapt to an outcome you record.
             </p>
           </motion.div>
           <motion.div initial={{ opacity: 0, y: 10, scale: 0.94 }} whileInView={{ opacity: 1, y: 0, scale: 1 }} viewport={{ once: true }} transition={{ delay: 0.1 }}>
