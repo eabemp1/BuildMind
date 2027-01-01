@@ -194,9 +194,9 @@ async function verifyCard(page,title,level,status,state,extra){
 }
 try {
  await listen(db,38843);await listen(proxy,38845);
- const env={PATH:process.env.PATH,HOME:"/tmp",NODE_ENV:"production",NEXT_TELEMETRY_DISABLED:"1",NEXT_PUBLIC_APP_URL:origin,APP_URL:origin,NEXT_PUBLIC_SUPABASE_URL:dbUrl,NEXT_PUBLIC_SUPABASE_ANON_KEY:"fixture-public",SUPABASE_SERVICE_ROLE_KEY:"fixture-service",BM_JOBS:"off",CRON_SECRET:"fixture-only-no-jobs-0000000000000000",PORT:"38844",HOSTNAME:"127.0.0.1",OPENAI_FIRST:"off",AI_DAILY_CEILING:"0",POLAR_LIVE_BILLING:"false",PAYSTACK_PAYMENT_PAUSED:"true",BUILDMIND_MCP_ENABLED:"0",BM_FOUNDER_FIXTURE_EGRESS:"loopback",NODE_EXTRA_CA_CERTS:process.env.BM_QA_TLS_CERT,NODE_OPTIONS:"--require="+process.cwd()+"/.qa/achievement-track-egress.cjs"};
+ const env={PATH:process.env.PATH,HOME:"/tmp",NODE_ENV:"production",NEXT_TELEMETRY_DISABLED:"1",NEXT_PUBLIC_APP_URL:origin,APP_URL:origin,NEXT_PUBLIC_SUPABASE_URL:dbUrl,NEXT_PUBLIC_SUPABASE_ANON_KEY:"fixture-public",SUPABASE_SERVICE_ROLE_KEY:"fixture-service",GROQ_API_KEY:"fixture-never-used",BM_JOBS:"off",CRON_SECRET:"fixture-only-no-jobs-0000000000000000",PORT:"38844",HOSTNAME:"127.0.0.1",OPENAI_FIRST:"off",AI_DAILY_CEILING:"0",POLAR_LIVE_BILLING:"false",PAYSTACK_PAYMENT_PAUSED:"true",BUILDMIND_MCP_ENABLED:"0",BM_FOUNDER_FIXTURE_EGRESS:"loopback",NODE_EXTRA_CA_CERTS:process.env.BM_QA_TLS_CERT,NODE_OPTIONS:"--require="+process.cwd()+"/.qa/achievement-track-egress.cjs"};
  app=spawn(process.execPath,["node_modules/next/dist/bin/next","start","-H","127.0.0.1","-p","38844"],{env,stdio:["ignore","pipe","pipe"]});
- for(const stream of [app.stdout,app.stderr])stream.on("data",d=>{const t=d.toString();if(t.includes("BM_FIXTURE_EGRESS_BLOCKED"))blocked++;console.log("APP",t.slice(0,200));});
+ for(const stream of [app.stdout,app.stderr])stream.on("data",d=>{const t=d.toString();if(t.includes("BM_FIXTURE_EGRESS_BLOCKED")||t.includes("BM_EXPECTED_FAKE_GROQ_DENIED"))blocked++;console.log("APP",t.slice(0,200));});
  for(let i=0;i<100;i++){try{const r=await fetch("http://127.0.0.1:38844/ocr/worker.min.js");if(r.status===200||r.status===404){await r.body.cancel();break}}catch{} if(i===99)throw Error("server startup");await delay(300);}
  browser=await chromium.launch({headless:true,args:["--disable-gpu","--no-sandbox","--disable-dev-shm-usage","--no-proxy-server","--ignore-certificate-errors","--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1"]});
  for(const [label,identity] of [["empty","C"],["partial","A"],["earned","B"]]){
@@ -230,10 +230,10 @@ try {
    const page=await ctx.newPage();
    const errors=[];page.on("pageerror",e=>errors.push(e.message.slice(0,180)));
    try{
-     const read=page.waitForResponse(r=>r.url()===origin+"/api/achievements" && r.request().method()==="GET",{timeout:25000});
+     const read=page.waitForResponse(r=>r.url()===origin+"/api/achievements" && r.request().method()==="GET",{timeout:25000}).catch(()=>null);
      const nav=await page.goto(origin+"/achievements",{waitUntil:"domcontentloaded",timeout:30000});
      assert.equal(nav.status(),200);assert.equal(new URL(page.url()).pathname,"/achievements");
-     assert.equal((await read).status(),200);assert.ok(achievementReads>0);
+     assert.equal((await read)?.status(),200);assert.ok(achievementReads>0);
      let display;
      if(label==="empty"){
        display=await verifyCard(page,"Getting Started","Level 0/5","Locked","locked","0 / 5");
