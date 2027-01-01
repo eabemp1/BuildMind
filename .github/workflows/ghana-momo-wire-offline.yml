@@ -1,0 +1,19 @@
+name: Ghana exact offline wire-contract and checkout hold matrix
+on:
+  push:
+    branches: [test/ghana-momo-wire-offline-20270101]
+permissions:
+  contents: read
+jobs:
+  wire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - name: Install test dependencies only
+        run: npm ci
+      - name: Mocked actual checkout source; never merchant environment
+        run: npx vitest run __tests__/billing/paystack-momo-wire-shape.test.ts
