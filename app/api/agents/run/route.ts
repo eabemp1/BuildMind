@@ -50,12 +50,6 @@ async function postInner(req: NextRequest) {
     );
   }
 
-  // Builder still spends AI usage: every agent run counts against the plan allowance.
-  const capped = await gateFeature(auth.userId, "agents");
-  if (capped) return capped;
-  const blocked = await gateAIUsage(auth.userId, "general");
-  if (blocked) return blocked;
-
   // ── Parse body ────────────────────────────────────────────────────────────
   let body: z.infer<typeof BodySchema>;
   try {
@@ -64,9 +58,15 @@ async function postInner(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "Invalid request body." }, { status: 400 });
   }
 
-  const { agentType, projectId } = body;
+  const { agentType } = body;
+  const projectId = body.projectId?.toLowerCase() ?? null;
   const focus = body.focus ? sanitizePromptInput(body.focus, 300) : undefined;
-  const admin = createAdminClient();
+  let admin: ReturnType<typeof createAdminClient>;
+  try {
+    admin = createAdminClient();
+  } catch {
+    return NextResponse.json({ ok: false, error: "Could not verify the request. Please try again." }, { status: 503 });
+  }
 
   // ── Load startup context ──────────────────────────────────────────────────
   let startupTitle        = "Your Startup";
@@ -77,21 +77,39 @@ async function postInner(req: NextRequest) {
   const resolvedProjectId = projectId ?? null;
 
   if (projectId) {
-    const { data: proj } = await admin
-      .from("projects")
-      .select("id,name,title,description,problem,target_users,startup_stage")
-      .eq("id", projectId)
-      .eq("user_id", auth.userId)
-      .maybeSingle();
+    // An explicit project is a scope boundary, not an optional source of
+    // context. Never fall back to an account/idea while retaining its ID.
+    try {
+      const { data: proj, error } = await admin
+        .from("projects")
+        .select("id,user_id,name,title,description,problem,target_users,startup_stage")
+        .eq("id", projectId)
+        .eq("user_id", auth.userId)
+        .maybeSingle();
 
-    if (proj) {
+      if (error) {
+        return NextResponse.json({ ok: false, error: "Could not verify the project. Please try again." }, { status: 503 });
+      }
+      if (!proj || proj.id !== projectId || proj.user_id !== auth.userId) {
+        return NextResponse.json({ ok: false, error: "Project not found." }, { status: 404 });
+      }
+
       startupTitle   = (proj.name ?? proj.title ?? "Your Startup").trim();
       startupSummary = proj.description  ?? "";
       problem        = proj.problem      ?? proj.description ?? "";
       targetUsers    = proj.target_users ?? "founders";
       stage          = proj.startup_stage ?? "Idea";
+    } catch {
+      return NextResponse.json({ ok: false, error: "Could not verify the project. Please try again." }, { status: 503 });
     }
   }
+
+  // Only a valid request and verified explicit project scope may spend quota.
+  // Keep the Builder gates and their order unchanged for legitimate runs.
+  const capped = await gateFeature(auth.userId, "agents");
+  if (capped) return capped;
+  const blocked = await gateAIUsage(auth.userId, "general");
+  if (blocked) return blocked;
 
   // Enrich from founder_context
   const { data: fc } = await admin
