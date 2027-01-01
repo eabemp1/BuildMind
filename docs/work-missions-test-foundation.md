@@ -115,3 +115,60 @@ start/replay/conflict, one lease, stale worker/cancel/expiry fencing, scope
 change, bounded retry, review and no duplicate packet. Standard full CI and
 portable build are also required. This is a source-only candidate, not an
 authorization to install schema, enable the worker or deploy.
+
+
+## Reconciliation and staged integration boundary (2027-01-01)
+
+Canonical `c1b5a1938b1654a30bcd98e470d24d8e93d07ccd` includes the separate
+agent-run project ownership fix (#274 in #288); the old explicit foreign/missing
+project fallback audit above is historical. This still does NOT authorize
+agent/model reuse, library linking or runtime activation. Mission source paths
+are disjoint from the recent production release and UI-only #272. The migration's
+timestamp is after main's latest migration. No remote schema inspection or write
+was required for the reconciliation.
+
+#272's independently qualified synthetic Work experience matches the pinned
+contract (56 example MissionViews, 48 allowed action vectors, unsupported
+commands rejected). It has no runtime transport. Keep it a separate draft.
+For a future signed UI, only the current start/cancel/review actions are real;
+GET list returns the latest at most ten exact-project missions, not complete
+history. Read failed, stale or malformed results as unavailable; discard any
+response from a previous account/project/request generation. Use one operation
+UUID for the identical immutable intent on an ambiguous response and reconcile
+409 by fresh read before a new explicit choice. Only an authoritative success
+returns the new mission/revision; copying, review, mock progress or local clock
+cannot prove execution or customer outcomes.
+
+Pause/resume, persisted edits, per-deliverable approval, observations, activity,
+receipts, notifications and paid research remain unimplemented. A future
+pause would atomically fence/revoke a current lease and prevent claims until an
+explicit new revision-guarded resume, not simply stop polling. Provenance for
+future immutable mission-scoped events/receipts must distinguish generated
+preparation, founder-reported unverified observations, and independently
+verified external evidence from a separately authorized source. No event or
+approval schema is added here. See coordination on #269 issue comment
+8292443897.
+
+## Explicit gates before any shared environment or release
+
+1. Owner approves **staging-only schema application**: named isolated nonproduction
+   Supabase project, exact migration checksum and dependency/catalog preflight,
+   backup/restore plan and two explicitly synthetic test owners/project fixtures.
+   A separate current check must establish that the staging database is not a
+   shared active payment/other agent test dependency. No production data or
+   credentials, no destructive schema changes or unapproved price/identity settings.
+2. Only after that explicit staging schema approval and verified migration, owner
+   separately approves the **staging-only test flag and allowlist** and one
+   bounded manual worker qualification. Keep production flags off. Verify
+   scope, idempotency, lease loss/recovery, cancellation, retry, real owned evidence
+   or clear needs-input, zero budget, and no external transport. Test cleanup
+   leaves no pilot activation or recurring trigger.
+3. Agree exact UI transport contract and qualification plan before wiring #272.
+   Demonstrate a founder actually obtains and reviews a useful, editable draft
+   from their own real project context; distinguish test preparation from a
+   customer win. Adoption requires consent and observed founder use.
+4. Automatic recurring scheduling, real-owner widening, paid model/search,
+   durable events and receipt/approval upgrades, notifications, production
+   migration, runtime flag activation and deployment are **separate approvals**,
+   not implied by this source or staging readiness. No recurring work or
+   provider expenditure before its own budget, approval and safety design.
