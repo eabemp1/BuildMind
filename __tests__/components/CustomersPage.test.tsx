@@ -23,6 +23,13 @@ const flush = async () => { await act(async () => { await new Promise((r) => set
 const text = () => host.textContent ?? "";
 const setVal = (el: HTMLInputElement | HTMLSelectElement, v: string) => { const proto = el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, v); el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? "change" : "input", { bubbles: true })); };
 const field = (label: RegExp) => Array.from(host.querySelectorAll("label")).find((l) => label.test(l.textContent ?? ""))!.querySelector("input,select,textarea") as HTMLInputElement & HTMLSelectElement;
+const websiteDisclosure = () => host.querySelector<HTMLInputElement>("#customer-website")!.closest("details")!;
+async function openWebsite() {
+  const disclosure = websiteDisclosure();
+  if (!disclosure.open) await act(async () => disclosure.querySelector("summary")!.click());
+  expect(disclosure.open).toBe(true);
+}
+
 
 beforeEach(async () => {
   handlers = [];
@@ -36,13 +43,43 @@ beforeEach(async () => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
 describe("Find customers page", () => {
+
+  it("prioritizes the required audience/location and discovery action ahead of a collapsed optional website import", async () => {
+    await act(async () => root.render(<CustomersPage />)); await flush();
+    const audience = field(/^Who are your customers/), country = field(/^Country/), city = field(/^City or area/);
+    const action = Array.from(host.querySelectorAll("button")).find(b => b.textContent?.trim() === "Find my first customers")!;
+    const disclosure = websiteDisclosure();
+    expect(disclosure.open).toBe(false);
+    expect(audience.compareDocumentPosition(country) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(country.compareDocumentPosition(city) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(city.compareDocumentPosition(action) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(action.compareDocumentPosition(disclosure) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(audience.getAttribute("aria-required")).toBe("true");
+    expect(country.getAttribute("aria-required")).toBe("true");
+    expect(city.hasAttribute("aria-required")).toBe(false);
+    expect(action.disabled).toBe(true);
+    await act(async () => { setVal(audience, "stallholders"); setVal(country, "Ghana"); }); await flush();
+    expect(action.disabled).toBe(false);
+    await openWebsite();
+    expect(disclosure.open).toBe(true);
+    expect(action.disabled).toBe(false);
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
+    await act(async () => disclosure.querySelector("summary")!.click());
+    expect(disclosure.open).toBe(false);
+    expect(field(/^Who are your customers/).value).toBe("stallholders");
+    expect(field(/^Country/).value).toBe("Ghana");
+    expect(action.disabled).toBe(false);
+  });
+
   it("imports public site copy only when requested and does not start a search", async () => {
     handlers.push((u, init) => u === "/api/leads/website" && init?.method === "POST"
       ? json({ ok: true, name: "Article Globe", description: "A place-based journalism platform." }) : undefined);
     await act(async () => root.render(<CustomersPage />)); await flush();
     expect(host.querySelector("#customer-website")).not.toBeNull();
+    expect(websiteDisclosure().open).toBe(false);
     await act(async () => setVal(field(/^Product/), "new")); await flush();
     await act(async () => setVal(field(/Product name/), "My chosen name"));
+    await openWebsite();
     await act(async () => setVal(field(/Product website/), "article.example"));
     expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
     const b = Array.from(host.querySelectorAll("button")).find((node) => node.textContent === "Read website")!;
@@ -56,6 +93,7 @@ describe("Find customers page", () => {
     let resolveRead!: (r: Response) => void;
     handlers.push((u) => u === "/api/leads/website" ? new Promise<Response>((resolve) => { resolveRead = resolve; }) : undefined);
     await act(async () => root.render(<CustomersPage />)); await flush();
+    await openWebsite();
     await act(async () => setVal(field(/Product website/), "article.example"));
     expect(field(/^Product/).value).toBe("p:pa");
     const b = Array.from(host.querySelectorAll("button")).find((node) => node.textContent === "Read website")!;
@@ -76,6 +114,7 @@ describe("Find customers page", () => {
     let resolveRead!: (r: Response) => void;
     handlers.push((u) => u === "/api/leads/website" ? new Promise<Response>((resolve) => { resolveRead = resolve; }) : undefined);
     await act(async () => root.render(<CustomersPage />)); await flush();
+    await openWebsite();
     await act(async () => setVal(field(/Product website/), "article.example"));
     const b = Array.from(host.querySelectorAll("button")).find((node) => node.textContent === "Read website")!;
     await act(async () => b.click()); await flush();
