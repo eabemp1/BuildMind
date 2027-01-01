@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createMerchantAdapter} from './ghana-provider-adapter.mjs';
+import {classifyPing,createMerchantAdapter} from './ghana-provider-adapter.mjs';
 import {ACK,fingerprint} from './ghana-provider-preflight.mjs';
 import {modernSignature,routeDecision,tunnelOriginFromLog,startQuickTunnel,createRestrictedProxy} from './ghana-provider-tunnel.mjs';
 import {createHmac} from 'node:crypto';
 const origin='https://test-fixture.trycloudflare.com',label='BuildMind-Ghana-QA-1-1-card',key='sk_test_fixture_only_dummy',secret='whsec_fixture_only_dummy',guard='a'.repeat(64);
 const old={code:'WHK_old',name:'other',url:'https://example.org/webhook',enabled:true,events:['charge.success']};
 const env={GITHUB_ACTIONS:'true',GITHUB_REPOSITORY:'eabemp1/BuildMind',GITHUB_REF_NAME:'test/ghana-paystack-provider-preparation-20270101',GITHUB_EVENT_NAME:'workflow_dispatch',BM_PAYSTACK_TEST_APPROVED:'1',BM_CONFIRMATION:ACK,BM_INSTRUMENT:'card',BM_EXPECTED_ENDPOINTS_SHA256:fingerprint([old]),GITHUB_RUN_ID:'1',GITHUB_RUN_ATTEMPT:'1',PAYSTACK_PROVIDER_MODE:'test',PAYSTACK_SECRET_KEY:key};
-function fixture({ambiguous=false,failPing=false,concurrent=false,duplicate=false}={}){
+function fixture({ambiguous=false,failPing=false,concurrent=false,duplicate=false,pingData=null}={}){
  const rows=[structuredClone(old)],calls=[];
  const asRow=r=>({webhook_url_code:r.code,name:r.name,webhook_url:r.url,enabled:r.enabled,event_count:r.events.length});
  const ok=(data,meta)=>new Response(JSON.stringify({status:true,data,...(meta?{meta}:{})}),{status:200});
@@ -25,7 +25,7 @@ function fixture({ambiguous=false,failPing=false,concurrent=false,duplicate=fals
    return ok({...asRow(r),events:r.events});
   }
   const code=p.split('/')[2],r=rows.find(x=>x.code===code);
-  if(p.endsWith('/ping'))return ok({ok:!failPing,http_status:failPing?500:200});
+  if(p.endsWith('/ping'))return ok(pingData??{ok:!failPing,http_status:failPing?500:200});
   if(o.method==='DELETE'){assert.equal(code,'WHK_temp');rows.splice(rows.indexOf(r),1);return ok({webhook_url_code:code});}
   if(r)return ok({...asRow(r),events:{test:r.events}});
   throw Error('unexpected request');
@@ -33,7 +33,7 @@ function fixture({ambiguous=false,failPing=false,concurrent=false,duplicate=fals
  return {rows,calls,adapter:createMerchantAdapter({env,request})};
 }
 const run=(adapter,extra={})=>adapter.withEndpoint({origin,legacyConfirmed:true,observePing:async send=>{await send();return true;},session:async()=>{},seal:async()=>{},...extra});
-test('exact additive endpoint, ping, delete and prior restoration',async()=>{const f=fixture(),p=await run(f.adapter);assert.deepEqual(p,{mode:'test',instrument:'card',label,ping:true,cleaned:true,priorUnchanged:true,sessionCompleted:true,diagnostic:{phase:'complete',reason:null,pingOk:true,pingHttpStatus:200}});assert.deepEqual(f.rows,[old]);assert.equal(f.calls.filter(c=>c[0]==='POST'&&c[1]==='/endpoints').length,1);});
+test('exact additive endpoint, ping, delete and prior restoration',async()=>{const f=fixture(),p=await run(f.adapter);assert.deepEqual(p,{mode:'test',instrument:'card',label,ping:true,cleaned:true,priorUnchanged:true,sessionCompleted:true,diagnostic:{phase:'complete',reason:null,pingOk:true,pingHttpStatus:200,pingStatusType:'integer'}});assert.deepEqual(f.rows,[old]);assert.equal(f.calls.filter(c=>c[0]==='POST'&&c[1]==='/endpoints').length,1);});
 test('ambiguous create never retried; exact cleanup and held result',async()=>{const f=fixture({ambiguous:true}),p=await run(f.adapter);assert.equal(p.cleaned,true);assert.equal(p.sessionCompleted,false);assert.equal(f.calls.filter(c=>c[0]==='POST').length,1);});
 test('failed ping and failed signed observation held with cleanup',async()=>{for(const f of [fixture({failPing:true}),fixture()]){const p=await run(f.adapter,{observePing:async send=>{await send();return false;}});assert.equal(p.ping,false);assert.equal(p.cleaned,true);assert.equal(p.diagnostic.phase,'ping');assert.ok(['ping-not-confirmed','signed-ping-not-observed'].includes(p.diagnostic.reason));assert.ok([200,500].includes(p.diagnostic.pingHttpStatus));}});
 test('concurrent change never overwritten; prior unchanged false',async()=>{const f=fixture({concurrent:true}),p=await run(f.adapter);assert.equal(p.cleaned,true);assert.equal(p.priorUnchanged,false);assert.equal(f.rows[0].enabled,false);assert.equal(f.calls.some(c=>c[0]==='PATCH'),false);});
@@ -66,4 +66,7 @@ test('actual proxy handler with fake HTTP server and upstream; strips forwarded 
  assert.equal(forwarded.headers.cookie,'sb-auth-token=synthetic');await invoke('POST','/api/billing/paystack/webhook',['Host',new URL(origin).host,'Paystack-Signature','bad'],Buffer.from('{}'));await invoke('POST','/api/billing/paystack/webhook',['Host','wrong.example','X-Paystack-Signature','x'],Buffer.from('{}'));assert.deepEqual(proxy.diagnostic(),{exactWebhookRequests:3,wrongHost:1,modernPresent:2,legacyPresent:1,duplicateSignature:0,unauthenticated:1,authenticatedPing:1,upstreamPing200:1,upstreamPingNon200:0,upstreamPingError:0});await proxy.close();
 });
 
-test('diagnostics are bounded and omit raw network errors on ambiguous create',async()=>{const p=await run(fixture({ambiguous:true}).adapter);assert.deepEqual(p.diagnostic,{phase:'endpoint-create',reason:'merchant-response-failed',pingOk:null,pingHttpStatus:null});assert.equal(p.priorUnchanged,true);assert.equal(JSON.stringify(p).includes('simulated post-commit'),false);});
+test('diagnostics are bounded and omit raw network errors on ambiguous create',async()=>{const p=await run(fixture({ambiguous:true}).adapter);assert.deepEqual(p.diagnostic,{phase:'endpoint-create',reason:'merchant-response-failed',pingOk:null,pingHttpStatus:null,pingStatusType:null});assert.equal(p.priorUnchanged,true);assert.equal(JSON.stringify(p).includes('simulated post-commit'),false);});
+
+test('documented delivery and independently authenticated 200 are required; tolerate missing or canonical string status only',async()=>{for(const data of [{ok:true,http_status:200},{ok:true,http_status:'200'},{ok:true},{ok:true,httpStatus:200}]){let f=fixture({pingData:data}),p=await run(f.adapter);assert.equal(p.ping,true);assert.equal(p.cleaned,true);assert.equal(classifyPing(data).ok,true);f=fixture({pingData:data});p=await run(f.adapter,{observePing:async send=>{await send();return false;}});assert.equal(p.ping,false);assert.equal(p.sessionCompleted,false);assert.equal(p.diagnostic.reason,'signed-ping-not-observed');assert.equal(p.cleaned,true);}});
+test('explicit negative, null, ambiguous, non-200 or conflicting provider status never admits session',async()=>{for(const data of [{ok:false,http_status:200},{ok:true,http_status:null},{ok:true,http_status:'0200'},{ok:true,http_status:'200 '},{ok:true,http_status:204},{ok:true,http_status:401},{ok:true,http_status:true},{ok:true,http_status:{value:200}},{ok:'true',http_status:200},{ok:true,http_status:200,httpStatus:500}]){assert.equal(classifyPing(data).ok,false);let called=false;const f=fixture({pingData:data}),p=await run(f.adapter,{session:async()=>{called=true;}});assert.equal(called,false);assert.equal(p.ping,false);assert.equal(p.cleaned,true);assert.equal(p.diagnostic.reason,'ping-not-confirmed');}});

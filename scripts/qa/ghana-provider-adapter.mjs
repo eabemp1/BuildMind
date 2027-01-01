@@ -6,6 +6,20 @@ const fail=(code)=>{throw new Error(code);};
 // Closed vocabulary only. Never propagate a remote response or exception text.
 const SAFE=new Set(['merchant-deadline','merchant-http-failed','merchant-body-missing','merchant-body-oversized','merchant-status-failed','merchant-response-failed','endpoint-shape-invalid','event-groups-invalid','event-catalog-invalid','required-event-unavailable','inventory-changed-before-create','created-endpoint-mismatch','unexpected-existing-code','created-detail-mismatch','endpoint-code-invalid','endpoint-code-mismatch','ping-not-confirmed','signed-ping-not-observed','session-timeout','inventory-page-invalid','inventory-duplicate','inventory-cursor-invalid','inventory-page-limit','inventory-changed-during-read']);
 const diagnosticError=e=>SAFE.has(e?.message)?e.message:'other';
+// Provider's boolean is its documented delivery result. Require the separate,
+// exact authenticated 200 from the proxy as well. Normalize only canonical
+// 3-digit status strings; reject null, explicit incompatible or conflicting
+// status. A missing optional status is not an invented success.
+export function classifyPing(data){
+ if(!data||typeof data!=='object'||Array.isArray(data))return {ok:false,httpStatus:null,statusType:'invalid'};
+ const own=Object.hasOwn(data,'http_status'),camel=Object.hasOwn(data,'httpStatus');
+ const classify=(has,v)=>!has?{n:null,type:'absent'}:Number.isInteger(v)&&v>=100&&v<=599?{n:v,type:'integer'}:typeof v==='string'&&/^[1-5][0-9]{2}$/.test(v)?{n:Number(v),type:'numeric-string'}:v===null?{n:null,type:'null'}:{n:null,type:'invalid'};
+ const a=classify(own,data.http_status),b=classify(camel,data.httpStatus);
+ if(own&&camel&&(a.n!==b.n||a.n===null||b.n===null))return {ok:false,httpStatus:null,statusType:'conflict'};
+ const status=own?a:camel?b:a;
+ const accepted=data.ok===true&&(status.type==='absent'||status.n===200);
+ return {ok:accepted,httpStatus:status.n,statusType:status.type};
+}
 function shape(r,events){
  if(!r||!CODE.test(r.webhook_url_code??'')||typeof r.name!=='string'||typeof r.webhook_url!=='string'||typeof r.enabled!=='boolean'||!Number.isSafeInteger(r.event_count)||r.event_count!==events.length||new Set(events).size!==events.length||events.some(x=>typeof x!=='string'||!x))fail('endpoint-shape-invalid');
  return {code:r.webhook_url_code,name:r.name,url:r.webhook_url,enabled:r.enabled,events:[...events].sort()};
@@ -70,7 +84,7 @@ export function createMerchantAdapter({env,request=fetch,clock=Date.now}){
   const start=clock(), before=await inventory(start+90000);
   if(fingerprint(before)!==plan.expectedFingerprint)fail('prior-inventory-mismatch');
   if(before.some(r=>r.name===plan.label||r.url===url))fail('temporary-endpoint-already-exists');
-  let attempted=false,code=null,proof={mode:'test',instrument:plan.instrument,label:plan.label,ping:false,cleaned:false,priorUnchanged:false,sessionCompleted:false,diagnostic:{phase:'catalog',reason:null,pingOk:null,pingHttpStatus:null}};
+  let attempted=false,code=null,proof={mode:'test',instrument:plan.instrument,label:plan.label,ping:false,cleaned:false,priorUnchanged:false,sessionCompleted:false,diagnostic:{phase:'catalog',reason:null,pingOk:null,pingHttpStatus:null,pingStatusType:null}};
   try{
    const cat=grouped((await call('GET','/events-catalog',undefined,start+90000)).data,true);
    if(want.some(x=>!cat.includes(x)))fail('required-event-unavailable');
@@ -91,8 +105,8 @@ export function createMerchantAdapter({env,request=fetch,clock=Date.now}){
    const receipt=await observePing(async()=>{
     const {data}=await call('POST',END+'/'+code+'/ping',undefined,start+120000);
     proof.diagnostic.pingOk=typeof data?.ok==='boolean'?data.ok:null;
-    proof.diagnostic.pingHttpStatus=Number.isInteger(data?.http_status)&&data.http_status>=100&&data.http_status<=599?data.http_status:null;
-    if(data?.ok!==true||data.http_status!==200)fail('ping-not-confirmed');
+    const classified=classifyPing(data);proof.diagnostic.pingHttpStatus=classified.httpStatus;proof.diagnostic.pingStatusType=classified.statusType;
+    if(!classified.ok)fail('ping-not-confirmed');
    });
    if(receipt!==true)fail('signed-ping-not-observed');
    proof.ping=true;proof.diagnostic.phase='session';
