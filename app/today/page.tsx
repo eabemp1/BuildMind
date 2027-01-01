@@ -2136,7 +2136,7 @@ function TodayContent({ owner, dayKey, summaries, project, activeProjectId, isLo
   }
 
   // ── Done state ────────────────────────────────────────────────────────────
-  if (done) {
+  if (done && project) {
     return (
       <div style={{ maxWidth: 560, margin: "0 auto", padding: isMobile ? "36px 0" : "60px 24px", textAlign: "center" }}>
         <motion.div initial={{ scale: 0.8, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}>
