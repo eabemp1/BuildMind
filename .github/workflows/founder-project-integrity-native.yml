@@ -1,0 +1,37 @@
+name: Founder project integrity (native Postgres)
+on:
+  pull_request:
+    paths:
+      - 'app/api/ai/generate-roadmap/**'
+      - 'app/api/monthly-reckoning/**'
+      - 'app/api/project/path/**'
+      - 'supabase/migrations/20270101030000_atomic_roadmap_fill.sql'
+      - 'supabase/migrations/20270101030600_monthly_reckoning_integrity.sql'
+      - 'supabase/migrations/20270101031200_project_goal_integrity.sql'
+      - 'scripts/qa/roadmap-native-concurrency.sh'
+      - '.github/workflows/founder-project-integrity-native.yml'
+permissions:
+  contents: read
+jobs:
+  native-project-integrity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Find local PostgreSQL or install the distribution test binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          pg_bin="$(find /usr/lib/postgresql -maxdepth 2 -type d -name bin 2>/dev/null | sort -V | tail -1 || true)"
+          if test -z "$pg_bin" || ! test -x "$pg_bin/initdb"; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends postgresql-16
+            pg_bin=/usr/lib/postgresql/16/bin
+          fi
+          test -x "$pg_bin/initdb"
+          test -x "$pg_bin/psql"
+          echo "PG_BIN=$pg_bin" >> "$GITHUB_ENV"
+      - name: Exercise local disposable database under concurrent calls
+        run: bash scripts/qa/roadmap-native-concurrency.sh

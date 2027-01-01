@@ -17,6 +17,11 @@ on:
       - 'app/today/components/EvidenceMilestonePanel.tsx'
       - 'lib/founderIntelligence.ts'
       - 'lib/today/reportedBlocker.ts'
+      - 'app/api/ai/generate-roadmap/**'
+      - 'app/api/monthly-reckoning/**'
+      - 'app/api/project/path/**'
+      - 'components/ReckoningPill.tsx'
+      - 'components/today/PathCard.tsx'
 permissions:
   contents: read
 jobs:
