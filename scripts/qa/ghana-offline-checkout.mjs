@@ -51,8 +51,9 @@ async function main(){
   async cleanup(){await terminate();if(owner){await owner.cleanup();owner=null}closed=true},
  };
  async function start(origin,kind){const appEnv=runtimeEnvironment({env,stack,origin,port:appPort,home:bare.HOME,path:bare.PATH,owner:owner.id,phase:kind,signedPing:kind==='admitted'});await lifecycle.start(process.execPath,['--require','./scripts/qa/ghana-offline-mock-egress.cjs','node_modules/next/dist/bin/next','start','-H','127.0.0.1','-p',String(appPort)],appEnv)}
- async function local(origin,route,method='GET',body,auth=true){
+ async function local(origin,route,method='GET',body,auth=true,port443=false){
   const h={host:new URL(origin).host,'x-forwarded-host':new URL(origin).host,'x-forwarded-proto':'https',origin,'content-type':'application/json'};
+  if(port443)h['x-forwarded-port']='443';
   if(auth)h.cookie=owner.cookies().map(q=>q.name+'='+q.value).join('; ');
   return fetch(app+route,{method,headers:h,body:body===undefined?undefined:JSON.stringify(body),redirect:'manual',signal:AbortSignal.timeout(15000)})
  }
@@ -68,7 +69,14 @@ async function main(){
   const anonymous=await local(origin,'/api/billing/checkout','POST',{country:'GH',plan:'builder',payment_method:'mobile_money'},false);
   result.checkpoints.anonymous={http:anonymous.status};need(anonymous.status===401,'checkpoint-anonymous');
   phase('anonymous-rejected');
-  const response=await local(origin,'/api/billing/checkout','POST',{country:'GH',plan:'builder',payment_method:'mobile_money'}),d=await response.json().catch(()=>({}));
+  const raw=await local(origin,'/api/qa/ghana-offline-diagnostic','POST',{},true,false),normalized=await local(origin,'/api/qa/ghana-offline-diagnostic','POST',{},true,true);
+  const rawBody=await raw.json().catch(()=>({})),normBody=await normalized.json().catch(()=>({}));
+  const fields=['allowed','urlOriginMatch','urlHostMatch','loopback','portMatch','portDefault','urlHttps','host','chosenForwardHost','forwardHttps','forwardPort443','origin','ownerMatch','verifiedEmail','momo','paused','providerTest','foundingReadOk'];
+  const flags=x=>Object.fromEntries(fields.map(k=>[k,typeof x[k]==='boolean'?x[k]:null]));
+  result.checkpoints.ingress={rawHttp:raw.status,raw:flags(rawBody),normalizedHttp:normalized.status,normalized:flags(normBody)};
+  need(raw.status===200&&normalized.status===200,'checkpoint-ingress-diagnostic');
+  const usePort=rawBody.allowed!==true&&normBody.allowed===true;
+  const response=await local(origin,'/api/billing/checkout','POST',{country:'GH',plan:'builder',payment_method:'mobile_money'},true,usePort),d=await response.json().catch(()=>({}));
   const refer=/^bm-momo-[0-9a-f-]{36}$/.test(d.reference??'');
   const classified=typeof d.error==='string'?(d.error.includes('Too many')?'rate-limit':d.error.includes('plan')||d.error.includes('price')?'price':d.error.includes('verification')?'verification':d.error.includes('temporarily')?'paused':d.error.includes('Not authenticated')?'auth':'other'):null;
   result.checkpoints.checkout={http:response.status,test:d.test===true,exactAmount:d.amount_minor===200,exactCurrency:d.currency==='GHS',momo:d.payment_method==='mobile_money',recurring:d.recurring===false,period:d.period==='calendar_month_utc',reference:refer,exactMockUrl:d.url==='https://checkout.paystack.com/offline_fixture_only',existing:d.existing===true,errorClass:classified};
