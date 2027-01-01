@@ -317,6 +317,7 @@ export async function middleware(request: NextRequest) {
   const isPublicRoute =
     pathname === "/" ||
     pathname === "/landing" ||
+    pathname === "/pricing" ||
     pathname === "/welcome" ||
     pathname === "/terms" ||
     pathname.startsWith("/terms/") ||

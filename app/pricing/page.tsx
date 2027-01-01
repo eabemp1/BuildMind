@@ -3,6 +3,8 @@ import Link from "next/link";
 import Image from "next/image";
 import { Check, Zap, ArrowRight } from "lucide-react";
 import { Price, RegionalNote } from "@/components/Price";
+import { PLAN_LIMITS, TRIAL_DURATION_DAYS } from "@/lib/plan";
+import { PLAN_DAILY_LIMITS, PLAN_MONTHLY_LIMITS, CORE_DAILY_LIMITS, CORE_MONTHLY_LIMITS } from "@/lib/aiLimits";
 
 export const metadata: Metadata = {
   title: "Pricing — BuildMind",
@@ -10,33 +12,33 @@ export const metadata: Metadata = {
 };
 
 const FREE_FEATURES = [
-  "1 startup project",
-  "3 AI-powered daily tasks per week",
-  "Onboarding Reflexion Strike (live startup analysis)",
-  "Break My Startup — 1 stress test",
-  "Morning Briefing — Mon & Thu only",
-  "3 AI Coach messages per day",
+  `${PLAN_LIMITS.free.maxProjects} startup project`,
+  `${PLAN_LIMITS.free.actionsPerWeek} AI-powered daily tasks per week`,
+  "Optional onboarding startup analysis",
+  "Break My Startup — one preview",
+  `Morning briefing up to ${PLAN_LIMITS.free.morningBriefingDaysPerWeek} days per week`,
+  `Up to ${PLAN_DAILY_LIMITS.free} general AI uses per day, ${PLAN_MONTHLY_LIMITS.free} per month`,
   "Momentum Score (basic)",
 ];
 
 const BUILDER_FEATURES = [
-  { label: "Daily Morning Briefing — every day", note: "3-agent reflexion loop. Overnight. Waiting when you wake up." },
-  { label: "Founder Memory", note: "AI tracks your avoidance zones, strengths, and execution patterns across every session." },
-  { label: "High daily AI limits", note: "Up to 80 Coach messages and 150 daily-action runs a day." },
-  { label: "Full Momentum Score + decay warnings", note: "Tracks your execution trajectory. Alerts you before you fully stall." },
-  { label: "Recovery Mode", note: "When you miss 3+ days, the system adapts — lighter tasks, direct re-engagement." },
-  { label: "Rotating Critic Personas", note: "4 adversarial AI voices (YC Partner, Growth Hacker, Frugal CFO, User Empathy) rotate weekly." },
-  { label: "Weekly behavioral synthesis email", note: "Every Sunday: what you built vs planned, momentum delta, next week directive." },
-  { label: "Evening check-in nudges", note: "Personalised 8pm push notification — references your last task and avoidance patterns." },
-  { label: "Stage auto-progression", note: "When your score and task completion hit the threshold, you level up automatically." },
+  { label: "Daily Morning Briefing", note: "A daily briefing based on your project context and recorded evidence." },
+  { label: "Founder Memory", note: "Uses your check-ins and reflections to identify execution patterns when there is sufficient evidence." },
+  { label: "Higher AI allowances", note: `General AI: up to ${PLAN_DAILY_LIMITS.builder}/day and ${PLAN_MONTHLY_LIMITS.builder}/month. Daily-action and reflection AI: up to ${CORE_DAILY_LIMITS.builder}/day and ${CORE_MONTHLY_LIMITS.builder}/month. Shared safety and usage limits apply.` },
+  { label: "Full Momentum Score + decay warnings", note: "See execution trends when the underlying evidence is available." },
+  { label: "Recovery Mode", note: "Offers smaller next steps when recorded activity supports a recovery suggestion." },
+  { label: "Full Break My Startup", note: "Multiple critic perspectives, with evidence and uncertainty called out." },
+  { label: "Weekly synthesis", note: "Review the actions, evidence and conclusions you recorded." },
+  { label: "Optional evening check-in nudges", note: "Enable reminders in your preferences." },
+  { label: "Evidence-gated stage progression", note: "See what evidence supports the next stage and what is still missing." },
   { label: "Unlimited projects", note: "Track multiple ideas simultaneously." },
 ];
 
 const PROOF_POINTS = [
-  { stat: "Day 1", text: "First calibrated task, tailored to your stage and startup context" },
-  { stat: "Day 3", text: "First behavioral pattern detected and surfaced to you" },
-  { stat: "Week 2", text: "First week-over-week synthesis — what changed since last week, not just this week alone" },
-  { stat: "Ongoing", text: "Founder profile confidence grows with every resolved action — not a fixed calendar date, but the more evidence you give it, the more it trusts what it knows about you" },
+  { stat: "Choose", text: "Set your startup stage and goal to get a relevant next action." },
+  { stat: "Act", text: "Work on the suggested action and record what happened." },
+  { stat: "Learn", text: "Review actual check-ins, reflections and evidence to see what changed." },
+  { stat: "Adapt", text: "Guidance can become more specific as you record more evidence. No fixed learning timeline is promised." },
 ];
 
 export default function PricingPage() {
@@ -59,7 +61,7 @@ export default function PricingPage() {
           </div>
           <span style={{ fontSize: 14, fontWeight: 700, color: "var(--bm-text)" }}>BuildMind</span>
         </Link>
-        <Link href="/auth/login" style={{ padding: "8px clamp(12px, 3vw, 16px)", borderRadius: 9,
+        <Link href="/auth/login?tab=signup" style={{ padding: "8px clamp(12px, 3vw, 16px)", borderRadius: 9,
           background: "var(--bm-accent)", color: "#000",
           fontSize: 13, textDecoration: "none", fontWeight: 600, whiteSpace: "nowrap" }}>
           Get started free
@@ -91,7 +93,7 @@ export default function PricingPage() {
         <div style={{ marginBottom: "clamp(40px, 7vw, 64px)" }}>
           <p style={{ fontFamily: "'DM Mono', monospace", fontSize: 10, textTransform: "uppercase",
             letterSpacing: "0.1em", color: "var(--bm-text3)", textAlign: "center", marginBottom: "clamp(20px, 3vw, 28px)" }}>
-            What happens when you join
+            How BuildMind works
           </p>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "clamp(8px, 2vw, 12px)" }}>
             {PROOF_POINTS.map(({ stat, text }) => (
@@ -124,9 +126,9 @@ export default function PricingPage() {
                   color: "var(--bm-text)", letterSpacing: "-0.04em" }}>$0</span>
               </div>
               <p style={{ fontSize: 13, color: "var(--bm-text3)", lineHeight: 1.55, marginBottom: 20 }}>
-                Enough to see if this changes how you build. No card.
+                Try the daily focus and evidence loop before paying. No card required.
               </p>
-              <Link href="/auth/login" style={{ display: "flex", alignItems: "center", justifyContent: "center",
+              <Link href="/auth/login?tab=signup" style={{ display: "flex", alignItems: "center", justifyContent: "center",
                 gap: 6, width: "100%", padding: "clamp(10px, 2.5vw, 13px) 0",
                 borderRadius: 10, border: "1px solid var(--bm-border)",
                 background: "transparent", color: "var(--bm-text2)", fontWeight: 600,
@@ -153,13 +155,6 @@ export default function PricingPage() {
             <div style={{ position: "absolute", top: -60, right: -60, width: 200, height: 200,
               borderRadius: "50%", background: "radial-gradient(ellipse, rgba(232,197,71,0.12) 0%, transparent 70%)",
               pointerEvents: "none" }} />
-            <div style={{ position: "absolute", top: "clamp(12px, 2vw, 16px)", right: "clamp(12px, 2vw, 16px)",
-              padding: "3px 8px", borderRadius: 99,
-              background: "rgba(232,197,71,0.15)", border: "1px solid rgba(232,197,71,0.3)",
-              fontSize: 10, fontWeight: 700, color: "var(--bm-accent)",
-              textTransform: "uppercase" as const, letterSpacing: "0.08em" }}>
-              Most popular
-            </div>
             <div style={{ marginBottom: "clamp(16px, 3vw, 24px)" }}>
               <p style={{ fontFamily: "'DM Mono', monospace", fontSize: 10, textTransform: "uppercase",
                 letterSpacing: "0.1em", color: "var(--bm-accent)", marginBottom: 10 }}>Builder</p>
@@ -172,7 +167,7 @@ export default function PricingPage() {
               </div>
               <RegionalNote style={{ marginBottom: 6 }} />
               <p style={{ fontSize: 12, color: "var(--bm-text4)", marginBottom: 20 }}>
-                Cancel anytime. No contracts.
+                Monthly subscription. Available payment options are shown when you upgrade.
               </p>
               <Link href="/upgrade" style={{ display: "flex", alignItems: "center", justifyContent: "center",
                 gap: 8, width: "100%", padding: "clamp(12px, 2.5vw, 14px) 0",
@@ -180,10 +175,10 @@ export default function PricingPage() {
                 background: "var(--bm-accent)", color: "#000",
                 fontWeight: 700, fontSize: "clamp(13px, 2.5vw, 15px)",
                 textDecoration: "none", boxSizing: "border-box" as const }}>
-                <Zap size={14} /> Get Builder
+                <Zap size={14} /> View Builder options
               </Link>
               <p style={{ textAlign: "center", fontSize: 11, color: "var(--bm-text4)", marginTop: 8 }}>
-                14-day free trial included
+                {TRIAL_DURATION_DAYS}-day trial for eligible new accounts
               </p>
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -208,10 +203,10 @@ export default function PricingPage() {
           </p>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "clamp(16px, 3vw, 24px)" }}>
             {[
-              { q: "What makes this worth the price?", a: "Most AI tools are query-response. BuildMind runs overnight on your startup context and builds a behavioral model of how you execute over time. By week 3, the daily task is calibrated to your avoidance patterns, your working style, and your startup's survival gaps. That's not a chatbot." },
-              { q: "What's the free plan actually good for?", a: "Genuinely good. The onboarding Reflexion Strike gives you a live startup analysis. You get 3 AI-calibrated tasks per week and the morning briefing twice a week. It's enough to validate whether the system works for you before paying." },
-              { q: "How is this different from Notion AI or ChatGPT?", a: "Those tools answer questions. BuildMind has a north-star goal (your startup's stage and core problem), remembers your history, detects your patterns, and gives you one specific task per day. It gets more accurate the longer you use it." },
-              { q: "Can I cancel anytime?", a: "Yes. Month-to-month, cancel any time from Settings. Your data and history are retained for 90 days after cancellation." },
+              { q: "What makes this worth the price?", a: "BuildMind connects your project goal, daily action, check-in and reflection. Guidance can become more specific as you record evidence, rather than assuming your progress or a fixed learning timeline." },
+              { q: "What's the free plan actually good for?", a: `Free includes ${PLAN_LIMITS.free.actionsPerWeek} daily tasks per week, ${PLAN_LIMITS.free.maxProjects} project, and morning briefings up to ${PLAN_LIMITS.free.morningBriefingDaysPerWeek} days per week, within the listed allowances.` },
+              { q: "How is this different from Notion AI or ChatGPT?", a: "BuildMind is organized around your startup stage, current project goal and the action you choose to complete. Your recorded evidence and reflections help inform the next recommendation." },
+              { q: "Can I cancel anytime?", a: "Builder is a monthly subscription. You can manage your subscription from Settings. Free plan access and history limits apply after paid access ends." },
             ].map(({ q, a }) => (
               <div key={q} style={{ padding: "clamp(14px, 3vw, 20px)", borderRadius: 12,
                 border: "1px solid var(--bm-border)", background: "var(--bm-bg2)" }}>
@@ -224,14 +219,14 @@ export default function PricingPage() {
 
         {/* Bottom CTA */}
         <div style={{ textAlign: "center", marginTop: "clamp(40px, 7vw, 64px)" }}>
-          <Link href="/auth/login" style={{ display: "inline-flex", alignItems: "center", gap: 8,
+          <Link href="/auth/login?tab=signup" style={{ display: "inline-flex", alignItems: "center", gap: 8,
             padding: "clamp(12px, 2.5vw, 14px) clamp(24px, 5vw, 36px)", borderRadius: 12,
             background: "var(--bm-accent)", color: "#000",
             fontWeight: 700, fontSize: "clamp(13px, 2.5vw, 15px)", textDecoration: "none" }}>
             Start free today <ArrowRight size={15} />
           </Link>
           <p style={{ fontSize: 12, color: "var(--bm-text4)", marginTop: 10 }}>
-            No card required. Builder trial starts automatically.
+            No card required to start free. Eligible new accounts can try Builder before choosing whether to pay.
           </p>
         </div>
 

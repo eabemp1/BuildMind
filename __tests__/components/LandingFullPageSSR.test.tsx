@@ -1,0 +1,57 @@
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { JSDOM } from "jsdom";
+import { expect, it } from "vitest";
+import LandingPageClient from "@/components/landing/LandingPageClient";
+import { PLAN_LIMITS } from "@/lib/plan";
+
+(globalThis as unknown as { React: typeof React }).React = React;
+
+it("renders all landing sections without hidden entry animations or duplicated live claims", () => {
+  const html=renderToStaticMarkup(<LandingPageClient />);
+  const doc=new JSDOM(html).window.document;
+  const sections=["how","work","features","break","pricing"];
+  for(const id of sections){
+    expect(doc.querySelectorAll("#"+id)).toHaveLength(1);
+    const section=doc.querySelector("#"+id)!;
+    expect(section.querySelector("h2")?.textContent?.trim()).toBeTruthy();
+    for(const el of [section, ...section.querySelectorAll("h2,h3,form,input,textarea,button")]){
+      for(let parent:Element|null=el;parent&&parent!==doc.body;parent=parent.parentElement){
+        expect(parent.getAttribute("style")??"").not.toMatch(/(?:^|;)\s*opacity:\s*0(?:;|$)/);
+      }
+    }
+  }
+  const timeline=doc.querySelector("#how")!;
+  expect([...timeline.querySelectorAll("button")].map(b=>b.getAttribute("aria-pressed"))).toEqual(["true","false","false","false"]);
+  expect(timeline.textContent).toContain("Sample scenario only. No live model");
+  expect(timeline.textContent).toContain("Example: an owner kept a paper booking log");
+  expect(doc.querySelector("#work")?.textContent).toContain("Sample questions, not a newly generated result.");
+  expect(doc.body.textContent).toContain("Feedback from friends and family");
+  expect(doc.body.textContent).toContain("not independent traction or verified business results");
+  expect(doc.body.textContent).not.toContain("Most popular");
+  expect(doc.body.textContent).not.toContain("Three agents run every night");
+  expect(doc.body.textContent).not.toContain("Founders signed up");
+});
+
+it("keeps pricing source, privacy, links, and the existing two idea-entry paths",()=>{
+  const html=renderToStaticMarkup(<LandingPageClient />);
+  const doc=new JSDOM(html).window.document;
+  const pricing=doc.querySelector("#pricing")!;
+  expect(pricing.textContent).toContain(`${PLAN_LIMITS.free.actionsPerWeek} actions per week`);
+  expect(pricing.textContent).toContain(`${PLAN_LIMITS.builder.aiMessagesPerDay} AI messages per day`);
+  expect(pricing.querySelector('a[href="/pricing"]')).toBeTruthy();
+  expect(doc.querySelector('footer a[href="/legal/privacy"]')).toBeTruthy();
+  expect(doc.querySelector('footer a[href="/legal/terms"]')).toBeTruthy();
+  expect(doc.querySelectorAll('a[href="/try"]').length).toBeGreaterThanOrEqual(3);
+  expect(doc.querySelector('a[href="/auth/login?tab=signup"]')).toBeTruthy();
+  const preview=doc.querySelector('input[aria-label="Your startup idea"]')!;
+  const stress=doc.querySelector('#landing-idea')!;
+  for(const input of [preview,stress]){
+    expect(input.classList.contains("ph-ignore-input")).toBe(true);
+    expect(input.closest(".ph-no-capture")).toBeTruthy();
+  }
+  expect(stress.closest("form")?.getAttribute("action")).toBe("/break");
+  expect(stress.closest("form")?.getAttribute("method")).toBe("get");
+  expect(stress.getAttribute("name")).toBe("idea");
+  expect(doc.querySelector(".bm-landing-skin a button")).toBeNull();
+});
