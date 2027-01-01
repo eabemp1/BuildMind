@@ -4,7 +4,7 @@ export const AUDIENCE_LIMIT = 80;
 export const GOAL_LIMIT = 140;
 export const DESCRIPTION_LIMIT = 200;
 export const NOTE_LIMIT = 280;
-export const EXAMPLE_AUDIENCE = "Independent tutors";
+export const EXAMPLE_AUDIENCE = "independent tutors";
 export const EXAMPLE = "LessonLoop helps independent tutors rebook cancelled lessons.";
 
 export function limitField(input: string, limit: number): string {
@@ -20,14 +20,16 @@ export const KIT = {
   Revenue: { title: "Pricing worksheet", goal: "Learn what a recovered lesson is worth", fallback: "Test willingness to pay for a specific result", time: "20 min" },
 } as const;
 
-export function briefFor(stage: SampleStage, audience = "", goal = "", description = "") {
+export function briefFor(stage: SampleStage, audience = "", goal = "", description = "", taskOverride = "") {
   const who = clean(audience, AUDIENCE_LIMIT);
   const aim = clean(goal, GOAL_LIMIT);
   const idea = clean(description, DESCRIPTION_LIMIT);
-  const sample = !idea && !aim && !who;
+  const chosenTask = clean(taskOverride, 120).replace(/[.!?]+$/, "");
+  const sample = !idea && !aim && !who && !chosenTask;
   const startup = sample ? EXAMPLE : idea || "Your startup";
-  // Only split an explicit “helps X to Y” or “for X” construction. Never guess a market.
-  const match = idea.match(/\bhelps? (.{2,80}?) to (.{3,120})[.!?]?$/i);
+  // For "we help founders decide what to build", split at the first action verb.
+  // The user can correct both parts, and their choices always win.
+  const match = idea.match(/\bhelps? (.{2,80}?) (?:to |(?=(?:track|decide|plan|manage|collect|reduce|book|rebook|organize|check|send|sell|save|pay|find|compare|choose|create|build|learn|schedule|recover|monitor|order|deliver|match|automate|run|grow|get|prepare|record)\b))(.{3,120}?)[.!?]?$/i);
   const explicit = idea.match(/\bfor ([^.,!?]{2,80})[.!?]?$/i);
   const group = who || (sample ? EXAMPLE_AUDIENCE : match?.[1] || explicit?.[1] || "one intended user");
   // A narrow set of literal workflow cues keeps the exercise concrete. For unfamiliar
@@ -44,7 +46,7 @@ export function briefFor(stage: SampleStage, audience = "", goal = "", descripti
     [/\b(job search|job seekers?)\b/i, "find a suitable job opening"],
   ];
   const cue = (text: string) => cues.find(([pattern]) => pattern.test(text))?.[1];
-  const task = sample ? "rebook a cancelled lesson" : match?.[2] || cue(aim) || cue(idea) || "complete the main task";
+  const task = sample ? "rebook a cancelled lesson" : chosenTask || match?.[2] || cue(aim) || cue(idea) || "complete the main task";
   const focus = aim || (sample ? KIT[stage].goal : KIT[stage].fallback);
   return { stage, startup, sample, group, focus, task };
 }
@@ -67,11 +69,11 @@ export function recommendation({stage, group, focus, startup, task}: Brief) {
   };
   const target = group === "one intended user" ? "your intended user" : group;
   return { action: actions[stage], audience: group, startup,
-    why: "For “" + focus + "”, start with " + target + ". " + rationale[stage] };
+    why: rationale[stage] + "\nGoal · " + focus + "\nAudience · " + target };
 }
 
-export function customerKit(stage: SampleStage, audience = "", goal = "", description = "") {
-  const { startup, group, focus, task } = briefFor(stage, audience, goal, description);
+export function customerKit(stage: SampleStage, audience = "", goal = "", description = "", taskOverride = "") {
+  const { startup, group, focus, task } = briefFor(stage, audience, goal, description, taskOverride);
   const brief = [startup, "Audience · " + group, "Goal · " + focus, ""].join("\n");
   const sheets: Record<SampleStage, string[]> = {
     Idea: [
@@ -115,8 +117,8 @@ export function customerKit(stage: SampleStage, audience = "", goal = "", descri
       "Current alternative  ___", "Time or money per occurrence  ___", "Occurrences per month  ___",
       "Monthly cost avoided  ___   Currency  ___", "Who controls the budget?  ___", "",
       "Test one specific offer at one price.", "Ask what they would need to approve it.",
-      "Objection  ___   Agreed next step and date  ___", "Confirmed payment reference, only if received  ___",
-      "A stated preference is not revenue."
+      "Objection  ___   Agreed next step and date  ___", "Payment received?  Yes / No / Unknown",
+      "Count only payments you can verify."
     ],
   };
   return brief + "\n" + sheets[stage].join("\n");
@@ -155,7 +157,7 @@ const moves: Record<SampleStage, Record<Outcome, Move>> = {
     learned: ["Change one confusing instruction and observe a fresh attempt.", "A small change makes the observation testable."],
   },
   Growth: {
-    completed: ["Compare reached, started and finished counts. Repeat the largest drop-off test.", "The funnel reveals where to spend the next experiment."],
+    completed: ["Compare reached, started and finished counts. Test one change at the largest drop-off.", "The funnel reveals where to spend the next experiment."],
     partial: ["Trace one person’s path from introduction to first use.", "A partial funnel needs a reason for the drop-off."],
     blocked: ["Ask one community moderator which introduction format is allowed.", "Channel access must be resolved before testing conversion."],
     silence: ["Try three warm referrals with the same offer and time window.", "A different channel tests reach without changing the offer."],
@@ -174,5 +176,5 @@ const moves: Record<SampleStage, Record<Outcome, Move>> = {
 
 export function adapt(brief: Brief, outcome: Outcome) {
   const [next, reason] = moves[brief.stage][outcome];
-  return { next, reason, goal: brief.focus, audience: brief.group };
+  return { next, reason, goal: brief.focus, audience: brief.group, task: brief.task };
 }

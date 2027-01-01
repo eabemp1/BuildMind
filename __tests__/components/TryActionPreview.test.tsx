@@ -94,6 +94,10 @@ describe("local Reflexion demo", () => {
     expect(invoice.group).toBe("makers");
     expect(recommendation(invoice).action).toContain("prepare an invoice");
     expect(recommendation(briefFor("Launch","","","Inventory tool for shops")).action).toContain("restocking");
+    const decision = briefFor("Idea","","","BuildMind helps founders decide what to do next.");
+    expect(decision.group).toBe("founders");
+    expect(decision.task).toBe("decide what to do next");
+    expect(briefFor("Launch","","","A product for musicians","book a studio").task).toBe("book a studio");
     expect(briefFor("Idea","","","未知").group).toBe("one intended user");
     expect(limitField("a🥭",2)).toBe("a");
   });

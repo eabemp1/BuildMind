@@ -68,6 +68,11 @@ async function check(width, height, dark=false) {
     await goal.fill("Find out why shops abandon their first stock count");
     await page.locator("summary").first().click();
     await audience.fill("Independent shops");
+    await page.locator("#kit-task").fill("review stock levels");
+    await click("Show my action");
+    assert.ok((await draft.inputValue()).includes("review stock levels"));
+    await click("Edit context");
+    await page.locator("#kit-task").fill("");
     const journeyStart = requests.length;
     const actions = new Set();
     for(const [i,stage] of stages.entries()){
@@ -84,7 +89,8 @@ async function check(width, height, dark=false) {
       assert.ok(await bounded(page));
       const value=await draft.inputValue();
       assert.ok(value.includes("Duka")&&value.includes("Independent shops")&&value.includes("first stock count"));
-      assert.ok((await page.locator("#sample-action").textContent()).includes("check inventory"));
+      const action=await page.locator("#sample-action").textContent();
+      assert.ok(action.includes("check inventory") && !action.includes("inventory. without"));
       if(stage==="Launch"||stage==="Revenue") await shot(stage.toLowerCase());
       await click("Copy draft");
       await page.getByText(/Copied\. Paste/).waitFor();
@@ -103,6 +109,14 @@ async function check(width, height, dark=false) {
         }
       }
       await note.fill("PrivateNote44");
+      if(stage==="Launch"){
+        const report=page.waitForEvent("download");
+        await click("Save worksheet, note and next step");
+        const file=await report;
+        assert.equal(file.suggestedFilename(),"buildmind-launch-reflection.txt");
+        const saved=await readFile(await file.path(),"utf8");
+        assert.ok(saved.startsWith(value) && saved.includes("PrivateNote44") && saved.includes(await next.textContent()));
+      }
       await click("Edit context");
     }
     assert.equal(actions.size,30);
@@ -146,6 +160,8 @@ async function check(width, height, dark=false) {
     assert.ok(await draft.evaluate(el=>el===document.activeElement && el.selectionStart===0 && el.selectionEnd===el.value.length));
     await draft.fill("   ");
     assert.ok(await button("Copy draft").isDisabled() && await button("Save .txt").isDisabled());
+    const beforeReset=await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage,document.cookie,
+      [...document.links].map(a=>a.href)]));
     await click("Start over"); await click("Keep working");
     assert.equal(await draft.inputValue(),"   ");
     await click("Start over"); await click("Clear everything");
@@ -165,7 +181,7 @@ async function check(width, height, dark=false) {
     const funnel=events.filter(e=>e.step?.startsWith("action_preview_"));
     assert.deepEqual(funnel.map(e=>e.step),["action_preview_view","action_preview_copy","action_preview_signup_click"]);
     assert.ok(funnel.every(e=>e.vid===funnel[0].vid && e.source==="fixture" && e.campaign==="sample"));
-    const traffic=JSON.stringify(requests)+local;
+    const traffic=JSON.stringify(requests)+local+beforeReset;
     assert.ok(markers.every(m=>!traffic.includes(m)));
     assert.ok(!requests.some(r=>r.includes("/api/ai/")));
     assert.deepEqual(errors,[]);

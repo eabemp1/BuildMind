@@ -15,6 +15,7 @@ const SIGNUP = "/auth/login?tab=signup";
 
 export default function TryPage() {
   const [step, setStep] = useState(0);
+  const [taskOverride, setTaskOverride] = useState("");
   const [description, setDescription] = useState("");
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [notes, setNotes] = useState<Partial<Record<SampleStage, { context: string; text: string }>>>({});
@@ -34,11 +35,11 @@ export default function TryPage() {
   const signupClicked = useRef(false);
   const payload = STAGE_SAMPLES[stage];
   const kit = KIT[stage];
-  const brief = briefFor(stage, audience, goal, description);
+  const brief = briefFor(stage, audience, goal, description, taskOverride);
   const plan = recommendation(brief);
   const result = outcome ? adapt(brief, outcome) : null;
-  const template = customerKit(stage, audience, goal, description);
-  const contextKey = JSON.stringify([stage, brief.startup, brief.group, brief.focus]);
+  const template = customerKit(stage, audience, goal, description, taskOverride);
+  const contextKey = JSON.stringify([stage, brief.startup, brief.group, brief.focus, brief.task]);
   const entry = notes[stage];
   const note = entry?.context === contextKey ? entry.text : "";
   const edit = drafts[stage];
@@ -104,14 +105,19 @@ export default function TryPage() {
     resetCopy();
     let url: string | undefined;
     try {
-      url = URL.createObjectURL(new Blob([draft], { type: "text/plain;charset=utf-8" }));
+      const content = step === 2 && outcome && result
+        ? [draft, "", "Reflexion demo · Illustrative only", plan.action, "Selected result · " + outcomes[outcome],
+           ...(note.trim() ? ["Observation · " + note.trim()] : []), "Next action · " + result.next, "Why · " + result.reason].join("\n")
+        : draft;
+      url = URL.createObjectURL(new Blob([content], { type: "text/plain;charset=utf-8" }));
       const link = document.createElement("a");
-      link.download = "buildmind-" + stage.toLowerCase() + ".txt";
+      link.download = "buildmind-" + stage.toLowerCase() + (step === 2 ? "-reflection.txt" : ".txt");
       link.href = url;
       link.click();
       setCopyStatus("Text file requested.");
     } catch {
-      selectDraft("Download unavailable.");
+      if (step === 2) setCopyStatus("Download unavailable. Select the result and copy it manually.");
+      else selectDraft("Download unavailable.");
     } finally {
       if (url) {
         const href = url;
@@ -129,6 +135,7 @@ export default function TryPage() {
 
   function clearAll() {
     setDescription("");
+    setTaskOverride("");
     setAudience("");
     setGoal("");
     setNotes({});
@@ -172,7 +179,7 @@ export default function TryPage() {
                 <span>{i < step ? <Check size={15} aria-hidden /> : i + 1}</span>{label}
               </li>)}
             </ol>
-            {(step !== 0 || description || goal || audience || Object.keys(drafts).length > 0) && reset}
+            {(step !== 0 || description || goal || audience || taskOverride || Object.keys(drafts).length > 0) && reset}
           </div>
           {confirm === "all" && <div className={styles.alert} role="group" aria-label="Confirm reset">
             <strong>Clear all local inputs, edits and notes?</strong>
@@ -180,9 +187,9 @@ export default function TryPage() {
             <button type="button" onClick={clearAll}>Clear everything</button>
           </div>}
           <div className={styles.top}>
-            <p className={styles.kicker}>Interactive demo · No signup</p>
+            <p className={styles.kicker}>Reflexion demo · No signup</p>
             <h1 ref={heading} tabIndex={-1}>{["What should you do next?", "Your next move", "What happened?"][step]}</h1>
-            <p>This demo uses fixed rules, no live AI. Your inputs stay on this page.</p>
+            <p>Fixed rules, no live AI. Your inputs stay here until you leave or reset.</p>
           </div>
 
           {step === 0 && <div className={styles.grid}>
@@ -202,18 +209,20 @@ export default function TryPage() {
               <label htmlFor="kit-goal">Current goal <small>Optional</small></label>
               <input {...safe} type="text" id="kit-goal" maxLength={GOAL_LIMIT} value={goal} placeholder={kit.fallback}
                 onChange={e => { clearResult(); setGoal(limitField(e.target.value, GOAL_LIMIT)); }} />
-              <details open={!!audience || undefined}>
-                <summary>{audience ? "Audience · " + audience : "Specify an audience"}</summary>
-                <label className="sr-only" htmlFor="kit-audience">Audience</label>
-                <input {...safe} type="text" id="kit-audience" maxLength={AUDIENCE_LIMIT} value={audience} placeholder="e.g. independent shop owners"
+              <details open={!!(audience || taskOverride) || undefined}>
+                <summary>Refine the audience or task</summary>
+                <label htmlFor="kit-audience">Audience</label>
+                <input {...safe} type="text" id="kit-audience" maxLength={AUDIENCE_LIMIT} value={audience} placeholder={brief.sample ? "e.g. independent shop owners" : brief.group}
                   onChange={e => { clearResult(); setAudience(limitField(e.target.value, AUDIENCE_LIMIT)); }} />
+                <label htmlFor="kit-task">What should someone be able to do?</label>
+                <input {...safe} type="text" id="kit-task" maxLength={120} value={taskOverride} placeholder={brief.sample ? "e.g. check inventory" : brief.task}
+                  onChange={e => { clearResult(); setTaskOverride(limitField(e.target.value, 120)); }} />
               </details>
               <div className={styles.actions}>
                 <Button type="button" onClick={() => {
                   if (!description.trim()) { setInvalid(true); document.getElementById("kit-description")?.focus(); return; }
                   move(1);
                 }}>Show my action <ArrowRight size={16} aria-hidden /></Button>
-
               </div>
               {!brief.sample && <small>Start over to switch to the sample startup.</small>}
             </section>
@@ -225,7 +234,7 @@ export default function TryPage() {
                 <strong>{plan.action}</strong>
                 <p>{plan.why}</p>
               </div>
-              <p>You’ll get an editable <strong>{kit.title.toLowerCase()}</strong> and see how your result changes the next step.</p>
+              <p>Edit the <strong>{kit.title.toLowerCase()}</strong>, then see how your result changes the next step.</p>
             </aside>
           </div>}
 
@@ -238,6 +247,7 @@ export default function TryPage() {
               <p>{brief.startup}</p>
               <h2 id="sample-action">{plan.action}</h2>
               <div className={styles.callout}><strong>Why this action</strong><p>{plan.why}</p></div>
+              {!brief.sample && brief.task === "complete the main task" && <p>To make this more specific, choose Edit context and add the task under “Refine the audience or task”.</p>}
               {step === 1 ? <details><summary>What to record</summary><p>{payload.evidence}</p></details> :
                 <button type="button" className={styles.link} onClick={() => move(1)}><ArrowLeft size={16} aria-hidden /> Back to worksheet</button>}
             </section>
@@ -274,7 +284,7 @@ export default function TryPage() {
               <fieldset className={styles.outcomes}>
                 <legend>Choose a result to explore</legend>
                 {Object.entries(outcomes).map(([key, label]) => <button key={key} type="button" aria-pressed={outcome === key}
-                  onClick={() => setOutcome(key as Outcome)}>{label}</button>)}
+                  onClick={() => { resetCopy(); setOutcome(key as Outcome); }}>{label}</button>)}
               </fieldset>
               <div aria-live="polite">
                 {result && outcome && <div className={styles.next}>
@@ -282,17 +292,21 @@ export default function TryPage() {
                   <h2 id="adapted-action">{result.next}</h2>
                   <strong>Why it changed</strong>
                   <p>{result.reason}</p>
-                  <p>Keep testing “{result.goal}” with {result.audience}.</p>
-
+                  <p><strong>Goal</strong> · {result.goal}</p>
                 </div>}
               </div>
               <label htmlFor="observation">One observation <small>Optional</small></label>
               <textarea {...safe} id="observation" maxLength={NOTE_LIMIT} rows={2} value={note}
                 placeholder="What did you notice?" onChange={e => {
+                  resetCopy();
                   const text = limitField(e.target.value, NOTE_LIMIT);
                   setNotes(prev => ({ ...prev, [stage]: { context: contextKey, text } }));
                 }} />
-              <small>The selected result changes the example. Notes are private and aren’t analyzed.</small>
+              <small>Only your selection changes the suggestion. This demo doesn’t analyze your note.</small>
+              {result && <div className={styles.actions + " " + styles.export}>
+                <button type="button" onClick={download}><Download size={16} aria-hidden /> Save worksheet, note and next step</button>
+              </div>}
+              <p role="status" className={styles.status}>{copyStatus}</p>
             </section>}
           </div>}
           <footer className={styles.footer}>
