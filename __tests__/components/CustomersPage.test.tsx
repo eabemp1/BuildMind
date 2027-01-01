@@ -46,6 +46,7 @@ describe("Find customers page", () => {
 
   it("prioritizes the required audience/location and discovery action ahead of a collapsed optional website import", async () => {
     await act(async () => root.render(<CustomersPage />)); await flush();
+    expect(field(/^Product/).getAttribute("aria-label")).toBe("Product");
     const audience = field(/^Who are your customers/), country = field(/^Country/), city = field(/^City or area/);
     const action = Array.from(host.querySelectorAll("button")).find(b => b.textContent?.trim() === "Find my first customers")!;
     const disclosure = websiteDisclosure();
