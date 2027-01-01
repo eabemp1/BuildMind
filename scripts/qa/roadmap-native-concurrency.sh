@@ -92,3 +92,26 @@ assert sum(r["status"]=="resolved_other" for r in rows)==6
 PY_NATIVE
 test "$(sql -c "select count(*) from public.monthly_reckonings r join public.milestones m on m.id=r.milestone_id where (r.status='killed' and m.status='abandoned') or (r.status='revived' and m.status='in_progress')")" = 1
 echo "Monthly review: 12 competing decisions, one resolution, five replays, six incompatible choices held."
+
+# Goal reporting uses a revision receipt: concurrent clients cannot silently
+# count the same viewed state twice, nor overwrite a newer observation.
+sql -f "$root/supabase/migrations/20261030010000_project_goals.sql" >/dev/null
+sql -f "$root/supabase/migrations/20270101031200_project_goal_integrity.sql" >/dev/null
+sql -c "select public.mutate_owned_project_goal('aaaaaaaa-0000-4000-8000-000000000001','11111111-0000-4000-8000-000000000001',null,'set','Vision','Customer conversations',20,null)" >/dev/null
+revision="$(sql -c 'select updated_at::text from public.project_goals')"
+cat > "$scratch/progress.sql" <<'SQL'
+select public.mutate_owned_project_goal('aaaaaaaa-0000-4000-8000-000000000001','11111111-0000-4000-8000-000000000001',:'version'::timestamptz,'delta',null,null,null,1);
+SQL
+pids=()
+for i in {1..12}; do sql -v "version=$revision" -f "$scratch/progress.sql" >"$scratch/progress-$i" & pids+=("$!"); done
+for pid in "${pids[@]}"; do wait "$pid"; done
+python3 - "$scratch" <<'PY_NATIVE'
+import glob,json,sys
+rows=[json.load(open(f)) for f in glob.glob(sys.argv[1]+'/progress-*')]
+assert len(rows)==12 and sum(r["status"]=="saved" for r in rows)==1 and sum(r["status"]=="stale" for r in rows)==11
+PY_NATIVE
+test "$(sql -c 'select goal_current from public.project_goals')" = "1"
+revision="$(sql -c 'select updated_at::text from public.project_goals')"
+sql -v "version=$revision" -f "$scratch/progress.sql" >/dev/null
+test "$(sql -c 'select goal_current from public.project_goals')" = "2"
+echo "Goal progress: 12 concurrent changes to one revision, one applies; next deliberate change applies once."

@@ -24,7 +24,7 @@ function fakeAdmin(by: Record<string, Behaviour> = {}) {
           if (b.error) return { data: null, error: b.error, count: null };
           const all = b.rows ?? [];
           const page = all.slice(from, to + 1);
-          const data = state.columns === "*" ? page : page.map(row => Object.fromEntries(state.columns.split(",").map(key => [key, (row as Record<string, unknown>)[key]])));
+          const data = state.columns.startsWith("*,project_owner:") || state.columns === "*" ? page : page.map(row => Object.fromEntries(state.columns.split(",").map(key => [key, (row as Record<string, unknown>)[key]])));
           return { data, error: null, count: b.total ?? all.length };
         },
       };
@@ -50,10 +50,10 @@ describe("buildDataExport: user isolation", () => {
   it("scopes every query to the one user id, on the right owner column", async () => {
     const admin = fakeAdmin();
     await buildDataExport(admin, { id: "u-123", email: "a@b.c" });
-    expect(admin.calls).toHaveLength(EXPORT_CATEGORIES.length);
+    expect(admin.calls).toHaveLength(EXPORT_CATEGORIES.length + EXPORT_CATEGORIES.filter(x=>x.projectOwner).length);
     for (const c of admin.calls) {
       const cat = EXPORT_CATEGORIES.find((x) => x.table === c.table)!;
-      expect(c.col).toBe(cat.ownerCol);
+      expect(c.col===cat.ownerCol || (cat.projectOwner && c.col==="project_owner.user_id")).toBe(true);
       expect(c.val).toBe("u-123");
     }
   });
@@ -66,6 +66,16 @@ describe("buildDataExport: user isolation", () => {
     expect(out.tables.chatgpt_mcp_grants).toEqual([{ issuer: grant.issuer, client_id: grant.client_id, granted_at: grant.granted_at, revoked_at: null }]);
     expect(out.manifest.find(m => m.table === "chatgpt_mcp_grants")).toMatchObject({ status: "exported", group: "account" });
     expect(JSON.stringify(out)).not.toMatch(/forbidden-fixture|subject-1/);
+  });
+  it("exports monthly decisions and goals only after matching their parent project owner",async()=>{
+    const own={id:"review",user_id:"u",project_id:"p",status:"revived",project_owner:{user_id:"u"}};
+    const wrong={id:"poisoned",user_id:"u",project_id:"foreign",milestone_title_snapshot:"foreign private data",project_owner:{user_id:"other"}};
+    const admin=fakeAdmin({monthly_reckonings:{rows:[own]},project_goals:{rows:[wrong]}});
+    const out=await buildDataExport(admin,{id:"u"});
+    expect(out.tables.monthly_reckonings).toEqual([{id:"review",user_id:"u",project_id:"p",status:"revived"}]);
+    expect(out.manifest.find(m=>m.table==="project_goals")?.status).toBe("failed");
+    expect(JSON.stringify(out)).not.toContain("foreign private data");
+    for(const table of ["monthly_reckonings","project_goals"])expect(admin.calls).toContainEqual({table,col:"project_owner.user_id",val:"u"});
   });
   it("never reads credential tables", async () => {
     const admin = fakeAdmin();

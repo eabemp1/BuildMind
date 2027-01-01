@@ -1,10 +1,10 @@
 "use client";
-import { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { plainStage } from "@/lib/stages";
 import { paceForecast } from "@/lib/pace";
 
-type Goal = { vision: string; label: string; target: number; current: number; daysLeft: number; daysIn?: number };
-type Data = { goal: Goal | null; setup: boolean; stage: string; stages: string[] };
+type Goal = { vision: string; label: string; target: number; current: number; daysLeft: number; daysIn?: number; revision: string };
+type Data = { projectId: string; goal: Goal | null; setup: boolean; stage: string; stages: string[] };
 
 const card = { background: "var(--bm-bg2)", border: "1px solid var(--bm-border)", borderRadius: 14, padding: "14px 16px", marginBottom: 12 } as const;
 const eyebrow = { fontFamily: "'DM Mono', monospace", fontSize: 11, letterSpacing: "0.1em", color: "var(--bm-text3)" } as const;
@@ -13,29 +13,55 @@ const small = { background: "transparent", border: "1px solid var(--bm-border2)"
 
 /** Where the founder is on the way to their vision: stage route, one 90-day goal, and progress they log themselves. */
 export default function PathCard({ projectId }: { projectId?: string | null }) {
+  return projectId ? <ScopedPathCard key={projectId} projectId={projectId} /> : null;
+}
+function ScopedPathCard({projectId}:{projectId:string}) {
   const [data, setData] = useState<Data | null>(null);
   const [editing, setEditing] = useState(false);
   const [vision, setVision] = useState("");
   const [label, setLabel] = useState("");
   const [target, setTarget] = useState("");
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [needsRefresh, setNeedsRefresh] = useState(false);
+  const locked=useRef(false);
 
   useEffect(() => {
-    if (!projectId) return;
-    fetch(`/api/project/path?project_id=${projectId}`).then((r) => r.json()).then((b) => { if (b?.ok) setData(b); }).catch(() => {});
-  }, [projectId]);
+    let active=true;
+    fetch(`/api/project/path?project_id=${encodeURIComponent(projectId)}`).then(r=>r.ok?r.json():null)
+      .then(b=>{if(active&&b?.ok&&b.projectId===projectId)setData(b);}).catch(()=>{});
+    return ()=>{active=false;};
+  },[projectId]);
 
-  if (!projectId || !data || data.setup) return null;
+  if(!data||data.projectId!==projectId||data.setup)return null;
   const { goal, stage, stages } = data;
 
-  async function send(method: "PUT" | "PATCH", body: Record<string, unknown>) {
-    setError("");
-    try {
-      const r = await fetch("/api/project/path", { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_id: projectId, ...body }) });
-      const b = await r.json();
-      if (!r.ok || !b?.ok) { setError(b?.error ?? "Could not save. Try again."); return; }
-      setData((d) => (d ? { ...d, goal: b.goal } : d)); setEditing(false);
-    } catch { setError("Could not save. Try again."); }
+  async function refreshGoal(){
+    if(locked.current)return;
+    locked.current=true;setBusy(true);
+    try{
+      const res=await fetch(`/api/project/path?project_id=${encodeURIComponent(projectId)}`),b=await res.json();
+      if(!res.ok||!b?.ok||b.projectId!==projectId)throw Error("Refresh failed");
+      setData(b);setEditing(false);setNeedsRefresh(false);setError("");
+    }catch{setError("Couldn’t refresh the goal. Please try again.");}
+    finally{locked.current=false;setBusy(false);}
+  }
+
+  async function send(method:"PUT"|"PATCH",body:Record<string,unknown>){
+    if(locked.current||needsRefresh)return;
+    locked.current=true;setBusy(true);setError("");
+    try{
+      const r=await fetch("/api/project/path",{method,headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({project_id:projectId,expected_revision:goal?.revision??null,...body})});
+      const b=await r.json().catch(()=>null);
+      if(!r.ok||!b?.ok||b.projectId!==projectId||!b.goal||typeof b.goal.revision!=="string"){
+        setError(typeof b?.error==="string"?b.error:"Couldn’t confirm the change. Refresh the goal before retrying.");
+        if(r.status!==400||!b)setNeedsRefresh(true);
+        return;
+      }
+      setData(d=>d?{...d,goal:b.goal}:d);setEditing(false);
+    }catch{setError("Couldn’t confirm the change. Refresh the goal before retrying.");setNeedsRefresh(true);}
+    finally{locked.current=false;setBusy(false);}
   }
 
   if (!goal || editing) {
@@ -48,10 +74,11 @@ export default function PathCard({ projectId }: { projectId?: string | null }) {
           <input style={field} value={label} onChange={(e) => setLabel(e.target.value)} maxLength={60} placeholder="90-day goal, e.g. customer conversations" aria-label="90-day goal" />
           <input style={field} value={target} onChange={(e) => setTarget(e.target.value.replace(/\D/g, ""))} inputMode="numeric" placeholder="How many? e.g. 20" aria-label="Target number" />
         </div>
-        {error && <p style={{ fontSize: 12, color: "var(--bm-red, #c0392b)", margin: "8px 0 0" }}>{error}</p>}
+        {error && <p role="alert" style={{ fontSize: 12, color: "var(--bm-red, #c0392b)", margin: "8px 0 0" }}>{error}</p>}
+        {needsRefresh&&<button type="button" style={small} disabled={busy} onClick={refreshGoal}>Refresh goal</button>}
         <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-          <button type="button" style={{ ...small, background: "var(--bm-accent)", borderColor: "var(--bm-accent)", color: "#09090A", fontWeight: 600 }} onClick={() => send("PUT", { vision, label, target: Number(target) })}>Save goal</button>
-          {goal && <button type="button" style={small} onClick={() => setEditing(false)}>Cancel</button>}
+          <button type="button" style={{ ...small, background: "var(--bm-accent)", borderColor: "var(--bm-accent)", color: "#09090A", fontWeight: 600 }} disabled={busy||needsRefresh} onClick={() => send("PUT", { vision, label, target: Number(target) })}>Save goal</button>
+          {goal && <button type="button" style={small} disabled={busy} onClick={() => setEditing(false)}>Cancel</button>}
         </div>
       </div>
     );
@@ -85,12 +112,13 @@ export default function PathCard({ projectId }: { projectId?: string | null }) {
             return p ? ` · at this pace: about ${p.projected} by the deadline (${p.onTrack ? "on track" : "behind"})` : "";
           })()}</span>
           <span style={{ display: "flex", gap: 6 }}>
-            <button type="button" style={small} aria-label="Remove one" onClick={() => send("PATCH", { delta: -1 })}>−1</button>
-            <button type="button" style={{ ...small, background: "var(--bm-accent)", borderColor: "var(--bm-accent)", color: "#09090A", fontWeight: 600 }} aria-label="Add one" onClick={() => send("PATCH", { delta: 1 })}>+1</button>
-            <button type="button" style={small} onClick={() => { setVision(goal.vision); setLabel(goal.label); setTarget(String(goal.target)); setEditing(true); }}>Edit</button>
+            <button type="button" style={small} aria-label="Remove one" disabled={busy||needsRefresh} onClick={() => send("PATCH", { delta: -1 })}>−1</button>
+            <button type="button" style={{ ...small, background: "var(--bm-accent)", borderColor: "var(--bm-accent)", color: "#09090A", fontWeight: 600 }} aria-label="Add one" disabled={busy||needsRefresh} onClick={() => send("PATCH", { delta: 1 })}>+1</button>
+            <button type="button" style={small} disabled={busy||needsRefresh} onClick={() => { setVision(goal.vision); setLabel(goal.label); setTarget(String(goal.target)); setEditing(true); }}>Edit</button>
           </span>
         </div>
-        {error && <p style={{ fontSize: 12, color: "var(--bm-red, #c0392b)", margin: "8px 0 0" }}>{error}</p>}
+        {error && <p role="alert" style={{ fontSize: 12, color: "var(--bm-red, #c0392b)", margin: "8px 0 0" }}>{error}</p>}
+        {needsRefresh&&<button type="button" style={small} disabled={busy} onClick={refreshGoal}>Refresh goal</button>}
       </div>
     </div>
   );

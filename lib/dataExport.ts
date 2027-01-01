@@ -28,6 +28,8 @@ export interface ExportCategory {
   orderBy?: string;
   /** Explicit minimal projection for server-side connection records. */
   columns?: string;
+  /** Require the parent project to have the same verified owner as the row. */
+  projectOwner?: boolean;
   /** True when the rows contain other people's data (for example emails typed into a signup page). */
   thirdParty?: boolean;
   /** True when the content is model-generated interpretation rather than something the founder recorded. */
@@ -44,7 +46,8 @@ export const EXPORT_CATEGORIES: ReadonlyArray<ExportCategory> = [
   { table: "tasks", ownerCol: "user_id", group: "work", label: "Tasks", orderBy: "created_at" },
   { table: "conversation_people", ownerCol: "user_id", group: "work", label: "Customer conversations (people and notes)", orderBy: "created_at", aiGenerated: false },
   { table: "offer_pages", ownerCol: "user_id", group: "work", label: "Offer pages (text, link and counts)", orderBy: "created_at" },
-  { table: "project_goals", ownerCol: "user_id", group: "work", label: "Goals and targets", orderBy: "created_at", aiGenerated: false },
+  { table: "project_goals", ownerCol: "user_id", group: "work", label: "Goals and targets", orderBy: "created_at", aiGenerated: false, projectOwner: true },
+  { table: "monthly_reckonings", ownerCol: "user_id", group: "work", label: "Monthly goal review decisions", orderBy: "created_at", projectOwner: true },
   { table: "project_stage_evidence", ownerCol: "user_id", group: "work", label: "Stage evidence (proof attached to stage moves)", orderBy: "created_at" },
   { table: "break_runs", ownerCol: "user_id", group: "work", label: "Break My Startup history (past stress tests)", orderBy: "created_at", aiGenerated: true },
   { table: "demand_runs", ownerCol: "user_id", group: "work", label: "Demand checks you ran", orderBy: "created_at" },
@@ -217,7 +220,9 @@ async function readAll(admin: SupabaseClient, cat: ExportCategory, userId: strin
   let order = cat.orderBy;
   for (let from = 0; from < MAX_ROWS_PER_TABLE; from += PAGE_SIZE) {
     const run = (ord?: string) => {
-      let q = admin.from(cat.table).select(cat.columns ?? "*", { count: "exact" }).eq(cat.ownerCol, userId);
+      const columns = cat.projectOwner ? (cat.columns ?? "*") + ",project_owner:projects!inner(user_id)" : cat.columns ?? "*";
+      let q = admin.from(cat.table).select(columns, { count: "exact" }).eq(cat.ownerCol, userId);
+      if(cat.projectOwner)q=q.eq("project_owner.user_id",userId);
       if (ord) q = q.order(ord, { ascending: false });
       return q.range(from, from + PAGE_SIZE - 1);
     };
@@ -227,7 +232,17 @@ async function readAll(admin: SupabaseClient, cat: ExportCategory, userId: strin
     if (res.error) return { rows, total, error: res.error };
     if (typeof res.count === "number") total = res.count;
     const page = (res.data ?? []) as unknown[];
-    rows.push(...page);
+    if(cat.projectOwner){
+      // A legacy inconsistent row must not cross the parent boundary even if
+      // the service query returns an unexpected embedded shape.
+      for(const raw of page){
+        const record=raw as Record<string,unknown>;
+        const parent=record?.project_owner as Record<string,unknown>|undefined;
+        if(record?.[cat.ownerCol]!==userId||!parent||parent.user_id!==userId)
+          return {rows:[],total:null,error:{code:"PROJECT_OWNER_UNVERIFIED"}};
+      }
+      for(const raw of page){const {project_owner:_parent,...record}=raw as Record<string,unknown>;rows.push(record);}
+    }else rows.push(...page);
     if (page.length < PAGE_SIZE) break;
   }
   return { rows, total, error: null };
