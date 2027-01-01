@@ -55,7 +55,9 @@ try {
  await cold.goto(app+"/auth/login",{waitUntil:"domcontentloaded",timeout:60000});
  if(await cold.locator("form").count()){
   assert.equal(await cold.locator("form").getAttribute("method"),"post");
-  assert.ok(await cold.locator("form fieldset").isDisabled());
+  assert.ok(await cold.locator("form fieldset").evaluate(el=>el.disabled===true));
+  assert.ok(await cold.getByLabel(/^Email$/i).evaluate(el=>el.matches(":disabled")));
+  assert.ok(await cold.getByLabel(/^Password$/i).evaluate(el=>el.matches(":disabled")));
   assert.ok(await cold.locator("form button[type=submit]").isDisabled());
  }
  const google=cold.getByRole("button",{name:"Continue with Google"});
