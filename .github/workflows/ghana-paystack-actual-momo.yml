@@ -1,4 +1,4 @@
-name: Ghana Paystack actual MoMo Test Mode (isolated)
+name: Ghana Paystack signed webhook diagnostic only (isolated)
 on:
   push:
     branches: [test/ghana-paystack-actual-20270101]
@@ -13,7 +13,7 @@ jobs:
     if: github.repository == 'eabemp1/BuildMind' && github.run_attempt == '1'
     environment: ghana-paystack-actual-20270101
     runs-on: ubuntu-24.04
-    timeout-minutes: 27
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
@@ -22,7 +22,7 @@ jobs:
       - name: Offline guard tests and exact curated schema
         run: |
           npm ci
-          node --test scripts/qa/ghana-provider-{preflight,adapter,session,fixture-binding,legacy}.test.mjs scripts/qa/ghana-local-schema.test.mjs
+          node --test scripts/qa/ghana-provider-{preflight,adapter,session,fixture-binding,legacy,loopback}.test.mjs scripts/qa/ghana-local-schema.test.mjs
           node scripts/qa/ghana-local-schema.mjs --check
       - name: Prepare fresh native Auth stack and pinned tunnel binary without merchant credentials
         shell: bash
@@ -57,7 +57,7 @@ jobs:
           test ! -e supabase/.temp/project-ref
           test ! -e "$scratch/supabase-home/access-token"
           # Do not launch native listeners until the next same-shell fixture step.
-      - name: Start isolated native app, signed Test webhook and one-time fake checkout
+      - name: Run isolated paused app and signed Test webhook diagnostic
         shell: bash
         env:
           BM_PAYSTACK_TEST_APPROVED: ${{ vars.BM_PAYSTACK_TEST_APPROVED }}
@@ -65,6 +65,7 @@ jobs:
           BM_CONFIRMATION: GHANA TEST ONLY NO REAL MONEY
           BM_EXPECTED_ENDPOINTS_SHA256: 4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945
           BM_INSTRUMENT: momo
+          BM_DIAGNOSTIC_ONLY: '1'
           PAYSTACK_TEST_KEY: ${{ secrets.PAYSTACK_TEST_KEY }}
         run: |
           set -euo pipefail
@@ -84,30 +85,20 @@ jobs:
           if [ -z "$psql_bin" ]; then psql_bin="$(find "$scratch/supabase-home" -type f -name psql -perm -u+x -print -quit)"; fi
           test -n "$psql_bin" && test -x "$psql_bin"
           cd "$root"
+          # Run synchronously: no checkout, artifact, receipt, or admitted app.
           node scripts/qa/ghana-provider-actual.mjs "$BM_SCRATCH" "$psql_bin" > "$BM_SCRATCH/actual.log" 2>&1 &
-          echo "$!" > "$BM_SCRATCH/session.pid"
-          for ((i=0;i<600;i++)); do
-            if test -s "$BM_SCRATCH/handoff.enc"; then echo "Encrypted fake checkout prepared; no public plaintext URL"; exit 0; fi
-            if test -s "$BM_SCRATCH/result.json"; then cat "$BM_SCRATCH/result.json"; exit 1; fi
+          pid="$!"
+          echo "$pid" > "$BM_SCRATCH/session.pid"
+          for ((i=0;i<720;i++)); do
+            if test -s "$BM_SCRATCH/result.json"; then
+              cat "$BM_SCRATCH/result.json"
+              wait "$pid" || true
+              node -e 'const r=require(process.argv[1]);if(!r.diagnosticOnly||!r.success)process.exit(1)' "$BM_SCRATCH/result.json"
+              exit 0
+            fi
             sleep 1
           done
-          echo "No checkout file within bounded time"; exit 1
-      - name: Deliver encrypted fake checkout handoff (never plaintext)
-        uses: actions/upload-artifact@v4
-        with:
-          name: ghana-momo-qa-encrypted-handoff
-          path: ${{ env.BM_SCRATCH }}/handoff.enc
-          if-no-files-found: error
-          retention-days: 1
-      - name: Wait for signed receipt and compare canonical free entitlement
-        shell: bash
-        run: |
-          set -euo pipefail
-          for ((i=0;i<550;i++)); do
-            if test -s "$BM_SCRATCH/result.json"; then cat "$BM_SCRATCH/result.json"; node -e 'const r=require(process.argv[1]);if(!r.success)process.exit(1)' "$BM_SCRATCH/result.json"; exit 0; fi
-            sleep 1
-          done
-          echo "No complete provider proof"; exit 1
+          echo "Diagnostic result not obtained within bounded time"; exit 1
       - name: Destroy the exact ephemeral stack and sanitize files
         if: always()
         shell: bash
@@ -127,7 +118,7 @@ jobs:
             fi
             if test -s "$BM_SCRATCH/result.json"; then cat "$BM_SCRATCH/result.json"; fi
             # Print only safe phase markers on failure; never raw runtime log.
-            grep -E '^Ghana Test-only phase: (start|native-schema|native-schema-ready|native-rest-ready|native-auth-ready|build|paused-app-ready|signed-ping-passed|admitted-app-ready|awaiting-hosted-test-payment|signed-receipt-recorded|complete|held)$' "$BM_SCRATCH/actual.log" || true
+            grep -E '^Ghana Test-only phase: (start|native-schema|native-schema-ready|native-rest-ready|native-auth-ready|build|paused-app-ready|signed-ping-passed|complete|held)$' "$BM_SCRATCH/actual.log" || true
             # Emit only a classification, not raw SQL or error text.
             if grep -qi "connection refused" "$BM_SCRATCH/actual.log"; then echo "Diagnostic: native database connection refused"; elif grep -q "QA schema blocked: Missing explicit" "$BM_SCRATCH/actual.log"; then echo "Diagnostic: fixture acknowledgement absent"; elif grep -q "QA schema blocked: Requires exact loopback" "$BM_SCRATCH/actual.log"; then echo "Diagnostic: local database parameters rejected"; elif grep -q "QA schema blocked: Absolute local psql" "$BM_SCRATCH/actual.log"; then echo "Diagnostic: local psql binary rejected"; elif grep -q "Local SQL error:" "$BM_SCRATCH/actual.log"; then echo "Diagnostic: native SQL assertion failed"; elif grep -q "Fresh real local Auth billing schema and ACL validation passed" "$BM_SCRATCH/actual.log"; then echo "Diagnostic: native schema passed"; fi
             rm -f "$BM_SCRATCH/start.json" "$BM_SCRATCH/start.stderr" "$BM_SCRATCH/handoff.enc" "$BM_SCRATCH/actual.log"
