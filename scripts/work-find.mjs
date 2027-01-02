@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { chromium } from "@playwright/test";
 import assert from "node:assert/strict";
 
@@ -65,7 +66,7 @@ async function check(width, height) {
         return route.fulfill({json:reply === "incomplete" ? {} : {ok:true}});
       }
       if (key === id(2)) return route.fulfill({json:{ok:true,item:{
-        ...items[2], inputs:{}, edits:{}, note:null,
+        ...items[2], inputs:{who:"private-brief-marker"}, edits:{}, note:null,
         payload:{title:"Pilot invitation",summary:"Ask one shop owner to try a booking reminder.",
           variants:[{id:"v1",label:"Short",text:"Could we try this on Friday?"},{id:"v2",label:"Follow-up",text:"Does next week work?"}],
           needs:[], sections:[]}
@@ -163,6 +164,31 @@ async function check(width, height) {
     await button("Retry save").waitFor();
     assert.equal(await draft.inputValue(),updated);
     assert.equal(writes.length,1);
+    // Exercise a same-tab client route without navigating the fixture.
+    // The listener on the link models a router ignoring prevented clicks.
+    const followLink = (props = {}) => page.evaluate(props => {
+      const a = document.createElement("a");
+      a.href = props.href ?? "/work/conversations";
+      if (props.target) a.target = props.target;
+      if (props.download) a.download = "draft.txt";
+      a.innerHTML = "<span>Conversations</span>";
+      document.body.appendChild(a);
+      let handled = false;
+      a.addEventListener("click",event => { handled = !event.defaultPrevented; event.preventDefault(); });
+      a.firstChild.dispatchEvent(new MouseEvent("click",{bubbles:true,cancelable:true,ctrlKey:!!props.ctrlKey}));
+      a.remove();
+      return handled;
+    }, props);
+    let guarded = false;
+    page.once("dialog",async dialog => {
+      guarded = dialog.message().includes("Unconfirmed changes");
+      await dialog.dismiss();
+    });
+    assert.equal(await followLink(),false);
+    assert.ok(guarded);
+    for (const props of [{ctrlKey:true},{target:"_blank"},{href:"#work-save-failed"},{download:true}])
+      assert.equal(await followLink(props),true);
+    assert.equal(await draft.inputValue(),updated);
     await button("Retry save").evaluate(el=>el.scrollIntoView({block:"center"}));
     await shot("recover");
     await button("Back").first().click();
@@ -195,9 +221,24 @@ async function check(width, height) {
     await note.blur();
     await button("Retry save").waitFor();
     assert.equal(await note.inputValue(),"One shop agreed to try it on Friday.");
+    const beforeBackup = writes.length;
+    await button("Review save options").click();
+    assert.equal(await page.evaluate(()=>document.activeElement?.id),"work-save-failed");
+    const downloading = page.waitForEvent("download");
+    await button("Download backup").click();
+    const local = await downloading;
+    assert.equal(local.suggestedFilename(),"pilot-invitation-backup.txt");
+    const savedText = await readFile(await local.path(),"utf8");
+    assert.equal(savedText,["Pilot invitation","Short\n"+updated,"Follow-up\n"+latest,"What happened?\nOne shop agreed to try it on Friday."].join("\n\n"));
+    assert.equal(writes.length,beforeBackup);
+    assert.equal(await note.inputValue(),"One shop agreed to try it on Friday.");
+    await button("Retry save").evaluate(el=>el.scrollIntoView({block:"center"}));
+    await shot("backup");
     outcome="ok";
     await button("Retry save").click();
     await page.getByText("Saved",{exact:true}).first().waitFor();
+    assert.equal(await followLink(),true);
+    console.log("PASS",width,"link cancel, modifiers, save options focus, exact offline export, clean navigation");
     assert.deepEqual(writes.at(-1), {id:id(2),note:"One shop agreed to try it on Friday."});
     await note.evaluate(el=>el.scrollIntoView({block:"center"}));
     await shot("confirmed");
