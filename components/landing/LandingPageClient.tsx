@@ -6,7 +6,7 @@ import {
   Target, Zap, Flame, LayoutDashboard, Globe,
   ArrowRight, Play, AlertTriangle, Shield,
   AlertCircle, X, Brain, ChevronRight, Sparkles,
-  Clock, TrendingUp, Activity,
+  Clock, TrendingUp, Activity, Sun, Moon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -256,7 +256,7 @@ function track(step: string) {
 export default function LandingPageClient() {
   const [demoOpen, setDemoOpen] = useState(false);
   useEffect(() => { track("landing_view"); }, []);
-  const {toggle}=useTheme();
+  const {theme,toggle}=useTheme();
   return (
     <div className="bm-landing-skin bm-studio min-h-screen">
       <header className="shell nav">
@@ -265,7 +265,10 @@ export default function LandingPageClient() {
         <div className="nav-tail">
           <Link href="/auth/login">Log in</Link>
           <Link href="/auth/login?tab=signup" className="start" onClick={()=>track("landing_cta_click")}>Start free</Link>
-          <button type="button" className="switch" onClick={toggle} aria-label="Toggle light or dark theme">Theme</button>
+          <button type="button" className="switch" onClick={toggle} aria-label="Dark theme" aria-pressed={theme==="dark"} title={theme==="dark"?"Switch to light theme":"Switch to dark theme"}>
+            <Sun className="theme-sun" size={19} strokeWidth={1.75} aria-hidden="true" focusable="false" />
+            <Moon className="theme-moon" size={19} strokeWidth={1.75} aria-hidden="true" focusable="false" />
+          </button>
         </div>
       </header>
       <main>
