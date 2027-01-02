@@ -41,7 +41,7 @@ export function NewFoundersCard() {
           </div>
           {f.status && <div style={{ fontSize: 11, fontWeight: 600, color: f.status.level === "risk" ? C.red : f.status.level === "watch" ? C.amber : C.t3 }}>{f.status.text} · Today log on {f.activeDays ?? 0} day{f.activeDays === 1 ? "" : "s"}</div>}
           <div style={{ fontSize: 11, color: f.saidWhoFor ? C.t3 : C.amber, marginBottom: 4 }}>
-            {f.saidWhoFor ? "Target audience recorded" : "No target audience recorded"} · {f.recordedCompleted} distinct task titles with a completed outcome recorded
+            {f.saidWhoFor ? "Target audience recorded" : "No target audience recorded"} · {f.recordedCompleted} distinct task title{f.recordedCompleted === 1 ? "" : "s"} with a completed outcome recorded
           </div>
           {f.tasks.length === 0 && <div style={{ fontSize: 11, color: C.t3 }}>No project-scoped Today task recorded.</div>}
           {f.tasks.map((t, i) => (
