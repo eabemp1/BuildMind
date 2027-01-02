@@ -28,7 +28,7 @@ it("renders all landing sections without hidden entry animations or duplicated l
   expect(timeline.textContent).toContain("Example startup context");
   expect(timeline.textContent).toContain("Do they actually miss bookings?");
   expect(timeline.querySelector("img")).toBeNull();
-  expect([...doc.querySelectorAll("[data-landing-device]")].map(el=>el.getAttribute("data-landing-device"))).toEqual(["today","work"]);
+  expect([...doc.querySelectorAll("[data-landing-device]")].map(el=>el.getAttribute("data-landing-device"))).toEqual(["today","reflect","work"]);
   expect(doc.querySelector('[data-native-product="today"] h2')?.textContent).toContain("Interview three independent café owners.");
   expect(doc.querySelector('#work [data-native-product="work"]')).toBeTruthy();
   expect(doc.querySelector('#work [data-story-note]')?.textContent).toContain("Ask about the last booking.");

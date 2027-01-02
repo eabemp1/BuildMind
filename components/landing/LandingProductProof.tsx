@@ -12,7 +12,7 @@ const DESCRIPTIONS: Record<Scene, string> = {
 // A visual story, not a second app: the screen is drawn in native HTML so it
 // remains crisp, theme-aware and readable. Only the decoration and scene
 // layers move; the surrounding page and real controls remain stationary.
-function ScreenMotion({ scene, children, note, className = "" }: { scene: Scene; children: ReactNode; note?: ReactNode; className?: string }) {
+function ScreenMotion({ scene, children, note, companion, className = "" }: { scene: Scene; children: ReactNode; note?: ReactNode; companion?: ReactNode; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = ref.current;
@@ -20,6 +20,7 @@ function ScreenMotion({ scene, children, note, className = "" }: { scene: Scene;
     const layer = el.querySelector<HTMLElement>("[data-product-layer]");
     const signal = el.querySelector<HTMLElement>("[data-story-orbit]");
     const evidence = el.querySelector<HTMLElement>("[data-story-note]");
+    const phone = el.querySelector<HTMLElement>("[data-hero-phone]");
     if (!layer) return;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
     let frame = 0;
@@ -29,7 +30,7 @@ function ScreenMotion({ scene, children, note, className = "" }: { scene: Scene;
     const paint = () => {
       frame = 0;
       if (reduced.matches) return;
-      const rect = el.getBoundingClientRect(), vh = window.innerHeight;
+      const rect = (scene === "today" ? layer.parentElement ?? el : el).getBoundingClientRect(), vh = window.innerHeight;
       const distance = Math.max(-1, Math.min(1, (rect.top + rect.height / 2 - vh / 2) / Math.max(1, (vh + rect.height) / 2)));
       const mobile = window.innerWidth < 640;
       const entering = distance >= 0, sign = entering ? 1 : -1;
@@ -52,7 +53,12 @@ function ScreenMotion({ scene, children, note, className = "" }: { scene: Scene;
       put(layer, "--product-scale", 1 - amount * values.scale);
       // Only the tiny decorative decision signal makes a full turn.
       put(signal, "--story-turn", Math.max(0, Math.min(1, window.scrollY / (mobile ? 360 : 420))) * 360, "deg");
-      put(signal, "--story-orbit-shift", distance * (mobile ? 24 : 52), "px");
+      put(signal, "--story-orbit-shift", distance * (mobile ? 14 : 38), "px");
+      // The two physical hero devices move apart in depth as the reader scrolls.
+      // Keep the phone within its reserved scene space and never cover the task.
+      const drift = Math.max(0, Math.min(1, window.scrollY / (mobile ? 500 : 550)));
+      put(phone, "--hero-phone-y", drift * (mobile ? 20 : 36), "px");
+      put(phone, "--hero-phone-turn", drift * -5, "deg");
       put(evidence, "--note-x", amount * sign * (mobile ? 7 : scene === "reflect" ? 31 : 24), "px");
       put(evidence, "--note-y", amount * sign * (mobile ? 17 : scene === "reflect" ? 36 : 48), "px");
       put(evidence, "--note-opacity", 1 - amount * .25);
@@ -83,6 +89,7 @@ function ScreenMotion({ scene, children, note, className = "" }: { scene: Scene;
       for (const key of ["--product-y","--product-x","--product-pitch","--product-depth","--product-tilt","--product-opacity","--product-scale"]) layer.style.removeProperty(key);
       for (const key of ["--story-turn","--story-orbit-shift"]) signal?.style.removeProperty(key);
       for (const key of ["--note-x","--note-y","--note-opacity"]) evidence?.style.removeProperty(key);
+      for (const key of ["--hero-phone-y","--hero-phone-turn"]) phone?.style.removeProperty(key);
       if (reduced.matches) return;
       if (typeof IntersectionObserver === "undefined") { startListening(); return; }
       observer = new IntersectionObserver(entries => {
@@ -117,6 +124,7 @@ function ScreenMotion({ scene, children, note, className = "" }: { scene: Scene;
       ) : <div className="bm-story-trail" aria-hidden="true"><span/><span/><span/></div>}
       <div data-product-layer="">{children}</div>
       </div>
+      {companion && <div data-hero-phone="" className="bm-hero-phone">{companion}</div>}
       {note && <div data-story-note="" className="bm-story-note">{note}</div>}
     </div>
   );
@@ -171,7 +179,7 @@ export function ScreenPreviewButton({ scene }: { scene: Scene }) {
 
 /** Native, read-only illustration of actual feature concepts. It is not the
  * pixel-exact app and its visible fields never pretend to be clickable. */
-function NativeDevice({ scene, children }: { scene: Scene; children: ReactNode }) {
+function NativeDevice({ scene, children, sidebar = false }: { scene: Scene; children: ReactNode; sidebar?: boolean }) {
   return (
     <div data-landing-device={scene} data-native-product={scene} className={`bm-native-device bm-native-device-${scene}`}>
       <div className="bm-native-shell">
@@ -180,7 +188,7 @@ function NativeDevice({ scene, children }: { scene: Scene; children: ReactNode }
           <span className="bm-native-brand">BuildMind <span aria-hidden="true">/</span> {scene === "today" ? "Today" : scene === "work" ? "Work" : "Reflect"}</span>
           <span className="bm-native-sample">Example</span>
         </div>
-        <div className="bm-native-body">{children}</div>
+        {sidebar ? <div className="bm-native-workspace"><aside className="bm-native-sidebar" aria-hidden="true"><p>Café booking tool</p><span className="bm-sidebar-current">Today</span><span>Work</span><span>Progress</span><span>Projects</span><span>AI Coach</span></aside><div className="bm-native-body">{children}</div></div> : <div className="bm-native-body">{children}</div>}
       </div>
       {scene !== "reflect" && <div className="bm-native-laptop-base" aria-hidden="true"><span/></div>}
     </div>
@@ -239,13 +247,26 @@ export function ProductScreen({ scene, className = "", variant = "feature" }: { 
 
 export default function LandingProductProof() {
   return (
-    <figure aria-labelledby="landing-proof-title" className="bm-hero-proof m-0 min-w-0 px-3 pb-3 pt-3 sm:px-5 sm:pb-5 sm:pt-5">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-1 px-1 sm:mb-4">
-        <p className="m-0 flex items-center gap-2 text-xs font-semibold text-[var(--bm-text)]"><span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--bm-accent)]" /> TODAY</p>
+    <figure aria-labelledby="landing-proof-title" className="bm-hero-proof m-0 min-w-0">
+      <div className="bm-proof-heading">
+        <p className="m-0 flex items-center gap-2 text-xs font-semibold text-[var(--bm-text)]"><span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--bm-accent)]" /> TODAY → REFLECT</p>
         <span className="text-[11px] font-medium uppercase tracking-wide text-[var(--bm-text2)]">Illustrative sample</span>
       </div>
-      <ScreenMotion scene="today">
-        <NativeDevice scene="today">
+      <ScreenMotion scene="today" companion={
+        <NativeDevice scene="reflect">
+          <p className="bm-ui-kicker">Example reflection</p>
+          <p className="bm-ui-title">What actually happened?</p>
+          <div className="bm-ui-outcomes" aria-label="Illustrative outcome choices">
+            <div><span aria-hidden="true">✓</span> Nailed it</div>
+            <div><span aria-hidden="true">◐</span> Partly done</div>
+            <div><span aria-hidden="true">×</span> Got blocked</div>
+            <div className="bm-ui-outcome-selected"><span aria-hidden="true">✦</span> Learned something</div>
+          </div>
+          <p className="bm-ui-receipt">An owner kept a paper booking log.</p>
+          <p className="bm-hero-illustration-label">Fictional observation</p>
+        </NativeDevice>
+      }>
+        <NativeDevice scene="today" sidebar>
           <p className="bm-ui-kicker">Recommended today <span>Validation</span></p>
           <h2 id="landing-proof-title" className="bm-ui-title bm-ui-today-title">Interview three independent café owners.</h2>
           <p className="bm-ui-subtitle">Confirm real behavior, not just interest.</p>
@@ -256,8 +277,10 @@ export default function LandingProductProof() {
           <div className="bm-ui-meta"><span><span aria-hidden="true">◷</span> 25 min focus</span><span><span aria-hidden="true">↳</span> Record what happened</span></div>
         </NativeDevice>
       </ScreenMotion>
-      <figcaption className="mt-3 px-1 text-sm leading-relaxed text-[var(--bm-text2)]">Sample project, not a live workspace. Product illustration based on the actual screen.</figcaption>
-      <ScreenPreviewButton scene="today" />
+      <div className="bm-proof-footer">
+        <figcaption className="text-sm leading-relaxed text-[var(--bm-text2)]">Sample project, not a live workspace. Product illustration based on the actual screen.</figcaption>
+        <ScreenPreviewButton scene="today" />
+      </div>
     </figure>
   );
 }

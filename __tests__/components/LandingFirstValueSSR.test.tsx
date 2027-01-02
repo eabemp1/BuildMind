@@ -24,8 +24,8 @@ it("renders the problem, result, both first-value entries and readable native pr
       expect(ancestor.getAttribute("style") ?? "").not.toMatch(/(?:^|;)\s*(?:visibility:\s*hidden|display:\s*none)(?:;|$)/);
     }
   }
-  expect(heading?.textContent).toContain("Stuck on your startup?");
-  expect(heading?.textContent).toContain("Get one clear task.");
+  expect(heading?.textContent).toContain("Less noise.");
+  expect(heading?.textContent).toContain("One clear next move.");
   expect(preview?.textContent).toContain("Try interactive demo");
   expect(preview?.querySelector("button")).toBeNull();
   expect(signup?.querySelector("button")).toBeNull();
@@ -34,6 +34,8 @@ it("renders the problem, result, both first-value entries and readable native pr
   expect(action?.textContent).toContain("Interview three independent café owners.");
   expect(proof?.textContent).toContain("Confirm real behavior, not just interest.");
   expect(proof?.querySelector('[data-native-product="today"]')).toBeTruthy();
+  expect(proof?.querySelector('[data-hero-phone] [data-native-product="reflect"]')).toBeTruthy();
+  expect(proof?.textContent).toContain("Fictional observation");
   expect(proof?.textContent).toContain("Ask one owner how they handled their last booking.");
   expect(proof?.querySelectorAll("img")).toHaveLength(0);
   expect(proof?.querySelector("[data-native-product] button, [data-native-product] input")).toBeNull();

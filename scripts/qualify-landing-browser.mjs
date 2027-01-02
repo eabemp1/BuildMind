@@ -70,6 +70,8 @@ async function visit({ width, height, dark, javascript = true, exercise = false 
     assert.equal(await sample.locator("a, input, [role=button]").count(),0);
     assert.equal(await sample.getByRole("button",{name:"View actual Today screen"}).count(),1);
     assert.equal(await sample.locator('[data-native-product="today"]').count(),1);
+    assert.equal(await sample.locator('[data-hero-phone] [data-native-product="reflect"]').count(),1);
+    assert.ok(await sample.getByText("Fictional observation",{exact:true}).isVisible());
     assert.ok(await sample.getByText("Ask one owner how they handled their last booking.",{exact:true}).isVisible());
     assert.equal(await sample.locator("img").count(),0,"native illustration is not a pasted screenshot");
     assert.equal(await sample.locator("[data-native-product] button, [data-native-product] input, [data-native-product] a").count(),0,"no simulated clickable app controls");
@@ -102,6 +104,9 @@ async function visit({ width, height, dark, javascript = true, exercise = false 
       const fbg=getComputedStyle(figure).backgroundColor,pbg=getComputedStyle(panel).backgroundColor;
       const pb=pixel(fbg,pbg), tb=pixel(getComputedStyle(primary).backgroundColor);
       const fr=figure.getBoundingClientRect(), dr=primary.getBoundingClientRect(), tr=task.getBoundingClientRect(), rr=reason.getBoundingClientRect();
+      const move=figure.querySelector("[data-native-product=today] .bm-ui-next").getBoundingClientRect(), phone=figure.querySelector("[data-hero-phone] [data-native-product=reflect]").getBoundingClientRect();
+      const primaryClear=phone.left>=move.right-1||phone.top>=move.bottom-1||phone.right<=move.left+1||phone.bottom<=move.top+1;
+      if(!primaryClear)throw Error("Phone obscures the primary first move.");
       return {viewport:innerWidth, scrollWidth:document.documentElement.scrollWidth, proofTop:Math.round(fr.top),proofLeft:Math.round(fr.left),proofRight:Math.round(fr.right),taskTop:Math.round(tr.top),taskBottom:Math.round(tr.bottom),reasonBottom:Math.round(rr.bottom),demoBottom:Math.round(dr.bottom),theme:document.documentElement.className, contrast:contrast(tb,pixel(getComputedStyle(primary).color)),taskContrast:contrast(pb,pixel(getComputedStyle(task).color)),reasonContrast:contrast(pb,pixel(getComputedStyle(reason).color)),taskFont:parseFloat(getComputedStyle(task).fontSize),
         colors:{cta:getComputedStyle(primary).color,ctaBackground:getComputedStyle(primary).backgroundColor,figure:fbg,panel:pbg}, navBackground:getComputedStyle(document.querySelector(".bm-landing-skin nav")).backgroundColor, fontMedia:document.getElementById("bm-webfonts")?.media, fcp:Math.round(performance.getEntriesByName("first-contentful-paint")[0]?.startTime??0)};
     });
@@ -146,7 +151,7 @@ async function visit({ width, height, dark, javascript = true, exercise = false 
       await page.locator('#how [data-native-product="reflect"]').waitFor();
     }
     for(const scene of javascript?["work","reflect"]:["work"]){
-      const native=page.locator(`[data-native-product="${scene}"]`);
+      const native=page.locator(scene==="reflect"?`#how [data-native-product="${scene}"]`:`#work [data-native-product="${scene}"]`);
       await native.scrollIntoViewIfNeeded();
       assert.equal(await native.locator("img,button,input,textarea,a").count(),0,"illustration is readable native content rather than a false interactive screenshot");
     }
@@ -160,7 +165,7 @@ async function visit({ width, height, dark, javascript = true, exercise = false 
           captionUntransformed:getComputedStyle(figure.querySelector("figcaption")).transform==="none"};
       });
     });
-    assert.equal(geometry.length,javascript?3:2);
+    assert.equal(geometry.length,javascript?4:3);
     for(const g of geometry){
       assert.notEqual(g.transform,"none","device has perspective "+g.scene);
       assert.ok(g.width>120&&g.height>95&&g.left>=0&&g.right<=width&&g.frameFits&&g.captionUntransformed,JSON.stringify(g));
@@ -321,11 +326,12 @@ try {
       const viewport=el.querySelector(".bm-story-viewport"), note=el.querySelector("[data-story-note]"), signal=el.querySelector("[data-story-orbit]");
       const r=el.getBoundingClientRect(), v=viewport.getBoundingClientRect(), lr=layer.getBoundingClientRect(), nr=note?.getBoundingClientRect();
       const native=layer.querySelector("[data-native-product]"), tr=native.querySelector(".bm-ui-title").getBoundingClientRect();
+      const phone=el.querySelector("[data-hero-phone]"), phoneCss=phone&&getComputedStyle(phone), phoneRect=phone?.getBoundingClientRect();
       return {y:matrix.m42,x:matrix.m41,yaw:Number.parseFloat(css.getPropertyValue("--product-depth")),pitch:Number.parseFloat(css.getPropertyValue("--product-pitch")),opacity:Number(css.opacity),scale:Number.parseFloat(css.getPropertyValue("--product-scale")),left:r.left,right:r.right,layerLeft:lr.left,layerRight:lr.right,
         stageLeft:v.left,stageRight:v.right,clipped:["clip","hidden"].includes(getComputedStyle(viewport).overflowX),scroll:scrollY,viewport:innerWidth,pageWidth:document.documentElement.scrollWidth,
         titleFits:tr.left>=v.left-1&&tr.right<=v.right+1,
         noteLeft:nr?.left??0,noteRight:nr?.right??0,noteOpacity:note?Number(getComputedStyle(note).opacity):1,noteY:note?Number.parseFloat(getComputedStyle(note).getPropertyValue("--note-y")):0,
-        orbit:signal?Number.parseFloat(getComputedStyle(signal).getPropertyValue("--story-turn")):0};
+        orbit:signal?Number.parseFloat(getComputedStyle(signal).getPropertyValue("--story-turn")):0, phoneY:phoneCss?Number.parseFloat(phoneCss.getPropertyValue("--hero-phone-y")):0, phoneLeft:phoneRect?.left??0,phoneRight:phoneRect?.right??0};
     });
   }
   async function sampleMotion(page,wrapper,width,distance,name){
@@ -374,6 +380,7 @@ try {
       const turned=await readMotion(hero);
       assert.ok(first.orbit<2&&turned.orbit>=350&&turned.pageWidth===width,"only the decorative decision signal completes a full scroll-linked turn");
       assert.ok(turned.opacity>=.79,"hero value remains visible");
+      assert.ok(turned.phoneY>12&&turned.phoneLeft>=0&&turned.phoneRight<=width,"companion device moves in its own reserved space");
       await capture(page,`${width}-motion-today-orbit`);
       const work=page.locator("#work [data-product-motion]"), layer=work.locator("[data-product-layer]");
       assert.notEqual(await work.getAttribute("data-motion-active"),"true","offscreen scene not animated prematurely");
@@ -430,7 +437,7 @@ try {
         assert.equal(await button.getAttribute("aria-pressed"),"true");
       }
       const clipStarted=Date.now();
-      await glide(width===390?360:420,1800);await page.waitForTimeout(350);
+      await glide(width===390?530:450,2000);await page.waitForTimeout(350);
       await toNav(1200);await page.waitForTimeout(250);
       await choose("Action",150);
       const action=how.locator('[data-journey-scene="action"] [data-product-motion]');

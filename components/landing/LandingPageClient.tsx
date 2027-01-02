@@ -12,7 +12,6 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { BrandMark } from "@/components/layout/logo";
-import { useTheme } from "@/components/layout/theme-provider";
 import { Price } from "@/components/Price";
 import { PLAN_LIMITS } from "@/lib/plan";
 import { firstTouch, isQaBrowser } from "@/lib/funnel/source";
@@ -274,7 +273,7 @@ const WORK_EXAMPLES = [
 ] as const;
 function WorkSection() {
   return (
-    <section id="work" aria-labelledby="landing-work-title" className="relative z-[1] bg-[var(--bm-bg)] px-5 py-10 sm:px-8 sm:py-16">
+    <section id="work" aria-labelledby="landing-work-title" className="bm-section-editorial relative z-[1] bg-[var(--bm-bg)] px-5 py-12 sm:px-8 sm:py-20">
       <div className="mx-auto grid max-w-[1160px] min-w-0 items-center gap-7 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,0.75fr)] lg:gap-12">
         <figure className="bm-story-figure m-0 min-w-0 px-3 py-4 sm:p-6">
           <ProductScreen scene="work" />
@@ -296,13 +295,13 @@ function WorkSection() {
 
 function PricingSection() {
   return (
-    <section id="pricing" aria-labelledby="landing-pricing-title" className="relative z-[1] bg-[var(--bm-bg)] px-5 py-10 sm:px-8 sm:py-16">
+    <section id="pricing" aria-labelledby="landing-pricing-title" className="bm-section-editorial relative z-[1] bg-[var(--bm-bg)] px-5 py-12 sm:px-8 sm:py-20">
       <div className="mx-auto max-w-[1080px]">
         <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--bm-accent-text)]">Pricing</p>
         <h2 id="landing-pricing-title" className="mb-3 text-[clamp(1.75rem,3.6vw,2.5rem)] font-semibold leading-tight tracking-tight text-[var(--bm-text)]">Start free. Upgrade when it helps.</h2>
         <p className="mb-7 max-w-2xl text-base leading-relaxed text-[var(--bm-text2)]">Try the example without an account, or start a free workspace. Review the current plan limits, payment options and price before choosing an upgrade.</p>
         <div className="grid min-w-0 gap-5 md:grid-cols-2 md:gap-6">
-          <article className="flex min-w-0 flex-col rounded-2xl bg-[var(--bm-bg2)] p-5 sm:p-7" style={{border:"1px solid var(--bm-border)"}}>
+          <article className="flex min-w-0 flex-col border-t border-[var(--bm-border2)] py-5 sm:py-7">
             <h3 className="mb-2 text-lg font-semibold text-[var(--bm-text)]">Free</h3>
             <p className="mb-2 text-4xl font-semibold tracking-tight text-[var(--bm-text)]">$0</p>
             <p className="mb-5 text-sm leading-relaxed text-[var(--bm-text2)]">A place to begin with one project and learn the execution method.</p>
@@ -319,7 +318,7 @@ function PricingSection() {
               Create a free workspace
             </Link>
           </article>
-          <article className="flex min-w-0 flex-col rounded-2xl bg-[var(--bm-accent-dim)] p-5 sm:p-7" style={{border:"1px solid var(--bm-accent-bd)"}}>
+          <article className="flex min-w-0 flex-col border-t border-[var(--bm-accent-bd)] py-5 sm:py-7">
             <h3 className="mb-2 text-lg font-semibold text-[var(--bm-text)]">Builder</h3>
             <p className="mb-2 text-4xl font-semibold tracking-tight text-[var(--bm-text)]"><Price kind="amount" /> <span className="text-sm font-normal text-[var(--bm-text2)]">/ month</span></p>
             <p className="mb-5 text-sm leading-relaxed text-[var(--bm-text2)]">For founders who want more frequent guidance, more project context and higher usage limits.</p>
@@ -345,7 +344,7 @@ function PricingSection() {
 
 function EarlyFeedback() {
   return (
-    <section aria-labelledby="landing-feedback-title" className="relative z-[1] bg-[var(--bm-bg)] px-5 py-10 sm:px-8 sm:py-16">
+    <section aria-labelledby="landing-feedback-title" className="bm-section-editorial relative z-[1] bg-[var(--bm-bg)] px-5 py-12 sm:px-8 sm:py-20">
       <div className="mx-auto max-w-[1080px]">
         <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--bm-accent-text)]">Early feedback</p>
         <h2 id="landing-feedback-title" className="mb-6 text-[clamp(1.75rem,3.6vw,2.5rem)] font-semibold leading-tight tracking-tight text-[var(--bm-text)]">What people who tried it told us.</h2>
@@ -378,332 +377,17 @@ function EarlyFeedback() {
 
 // ── Main landing page ─────────────────────────────────────────────────────────
 // ── World Canvas — ambient atmosphere layer ───────────────────────────────────
-function WorldCanvas() {
-  const starsRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const el = starsRef.current;
-    if (!el) return;
-    // Generate 90 stars as small divs
-    for (let i = 0; i < 90; i++) {
-      const s = document.createElement("div");
-      const sz  = Math.random() * 1.4 + 0.3;
-      const dur = (Math.random() * 5 + 3).toFixed(1);
-      const del = (Math.random() * 5).toFixed(1);
-      const op  = (Math.random() * 0.4 + 0.1).toFixed(2);
-      Object.assign(s.style, {
-        position: "absolute",
-        width: `${sz}px`, height: `${sz}px`,
-        borderRadius: "50%",
-        background: "#fff",
-        top: `${Math.random() * 100}%`,
-        left: `${Math.random() * 100}%`,
-        opacity: op,
-        animation: `bm-star-twinkle ${dur}s ${del}s ease-in-out infinite`,
-        pointerEvents: "none",
-      });
-      el.appendChild(s);
-    }
-  }, []);
-
-  return (
-    <>
-      {/* Inject star keyframes once */}
-      <style>{`
-        @keyframes bm-star-twinkle {
-          0%,100% { opacity: var(--op, .2); transform: scale(1); }
-          50%      { opacity: calc(var(--op, .2) * 3); transform: scale(1.5); }
-        }
-        @keyframes bm-grid-drift {
-          0%   { transform: translateY(0); }
-          100% { transform: translateY(56px); }
-        }
-      `}</style>
-
-      <div
-        aria-hidden
-        style={{
-          position: "fixed", inset: 0,
-          pointerEvents: "none", zIndex: 0, overflow: "hidden",
-        }}
-      >
-        {/* Drifting grid */}
-        <div style={{
-          position: "absolute", inset: -60,
-          backgroundImage: "linear-gradient(rgba(255,255,255,0.015) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.015) 1px, transparent 1px)",
-          backgroundSize: "52px 52px",
-          animation: "bm-grid-drift 28s linear infinite",
-          maskImage: "radial-gradient(ellipse 80% 65% at 50% 35%, rgba(0,0,0,0.6) 0%, transparent 80%)",
-          WebkitMaskImage: "radial-gradient(ellipse 80% 65% at 50% 35%, rgba(0,0,0,0.6) 0%, transparent 80%)",
-        }} />
-
-        {/* Primary volumetric glow — gold crown */}
-        <div style={{ position:"absolute", width:900, height:600, top:-120, left:"50%", transform:"translateX(-50%)", background:"radial-gradient(ellipse 55% 55% at 50% 0%, rgba(232,197,71,0.11) 0%, rgba(74,184,176,0.04) 45%, transparent 70%)", pointerEvents:"none", animation:"bm-burst-breathe 10s ease-in-out infinite" }} />
-
-        {/* Aurora — teal right */}
-        <div style={{ position:"absolute", width:600, height:500, top:"30%", right:"-5%", background:"radial-gradient(ellipse, rgba(74,184,176,0.07) 0%, rgba(91,108,240,0.04) 45%, transparent 70%)", pointerEvents:"none", animation:"bm-aurora-shift 14s ease-in-out infinite 2s" }} />
-
-        {/* Aurora — indigo left */}
-        <div style={{ position:"absolute", width:500, height:400, top:"40%", left:"-8%", background:"radial-gradient(ellipse, rgba(91,108,240,0.06) 0%, rgba(155,127,232,0.03) 50%, transparent 70%)", pointerEvents:"none", animation:"bm-aurora-shift 16s ease-in-out infinite 5s" }} />
-
-        {/* Bottom violet glow */}
-        <div style={{ position:"absolute", width:500, height:350, bottom:"8%", left:"15%", background:"radial-gradient(ellipse, rgba(155,127,232,0.05) 0%, transparent 65%)", pointerEvents:"none" }} />
-
-        {/* Stars */}
-        <div ref={starsRef} style={{ position:"absolute", inset:0 }} />
-
-        {/* Trajectory SVG — the BuildMind visual signature */}
-        <svg
-          style={{ position:"absolute", inset:0, width:"100%", height:"100%", opacity:0.42 }}
-          viewBox="0 0 1440 900"
-          preserveAspectRatio="xMidYMid slice"
-          fill="none"
-        >
-          <defs>
-            <linearGradient id="bm-tg1" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%"   stopColor="transparent"/>
-              <stop offset="20%"  stopColor="rgba(92,200,138,0.18)"/>
-              <stop offset="80%"  stopColor="rgba(92,200,138,0.18)"/>
-              <stop offset="100%" stopColor="transparent"/>
-            </linearGradient>
-            <linearGradient id="bm-tg2" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%"   stopColor="transparent"/>
-              <stop offset="25%"  stopColor="rgba(74,184,176,0.12)"/>
-              <stop offset="75%"  stopColor="rgba(74,184,176,0.12)"/>
-              <stop offset="100%" stopColor="transparent"/>
-            </linearGradient>
-            <linearGradient id="bm-tg3" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%"   stopColor="transparent"/>
-              <stop offset="30%"  stopColor="rgba(155,127,232,0.07)"/>
-              <stop offset="70%"  stopColor="rgba(155,127,232,0.07)"/>
-              <stop offset="100%" stopColor="transparent"/>
-            </linearGradient>
-            <filter id="bm-gf">
-              <feGaussianBlur stdDeviation="1.5" result="blur"/>
-              <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
-            </filter>
-          </defs>
-
-          {/* Trajectory curves */}
-          <path id="bm-tp1"
-            d="M -40 720 C 160 660 320 440 520 380 C 720 320 900 460 1080 300 C 1220 180 1340 130 1480 90"
-            stroke="url(#bm-tg1)" strokeWidth="0.75" strokeDasharray="5 8"/>
-          <path id="bm-tp2"
-            d="M 60 820 C 240 760 420 580 620 500 C 820 420 1020 520 1200 360 C 1320 260 1400 200 1480 160"
-            stroke="url(#bm-tg2)" strokeWidth="0.6" strokeDasharray="3 10" opacity="0.62"/>
-          <path id="bm-tp3"
-            d="M 300 880 C 500 820 680 660 880 580 C 1080 500 1240 580 1440 420"
-            stroke="url(#bm-tg3)" strokeWidth="0.45" strokeDasharray="2 12" opacity="0.35"/>
-
-          {/* Animated dots on primary trajectory */}
-          <circle r="3.5" fill="#5CC88A" opacity="0.85" filter="url(#bm-gf)">
-            <animateMotion dur="9s" repeatCount="indefinite" begin="0s"><mpath href="#bm-tp1"/></animateMotion>
-          </circle>
-          <circle r="2.5" fill="#5CC88A" opacity="0.55">
-            <animateMotion dur="9s" repeatCount="indefinite" begin="3s"><mpath href="#bm-tp1"/></animateMotion>
-          </circle>
-          <circle r="2" fill="#4AB8B0" opacity="0.5">
-            <animateMotion dur="9s" repeatCount="indefinite" begin="6s"><mpath href="#bm-tp1"/></animateMotion>
-          </circle>
-
-          {/* Dots on secondary */}
-          <circle r="2.5" fill="#4AB8B0" opacity="0.4">
-            <animateMotion dur="12s" repeatCount="indefinite" begin="1.5s"><mpath href="#bm-tp2"/></animateMotion>
-          </circle>
-          <circle r="2" fill="#4AB8B0" opacity="0.3">
-            <animateMotion dur="12s" repeatCount="indefinite" begin="7s"><mpath href="#bm-tp2"/></animateMotion>
-          </circle>
-
-          {/* Dot on tertiary */}
-          <circle r="1.8" fill="#9B7FE8" opacity="0.35">
-            <animateMotion dur="15s" repeatCount="indefinite" begin="3s"><mpath href="#bm-tp3"/></animateMotion>
-          </circle>
-        </svg>
-      </div>
-    </>
-  );
-}
-
-/* ── Light-theme decorative backdrop ───────────────────────────────────────
-   Dark theme = deep space, trajectories, WorldCanvas.
-   Light theme = sunrise + a founder's mind waking up — neurons firing,
-   synaptic pathways connecting, an evolving network. Same structural
-   footprint as WorldCanvas (fixed, full-bleed, z-index 0) but a distinct
-   visual metaphor: growth and cognition instead of orbit and distance.
-─────────────────────────────────────────────────────────────────────────── */
-function NeuralDawnCanvas() {
-  const nodesRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const el = nodesRef.current;
-    if (!el || el.childElementCount > 0) return;
-    // Soft warm synapse motes — the light-theme counterpart to WorldCanvas's stars
-    for (let i = 0; i < 46; i++) {
-      const n = document.createElement("div");
-      const sz  = Math.random() * 2.6 + 1.4;
-      const dur = (Math.random() * 4 + 3).toFixed(1);
-      const del = (Math.random() * 5).toFixed(1);
-      const op  = (Math.random() * 0.30 + 0.14).toFixed(2);
-      const tint = ["#C9A227", "#D98E5B", "#8FA66B"][i % 3];
-      Object.assign(n.style, {
-        position: "absolute",
-        width: `${sz}px`, height: `${sz}px`,
-        borderRadius: "50%",
-        background: tint,
-        boxShadow: `0 0 ${(sz * 3).toFixed(0)}px ${tint}55`,
-        top: `${Math.random() * 100}%`,
-        left: `${Math.random() * 100}%`,
-        opacity: op,
-        animation: `bm-neuron-pulse ${dur}s ${del}s ease-in-out infinite`,
-        pointerEvents: "none",
-      });
-      el.appendChild(n);
-    }
-  }, []);
-
-  return (
-    <>
-      <style>{`
-        @keyframes bm-neuron-pulse {
-          0%,100% { opacity: var(--op, .2); transform: scale(1); }
-          50%      { opacity: calc(var(--op, .2) * 2.6); transform: scale(1.6); }
-        }
-        @keyframes bm-dawn-drift {
-          0%   { transform: translateY(0); }
-          100% { transform: translateY(60px); }
-        }
-        @keyframes bm-dawn-breathe {
-          0%,100% { opacity: 0.55; transform: translateX(-50%) scale(1); }
-          50%      { opacity: 0.85; transform: translateX(-50%) scale(1.05); }
-        }
-      `}</style>
-
-      <div
-        aria-hidden
-        style={{
-          position: "fixed", inset: 0,
-          pointerEvents: "none", zIndex: 0, overflow: "hidden",
-        }}
-      >
-        {/* Faint dendritic lattice — a thinking-grid instead of a nav-grid */}
-        <div style={{
-          position: "absolute", inset: -60,
-          backgroundImage: "linear-gradient(rgba(140,100,40,0.035) 1px, transparent 1px), linear-gradient(90deg, rgba(140,100,40,0.035) 1px, transparent 1px)",
-          backgroundSize: "58px 58px",
-          animation: "bm-dawn-drift 30s linear infinite",
-          maskImage: "radial-gradient(ellipse 80% 65% at 50% 30%, rgba(0,0,0,0.5) 0%, transparent 78%)",
-          WebkitMaskImage: "radial-gradient(ellipse 80% 65% at 50% 30%, rgba(0,0,0,0.5) 0%, transparent 78%)",
-        }} />
-
-        {/* Sunrise crown — the sun just clearing the horizon */}
-        <div style={{ position:"absolute", width:1000, height:640, top:-160, left:"50%", transform:"translateX(-50%)", background:"radial-gradient(ellipse 55% 55% at 50% 0%, rgba(233,178,74,0.20) 0%, rgba(217,142,91,0.09) 42%, transparent 72%)", pointerEvents:"none", animation:"bm-dawn-breathe 11s ease-in-out infinite" }} />
-
-        {/* Warm coral bloom, right */}
-        <div style={{ position:"absolute", width:600, height:480, top:"28%", right:"-6%", background:"radial-gradient(ellipse, rgba(217,142,91,0.12) 0%, rgba(201,162,39,0.05) 45%, transparent 72%)", pointerEvents:"none", animation:"bm-aurora-shift 15s ease-in-out infinite 2s" }} />
-
-        {/* Sage-green growth bloom, left — the "evolution" note */}
-        <div style={{ position:"absolute", width:520, height:420, top:"42%", left:"-8%", background:"radial-gradient(ellipse, rgba(143,166,107,0.10) 0%, rgba(201,162,39,0.04) 50%, transparent 72%)", pointerEvents:"none", animation:"bm-aurora-shift 17s ease-in-out infinite 4s" }} />
-
-        {/* Bottom amber pool */}
-        <div style={{ position:"absolute", width:520, height:360, bottom:"6%", left:"18%", background:"radial-gradient(ellipse, rgba(201,162,39,0.08) 0%, transparent 68%)", pointerEvents:"none" }} />
-
-        {/* Synapse motes */}
-        <div ref={nodesRef} style={{ position:"absolute", inset:0 }} />
-
-        {/* Neural pathway SVG — nodes + dendrites instead of orbital trajectories */}
-        <svg
-          style={{ position:"absolute", inset:0, width:"100%", height:"100%", opacity:0.5 }}
-          viewBox="0 0 1440 900"
-          preserveAspectRatio="xMidYMid slice"
-          fill="none"
-        >
-          <defs>
-            <linearGradient id="bm-ng1" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%"   stopColor="transparent"/>
-              <stop offset="20%"  stopColor="rgba(201,162,39,0.30)"/>
-              <stop offset="80%"  stopColor="rgba(201,162,39,0.30)"/>
-              <stop offset="100%" stopColor="transparent"/>
-            </linearGradient>
-            <linearGradient id="bm-ng2" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%"   stopColor="transparent"/>
-              <stop offset="25%"  stopColor="rgba(217,142,91,0.20)"/>
-              <stop offset="75%"  stopColor="rgba(217,142,91,0.20)"/>
-              <stop offset="100%" stopColor="transparent"/>
-            </linearGradient>
-            <linearGradient id="bm-ng3" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%"   stopColor="transparent"/>
-              <stop offset="30%"  stopColor="rgba(143,166,107,0.16)"/>
-              <stop offset="70%"  stopColor="rgba(143,166,107,0.16)"/>
-              <stop offset="100%" stopColor="transparent"/>
-            </linearGradient>
-            <filter id="bm-ngf">
-              <feGaussianBlur stdDeviation="1.3" result="blur"/>
-              <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
-            </filter>
-          </defs>
-
-          {/* Branching dendrite pathways — a mind making connections, not a rocket's arc */}
-          <path id="bm-np1"
-            d="M -40 640 C 140 600 260 480 420 460 C 600 440 680 320 880 340 C 1060 358 1180 240 1480 200"
-            stroke="url(#bm-ng1)" strokeWidth="0.9" strokeDasharray="1 7"/>
-          <path id="bm-np2"
-            d="M 40 760 C 220 700 360 560 560 520 C 760 480 860 560 1040 440 C 1200 340 1340 280 1480 240"
-            stroke="url(#bm-ng2)" strokeWidth="0.7" strokeDasharray="1 9" opacity="0.65"/>
-          <path id="bm-np3"
-            d="M 260 840 C 440 780 600 660 800 600 C 1000 540 1140 600 1360 460"
-            stroke="url(#bm-ng3)" strokeWidth="0.55" strokeDasharray="1 11" opacity="0.42"/>
-          {/* Cross-links — the "network" feel */}
-          <path d="M 420 460 C 460 540 520 560 600 500" stroke="rgba(201,162,39,0.14)" strokeWidth="0.5" strokeDasharray="1 6"/>
-          <path d="M 880 340 C 900 420 960 440 1040 440" stroke="rgba(217,142,91,0.12)" strokeWidth="0.5" strokeDasharray="1 6"/>
-
-          {/* Node markers at key junctions — synapses */}
-          {[[420,460],[880,340],[600,500],[1040,440],[260,840],[800,600]].map(([cx,cy],i) => (
-            <circle key={i} cx={cx} cy={cy} r={i % 2 === 0 ? 3 : 2.2} fill={i % 2 === 0 ? "#C9A227" : "#D98E5B"} opacity="0.5" filter="url(#bm-ngf)" />
-          ))}
-
-          {/* Traveling signal pulses along the primary pathway */}
-          <circle r="3.5" fill="#C9A227" opacity="0.85" filter="url(#bm-ngf)">
-            <animateMotion dur="10s" repeatCount="indefinite" begin="0s"><mpath href="#bm-np1"/></animateMotion>
-          </circle>
-          <circle r="2.5" fill="#C9A227" opacity="0.55">
-            <animateMotion dur="10s" repeatCount="indefinite" begin="3.5s"><mpath href="#bm-np1"/></animateMotion>
-          </circle>
-          <circle r="2" fill="#D98E5B" opacity="0.5">
-            <animateMotion dur="10s" repeatCount="indefinite" begin="7s"><mpath href="#bm-np1"/></animateMotion>
-          </circle>
-
-          <circle r="2.5" fill="#D98E5B" opacity="0.42">
-            <animateMotion dur="13s" repeatCount="indefinite" begin="1.5s"><mpath href="#bm-np2"/></animateMotion>
-          </circle>
-          <circle r="2" fill="#D98E5B" opacity="0.3">
-            <animateMotion dur="13s" repeatCount="indefinite" begin="8s"><mpath href="#bm-np2"/></animateMotion>
-          </circle>
-
-          <circle r="1.8" fill="#8FA66B" opacity="0.4">
-            <animateMotion dur="16s" repeatCount="indefinite" begin="4s"><mpath href="#bm-np3"/></animateMotion>
-          </circle>
-        </svg>
-      </div>
-    </>
-  );
-}
-
 const landingShellStyle = {
   background: "var(--bm-bg)",
   color: "var(--bm-text)",
   position: "relative",
 } as CSSProperties;
 
-const subtleSectionBorder = "1px solid var(--bm-border)";
 
 function LandingAestheticLayer() {
   return (
     <style>{`
-      /* ══════════════════════════════════════════════════════════════════════
-         BUILDMIND — PREMIUM FINTECH VISUAL SYSTEM v3
-         Reference: High-end Dribbble fintech / crypto aesthetic
-         Aurora lighting · Advanced glassmorphism · Volumetric depth
-      ══════════════════════════════════════════════════════════════════════ */
+      /* Accessible editorial product storytelling. */
 
       /* ── Motion tokens — respect prefers-reduced-motion ──────────────────── */
       @media (prefers-reduced-motion: reduce) {
@@ -716,15 +400,8 @@ function LandingAestheticLayer() {
 
       /* Native product storytelling: one coherent scene in the page palette,
          not a white cropped screenshot pasted onto a dark landing. */
-      .bm-hero-proof {
-        border-radius: 28px;
-        background-color: color-mix(in srgb, var(--bm-bg2) 88%, var(--bm-bg));
-        background-image: radial-gradient(ellipse at 75% 45%, var(--bm-accent-dim), transparent 69%);
-      }
-      .bm-story-figure {
-        border-radius: 28px;
-        background: radial-gradient(ellipse at 50% 48%, var(--bm-accent-dim), transparent 72%);
-      }
+      .bm-hero-proof { background: transparent; border-radius: 0; }
+      .bm-story-figure { background: transparent; border-radius: 0; }
       .bm-story-scene { position: relative; min-width: 0; isolation: isolate; }
       .bm-story-viewport {
         position: relative; min-width: 0; display: grid; align-items: center;
@@ -856,7 +533,7 @@ function LandingAestheticLayer() {
       }
 
       @media (prefers-reduced-motion: reduce) {
-        [data-product-layer], [data-story-orbit], [data-story-note], [data-journey-scene], [data-journey-label] {
+        [data-product-layer], [data-story-orbit], [data-story-note], [data-hero-phone], [data-journey-scene], [data-journey-label] {
           transform: none !important; opacity: 1 !important; animation: none !important;
         }
       }
@@ -884,852 +561,127 @@ function LandingAestheticLayer() {
         [data-story-kind="today"] .bm-story-viewport { min-height: 0; }
       }
 
-      /* ── Design token extensions ──────────────────────────────────────────── */
+      
+      /* A: editorial clarity, B: one immersive physical product composition. */
       .bm-landing-skin {
-        -webkit-font-smoothing: antialiased;
-        -moz-osx-font-smoothing: grayscale;
-        overflow-x: hidden;
-
-        /* Glass system */
-        --landing-nav-bg: rgba(9,9,10,0.75);
-        --glass-bg:       rgba(12,12,16,0.55);
-        --glass-bg-light: rgba(255,255,255,0.038);
-        --glass-border:   rgba(255,255,255,0.092);
-        --glass-border-hi:rgba(255,255,255,0.14);
-        --glass-shine:    rgba(255,255,255,0.065);
-        --glass-shadow:   0 8px 40px rgba(0,0,0,0.6), 0 1px 0 rgba(255,255,255,0.06) inset, 0 -1px 0 rgba(0,0,0,0.3) inset;
-        --glass-shadow-lg:0 24px 80px rgba(0,0,0,0.7), 0 2px 0 rgba(255,255,255,0.07) inset;
-
-        /* Aurora/volumetric light system */
-        --aurora-gold:    rgba(232,197,71,0.22);
-        --aurora-teal:    rgba(74,184,176,0.14);
-        --aurora-indigo:  rgba(91,108,240,0.12);
-        --aurora-violet:  rgba(155,127,232,0.10);
-
-        /* Accent glow levels */
-        --glow-gold-sm:   0 0 12px rgba(232,197,71,0.45), 0 0 4px rgba(232,197,71,0.7);
-        --glow-gold-md:   0 0 24px rgba(232,197,71,0.35), 0 0 48px rgba(232,197,71,0.15);
-        --glow-gold-lg:   0 0 60px rgba(232,197,71,0.25), 0 0 120px rgba(232,197,71,0.10);
-        --glow-teal-sm:   0 0 12px rgba(74,184,176,0.5), 0 0 4px rgba(74,184,176,0.7);
-
-        /* Color aliases */
-        --gold:           #E8C547;
-        --gold-bright:    #F5D97A;
-        --gold-dim:       rgba(232,197,71,0.12);
-        --gold-border:    rgba(232,197,71,0.28);
-        --gold-glow:      rgba(232,197,71,0.18);
-
-        /* Spring motion */
-        --spring-fast:    cubic-bezier(0.16, 1, 0.3, 1);
-        --spring-med:     cubic-bezier(0.34, 1.56, 0.64, 1);
-        --ease-out-expo:  cubic-bezier(0.19, 1, 0.22, 1);
+        --landing-nav-bg: rgba(9,9,10,.75);
+        --landing-stage-light: color-mix(in srgb, var(--bm-accent) 17%,transparent);
+        --landing-stage-beam: color-mix(in srgb, var(--bm-accent) 11%,transparent);
+        overflow-x: clip; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
       }
-
-      /* ── LIGHT THEME token overrides — sunrise glass instead of dark glass ─── */
-      .light-mode .bm-landing-skin {
-        --landing-nav-bg: rgba(255,252,246,0.72);
-        --glass-bg:       rgba(255,255,255,0.60);
-        --glass-bg-light: rgba(255,255,255,0.55);
-        --glass-border:   rgba(120,80,20,0.10);
-        --glass-border-hi:rgba(120,80,20,0.16);
-        --glass-shine:    rgba(255,236,196,0.55);
-        --glass-shadow:   0 8px 30px rgba(140,100,40,0.10), 0 1px 0 rgba(255,255,255,0.6) inset, 0 -1px 0 rgba(140,100,40,0.05) inset;
-        --glass-shadow-lg:0 24px 60px rgba(140,100,40,0.14), 0 2px 0 rgba(255,255,255,0.6) inset;
-
-        --aurora-gold:    rgba(201,162,39,0.22);
-        --aurora-teal:    rgba(217,142,91,0.14);
-        --aurora-indigo:  rgba(224,150,120,0.12);
-        --aurora-violet:  rgba(143,166,107,0.10);
-
-        --glow-gold-sm:   0 0 12px rgba(201,162,39,0.35), 0 0 4px rgba(201,162,39,0.5);
-        --glow-gold-md:   0 0 24px rgba(201,162,39,0.28), 0 0 48px rgba(201,162,39,0.12);
-        --glow-gold-lg:   0 0 60px rgba(201,162,39,0.20), 0 0 120px rgba(201,162,39,0.08);
-        --glow-teal-sm:   0 0 12px rgba(217,142,91,0.4), 0 0 4px rgba(217,142,91,0.55);
-
-        --gold:           #B5920A;
-        --gold-bright:    #8F7008;
-        --gold-dim:       rgba(201,162,39,0.14);
-        --gold-border:    rgba(201,162,39,0.32);
-        --gold-glow:      rgba(201,162,39,0.18);
+      .light-mode .bm-landing-skin { --landing-nav-bg: rgba(255,252,246,.72); --landing-stage-light: color-mix(in srgb,var(--bm-accent) 22%,transparent); --landing-stage-beam: color-mix(in srgb,var(--bm-accent) 13%,transparent); }
+      .bm-landing-skin nav a:hover { color: var(--bm-text); }
+      .bm-hero-section { position: relative; isolation:isolate; overflow: clip; }
+      .bm-hero-section::before { content:""; position:absolute; inset:0; z-index:-1; pointer-events:none;
+        background: radial-gradient(ellipse at 74% 61%,var(--landing-stage-light),transparent 49%), linear-gradient(126deg,transparent 31%,var(--landing-stage-beam) 47%,transparent 58%); }
+      .bm-hero-window { position:relative; min-width:0; width:100%; max-width:1220px; margin-inline:auto; padding: 36px 0 18px; }
+      .bm-editorial-copy { display:grid; min-width:0; gap:15px; }
+      .bm-editorial-kicker { font-size:11px; letter-spacing:.13em; font-weight:700; color:var(--bm-accent-text); text-transform:uppercase; margin:0 0 4px; }
+      .bm-editorial-title { color:var(--bm-text); font-weight:800; letter-spacing:-.06em; font-size:clamp(2.7rem,9vw,3.55rem); line-height:1.02; margin:0; }
+      .bm-editorial-title em { display:block; color:var(--bm-accent-text); font-weight:500; font-family:Georgia,"Times New Roman",serif; font-style:italic; letter-spacing:-.06em; }
+      .bm-editorial-lede { color:var(--bm-text2); margin:0 0 16px; font-size:16px; line-height:1.58; max-width:520px; }
+      .bm-editorial-actions { min-width:0; align-self:end; }
+      .bm-editorial-primary { transition:transform .2s,opacity .2s; }
+      .bm-editorial-primary:hover { transform:translateY(-2px); opacity:.91; }
+      .bm-hero-proof { margin-top:30px; position:relative; isolation:isolate; padding:0 5px; }
+      .bm-proof-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; padding:0 5px; margin-bottom:8px; }
+      .bm-proof-footer { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 22px; position:relative; z-index:3; padding:12px 5px 0; }
+      .bm-proof-footer figcaption { flex:1 1 240px; font-size:12px; max-width:510px; }
+      .bm-proof-footer button { margin-inline:0; }
+      .bm-hero-proof [data-story-kind="today"] { position:relative; display:grid; gap:0; isolation:isolate; min-width:0; overflow:visible; }
+      .bm-hero-proof [data-story-kind="today"]::before { content:""; z-index:-1; position:absolute; inset:13% -2% 3%; pointer-events:none; border-radius:50%;
+        background:radial-gradient(ellipse,var(--landing-stage-light),transparent 68%); }
+      .bm-hero-proof [data-story-kind="today"] .bm-story-viewport { padding:8px 7px 22px; min-height:0; margin:0; overflow:visible; }
+      .bm-hero-proof .bm-story-aura { display:none; }
+      .bm-hero-proof .bm-decision-orbit { z-index:-1; inset:-1% -3% -15%; }
+      .bm-hero-proof .bm-orbit-ring { border-color:var(--landing-stage-light); top:9%; left:-1%; width:102%; height:76%; opacity:.72; transform:rotate(-22deg); }
+      .bm-hero-proof .bm-orbit-signal { top:0; right:0; width:24px; height:24px; background:transparent; box-shadow:none; border:0; opacity:.7; }
+      .bm-hero-proof .bm-orbit-signal svg { width:23px; height:23px; }
+      .bm-hero-proof .bm-native-device-today { transform:perspective(1500px) rotateY(-6deg) rotateX(2deg) rotateZ(-2deg); }
+      .bm-hero-proof .bm-native-shell { padding:4px; border-radius:15px; background:linear-gradient(135deg,color-mix(in srgb,var(--bm-text) 22%,var(--bm-bg3)), var(--bm-bg3) 28%,color-mix(in srgb,var(--bm-bg3) 84%,var(--bm-text)) 98%); }
+      .bm-hero-proof .bm-native-chrome { padding:10px 12px; border-radius:10px 10px 0 0; }
+      .bm-native-workspace { display:grid; grid-template-columns:minmax(0,1fr); background:var(--bm-bg2); border-radius:0 0 10px 10px; }
+      .bm-native-sidebar { display:none; }
+      .bm-hero-proof .bm-native-body { border-radius:0 0 10px 10px; padding:16px 15px; }
+      .bm-hero-proof .bm-ui-today-title { font-size:clamp(22px,6.5vw,32px); max-width:590px; letter-spacing:-.04em; }
+      .bm-hero-proof .bm-ui-next { border-top:1px solid var(--bm-border); background:transparent; border-radius:0; padding:13px 0 0; margin-top:16px; }
+      .bm-hero-proof .bm-ui-next .bm-ui-kicker { margin-bottom:5px; }
+      .bm-hero-proof .bm-ui-next p:last-child { color:var(--bm-text); font-weight:600; }
+      .bm-hero-proof .bm-native-laptop-base { width:104%; margin-left:-2%; height:9px; background:linear-gradient(to bottom,color-mix(in srgb,var(--bm-text) 27%,var(--bm-bg3)),var(--bm-bg3) 25%, color-mix(in srgb,var(--bm-text) 17%,var(--bm-bg3))); }
+      .bm-hero-phone { min-width:0; width:min(66%,235px); justify-self:end; position:relative; z-index:2; margin-top:0; margin-right:8px; margin-bottom:18px; }
+      .bm-hero-phone .bm-native-device-reflect { transform:perspective(1000px) rotateY(-5deg) rotateZ(5deg); }
+      .bm-hero-phone .bm-native-shell { padding:5px; border-radius:28px; }
+      .bm-hero-phone .bm-native-chrome { border-radius:22px 22px 0 0; padding:18px 10px 9px; position:relative; }
+      .bm-hero-phone .bm-native-chrome::before { content:""; position:absolute; width:28%; height:4px; top:5px; left:36%; border-radius:8px; background:var(--bm-border2); }
+      .bm-hero-phone .bm-native-brand { font-size:10px; }
+      .bm-hero-phone .bm-native-sample { display:none; }
+      .bm-hero-phone .bm-native-body { padding:14px 12px 20px; border-radius:0 0 22px 22px; }
+      .bm-hero-phone .bm-ui-title { font-size:21px; }
+      .bm-hero-phone .bm-ui-outcomes { gap:0; margin-top:12px; }
+      .bm-hero-phone .bm-ui-outcomes > div { background:transparent; border-radius:0; border-top:1px solid var(--bm-border); padding:9px 0; font-size:12px; }
+      .bm-hero-phone .bm-ui-receipt { border-top:1px solid var(--bm-border); padding-top:12px; color:var(--bm-text2); font-weight:500; }
+      .bm-hero-illustration-label { font-size:10px; line-height:1.4; color:var(--bm-text2); margin:5px 0 0; }
+      .bm-section-editorial { position:relative; }
+      .bm-section-editorial > div:first-child { position:relative; }
+      .bm-section-editorial h2 { letter-spacing:-.045em; }
+      .bm-section-editorial .bm-story-figure { padding-inline:0; }
+      .bm-context-sheet { border-radius:0; background:transparent; box-shadow:none; border-block:1px solid var(--bm-border); padding:22px 0; max-width:420px; }
+      .bm-adapt-evidence { border-radius:0; background:transparent; padding:0 0 13px; border-bottom:1px solid var(--bm-border); }
+      .bm-story-note { background:var(--bm-bg2); box-shadow:0 16px 38px -30px color-mix(in srgb,var(--bm-text) 32%,transparent); }
+      .bm-scroll-indicator { position:fixed; top:0; left:0; height:2px; z-index:100; background:var(--bm-accent); transform-origin:left; pointer-events:none; }
+      @media (min-width:640px) {
+        .bm-hero-window { padding:55px 0 24px; }
+        .bm-editorial-title { font-size:clamp(3.7rem,7vw,6.3rem); }
+        .bm-editorial-copy { gap:24px; }
+        .bm-hero-proof { margin-top:40px; }
+        .bm-hero-proof [data-story-kind="today"] { grid-template-columns:minmax(0,1fr) minmax(180px,27%); align-items:center; gap:0; padding:15px 0 44px; }
+        .bm-hero-proof [data-story-kind="today"] .bm-story-viewport { padding:12px 16px 24px 10px; }
+        .bm-hero-proof .bm-native-device-today { transform:perspective(1600px) rotateY(-11deg) rotateX(3deg) rotateZ(-2.5deg); }
+        .bm-hero-phone { width:min(100%,245px); margin-top:60px; margin-left:-8px; margin-right:8px; margin-bottom:-24px; justify-self:end; align-self:end; }
+        .bm-hero-phone .bm-native-device-reflect { transform:perspective(1000px) rotateY(-8deg) rotateZ(6deg); }
+        .bm-hero-phone .bm-native-shell { padding:6px; }
+        .bm-hero-phone .bm-native-body { padding:16px 14px 22px; }
+        .bm-hero-phone .bm-ui-title { font-size:23px; }
+        .bm-hero-proof .bm-native-body { padding:23px 23px 28px; }
+        .bm-hero-proof .bm-ui-today-title { font-size:clamp(26px,3.6vw,45px); }
+        .bm-hero-proof .bm-orbit-ring { left:9%; width:86%; height:76%; }
+        .bm-hero-proof .bm-orbit-signal { width:34px; height:34px; right:4%; }
+        .bm-hero-proof .bm-orbit-signal svg { width:29px; height:29px; }
       }
-
-      /* The saved theme is applied before React hydrates. Never display the
-         opposite decorative canvas or an unreadable navbar in that interval. */
-      .bm-landing-skin .bm-ambient-light { display: none; }
-      .light-mode .bm-landing-skin .bm-ambient-light { display: block; }
-      .light-mode .bm-landing-skin .bm-ambient-dark { display: none; }
-
-      /* ── Global transition base ───────────────────────────────────────────── */
-      .bm-landing-skin button,
-      .bm-landing-skin a {
-        transition: color .2s var(--ease-out-expo),
-                    background .2s var(--ease-out-expo),
-                    border-color .2s var(--ease-out-expo),
-                    box-shadow .25s var(--ease-out-expo),
-                    transform .18s var(--spring-fast),
-                    opacity .2s ease;
+      @media (min-width:1024px) {
+        .bm-editorial-copy { grid-template-columns:minmax(0,1.53fr) minmax(0,1fr); align-items:end; column-gap:60px; row-gap:14px; }
+        .bm-editorial-kicker { grid-column:1/-1; }
+        .bm-editorial-actions { padding-bottom:3px; }
+        .bm-editorial-title { font-size:clamp(4.5rem,6.55vw,6rem); }
+        .bm-editorial-lede { font-size:18px; }
+        .bm-native-workspace { grid-template-columns:152px minmax(0,1fr); }
+        .bm-native-sidebar { display:block; min-width:0; color:var(--bm-text2); padding:20px 12px; font-size:12px; border-right:1px solid var(--bm-border); }
+        .bm-native-sidebar p { color:var(--bm-text); font-weight:600; font-size:12px; margin:0 0 14px; padding:0 7px; }
+        .bm-native-sidebar span { display:block; border-radius:6px; padding:7px 9px; margin:2px 0; }
+        .bm-native-sidebar .bm-sidebar-current { color:var(--bm-text); background:var(--bm-bg3); }
+        .bm-native-sidebar .bm-sidebar-current::before { content:'•'; color:var(--bm-accent-text); margin-right:7px; }
+        .bm-hero-proof .bm-native-shell { padding:5px; border-radius:17px; }
+        .bm-hero-proof .bm-native-body { padding:28px 33px 31px; }
+        .bm-hero-proof .bm-ui-today-title { max-width:510px; }
+        .bm-hero-proof .bm-native-laptop-base { height:13px; }
+        .bm-hero-phone .bm-native-shell { padding:6px; border-radius:29px; }
+        .bm-hero-phone .bm-native-body { padding:14px 15px 22px; }
+        .bm-hero-phone { margin-right:13px; margin-top:115px; width:min(100%,245px); }
+        .bm-hero-proof { margin-top:45px; }
       }
-
-      /* ── Typography ───────────────────────────────────────────────────────── */
-      .bm-landing-skin .gradient-text {
-        /* Solid colour, no background-clip:text. The clipped gradient painted
-           as a solid block over the headline on some mobile browsers, and a
-           flat accent is the intended look anyway. */
-        display: inline-block;
-        color: var(--bm-accent2);
-        background: none;
-        -webkit-background-clip: border-box;
-        background-clip: border-box;
-        -webkit-text-fill-color: currentColor;
-        animation: none;
+      @media(max-width:359px) {
+        .bm-hero-window { padding-top:24px; }
+        .bm-editorial-title { font-size:2.72rem; }
+        .bm-editorial-copy { gap:12px; }
+        .bm-editorial-lede { font-size:15px; margin-bottom:13px; }
+        .bm-hero-proof { margin-top:23px; }
+        .bm-hero-proof .bm-ui-today-title { font-size:22px; }
+        .bm-hero-phone { width:min(71%,225px); }
       }
-      @keyframes bm-text-shimmer {
-        0%   { background-position: 0% center; }
-        100% { background-position: 200% center; }
-      }
-      .bm-landing-skin .gradient-text-subtle {
-        color: var(--bm-text);
-        background: none;
-        -webkit-text-fill-color: currentColor;
-      }
-
-      /* ══════════════════════════════════════════════════════════════════════
-         GLASS CARD SYSTEM — 4 levels of depth
-      ══════════════════════════════════════════════════════════════════════ */
-
-      /* Level 1 — Standard glass surface */
-      .bm-landing-skin .bm-glass {
-        background: var(--glass-bg-light);
-        border: 1px solid var(--glass-border);
-        box-shadow: var(--glass-shadow);
-        backdrop-filter: blur(28px) saturate(160%) brightness(1.04);
-        -webkit-backdrop-filter: blur(28px) saturate(160%) brightness(1.04);
-        position: relative;
-        overflow: hidden;
-        isolation: isolate;
-      }
-      /* Top-edge prismatic shine — premium fintech signature */
-      .bm-landing-skin .bm-glass::before {
-        content: '';
-        position: absolute;
-        top: 0; left: 0; right: 0;
-        height: 1px;
-        background: linear-gradient(90deg,
-          transparent 0%,
-          var(--glass-shine) 25%,
-          rgba(255,255,255,0.12) 50%,
-          var(--glass-shine) 75%,
-          transparent 100%);
-        pointer-events: none;
-        z-index: 2;
-      }
-      /* Subtle inner light reflection on bottom */
-      .bm-landing-skin .bm-glass::after {
-        content: '';
-        position: absolute;
-        bottom: 0; left: 20%; right: 20%;
-        height: 1px;
-        background: linear-gradient(90deg, transparent, rgba(255,255,255,0.03), transparent);
-        pointer-events: none;
-        z-index: 2;
-      }
-
-      /* Level 2 — Gold-accented glass (hero + featured) */
-      .bm-landing-skin .bm-glass-gold {
-        background:
-          radial-gradient(ellipse 120% 60% at 50% -10%, rgba(232,197,71,0.10) 0%, transparent 65%),
-          linear-gradient(145deg, rgba(232,197,71,0.048) 0%, rgba(255,255,255,0.015) 50%, rgba(74,184,176,0.025) 100%);
-        border: 1px solid var(--gold-border);
-        box-shadow:
-          0 0 0 1px rgba(232,197,71,0.06),
-          0 32px 80px rgba(0,0,0,0.65),
-          0 1px 0 rgba(232,197,71,0.22) inset,
-          0 0 80px rgba(232,197,71,0.06);
-        backdrop-filter: blur(36px) saturate(175%) brightness(1.05);
-        -webkit-backdrop-filter: blur(36px) saturate(175%) brightness(1.05);
-        position: relative;
-        overflow: hidden;
-        isolation: isolate;
-      }
-      .bm-landing-skin .bm-glass-gold::before {
-        content: '';
-        position: absolute;
-        top: 0; left: 0; right: 0;
-        height: 1px;
-        background: linear-gradient(90deg,
-          transparent 0%,
-          rgba(232,197,71,0.40) 20%,
-          rgba(232,197,71,0.75) 50%,
-          rgba(232,197,71,0.40) 80%,
-          transparent 100%);
-        pointer-events: none;
-        z-index: 3;
-      }
-
-      /* Level 3 — Deep dark glass (code/terminal/secondary) */
-      .bm-landing-skin .bm-glass-deep {
-        background: rgba(6,6,8,0.80);
-        border: 1px solid rgba(255,255,255,0.07);
-        box-shadow: 0 4px 24px rgba(0,0,0,0.55), 0 1px 0 rgba(255,255,255,0.04) inset;
-        backdrop-filter: blur(20px) saturate(130%);
-        -webkit-backdrop-filter: blur(20px) saturate(130%);
-      }
-
-      /* Level 4 — Frosted panel (inputs / interactive zones) */
-      .bm-landing-skin .html-soft-panel {
-        background: rgba(16,16,22,0.50);
-        border: 1px solid rgba(255,255,255,0.085);
-        backdrop-filter: blur(24px) saturate(150%);
-        -webkit-backdrop-filter: blur(24px) saturate(150%);
-        box-shadow: 0 2px 20px rgba(0,0,0,0.35), 0 1px 0 rgba(255,255,255,0.04) inset;
-      }
-
-      /* ── Glass hover — magnetic lift ──────────────────────────────────────── */
-      .bm-landing-skin .bm-glass-hover {
-        transition:
-          border-color .25s var(--spring-fast),
-          box-shadow .28s var(--spring-fast),
-          transform .22s var(--spring-fast);
-        will-change: transform, box-shadow;
-      }
-      .bm-landing-skin .bm-glass-hover:hover {
-        border-color: rgba(255,255,255,0.16);
-        box-shadow:
-          0 20px 60px rgba(0,0,0,0.65),
-          0 1px 0 rgba(255,255,255,0.10) inset,
-          0 0 0 1px rgba(232,197,71,0.08),
-          inset 0 0 40px rgba(255,255,255,0.015);
-        transform: translateY(-4px) scale(1.005);
-      }
-      .bm-landing-skin .bm-glass-hover:active {
-        transform: translateY(-1px) scale(0.998);
-        transition-duration: 0.08s;
-      }
-
-      /* ── LIGHT THEME overrides for hardcoded-literal blocks above ──────────── */
-      .light-mode .bm-landing-skin .gradient-text {
-        color: #6B5406; /* >=3:1 on the light hero */
-        background: none;
-      }
-      .light-mode .bm-landing-skin .gradient-text-subtle {
-        background: none;
-      }
-      .light-mode .bm-landing-skin .bm-glass::before {
-        background: linear-gradient(90deg, transparent 0%, var(--glass-shine) 25%, rgba(255,240,210,0.7) 50%, var(--glass-shine) 75%, transparent 100%);
-      }
-      .light-mode .bm-landing-skin .bm-glass::after {
-        background: linear-gradient(90deg, transparent, rgba(140,100,40,0.06), transparent);
-      }
-      .light-mode .bm-landing-skin .bm-glass-gold {
-        background:
-          radial-gradient(ellipse 120% 60% at 50% -10%, rgba(201,162,39,0.14) 0%, transparent 65%),
-          linear-gradient(145deg, rgba(201,162,39,0.07) 0%, rgba(255,255,255,0.5) 50%, rgba(217,142,91,0.05) 100%);
-        box-shadow:
-          0 0 0 1px rgba(201,162,39,0.10),
-          0 24px 60px rgba(140,100,40,0.14),
-          0 1px 0 rgba(255,255,255,0.7) inset,
-          0 0 60px rgba(201,162,39,0.08);
-      }
-      .light-mode .bm-landing-skin .bm-glass-gold::before {
-        background: linear-gradient(90deg, transparent 0%, rgba(201,162,39,0.45) 20%, rgba(201,162,39,0.8) 50%, rgba(201,162,39,0.45) 80%, transparent 100%);
-      }
-      .light-mode .bm-landing-skin .bm-glass-deep {
-        background: rgba(255,252,246,0.85);
-        border: 1px solid rgba(120,80,20,0.10);
-        box-shadow: 0 4px 18px rgba(140,100,40,0.10), 0 1px 0 rgba(255,255,255,0.6) inset;
-      }
-      .light-mode .bm-landing-skin .html-soft-panel {
-        background: rgba(255,252,246,0.65);
-        border: 1px solid rgba(120,80,20,0.10);
-        box-shadow: 0 2px 16px rgba(140,100,40,0.08), 0 1px 0 rgba(255,255,255,0.6) inset;
-      }
-      .light-mode .bm-landing-skin .bm-glass-hover:hover {
-        border-color: rgba(120,80,20,0.18);
-        box-shadow:
-          0 16px 40px rgba(140,100,40,0.14),
-          0 1px 0 rgba(255,255,255,0.7) inset,
-          0 0 0 1px rgba(201,162,39,0.12),
-          inset 0 0 30px rgba(255,240,210,0.2);
-      }
-
-      /* ══════════════════════════════════════════════════════════════════════
-         AMBIENT GLOW / LIGHTING SYSTEM
-      ══════════════════════════════════════════════════════════════════════ */
-
-      .bm-hero-glow {
-        position: absolute;
-        border-radius: 50%;
-        pointer-events: none;
-        filter: blur(80px);
-        will-change: opacity, transform;
-      }
-
-      /* Signature hero window — cinematic glass frame */
-      .bm-hero-window {
-        position: relative;
-        border-radius: 32px;
-        overflow: hidden;
-        overflow-x: hidden;
-        background:
-          radial-gradient(ellipse 160% 80% at 50% -5%, rgba(232,197,71,0.12) 0%, rgba(232,197,71,0.03) 40%, transparent 60%),
-          radial-gradient(ellipse 60% 50% at 80% 60%, rgba(74,184,176,0.05) 0%, transparent 60%),
-          var(--bm-bg2);
-        border: 1px solid rgba(255,255,255,0.095);
-        box-shadow:
-          0 40px 120px rgba(0,0,0,0.70),
-          0 1px 0 rgba(255,255,255,0.06) inset,
-          0 0 0 1px rgba(232,197,71,0.05),
-          inset 0 0 120px rgba(232,197,71,0.025);
-        /* Prevent the hero window itself from scrolling horizontally */
-        max-width: 100%;
-      }
-      @media (max-width: 639px) {
-        .bm-hero-window {
-          border-radius: 20px;
+      @media (prefers-reduced-motion: no-preference) {
+        [data-product-motion][data-motion-active="true"] [data-hero-phone] {
+          transform:translateY(var(--hero-phone-y,0px)) rotate(var(--hero-phone-turn,0deg));
         }
-      }
-
-      /* Volumetric burst behind hero content */
-      .bm-hero-burst {
-        position: absolute;
-        top: -35%;
-        left: 50%;
-        transform: translateX(-50%);
-        width: 800px;
-        height: 420px;
-        background: radial-gradient(ellipse 55% 55% at 50% 0%,
-          rgba(232,197,71,0.28) 0%,
-          rgba(232,197,71,0.10) 30%,
-          rgba(74,184,176,0.05) 55%,
-          transparent 75%);
-        filter: blur(80px);
-        pointer-events: none;
-        z-index: 0;
-        animation: bm-burst-breathe 9s ease-in-out infinite;
-        will-change: opacity, transform;
-      }
-      @keyframes bm-burst-breathe {
-        0%,100% { opacity: 0.55; transform: translateX(-50%) scale(1) rotate(-1deg); }
-        33%     { opacity: 0.85; transform: translateX(-50%) scale(1.08) rotate(0deg); }
-        66%     { opacity: 0.70; transform: translateX(-50%) scale(1.03) rotate(1deg); }
-      }
-
-      /* ── LIGHT THEME overrides — sunrise hero instead of dark hero window ──── */
-      .light-mode .bm-hero-window {
-        background:
-          radial-gradient(ellipse 160% 80% at 50% -5%, rgba(201,162,39,0.16) 0%, rgba(201,162,39,0.04) 40%, transparent 60%),
-          radial-gradient(ellipse 60% 50% at 80% 60%, rgba(217,142,91,0.08) 0%, transparent 60%),
-          var(--bm-bg2);
-        border: 1px solid rgba(120,80,20,0.10);
-        box-shadow:
-          0 30px 80px rgba(140,100,40,0.14),
-          0 1px 0 rgba(255,255,255,0.7) inset,
-          0 0 0 1px rgba(201,162,39,0.07),
-          inset 0 0 100px rgba(201,162,39,0.04);
-      }
-      .light-mode .bm-hero-burst {
-        background: radial-gradient(ellipse 55% 55% at 50% 0%,
-          rgba(233,178,74,0.34) 0%,
-          rgba(201,162,39,0.14) 30%,
-          rgba(217,142,91,0.07) 55%,
-          transparent 75%);
-      }
-
-      /* Aurora side-light — teal/indigo accent */
-      .bm-hero-aurora {
-        position: absolute;
-        pointer-events: none;
-        will-change: opacity;
-      }
-
-      .bm-hero-window-glow-line {
-        position: absolute;
-        top: 0; left: 8%; right: 8%;
-        height: 1px;
-        background: linear-gradient(90deg,
-          transparent 0%,
-          rgba(232,197,71,0.4) 40%,
-          rgba(232,197,71,0.65) 50%,
-          rgba(232,197,71,0.4) 60%,
-          transparent 100%);
-        z-index: 1;
-        pointer-events: none;
-      }
-
-      /* ══════════════════════════════════════════════════════════════════════
-         MOTION SYSTEM — entrance, drift, particles
-      ══════════════════════════════════════════════════════════════════════ */
-
-      /* Card entrance with spring physics */
-      @keyframes bm-float-in {
-        0%   { opacity: 0; transform: translateY(28px) scale(0.96) rotateX(4deg); filter: blur(4px); }
-        60%  { filter: blur(0px); }
-        100% { opacity: 1; transform: translateY(0) scale(1) rotateX(0deg); filter: blur(0px); }
-      }
-      .bm-float-card {
-        animation: bm-float-in 0.8s var(--float-delay, 0s) var(--spring-fast) both;
-        will-change: transform, opacity;
-      }
-
-      /* Ambient card drift — weightless floating */
-      @keyframes bm-card-drift {
-        0%,100% { transform: translateY(0px) rotate(0deg); }
-        33%     { transform: translateY(-5px) rotate(0.2deg); }
-        66%     { transform: translateY(-3px) rotate(-0.15deg); }
-      }
-      .bm-drift {
-        animation: bm-card-drift var(--drift-duration, 6.5s) ease-in-out infinite;
-        animation-delay: var(--float-delay, 0s);
-        will-change: transform;
-      }
-
-      /* Agent pipeline traversal */
-      @keyframes bm-agent-active {
-        0%,100% { border-color: rgba(255,255,255,0.08); box-shadow: none; }
-        50% {
-          border-color: var(--node-color, rgba(232,197,71,0.45));
-          box-shadow: 0 0 28px var(--node-glow, rgba(232,197,71,0.12)), inset 0 0 20px var(--node-glow, rgba(232,197,71,0.04));
-        }
-      }
-      @keyframes bm-travel-h {
-        0%           { left: -8px; opacity: 0; }
-        8%, 92%      { opacity: 1; }
-        100%         { left: calc(100% + 8px); opacity: 0; }
-      }
-      @keyframes bm-travel-v {
-        0%           { top: -8px; opacity: 0; }
-        8%, 92%      { opacity: 1; }
-        100%         { top: calc(100% + 8px); opacity: 0; }
-      }
-      @keyframes bm-output-appear {
-        from { opacity: 0; transform: translateY(12px) scale(0.975); filter: blur(3px); }
-        to   { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
-      }
-
-      /* Star field */
-      @keyframes bm-star-twinkle {
-        0%,100% { opacity: var(--op, .15); transform: scale(1); }
-        50%     { opacity: calc(var(--op, .15) * 3.5); transform: scale(1.8); }
-      }
-      @keyframes bm-grid-drift {
-        0%   { transform: translateY(0); }
-        100% { transform: translateY(60px); }
-      }
-
-      /* Text shimmer is defined above with .gradient-text */
-
-      /* Pulse animations */
-      @keyframes bm-pulse {
-        0%,100% { opacity: 0.55; }
-        50%      { opacity: 1; }
-      }
-      @keyframes bm-pulse-gold {
-        0%,100% { box-shadow: 0 0 0 3px rgba(232,197,71,0.16), 0 0 14px rgba(232,197,71,0.42); }
-        50%     { box-shadow: 0 0 0 6px rgba(232,197,71,0.07), 0 0 24px rgba(232,197,71,0.58); }
-      }
-      @keyframes bm-aurora-shift {
-        0%,100% { opacity: 0.6; transform: scale(1) skew(0deg); }
-        50%     { opacity: 1;   transform: scale(1.04) skew(-0.5deg); }
-      }
-
-      /* ══════════════════════════════════════════════════════════════════════
-         COMPONENT STYLES
-      ══════════════════════════════════════════════════════════════════════ */
-
-      /* Sections */
-      .bm-landing-skin .html-section {
-        position: relative;
-        z-index: 1;
-        overflow-x: clip;
-      }
-      .bm-landing-skin .html-panel {
-        background: rgba(12,12,18,0.65);
-        border: 1px solid rgba(255,255,255,0.085);
-        box-shadow: 0 0 0 1px rgba(232,197,71,0.05), 0 32px 80px rgba(0,0,0,0.55);
-        backdrop-filter: blur(20px);
-        -webkit-backdrop-filter: blur(20px);
-      }
-
-      /* Secondary button — liquid glass */
-      .bm-landing-skin .html-btn-secondary {
-        background: rgba(255,255,255,0.048) !important;
-        color: var(--bm-text2) !important;
-        border-color: var(--glass-border) !important;
-        backdrop-filter: blur(12px) saturate(140%);
-        -webkit-backdrop-filter: blur(12px) saturate(140%);
-        box-shadow: 0 1px 0 rgba(255,255,255,0.05) inset, 0 2px 12px rgba(0,0,0,0.25) !important;
-      }
-      .bm-landing-skin .html-btn-secondary:hover {
-        background: rgba(255,255,255,0.082) !important;
-        color: var(--bm-text) !important;
-        border-color: rgba(255,255,255,0.16) !important;
-        box-shadow: 0 1px 0 rgba(255,255,255,0.08) inset, 0 4px 16px rgba(0,0,0,0.3) !important;
-        transform: translateY(-1px);
-      }
-      .light-mode .bm-landing-skin .html-panel {
-        background: rgba(255,252,246,0.75);
-        border: 1px solid rgba(120,80,20,0.10);
-        box-shadow: 0 0 0 1px rgba(201,162,39,0.06), 0 24px 60px rgba(140,100,40,0.12);
-      }
-      .light-mode .bm-landing-skin .html-btn-secondary {
-        background: rgba(255,252,246,0.7) !important;
-        box-shadow: 0 1px 0 rgba(255,255,255,0.7) inset, 0 2px 10px rgba(140,100,40,0.08) !important;
-      }
-      .light-mode .bm-landing-skin .html-btn-secondary:hover {
-        background: rgba(255,252,246,0.95) !important;
-        border-color: rgba(120,80,20,0.18) !important;
-        box-shadow: 0 1px 0 rgba(255,255,255,0.8) inset, 0 4px 14px rgba(140,100,40,0.10) !important;
-      }
-
-      /* Chip badges */
-      .bm-chip {
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-        padding: 4px 11px;
-        border-radius: 999px;
-        font-size: 10px;
-        font-weight: 600;
-        letter-spacing: 0.04em;
-        border: 1px solid rgba(255,255,255,0.09);
-        background: rgba(255,255,255,0.045);
-        color: var(--bm-text3);
-        backdrop-filter: blur(10px);
-        transition: border-color .2s ease, background .2s ease, color .2s ease;
-      }
-      .bm-chip:hover {
-        border-color: rgba(255,255,255,0.15);
-        background: rgba(255,255,255,0.07);
-        color: var(--bm-text2);
-      }
-      .bm-chip-gold {
-        border-color: var(--gold-border);
-        background: var(--gold-dim);
-        color: var(--gold);
-      }
-
-      /* Live pulse dot */
-      .bm-live-dot {
-        width: 6px; height: 6px;
-        border-radius: 50%;
-        background: var(--bm-accent);
-        box-shadow: 0 0 0 3px rgba(232,197,71,0.18), 0 0 14px rgba(232,197,71,0.45);
-        animation: bm-pulse-gold 2.2s ease-in-out infinite;
-        display: inline-block; flex-shrink: 0;
-      }
-
-      /* Stat cards — volumetric depth */
-      .bm-stat-card {
-        padding: 20px 22px;
-        border-radius: 18px;
-        background: rgba(255,255,255,0.026);
-        border: 1px solid rgba(255,255,255,0.085);
-        backdrop-filter: blur(24px) saturate(150%);
-        -webkit-backdrop-filter: blur(24px) saturate(150%);
-        position: relative;
-        overflow: hidden;
-        transition: border-color .25s ease, box-shadow .25s ease, transform .2s var(--spring-fast);
-      }
-      .bm-stat-card:hover {
-        border-color: rgba(255,255,255,0.14);
-        transform: translateY(-2px);
-        box-shadow: 0 12px 40px rgba(0,0,0,0.5), 0 0 0 1px rgba(232,197,71,0.07);
-      }
-      .bm-stat-card::after {
-        content: '';
-        position: absolute;
-        bottom: 0; left: 0; right: 0;
-        height: 1px;
-        background: linear-gradient(90deg, transparent, rgba(232,197,71,0.28), transparent);
-      }
-
-      /* Dividers */
-      .bm-divider {
-        height: 1px;
-        background: linear-gradient(90deg,
-          transparent 0%,
-          rgba(255,255,255,0.07) 25%,
-          rgba(232,197,71,0.18) 50%,
-          rgba(255,255,255,0.07) 75%,
-          transparent 100%);
-        margin: 0; border: none;
-      }
-      .light-mode .bm-chip {
-        border: 1px solid rgba(120,80,20,0.10);
-        background: rgba(255,252,246,0.5);
-      }
-      .light-mode .bm-chip:hover {
-        border-color: rgba(120,80,20,0.18);
-        background: rgba(255,252,246,0.8);
-      }
-      .light-mode .bm-stat-card {
-        background: rgba(255,255,255,0.55);
-        border: 1px solid rgba(120,80,20,0.10);
-      }
-      .light-mode .bm-stat-card:hover {
-        border-color: rgba(120,80,20,0.18);
-        box-shadow: 0 10px 30px rgba(140,100,40,0.10), 0 0 0 1px rgba(201,162,39,0.08);
-      }
-      .light-mode .bm-divider {
-        background: linear-gradient(90deg,
-          transparent 0%,
-          rgba(120,80,20,0.10) 25%,
-          rgba(201,162,39,0.28) 50%,
-          rgba(120,80,20,0.10) 75%,
-          transparent 100%);
-      }
-
-      /* Timeline line */
-      .bm-timeline-line {
-        position: absolute;
-        left: 19px; top: 44px; bottom: 0;
-        width: 1px;
-        background: linear-gradient(to bottom,
-          rgba(232,197,71,0.30) 0%,
-          rgba(74,184,176,0.15) 50%,
-          rgba(255,255,255,0.04) 70%,
-          transparent 100%);
-      }
-
-      /* Noise texture (hero depth layer) */
-      .bm-noise {
-        position: absolute; inset: 0;
-        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='200' height='200' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E");
-        pointer-events: none; z-index: 0; opacity: 0.55;
-        mix-blend-mode: overlay;
-      }
-
-      /* ── Pricing featured card — aurora ring ──────────────────────────────── */
-      .bm-pricing-featured {
-        background:
-          radial-gradient(ellipse 110% 60% at 50% -10%, rgba(232,197,71,0.12) 0%, transparent 60%),
-          linear-gradient(145deg, rgba(232,197,71,0.072) 0%, rgba(232,197,71,0.028) 50%, rgba(255,255,255,0.018) 100%);
-        border: 1px solid rgba(232,197,71,0.30);
-        box-shadow:
-          0 0 0 1px rgba(232,197,71,0.08),
-          0 32px 80px rgba(0,0,0,0.62),
-          0 0 100px rgba(232,197,71,0.09),
-          0 1px 0 rgba(232,197,71,0.35) inset;
-        backdrop-filter: blur(36px) saturate(160%);
-        -webkit-backdrop-filter: blur(36px) saturate(160%);
-        position: relative;
-        overflow: hidden;
-        border-radius: 22px;
-      }
-      .bm-pricing-featured::before {
-        content: '';
-        position: absolute;
-        top: 0; left: 0; right: 0;
-        height: 1px;
-        background: linear-gradient(90deg,
-          transparent 0%,
-          rgba(232,197,71,0.55) 35%,
-          rgba(245,217,122,0.9) 50%,
-          rgba(232,197,71,0.55) 65%,
-          transparent 100%);
-        z-index: 2;
-      }
-      /* Ambient corner glow on pricing card — now breathing, not static */
-      .bm-pricing-featured::after {
-        content: '';
-        position: absolute;
-        top: -60px; left: 50%;
-        transform: translateX(-50%);
-        width: 300px; height: 120px;
-        background: radial-gradient(ellipse, rgba(232,197,71,0.14) 0%, transparent 70%);
-        filter: blur(20px);
-        pointer-events: none;
-        z-index: 0;
-        animation: bm-pricing-breathe 5s ease-in-out infinite;
-      }
-      @keyframes bm-pricing-breathe {
-        0%, 100% { opacity: 0.7; transform: translateX(-50%) scale(1); }
-        50%      { opacity: 1;   transform: translateX(-50%) scale(1.15); }
-      }
-      .light-mode .bm-pricing-featured::after {
-        background: radial-gradient(ellipse, rgba(201,162,39,0.18) 0%, transparent 70%);
-      }
-
-      /* ── Navbar scroll enhancement ────────────────────────────────────────── */
-      .bm-nav-scrolled {
-        background: rgba(6,6,9,0.88) !important;
-        box-shadow: 0 1px 0 rgba(232,197,71,0.08), 0 4px 24px rgba(0,0,0,0.4) !important;
-      }
-      .light-mode .bm-nav-scrolled {
-        background: rgba(255,252,246,0.90) !important;
-        box-shadow: 0 1px 0 rgba(201,162,39,0.12), 0 4px 20px rgba(140,100,40,0.08) !important;
-      }
-
-      /* ── Nav link hover — underline glow ──────────────────────────────────── */
-      .bm-landing-skin nav a {
-        position: relative;
-      }
-      .bm-landing-skin nav a::after {
-        content: '';
-        position: absolute;
-        bottom: -2px; left: 0; right: 0;
-        height: 1px;
-        background: var(--gold);
-        transform: scaleX(0);
-        transform-origin: center;
-        transition: transform .25s var(--spring-fast), box-shadow .25s ease;
-        box-shadow: 0 0 8px rgba(232,197,71,0);
-      }
-      .bm-landing-skin nav a:hover::after {
-        transform: scaleX(1);
-        box-shadow: var(--glow-gold-sm);
-      }
-
-      /* ── Hero left content glow ───────────────────────────────────────────── */
-      .bm-hero-badge {
-        background: rgba(232,197,71,0.08);
-        border: 1px solid rgba(232,197,71,0.24);
-        color: rgba(232,197,71,0.88);
-        border-radius: 999px;
-        padding: 5px 14px;
-        font-size: 11px;
-        font-weight: 600;
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-        width: fit-content;
-        backdrop-filter: blur(12px);
-        letter-spacing: 0.03em;
-        box-shadow: 0 0 20px rgba(232,197,71,0.08), inset 0 1px 0 rgba(255,255,255,0.06);
-        transition: box-shadow .3s ease, border-color .3s ease;
-        animation: bm-badge-breathe 4s ease-in-out infinite;
-      }
-      @keyframes bm-badge-breathe {
-        0%,100% { box-shadow: 0 0 20px rgba(232,197,71,0.08), inset 0 1px 0 rgba(255,255,255,0.06); }
-        50%     { box-shadow: 0 0 32px rgba(232,197,71,0.16), inset 0 1px 0 rgba(255,255,255,0.06); }
-      }
-
-      /* ── CTA button premium state ─────────────────────────────────────────── */
-      .bm-cta-primary {
-        position: relative;
-        overflow: hidden;
-      }
-      .bm-cta-primary::before {
-        content: '';
-        position: absolute;
-        top: -50%; left: -50%;
-        width: 200%; height: 200%;
-        background: linear-gradient(45deg, transparent 30%, rgba(255,255,255,0.15) 50%, transparent 70%);
-        transform: translateX(-100%);
-        transition: transform 0.6s var(--ease-out-expo);
-      }
-      .bm-cta-primary:hover::before {
-        transform: translateX(100%);
-      }
-
-      /* ── Social proof pills ───────────────────────────────────────────────── */
-      .bm-proof-pill {
-        display: inline-flex;
-        width: fit-content;
-        align-items: center;
-        justify-content: start;
-        gap: 6px;
-        border-radius: 12px;
-        padding: 6px 12px;
-        font-size: 12px;
-        background: rgba(255,255,255,0.038);
-        border: 1px solid rgba(255,255,255,0.09);
-        backdrop-filter: blur(12px) saturate(140%);
-        transition: border-color .22s ease, background .22s ease, transform .2s var(--spring-fast);
-      }
-      .bm-proof-pill:hover {
-        border-color: rgba(255,255,255,0.14);
-        background: rgba(255,255,255,0.055);
-        transform: translateY(-1px);
-      }
-      .light-mode .bm-proof-pill {
-        background: rgba(255,252,246,0.6);
-        border: 1px solid rgba(120,80,20,0.10);
-      }
-      .light-mode .bm-proof-pill:hover {
-        border-color: rgba(120,80,20,0.18);
-        background: rgba(255,252,246,0.85);
-      }
-      .light-mode .bm-hero-badge {
-        background: rgba(201,162,39,0.10);
-        border: 1px solid rgba(201,162,39,0.28);
-        color: rgba(140,105,10,0.95);
-        box-shadow: 0 0 16px rgba(201,162,39,0.10), inset 0 1px 0 rgba(255,255,255,0.6);
-      }
-
-      /* ── Section entry animations ─────────────────────────────────────────── */
-      @keyframes bm-section-reveal {
-        from { opacity: 0; transform: translateY(20px); filter: blur(2px); }
-        to   { opacity: 1; transform: translateY(0); filter: blur(0); }
-      }
-
-      /* ── Testimonial card hover ───────────────────────────────────────────── */
-      .bm-landing-skin blockquote {
-        transition: border-color .25s ease, box-shadow .25s ease, transform .2s var(--spring-fast);
-      }
-      .bm-landing-skin blockquote:hover {
-        border-color: rgba(255,255,255,0.13) !important;
-        box-shadow: 0 8px 32px rgba(0,0,0,0.45), 0 0 0 1px rgba(232,197,71,0.06);
-        transform: translateY(-3px);
-      }
-
-      /* ── Feature grid card icons — neutral; each card's badge carries the color ── */
-      .bm-feature-icon-wrap {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        width: 42px; height: 42px;
-        border-radius: 11px;
-        background: var(--bm-bg4);
-        border: 1px solid var(--bm-border2);
-        color: var(--bm-text3);
-        position: relative;
-        overflow: hidden;
-        transition: background .25s ease, border-color .25s ease, box-shadow .25s ease;
-      }
-      .bm-feature-icon-wrap::after {
-        content: '';
-        position: absolute;
-        inset: 0;
-        background: radial-gradient(ellipse at 50% 0%, rgba(255,255,255,0.06) 0%, transparent 65%);
-        opacity: 0;
-        transition: opacity .25s ease;
-      }
-      .bm-glass-hover:hover .bm-feature-icon-wrap {
-        background: var(--bm-bg3);
-        border-color: var(--bm-border3);
-      }
-      .bm-glass-hover:hover .bm-feature-icon-wrap::after {
-        opacity: 1;
-      }
-
-      /* ── Scroll progress indicator (decorative top bar) ──────────────────── */
-      .bm-scroll-indicator {
-        position: fixed;
-        top: 0; left: 0;
-        height: 2px;
-        background: linear-gradient(90deg, #E8C547, #4AB8B0, #9B7FE8);
-        z-index: 100;
-        transform-origin: left;
-        box-shadow: 0 0 10px rgba(232,197,71,0.5);
-      }
-
-      /* ── Break My Startup — textarea focus ring ───────────────────────────── */
-      .bm-break-textarea:focus {
-        border-color: rgba(232,197,71,0.45) !important;
-        box-shadow: 0 0 0 1px rgba(232,197,71,0.18), 0 0 28px rgba(232,197,71,0.08) !important;
-        outline: none;
-      }
-
-      /* ── Final CTA section — aurora background ────────────────────────────── */
-      .bm-cta-section-bg {
-        position: absolute; inset: 0;
-        background:
-          radial-gradient(ellipse 80% 60% at 50% 100%, rgba(232,197,71,0.07) 0%, transparent 65%),
-          radial-gradient(ellipse 40% 40% at 20% 50%, rgba(74,184,176,0.04) 0%, transparent 65%),
-          radial-gradient(ellipse 40% 40% at 80% 50%, rgba(155,127,232,0.04) 0%, transparent 65%);
-        pointer-events: none;
-        animation: bm-aurora-shift 12s ease-in-out infinite;
       }
     `}</style>
   );
@@ -1744,7 +696,6 @@ function track(step: string) {
 }
 
 export default function LandingPageClient() {
-  const { theme } = useTheme();
   const [demoOpen, setDemoOpen] = useState(false);
   useEffect(() => { track("landing_view"); }, []);
   const scrollIndicator = useRef<HTMLDivElement>(null);
@@ -1785,28 +736,21 @@ export default function LandingPageClient() {
         style={{ width: "100%", transform: "scaleX(0)" }}
       />
 
-      {/* ── Ambient atmosphere: dark = deep space, light = sunrise + neural network ── */}
-      <div className={theme === "light" ? "bm-ambient-light" : "bm-ambient-dark"} aria-hidden="true">
-        {theme === "light" ? <NeuralDawnCanvas /> : <WorldCanvas />}
-      </div>
-
       {/* Navbar */}
       <nav
         ref={navbar}
-        className="sticky top-0 z-50 flex h-16 items-center justify-between gap-3 px-4 sm:px-6"
+        className="relative z-50 mx-auto flex h-16 w-full max-w-[1280px] items-center justify-between gap-3 px-4 sm:px-8 lg:h-20"
         style={{
           background: "var(--landing-nav-bg)",
           backdropFilter: "blur(20px) saturate(150%)",
           WebkitBackdropFilter: "blur(20px) saturate(150%)",
-          borderBottom: subtleSectionBorder,
-          boxShadow: "0 1px 0 rgba(232,197,71,0.06)",
           position: "relative",
           zIndex: 50,
         }}
       >
         <div className="flex items-center gap-2">
           <BrandMark size={32} href="/" />
-          <span className="font-semibold text-sm text-[var(--bm-text)]">BuildMind</span>
+          <span className="font-bold text-base tracking-tight text-[var(--bm-text)]">BuildMind</span>
         </div>
 
         <div className="hidden md:flex items-center gap-6 text-sm text-[var(--bm-text2)]">
@@ -1818,62 +762,39 @@ export default function LandingPageClient() {
 
         <div className="flex shrink-0 items-center gap-2 sm:gap-3">
           <Link href="/auth/login" className="inline-flex min-h-11 items-center rounded-md px-2 text-sm text-[var(--bm-text2)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 sm:px-3">Log in</Link>
-          <Link href="/auth/login?tab=signup" className="inline-flex min-h-11 items-center rounded-md border border-[var(--bm-border2)] px-3 text-sm font-medium text-[var(--bm-text)] hover:bg-[var(--bm-bg3)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
+          <Link href="/auth/login?tab=signup" className="inline-flex min-h-11 items-center rounded-md px-3 text-sm font-semibold text-[var(--bm-text)] hover:bg-[var(--bm-bg3)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
             <span>Start free</span>
           </Link>
         </div>
       </nav>
 
-      {/* Hero: show a representative Today output and the no-account path before
-          any lower-page social proof, animation or optional walkthrough. */}
-      <section aria-labelledby="landing-hero-title" className="html-section px-4 pb-6 pt-5 max-[359px]:px-3 max-[359px]:pt-4 sm:px-8 sm:pb-14 sm:pt-10 lg:px-12">
-        <div className="bm-hero-window mx-auto w-full max-w-[1280px] !rounded-none !border-0 !bg-none !bg-transparent !shadow-none !backdrop-blur-none px-1 py-3 sm:px-6 sm:py-8 lg:px-10 lg:py-14">
-          
-          <div className="relative z-[3] grid w-full min-w-0 items-center gap-5 max-[359px]:gap-3 sm:gap-7 lg:grid-cols-[minmax(0,4.5fr)_minmax(0,6fr)] lg:gap-12">
-            {/* SSR-first: no opacity/visibility gates, no API-dependent text. */}
-            <div className="flex min-w-0 flex-col gap-3 sm:gap-5">
-              <span className="bm-hero-badge self-start">For solo founders</span>
-
-              <h1 id="landing-hero-title" className="m-0" style={{ fontSize: "clamp(1.875rem,4vw,3.65rem)", fontWeight: 800, lineHeight: 1.06, letterSpacing: "-0.035em", color: "var(--bm-text)" }}>
-                Stuck on your startup?
-                <br />
-                <span className="font-display italic gradient-text">Get one clear task.</span>
-              </h1>
-
-              <p className="m-0 max-w-[470px] text-[15px] leading-[1.55] text-[var(--bm-text2)] sm:text-lg sm:leading-relaxed">
-                BuildMind recommends your next task, prepares the work, and adapts to your recorded results.
-              </p>
-
-              <div className="grid min-w-0 grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] gap-2 sm:flex sm:flex-wrap sm:gap-3">
-                <Link
-                  href="/try"
-                  className="inline-flex min-h-12 items-center justify-center gap-2 rounded-md px-3 text-center text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bm-text)] sm:px-5"
-                  style={{ background: "var(--bm-accent)", color: "var(--bm-on-accent)" }}
-                >
-                  Try interactive demo <ArrowRight size={15} aria-hidden="true" className="hidden shrink-0 min-[360px]:inline" />
+      {/* An editorial value statement, followed by a coherent physical device scene. SSR-first. */}
+      <section aria-labelledby="landing-hero-title" className="bm-hero-section px-5 pb-8 sm:px-8 sm:pb-14 lg:px-12">
+        <div className="bm-hero-window">
+          <div className="bm-editorial-copy">
+            <p className="bm-editorial-kicker">Founder intelligence / daily execution</p>
+            <h1 id="landing-hero-title" className="bm-editorial-title">Less noise.<em>One clear next move.</em></h1>
+            <div className="bm-editorial-actions">
+              <p className="bm-editorial-lede">BuildMind recommends your next task, prepares the work, and adapts to your recorded results.</p>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <Link href="/try" className="bm-editorial-primary inline-flex min-h-12 items-center justify-center gap-3 rounded-md px-5 text-center text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bm-text)]"
+                  style={{background:"var(--bm-accent)",color:"var(--bm-on-accent)"}}>
+                  Try interactive demo <ArrowRight size={15} aria-hidden="true" />
                 </Link>
-                <Link
-                  href="/auth/login?tab=signup"
-                  onClick={() => track("landing_cta_click")}
-                  className="inline-flex min-h-12 items-center justify-center rounded-md border border-[var(--bm-border2)] px-3 text-center text-sm font-semibold text-[var(--bm-text)] hover:bg-[var(--bm-bg3)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bm-text)] sm:px-5"
-                >
+                <Link href="/auth/login?tab=signup" onClick={() => track("landing_cta_click")} className="inline-flex min-h-11 items-center rounded-md px-1 text-center text-sm font-semibold text-[var(--bm-text)] underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
                   Start free
                 </Link>
               </div>
-              <p className="m-0 text-xs leading-relaxed text-[var(--bm-text3)]">Try a sample without an account.</p>
+              <p className="mb-0 mt-3 text-xs leading-relaxed text-[var(--bm-text2)]">Try a sample without an account.</p>
             </div>
-
-            <LandingProductProof />
-
           </div>
+          <LandingProductProof />
         </div>
-        <p className="mx-auto mt-5 max-w-[1200px] text-center text-xs leading-relaxed text-[var(--bm-text2)]">
-          Early access. Built by a solo founder in Ghana, with real founders shaping what comes next.
-        </p>
+        <p className="mx-auto mt-4 max-w-[1200px] text-center text-xs leading-relaxed text-[var(--bm-text2)]">Early access. Built by a solo founder in Ghana, with real founders shaping what comes next.</p>
       </section>
 
       {/* A single illustrative founder journey: context, action, reflection, adaptation. */}
-      <section id="how" aria-labelledby="landing-how-title" className="relative z-[1] bg-[var(--bm-bg)] px-5 py-10 sm:px-8 sm:py-16">
+      <section id="how" aria-labelledby="landing-how-title" className="bm-section-editorial relative z-[1] bg-[var(--bm-bg)] px-5 py-12 sm:px-8 sm:py-20">
         <div className="mx-auto max-w-[1080px]">
           <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--bm-accent-text)]">How BuildMind works</p>
           <h2 id="landing-how-title" className="mb-3 text-[clamp(1.75rem,3.6vw,2.5rem)] font-semibold leading-tight tracking-tight text-[var(--bm-text)]">Turn uncertainty into the next decision.</h2>
@@ -1889,12 +810,12 @@ export default function LandingPageClient() {
       <WorkSection />
 
       {/* Useful product capabilities, grouped by founder jobs rather than a wall of badges. */}
-      <section id="features" aria-labelledby="landing-features-title" className="relative z-[1] bg-[var(--bm-bg)] px-5 py-10 sm:px-8 sm:py-16">
+      <section id="features" aria-labelledby="landing-features-title" className="bm-section-editorial relative z-[1] bg-[var(--bm-bg)] px-5 py-12 sm:px-8 sm:py-20">
         <div className="mx-auto max-w-[1080px]">
           <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--bm-accent-text)]">One workspace, practical tools</p>
           <h2 id="landing-features-title" className="mb-3 text-[clamp(1.75rem,3.6vw,2.5rem)] font-semibold leading-tight tracking-tight text-[var(--bm-text)]">Less scattered work. More evidence.</h2>
           <p className="mb-8 max-w-2xl text-base leading-relaxed text-[var(--bm-text2)]">Your decisions, experiments and learning in one workspace.</p>
-          <div className="grid min-w-0 grid-cols-2 gap-x-4 gap-y-5 sm:gap-x-9 sm:gap-y-7 lg:grid-cols-3">
+          <div className="grid min-w-0 grid-cols-1 gap-x-10 gap-y-7 sm:grid-cols-2 lg:grid-cols-3">
             {FEATURES.map(({icon:Icon,title,desc,label})=>(
               <article key={title} className="min-w-0">
                 <Icon size={21} aria-hidden="true" className="mb-3 text-[var(--bm-accent-text)]" />
@@ -1908,14 +829,14 @@ export default function LandingPageClient() {
       </section>
 
       {/* One idea field for the full stress-test. The adjacent example does not invoke a model. */}
-      <section id="break" aria-labelledby="landing-break-title" className="relative z-[1] bg-[var(--bm-bg)] px-5 py-10 sm:px-8 sm:py-16">
+      <section id="break" aria-labelledby="landing-break-title" className="bm-section-editorial relative z-[1] bg-[var(--bm-bg)] px-5 py-12 sm:px-8 sm:py-20">
         <div className="mx-auto max-w-[1080px]">
           <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--bm-accent-text)]">Pressure-test the idea</p>
           <h2 id="landing-break-title" className="mb-3 text-[clamp(1.75rem,3.6vw,2.5rem)] font-semibold leading-tight tracking-tight text-[var(--bm-text)]">Find the assumption worth testing.</h2>
           <p className="mb-7 max-w-3xl text-base leading-relaxed text-[var(--bm-text2)]">Test an idea before building. Identify risks, then choose the next thing to investigate.</p>
           <div className="grid min-w-0 items-start gap-9 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)] lg:gap-14">
             <BreakMyStartupSection />
-            <div className="rounded-[28px] bg-[var(--bm-bg2)] p-5 sm:p-8">
+            <div className="border-y border-[var(--bm-border)] py-5 sm:py-8">
               <p className="mb-2 text-xs font-semibold uppercase tracking-widest text-[var(--bm-accent-text)]">Example · Café booking</p>
               <p className="mb-4 text-xl font-semibold text-[var(--bm-text)]">Is the problem frequent enough to solve?</p>
               <dl className="m-0 space-y-4 text-base">
@@ -1933,7 +854,7 @@ export default function LandingPageClient() {
       <PricingSection />
 
       {/* A small final invitation, not a second hero or a purchase gate. */}
-      <section aria-labelledby="landing-final-title" className="relative z-[1] bg-[var(--bm-bg)] px-5 py-10 sm:px-8 sm:py-16">
+      <section aria-labelledby="landing-final-title" className="bm-section-editorial relative z-[1] bg-[var(--bm-bg)] px-5 py-12 sm:px-8 sm:py-20">
         <div className="mx-auto max-w-[760px] text-center">
           <h2 id="landing-final-title" className="font-display italic text-[clamp(2rem,4vw,3rem)] font-bold leading-[1.1] tracking-tight text-[var(--bm-text)]">Make the next decision count.</h2>
           <p className="mx-auto mb-6 mt-4 max-w-xl text-[15px] leading-relaxed text-[var(--bm-text2)]">Explore an example first, then bring your own startup when you are ready.</p>
