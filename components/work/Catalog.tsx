@@ -1,9 +1,11 @@
 "use client";
 import React from "react";
+import Link from "next/link";
+import { getActiveProjectId } from "@/lib/api";
 import { GROUP_LABEL, GROUP_ORDER, type CatalogEntry, type WorkGroup } from "@/lib/work/registry";
 import { firstWin, searchByGoal } from "./searchByGoal";
 import type { LucideIcon } from "lucide-react";
-import { MessageSquare, SearchCheck, Globe, Landmark, Hammer, Search } from "lucide-react";
+import { MessageSquare, SearchCheck, Globe, Landmark, Hammer, Search, ChevronDown } from "lucide-react";
 import type { LibraryRow } from "./Library";
 import { btn, input, muted } from "./ui";
 
@@ -22,6 +24,7 @@ export default function Catalog({ entries, recommended, projectName, recent, onP
   unavailable: boolean;
   onRetry: () => void;
 }) {
+  const [browse, setBrowse] = React.useState(false);
   const [q, setQ] = React.useState("");
   const [group, setGroup] = React.useState("");
   const search = React.useRef<HTMLInputElement>(null);
@@ -33,6 +36,16 @@ export default function Catalog({ entries, recommended, projectName, recent, onP
   const matches = searchByGoal(entries, q);
   const shown = matches.filter(entry => !group || entry.group === group);
   const browsing = !q.trim() && !group;
+  const expanded = browse || !browsing;
+  const projectId = !unavailable && !loading && projectName?.trim() ? getActiveProjectId() : null;
+  // New is scoped to the current project. Library remains cross-project.
+  const relevant = projectId ? recent.filter(row => row.project_id === projectId) : [];
+  const close = () => {
+    setQ("");
+    setGroup("");
+    setBrowse(false);
+    search.current?.focus();
+  };
   const win = !browsing && shown.length === 1 ? firstWin[shown[0].id] : undefined;
   const first = recommended[0];
   const leadWithInterview = !first || first.entry.id === "existing:validation_kit";
@@ -44,6 +57,10 @@ export default function Catalog({ entries, recommended, projectName, recent, onP
             {loading ? <p role="status" style={muted}>Checking your project…</p> :
               unavailable ? <div role="status"><p>Could not load your project or saved work.</p>
                 <button className="wk-btn" style={btn()} onClick={onRetry}>Retry</button></div> :
+              !projectId ? <Link className="wk-hero wd-lead" prefetch={false} href="/projects">
+                <strong>Choose a project <span aria-hidden>→</span></strong>
+                <span>Select or create a project to get a suggested next step.</span>
+              </Link> :
               leadWithInterview ? interview :
               <button className="wk-hero wd-lead" type="button" onClick={() => choose(first.entry)}>
                 <span>Suggested for {projectName}</span>
@@ -53,43 +70,55 @@ export default function Catalog({ entries, recommended, projectName, recent, onP
               </button>}
           </section>}
 
-          <section aria-label="Find a tool">
-            <h2>Explore {entries.length} tools</h2>
-            <div className="wd-controls">
+          <section aria-label="Find a tool" onKeyDown={event => {
+            if (event.key === "Escape" && expanded && !event.nativeEvent.isComposing && event.target instanceof HTMLInputElement) {
+              event.preventDefault();
+              close();
+            }
+          }}>
+            <div className="wd-finder">
               <div><Search aria-hidden size={16} />
                 <input ref={search} type="search" className="wk-search" value={q} onChange={e => setQ(e.target.value)}
-                  placeholder="Try “find my first customer”" maxLength={120} autoComplete="off" spellCheck={false} aria-label="Search work" style={{ ...input, fontSize: 16, paddingLeft: 36 }} />
+                  placeholder="Search by goal or tool" maxLength={120} autoComplete="off" spellCheck={false} aria-label="Search work" style={{ ...input, fontSize: 16, paddingLeft: 36 }} />
               </div>
-              <select className="wk-search" aria-label="Tool group" style={{ ...input, fontSize: 16 }} value={group} onChange={e => setGroup(e.target.value)}>
-                <option value="">All groups</option>
-                {GROUP_ORDER.filter(g => entries.some(e => e.group === g)).map(g =>
-                  <option key={g} value={g}>{GROUP_LABEL[g].label} ({entries.filter(e => e.group === g).length})</option>)}
-              </select>
+              <button className="wk-btn wd-browse" type="button" aria-expanded={expanded} aria-controls="work-catalogue"
+                onClick={() => expanded ? close() : setBrowse(true)}>
+                {expanded ? "Close tools" : `Browse ${entries.length} tools`} <ChevronDown size={16} aria-hidden />
+              </button>
             </div>
-            {!browsing && <div className="wd-count">
-              <span role="status">{shown.length ? shown.length + (shown.length === 1 ? " tool" : " tools") : matches.length ? "No matches in this group" : "No matching tools"}</span>
-              {!shown.length && !!matches.length && <button type="button" className="wk-btn" style={btn(true)}
-                onClick={() => { setGroup(""); search.current?.focus(); }}>Search all groups</button>}
-              <button type="button" className="wk-btn" style={btn()} onClick={() => { setGroup(""); setQ(""); search.current?.focus(); }}>Show all tools</button>
-            </div>}
-            <div className="wd-groups">
-              {GROUP_ORDER.map(g => {
-                const list = shown.filter(e => e.group === g);
-                if (!list.length) return null;
-                const Icon = icons[g];
-                return <section key={g} aria-label={GROUP_LABEL[g].label}>
-                  <details key={browsing ? "collapsed" : q + ":" + group} open={!browsing}>
-                    <summary><Icon size={18} aria-hidden /> {GROUP_LABEL[g].label} <span>{list.length}</span></summary>
-                    {list.map(e => (
-                      <button key={e.id} data-work-tool={e.id} type="button" className="wk-row" onClick={() => choose(e)}>
-                        <span><strong>{e.label}</strong><small>{e.blurb}</small>
-                          {e.source === "existing" && <small>May use AI allowance on open</small>}</span>
-                        <span className="wk-go" aria-hidden>›</span>
-                      </button>
-                    ))}
-                  </details>
-                </section>;
-              })}
+            <div id="work-catalogue" hidden={!expanded}>
+              <div className="wd-controls">
+                <select className="wk-search" aria-label="Tool group" style={{ ...input, fontSize: 16 }} value={group} onChange={e => setGroup(e.target.value)}>
+                  <option value="">All groups</option>
+                  {GROUP_ORDER.filter(g => entries.some(e => e.group === g)).map(g =>
+                    <option key={g} value={g}>{GROUP_LABEL[g].label} ({entries.filter(e => e.group === g).length})</option>)}
+                </select>
+              </div>
+              {!browsing && <div className="wd-count">
+                <span role="status">{shown.length ? shown.length + (shown.length === 1 ? " tool" : " tools") : matches.length ? "No matches in this group" : "No matching tools"}</span>
+                {!shown.length && !!matches.length && <button type="button" className="wk-btn" style={btn(true)}
+                  onClick={() => { setGroup(""); search.current?.focus(); }}>Search all groups</button>}
+                <button type="button" className="wk-btn" style={btn()} onClick={() => { setBrowse(true); setGroup(""); setQ(""); search.current?.focus(); }}>Show all tools</button>
+              </div>}
+              <div className="wd-groups">
+                {GROUP_ORDER.map(g => {
+                  const list = shown.filter(e => e.group === g);
+                  if (!list.length) return null;
+                  const Icon = icons[g];
+                  return <section key={g} aria-label={GROUP_LABEL[g].label}>
+                    <details key={browsing ? "collapsed" : q + ":" + group} open={!browsing}>
+                      <summary><Icon size={18} aria-hidden /> {GROUP_LABEL[g].label} <span>{list.length}</span></summary>
+                      {list.map(e => (
+                        <button key={e.id} data-work-tool={e.id} type="button" className="wk-row" onClick={() => choose(e)}>
+                          <span><strong>{e.label}</strong><small>{e.blurb}</small>
+                            {e.source === "existing" && <small>May use AI allowance on open</small>}</span>
+                          <span className="wk-go" aria-hidden>›</span>
+                        </button>
+                      ))}
+                    </details>
+                  </section>;
+                })}
+              </div>
             </div>
           </section>
         </div>
@@ -100,10 +129,9 @@ export default function Catalog({ entries, recommended, projectName, recent, onP
             <strong>What to record</strong>
             <p>{win[1]}</p>
           </section>}
-          {browsing && recent.length > 0 && <section aria-label="Recent">
+          {browsing && relevant.length > 0 && <section aria-label="Recent">
             <h2>Recent work</h2>
-            {(loading || unavailable) && <p style={muted}>Showing the last loaded items.</p>}
-            {recent.map(row => (
+            {relevant.map(row => (
               <button key={row.id} type="button" className="wk-row" onClick={() => onOpenItem(row)}>
                 <span><strong>{row.title}</strong>
                   <small>{row.project || (row.project_id ? "Project name unavailable" : "No linked project")}
@@ -115,7 +143,7 @@ export default function Catalog({ entries, recommended, projectName, recent, onP
           </section>}
           <details className="wd-more" hidden={!browsing}>
             <summary>More ways to work</summary>
-            {(!leadWithInterview || unavailable) && interview}
+            {projectId && !leadWithInterview && !unavailable && !loading && interview}
             {extras}
           </details>
         </aside>
