@@ -129,3 +129,22 @@
 .main .reading label { display: grid; gap: 5px; font-size: 14px; align-content: end; }
 .main .reading input { font-variant-numeric: tabular-nums; }
 .main .reading button[aria-pressed=true] { color: var(--bm-bg); background: var(--bm-text); }
+
+/* Let the worksheet carry the brief on phones. Keep navigation above the result. */
+@media(max-width:850px){
+  .grid .summary,.actionGrid .startup,.review .summary>:not(.row){display:none}
+  .review .panel{grid-row:auto}
+  .review{gap:8px}
+  .review .row{flex-wrap:wrap;gap:4px}
+  .review .row button{font-size:13px;gap:4px}
+  .actionGrid .callout{padding:0 0 0 12px}
+  .actionGrid .callout p{margin-top:3px}
+  .actionGrid .summary{gap:8px}
+  .actionGrid{gap:12px}
+  .main .top{gap:5px;margin:8px 0 12px}
+  .main .top p{font-size:13px}
+  .main .top .kicker{font-size:11px}
+  .main .panel{gap:8px}
+  .main .sample{margin-bottom:0}
+  .main .footer{margin-top:16px}
+}
