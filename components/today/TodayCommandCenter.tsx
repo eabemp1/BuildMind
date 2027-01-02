@@ -273,15 +273,6 @@ export default function TodayCommandCenter({ guided, action, kicker, accent, rat
         </div>
       ) : <>
       <div className="today-editorial-hero">
-      {/* The date and real working-day line stay compact within one decision surface. */}
-      <div className="today-editorial-day">
-        <div suppressHydrationWarning style={{ ...display, fontSize: narrow ? 14 : 15, fontWeight: 600, color: "var(--bm-text)", letterSpacing: "-0.01em" }}>
-          {now.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}
-        </div>
-        <div suppressHydrationWarning style={{ ...mono, fontSize: 12, color: "var(--bm-text3)" }}>{done ? "done for today" : dayLeft}</div>
-      </div>
-      <div className="today-editorial-dayline"><DayLine nowMin={clockMin(now)} color={ink} done={done} blockStart={running ? blockStart : null} blockEnd={running ? blockEnd : null} /></div>
-
       <div className="today-editorial-meta">
         <span className="today-editorial-category" style={{ color: ink }}>{done ? "Done" : lowConfidence ? "Finding out first" : kicker ?? "Today"}</span>
         {timeText ? <span className="today-editorial-time"><Clock3 size={14} aria-hidden="true" /> {timeText}</span> : null}
@@ -368,6 +359,17 @@ export default function TodayCommandCenter({ guided, action, kicker, accent, rat
         <strong><CheckCircle2 size={15} aria-hidden="true" /> You will know it worked when:</strong>
         <p>{expectedEvidence}</p>
       </div>}
+      <div className="today-editorial-day-footer">
+      {/* Real date and working-day progress follow the decision rather than interrupt it. */}
+      <div className="today-editorial-day">
+        <div suppressHydrationWarning style={{ ...display, fontSize: narrow ? 14 : 15, fontWeight: 600, color: "var(--bm-text)", letterSpacing: "-0.01em" }}>
+          {now.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}
+        </div>
+        <div suppressHydrationWarning style={{ ...mono, fontSize: 12, color: "var(--bm-text3)" }}>{done ? "done for today" : dayLeft}</div>
+      </div>
+      <div className="today-editorial-dayline"><DayLine nowMin={clockMin(now)} color={ink} done={done} blockStart={running ? blockStart : null} blockEnd={running ? blockEnd : null} /></div>
+
+      </div>
       </div>
 
       {focus.mode === "idle" && !done && (

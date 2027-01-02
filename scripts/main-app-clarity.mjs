@@ -56,7 +56,7 @@ async function check(label, width, height, theme, device) {
     await page.waitForTimeout(900);
     await top();await shot("today-guided");
     const expand = button("Show full dashboard");
-    if(await expand.isVisible()) await expand.press("Enter");
+    if(await expand.isVisible()) await expand.click();
     const start=task.locator('[data-tour="today-start"]');
     await start.waitFor({timeout:30000});
     await top();await shot("today-full");

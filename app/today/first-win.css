@@ -127,3 +127,9 @@
 .light-mode .today-mood[data-mood="default"]{--mood-on-accent:#15130a}
 .light-mode .today-mood[data-mood="default"] .today-editorial-category,
 .light-mode .today-mood[data-mood="default"] .today-editorial-reminders button.bm-ink-link{color:var(--bm-accent-text)!important}
+/* Keep the actual date and day arc in the same surface without placing them
+   ahead of the recommendation. The task is the opening visual anchor. */
+.today-editorial-day-footer{margin-top:14px}
+.today-clarity-command .today-editorial-day-footer .today-editorial-day>div:first-child{font-size:12px!important;color:var(--bm-text2)!important;font-weight:600!important}
+.today-clarity-command .today-editorial-day-footer .today-editorial-day>div:last-child{font-size:12px!important}
+.today-clarity-command .today-editorial-day-footer .today-editorial-dayline{margin:0}
