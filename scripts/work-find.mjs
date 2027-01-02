@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { chromium } from "@playwright/test";
 import assert from "node:assert/strict";
 
@@ -65,7 +66,7 @@ async function check(width, height) {
         return route.fulfill({json:reply === "incomplete" ? {} : {ok:true}});
       }
       if (key === id(2)) return route.fulfill({json:{ok:true,item:{
-        ...items[2], inputs:{}, edits:{}, note:null,
+        ...items[2], inputs:{who:"private-brief-marker"}, edits:{}, note:null,
         payload:{title:"Pilot invitation",summary:"Ask one shop owner to try a booking reminder.",
           variants:[{id:"v1",label:"Short",text:"Could we try this on Friday?"},{id:"v2",label:"Follow-up",text:"Does next week work?"}],
           needs:[], sections:[]}
@@ -73,7 +74,9 @@ async function check(width, height) {
       if (!key) {
         if (listMode === "error") return route.fulfill({status:503,json:{ok:false}});
         if (listMode === "unknown") return route.fulfill({json:{ok:true}});
-        return route.fulfill({json:{ok:true,items:listMode==="empty"?[]:items,project}});
+        const current = url.searchParams.get("projectId");
+        const rows = items.map((item,i)=>i<2 ? {...item,project_id:current} : item);
+        return route.fulfill({json:{ok:true,items:listMode==="empty"?[]:rows,project:current?project:null}});
       }
       reads.push(key);
       if (key===id(34) && reads.length===2) return route.fulfill({json:{ok:true,projectName:"Cedar",item:{...items[34],payload:{title:"Checkout interviews",variants:[{text:"Which payment step took the longest?"}]}}}});
@@ -92,10 +95,15 @@ async function check(width, height) {
     await page.addLocatorHandler(button("Not now").first(), async () => button("Not now").first().click());
     await page.addLocatorHandler(button("Skip tour").first(), async () => button("Skip tour").first().click());
     const library = tab(/^Library/);
-    await page.locator(".wd-home .wk-hero").first().waitFor();
-    await field("Search work").focus();
+    await page.getByRole("region",{name:"Recent",exact:true}).getByText("Launch notes").waitFor();
+    assert.equal(await page.getByRole("region",{name:"Recent",exact:true}).getByText("Pilot invitation").count(),0);
+    assert.equal(await field("Tool group").isVisible(),false);
+    assert.equal(await page.locator(".wd-groups summary:visible").count(),0);
     await page.evaluate(()=>window.scrollTo(0,0));
     await shot("new");
+    await button("Browse 35 tools").press("Enter");
+    assert.equal(await page.locator(".wd-groups summary:visible").count(),5);
+    assert.ok(await field("Tool group").isVisible());
     assert.equal(await page.locator(".wd-groups details[open]").count(),0);
     assert.equal(new Set(await page.locator("[data-work-tool]").evaluateAll(els=>els.map(e=>e.dataset.workTool))).size,35);
     await page.locator(".wd-groups summary").first().press("Enter");
@@ -163,6 +171,31 @@ async function check(width, height) {
     await button("Retry save").waitFor();
     assert.equal(await draft.inputValue(),updated);
     assert.equal(writes.length,1);
+    // Exercise a same-tab client route without navigating the fixture.
+    // The listener on the link models a router ignoring prevented clicks.
+    const followLink = (props = {}) => page.evaluate(props => {
+      const a = document.createElement("a");
+      a.href = props.href ?? "/work/conversations";
+      if (props.target) a.target = props.target;
+      if (props.download) a.download = "draft.txt";
+      a.innerHTML = "<span>Conversations</span>";
+      document.body.appendChild(a);
+      let handled = false;
+      a.addEventListener("click",event => { handled = !event.defaultPrevented; event.preventDefault(); });
+      a.firstChild.dispatchEvent(new MouseEvent("click",{bubbles:true,cancelable:true,ctrlKey:!!props.ctrlKey}));
+      a.remove();
+      return handled;
+    }, props);
+    let guarded = false;
+    page.once("dialog",async dialog => {
+      guarded = dialog.message().includes("Unconfirmed changes");
+      await dialog.dismiss();
+    });
+    assert.equal(await followLink(),false);
+    assert.ok(guarded);
+    for (const props of [{ctrlKey:true},{target:"_blank"},{href:"#work-save-failed"},{download:true}])
+      assert.equal(await followLink(props),true);
+    assert.equal(await draft.inputValue(),updated);
     await button("Retry save").evaluate(el=>el.scrollIntoView({block:"center"}));
     await shot("recover");
     await button("Back").first().click();
@@ -195,9 +228,24 @@ async function check(width, height) {
     await note.blur();
     await button("Retry save").waitFor();
     assert.equal(await note.inputValue(),"One shop agreed to try it on Friday.");
+    const beforeBackup = writes.length;
+    await button("Review save options").click();
+    assert.equal(await page.evaluate(()=>document.activeElement?.id),"work-save-failed");
+    const downloading = page.waitForEvent("download");
+    await button("Download backup").click();
+    const local = await downloading;
+    assert.equal(local.suggestedFilename(),"pilot-invitation-backup.txt");
+    const savedText = await readFile(await local.path(),"utf8");
+    assert.equal(savedText,["Pilot invitation","Short\n"+updated,"Follow-up\n"+latest,"What happened?\nOne shop agreed to try it on Friday."].join("\n\n"));
+    assert.equal(writes.length,beforeBackup);
+    assert.equal(await note.inputValue(),"One shop agreed to try it on Friday.");
+    await button("Retry save").evaluate(el=>el.scrollIntoView({block:"center"}));
+    await shot("backup");
     outcome="ok";
     await button("Retry save").click();
     await page.getByText("Saved",{exact:true}).first().waitFor();
+    assert.equal(await followLink(),true);
+    console.log("PASS",width,"link cancel, modifiers, save options focus, exact offline export, clean navigation");
     assert.deepEqual(writes.at(-1), {id:id(2),note:"One shop agreed to try it on Friday."});
     await note.evaluate(el=>el.scrollIntoView({block:"center"}));
     await shot("confirmed");

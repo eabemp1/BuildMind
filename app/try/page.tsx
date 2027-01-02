@@ -34,6 +34,8 @@ export default function TryPage() {
   const [drafts, setDrafts] = useState<Partial<Record<SampleStage, { text: string; template: string }>>>({});
   const [undo, setUndo] = useState<{ text: string; template: string } | null>(null);
   const [copyStatus, setCopyStatus] = useState("");
+  const [manual, setManual] = useState(false);
+  const manualText = useRef<HTMLTextAreaElement>(null);
   const revision = useRef(0);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const viewed = useRef(false);
@@ -44,8 +46,8 @@ export default function TryPage() {
   const brief = briefFor(stage, audience, goal, description, taskOverride);
   const plan = recommendation(brief);
   const reading = details && interpret(stage, details);
-  const result = reading && typeof reading !== "string" ? { ...reading, goal: brief.focus } : outcome ? adapt(brief, outcome) : null;
-  const resultLabel = reading && typeof reading !== "string" ? reading.summary : outcome ? outcomes[outcome] : "";
+  const result = reading && typeof reading !== "string" ? { ...reading, goal: brief.focus } : !checking && outcome ? adapt(brief, outcome) : null;
+  const resultLabel = reading && typeof reading !== "string" ? reading.summary : !checking && outcome ? outcomes[outcome] : "";
   const template = customerKit(stage, audience, goal, description, taskOverride);
   const contextKey = JSON.stringify([stage, brief.startup, brief.group, brief.focus, brief.task]);
   const entry = notes[stage];
@@ -53,6 +55,23 @@ export default function TryPage() {
   const edit = drafts[stage];
   const draft = edit?.text ?? template;
   const changed = edit && edit.template !== template;
+  // One source for copy, manual selection and the downloaded file. Never
+  // turn a free-text observation or a partial reading into a selected result.
+  const reflection = step === 2 && (result || note.trim()) ? [
+    draft, "", "Reflexion demo · Illustrative only", plan.action,
+    ...(result ? ["Selected result · " + resultLabel] : ["No result selected"]),
+    ...(result && details && stage === "Growth"
+      ? ["Reached / started / finished · " + [details.reached, details.started, details.finished].join(" / ")] : []),
+    ...(result && details && stage === "Revenue"
+      ? ["Cost per use × monthly uses · " + details.cost + " × " + details.frequency] : []),
+    ...(note.trim() ? ["Observation · " + note.trim()] : []),
+    ...(result ? ["Next action · " + result.next, "Why · " + result.reason] : []),
+  ].join("\n") : "";
+  useEffect(() => {
+    if (!manual) return;
+    manualText.current?.focus();
+    manualText.current?.select();
+  }, [manual]);
   const progress = ["Your context", "Today’s action", "Reflect and adapt"];
   const safe = { className: PRIVATE, autoComplete: "off", spellCheck: false };
 
@@ -91,16 +110,18 @@ export default function TryPage() {
   const resetCopy = () => {
     revision.current++;
     setCopyStatus("");
+    setManual(false);
   };
 
   const copy = async () => {
+    setManual(false);
     const attempt = ++revision.current;
     try {
       if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
-      await navigator.clipboard.writeText(draft);
+      await navigator.clipboard.writeText(step === 2 ? reflection : draft);
       if (attempt !== revision.current) return;
       setCopyStatus("Copied. Paste it wherever you work.");
-      if (!copied.current) {
+      if (step === 1 && !copied.current) {
         copied.current = true;
         trackActionPreviewStep("action_preview_copy");
       }
@@ -111,8 +132,11 @@ export default function TryPage() {
   };
 
   function selectDraft(reason: string) {
-    textarea.current?.focus();
-    textarea.current?.select();
+    if (step === 2) setManual(true);
+    else {
+      textarea.current?.focus();
+      textarea.current?.select();
+    }
     setCopyStatus(reason + " Copy the selected text manually.");
   }
 
@@ -120,12 +144,7 @@ export default function TryPage() {
     resetCopy();
     let url: string | undefined;
     try {
-      const content = step === 2 && result
-        ? [draft, "", "Reflexion demo · Illustrative only", plan.action, "Selected result · " + resultLabel,
-           ...(details && stage === "Growth" ? ["Reached / started / finished · " + [details.reached, details.started, details.finished].join(" / ")] : []),
-           ...(details && stage === "Revenue" ? ["Cost per use × monthly uses · " + details.cost + " × " + details.frequency] : []),
-           ...(note.trim() ? ["Observation · " + note.trim()] : []), "Next action · " + result.next, "Why · " + result.reason].join("\n")
-        : draft;
+      const content = step === 2 ? reflection : draft;
       url = URL.createObjectURL(new Blob([content], { type: "text/plain;charset=utf-8" }));
       const link = document.createElement("a");
       link.download = "buildmind-" + stage.toLowerCase() + (step === 2 ? "-reflection.txt" : ".txt");
@@ -133,8 +152,7 @@ export default function TryPage() {
       link.click();
       setCopyStatus("Text file requested.");
     } catch {
-      if (step === 2) setCopyStatus("Download unavailable. Select the result and copy it manually.");
-      else selectDraft("Download unavailable.");
+      selectDraft("Download unavailable.");
     } finally {
       if (url) {
         const href = url;
@@ -210,18 +228,18 @@ export default function TryPage() {
           <div className={styles.top}>
             <p className={styles.kicker}>Reflexion demo · No signup</p>
             <h1 ref={heading} tabIndex={-1}>{["What should you do next?", "Your next move", "What happened?"][step]}</h1>
-            <p>Fixed rules, no live AI. Your inputs stay here until you leave or reset.</p>
+            <p>Fixed rules, no live AI. Entries clear on reload.</p>
           </div>
 
           {step === 0 && <div className={styles.grid}>
             <section className={styles.panel} aria-label="Startup context">
               {brief.sample && <button type="button" className={styles.sample} onClick={() => move(1)}>Use sample startup <ArrowRight size={15} aria-hidden /></button>}
               <label htmlFor="kit-description">Describe your startup in one sentence</label>
-              <textarea {...safe} id="kit-description" rows={3} maxLength={DESCRIPTION_LIMIT} value={description}
+              <textarea {...safe} id="kit-description" rows={2} maxLength={DESCRIPTION_LIMIT} value={description}
                 placeholder="We help shop owners to check inventory before they reorder."
                 aria-invalid={invalid} aria-describedby="input-hint"
                 onChange={e => { clearResult(); setDescription(limitField(e.target.value, DESCRIPTION_LIMIT)); }} />
-              <small id="input-hint">{invalid ? "Enter a short description or use the sample startup." : "Include who you help and what they need to do. Omit private details."}</small>
+              <small id="input-hint">{invalid ? "Enter a short description or use the sample startup." : "Who is it for? Leave out private details."}</small>
               <fieldset className={styles.stages}>
                 <legend>Stage</legend>
                 {SAMPLE_STAGES.map(s => <button key={s} type="button" aria-pressed={stage === s}
@@ -245,7 +263,7 @@ export default function TryPage() {
                   move(1);
                 }}>Show my action <ArrowRight size={16} aria-hidden /></Button>
               </div>
-              {!brief.sample && <small>Start over to switch to the sample startup.</small>}
+
             </section>
             <aside className={styles.summary}>
               <p className={styles.kicker}>{stage} · {kit.time}</p>
@@ -262,15 +280,15 @@ export default function TryPage() {
           {step > 0 && <div className={step === 2 ? styles.review : styles.actionGrid}>
             <section className={styles.summary} aria-label="Your brief">
               <div className={styles.row}>
-                <span className={styles.kicker}>{brief.sample ? "Sample" : "Your brief"} · {stage}</span>
+                {step === 2 ? <button type="button" className={styles.link} onClick={() => move(1)}><ArrowLeft size={16} aria-hidden /> Back to worksheet</button> :
+                  <span className={styles.kicker}>{brief.sample ? "Sample" : "Your brief"} · {stage}</span>}
                 <button type="button" className={styles.link} onClick={() => move(0)}><PencilLine size={15} aria-hidden /> Edit context</button>
               </div>
-              <p>{brief.startup}</p>
+              <p className={styles.startup}>{brief.startup}</p>
               <h2 id="sample-action">{plan.action}</h2>
-              <div className={styles.callout}><strong>Why this action</strong><p>{plan.why}</p></div>
-              {!brief.sample && brief.task === "complete the main task" && <p>To make this more specific, choose Edit context and add the task under “Refine the audience or task”.</p>}
-              {step === 1 ? <details><summary>What to record</summary><p>{payload.evidence}</p></details> :
-                <button type="button" className={styles.link} onClick={() => move(1)}><ArrowLeft size={16} aria-hidden /> Back to worksheet</button>}
+              <div className={styles.callout}><strong>Why this action</strong><p>{plan.rationale}</p></div>
+              {step === 1 && !brief.sample && brief.task === "complete the main task" && <p>To make this more specific, choose Edit context and add the task under “Refine the audience or task”.</p>}
+              {step === 1 && <details><summary>What to record</summary><p>{payload.evidence}</p></details>}
             </section>
             {step === 1 ? <section className={styles.panel} aria-labelledby="draft-label">
               <div className={styles.row}>
@@ -302,16 +320,15 @@ export default function TryPage() {
               <Button type="button" disabled={!!changed} onClick={() => move(2)}>Reflect and adapt <ArrowRight size={16} aria-hidden /></Button>
               <small>Use an actual observation or explore a hypothetical result.</small>
             </section> : <section className={styles.panel} aria-label="Reflection">
-              <fieldset className={styles.outcomes}>
+              {!checking && <fieldset className={styles.outcomes}>
                 <legend>Choose a result to explore</legend>
                 {Object.entries(outcomes).map(([key, label]) => <button key={key} type="button" aria-pressed={outcome === key}
                   onClick={() => { resetCopy(); setChecking(false); setOutcome(key as Outcome); }}>{label}</button>)}
-              </fieldset>
-              <small>Or use the worksheet to narrow down your next step.</small>
+              </fieldset>}
               <button className={styles.measure} type="button" aria-expanded={!!details} aria-controls="worksheet-check"
-                onClick={() => { resetCopy(); setOutcome(null); setChecking(!checking); }}>
+                onClick={() => { resetCopy(); setChecking(!checking); }}>
                 <span aria-hidden="true">{details ? "−" : "+"}</span>
-                {({ Idea: "Check interview evidence", Validation: "Check the trial result", Launch: "Locate the first obstacle", Growth: "Calculate conversion", Revenue: "Compare costs" })[stage]}
+                {checking ? "Back to quick results" : ({ Idea: "Check interview evidence", Validation: "Check the trial result", Launch: "Locate the first obstacle", Growth: "Calculate conversion", Revenue: "Compare costs" })[stage]}
               </button>
               <div id="worksheet-check" hidden={!details}>
                 {details && <WorksheetReading stage={stage} fields={details} update={values => {resetCopy(); setValues(values);}} />}
@@ -333,10 +350,16 @@ export default function TryPage() {
                   const text = limitField(e.target.value, NOTE_LIMIT);
                   setNotes(prev => ({ ...prev, [stage]: { context: contextKey, text } }));
                 }} />
-              <small>The result or worksheet check guides the suggestion. Your note is for you alone.</small>
-              {result && <div className={styles.actions + " " + styles.export}>
-                <button type="button" onClick={download}><Download size={16} aria-hidden /> Save worksheet, note and next step</button>
-              </div>}
+              <small>Your note stays out of the recommendation.</small>
+              {reflection && <>
+                {!result && <small>You can save your note without choosing a result.</small>}
+                <div className={styles.actions + " " + styles.export}>
+                  <button type="button" onClick={copy}><Copy size={16} aria-hidden /> Copy reflection</button>
+                  <button type="button" onClick={download}><Download size={16} aria-hidden />
+                    {result ? "Save worksheet, note and next step" : "Save worksheet and note"}</button>
+                </div>
+                {manual && <textarea {...safe} readOnly ref={manualText} aria-label="Reflection to copy" rows={6} value={reflection} />}
+              </>}
               <p role="status" className={styles.status}>{copyStatus}</p>
             </section>}
           </div>}
