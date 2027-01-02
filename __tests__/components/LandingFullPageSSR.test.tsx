@@ -25,8 +25,10 @@ it("renders all landing sections without hidden entry animations or duplicated l
   expect([...timeline.querySelectorAll("button")].map(b=>b.getAttribute("aria-pressed"))).toEqual(["true","false","false","false"]);
   expect(timeline.textContent).toContain("Sample scenario only. No live model");
   expect(timeline.textContent).toContain("A booking tool for independent cafés");
-  expect(timeline.querySelector('img[src="/demo/product/reflect.png"]')).toBeTruthy();
-  expect([...doc.querySelectorAll("[data-landing-device]")].map(el=>el.getAttribute("data-landing-device"))).toEqual(["today","reflect","work"]);
+  expect(timeline.textContent).toContain("Example startup context");
+  expect(timeline.textContent).toContain("Do they actually miss bookings?");
+  expect(timeline.querySelector("img")).toBeNull();
+  expect([...doc.querySelectorAll("[data-landing-device]")].map(el=>el.getAttribute("data-landing-device"))).toEqual(["today","work"]);
   expect(doc.querySelector("[data-landing-device] h2")).toBeNull();
   expect(doc.querySelector('#work img[src="/demo/product/work.png"]')).toBeTruthy();
   expect(doc.querySelector("#work")?.textContent).toContain("Sample questions, not a newly generated result.");
@@ -37,7 +39,7 @@ it("renders all landing sections without hidden entry animations or duplicated l
   expect(doc.body.textContent).not.toContain("Founders signed up");
 });
 
-it("keeps pricing source, privacy, links, and the existing two idea-entry paths",()=>{
+it("keeps pricing source, privacy, two preview entries, and one stress-test input",()=>{
   const html=renderToStaticMarkup(<LandingPageClient />);
   const doc=new JSDOM(html).window.document;
   const pricing=doc.querySelector("#pricing")!;
@@ -46,14 +48,17 @@ it("keeps pricing source, privacy, links, and the existing two idea-entry paths"
   expect(pricing.querySelector('a[href="/pricing"]')).toBeTruthy();
   expect(doc.querySelector('footer a[href="/legal/privacy"]')).toBeTruthy();
   expect(doc.querySelector('footer a[href="/legal/terms"]')).toBeTruthy();
-  expect(doc.querySelectorAll('a[href="/try"]').length).toBeGreaterThanOrEqual(3);
+  expect(doc.querySelectorAll('a[href="/try"]')).toHaveLength(2);
+  expect(doc.querySelectorAll('a[href="/auth/login?tab=signup"]')).toHaveLength(3);
+  expect(doc.querySelectorAll('a[href="/pricing"]')).toHaveLength(1);
+  expect(doc.querySelector('a[href="#break"]')).toBeTruthy();
+  expect(doc.querySelectorAll('a[href="/break"]')).toHaveLength(0);
   expect(doc.querySelector('a[href="/auth/login?tab=signup"]')).toBeTruthy();
-  const preview=doc.querySelector('input[aria-label="Your startup idea"]')!;
+  expect(doc.querySelector('input[aria-label="Your startup idea"]')).toBeNull();
   const stress=doc.querySelector('#landing-idea')!;
-  for(const input of [preview,stress]){
-    expect(input.classList.contains("ph-ignore-input")).toBe(true);
-    expect(input.closest(".ph-no-capture")).toBeTruthy();
-  }
+  expect(stress.classList.contains("ph-ignore-input")).toBe(true);
+  expect(stress.closest(".ph-no-capture")).toBeTruthy();
+  expect(doc.querySelectorAll("#break input, #break textarea")).toHaveLength(1);
   expect(stress.closest("form")?.getAttribute("action")).toBe("/break");
   expect(stress.closest("form")?.getAttribute("method")).toBe("get");
   expect(stress.getAttribute("name")).toBe("idea");
