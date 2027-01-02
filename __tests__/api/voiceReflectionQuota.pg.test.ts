@@ -30,6 +30,7 @@ connect("voice-route SQL integration (local database, mocked HTTP and provider)"
   let db: ScratchDb;
   let providerCalls: Array<{ reservations: number; bytes: number }> = [];
   let simulatedOutage = false;
+  let sharedReservedAtProvider: number[] = [];
   beforeAll(async () => {
     const { PGlite } = createRequire(import.meta.url)(pglitePath!) as { PGlite: new () => ScratchDb };
     db = new PGlite();
@@ -43,6 +44,7 @@ connect("voice-route SQL integration (local database, mocked HTTP and provider)"
       grant select on public.today_checkin_receipts to service_role;
     `);
     await db.exec(readFileSync(new URL("../../supabase/migrations/20261211180000_voice_reflection_pilot_quota.sql", import.meta.url), "utf8"));
+    await db.exec(readFileSync(new URL("../../supabase/migrations/20261230140000_openai_budget_reservations.sql", import.meta.url), "utf8"));
     for (const [i, user] of users.entries()) {
       await db.query("insert into auth.users values ($1)", [user]);
       await db.query("insert into public.today_checkin_receipts values ($1,$2,$3,$4,'completed','Same wording')", [user, project(i), checkin(i), day]);
@@ -53,13 +55,18 @@ connect("voice-route SQL integration (local database, mocked HTTP and provider)"
   afterAll(async () => { await db?.close(); });
 
   beforeEach(async () => {
-    await db.exec("reset role; truncate public.voice_reflection_pilot_attempts; set role service_role");
+    await db.exec("reset role; truncate public.voice_reflection_pilot_attempts, public.openai_monthly_budget; set role service_role");
     providerCalls = [];
+    sharedReservedAtProvider = [];
     simulatedOutage = false;
     testAuth.id = users[0];
     vi.stubEnv("VOICE_REFLECTION_PILOT", "1");
     vi.stubEnv("VOICE_REFLECTION_PILOT_USERS", users.join(","));
     vi.stubEnv("VOICE_REFLECTION_OPENAI_KEY", "local-synthetic-voice-key");
+    vi.stubEnv("VOICE_REFLECTION_USE_PRIMARY_KEY", "0");
+    vi.stubEnv("OPENAI_API_KEY", "local-synthetic-primary-key");
+    vi.stubEnv("OPENAI_FIRST", "on");
+    vi.stubEnv("OPENAI_MONTHLY_BUDGET_CENTS", "1");
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", localDbOrigin);
     vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "local-synthetic-service-key");
     // Keep the actual Supabase/PostgREST client serialization and provider adapter.
@@ -91,7 +98,18 @@ connect("voice-route SQL integration (local database, mocked HTTP and provider)"
         `, [p_user, p_operation, p_duration]);
         return Response.json(result.rows[0].allowed);
       }
+      if (url.origin === localDbOrigin && url.pathname === "/rest/v1/rpc/reserve_openai_monthly_budget") {
+        expect(init?.method).toBe("POST");
+        const {p_limit_micro_usd,p_amount_micro_usd} = JSON.parse(String(init?.body));
+        const result = await db.query("select public.reserve_openai_monthly_budget($1::bigint,$2::bigint) as allowed", [p_limit_micro_usd,p_amount_micro_usd]);
+        return Response.json(result.rows[0].allowed);
+      }
       if (url.href === "https://api.openai.com/v1/audio/transcriptions") {
+        if (process.env.VOICE_REFLECTION_USE_PRIMARY_KEY === "1") {
+          expect(new Headers(init?.headers).get("authorization")).toBe("Bearer local-synthetic-primary-key");
+          const budget = await db.query("select reserved_micro_usd::int as reserved from public.openai_monthly_budget");
+          sharedReservedAtProvider.push(Number(budget.rows[0]?.reserved ?? 0));
+        }
         const result = await db.query("select count(*)::int as count from public.voice_reflection_pilot_attempts");
         const body = init?.body as FormData;
         expect(body.get("model")).toBe("gpt-transcribe");
@@ -151,5 +169,20 @@ connect("voice-route SQL integration (local database, mocked HTTP and provider)"
     expect((await open(project(8), checkin(8), operation(20))).status).toBe(429);
     expect((await rows()).length).toBe(10);
     expect(providerCalls.map(call => call.reservations)).toEqual([1,2,3,4,5,6,7,8,9,10]);
+  });
+  it("shared-key mode enforces both real SQL reservations and refuses replay, exhaustion and another founder", async () => {
+    vi.stubEnv("VOICE_REFLECTION_PILOT_USERS", users[0]);
+    vi.stubEnv("VOICE_REFLECTION_USE_PRIMARY_KEY", "1");
+    vi.stubEnv("VOICE_REFLECTION_OPENAI_KEY", "");
+    expect((await open(project(0), checkin(0), operation(0))).status).toBe(200);
+    expect(sharedReservedAtProvider).toEqual([9000]);
+    expect((await open(project(0), checkin(0), operation(0))).status).toBe(429);
+    expect((await open(project(0), checkin(0), operation(1))).status).toBe(429);
+    testAuth.id = users[1];
+    expect((await open(project(1), checkin(1), operation(2))).status).toBe(404);
+    expect(providerCalls).toHaveLength(1);
+    expect((await db.query("select reserved_micro_usd::int as reserved from public.openai_monthly_budget")).rows).toEqual([{reserved:9000}]);
+    // The denied monthly attempt consumes its voice quota conservatively, not provider spend.
+    expect(await rows()).toHaveLength(2);
   });
 });
