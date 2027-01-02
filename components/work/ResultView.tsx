@@ -10,6 +10,7 @@ import { useActiveProjectId } from "@/lib/queries";
 import { surveyGuide } from "@/lib/work/surveyWorkspace";
 import SurveyWorkspace from "./SurveyWorkspace";
 import OutreachSessionWorksheet from "./OutreachSessionWorksheet";
+import PricingConversationWorksheet from "./PricingConversationWorksheet";
 
 export interface WorkItem {
   id: string | null; kind: string; title: string; inputs: Record<string, string>;
@@ -39,11 +40,15 @@ function DraftEditor({ item, spec, regenerating, onRegenerate, onEditBrief, onBa
     return t;
   });
   const [undo, setUndo] = React.useState<Record<string, string>>({});
-  const outreachScope = spec.group === "reach" && Boolean(item.id && projectId && item.project_id === projectId);
+  const scopedSavedDraft = Boolean(item.id && projectId && item.project_id === projectId);
+  const outreachScope = spec.group === "reach" && scopedSavedDraft;
+  const pricingScope = item.kind === "pricing_page" && scopedSavedDraft;
   const [outreachNotes, setOutreachNotes] = React.useState(false);
   const [surveyNotes, setSurveyNotes] = React.useState(false);
+  const [pricingNotes, setPricingNotes] = React.useState(false);
   React.useEffect(() => { if (!outreachScope) setOutreachNotes(false); }, [outreachScope]);
-  const hasSessionNotes = surveyNotes || (outreachScope && outreachNotes);
+  React.useEffect(() => { if (!pricingScope) setPricingNotes(false); }, [pricingScope]);
+  const hasSessionNotes = surveyNotes || (outreachScope && outreachNotes) || (pricingScope && pricingNotes);
   const { phase, operation, problem, queue, flush, run } = useDraftWrites(item.id, hasSessionNotes);
   const busy = regenerating || !!operation;
   const [status, setStatus] = React.useState(item.status);
@@ -223,6 +228,8 @@ function DraftEditor({ item, spec, regenerating, onRegenerate, onEditBrief, onBa
 
       {guide && <SurveyWorkspace key={JSON.stringify([item.id, item.project_id, payload.title, guide])} title={payload.title} guide={guide} workId={item.id} projectId={item.project_id ?? null} payload={payload} evidenceEnabled={surveyEvidenceEnabled} onHasNotesChange={setSurveyNotes} />}
       {outreachScope && <OutreachSessionWorksheet key={JSON.stringify([item.id, item.project_id, item.updated_at])} title={payload.title} onHasNotesChange={setOutreachNotes} />}
+
+      {pricingScope && <PricingConversationWorksheet key={JSON.stringify([item.id, item.project_id, item.updated_at])} title={payload.title} onHasNotesChange={setPricingNotes} />}
 
       {/* The same designed-page editor Today uses: choose the look, preview on phone and desktop, then publish. */}
       {item.kind === "landing" && wholeDoc.trim() && <PublishPage draft={wholeDoc} task={payload.title} projectId={item.project_id ?? projectId} draftKey={item.id ? `work:${item.id}` : undefined} />}
