@@ -7,7 +7,7 @@ const app = "https://fixture-supabase:38445", db = "https://bm-auth-fixture-2027
 const browser = await chromium.launch({args: ["--no-proxy-server",
   "--host-resolver-rules=MAP fixture-supabase " + ip + ", MAP bm-auth-fixture-20270101.supabase.co " + ip + ", MAP * ~NOTFOUND"]});
 
-async function check(width, height, dark = false) {
+async function check(width, height, dark = false, submit = false) {
   const context = await browser.newContext({viewport: {width, height}, isMobile: width < 760,
     hasTouch: width < 760, ignoreHTTPSErrors: true, serviceWorkers: "block", reducedMotion: "reduce"});
   const page = await context.newPage();
@@ -20,12 +20,14 @@ async function check(width, height, dark = false) {
     await page.screenshot({path:"first-project-"+width+(dark?"-dark":"")+"-"+name+".png", fullPage:true, animations:"disabled"});
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "horizontal overflow");
   };
-  const blocked = [], errors=[];
+  const blocked = [], errors=[], requests=[];
   page.on("pageerror", e=>errors.push(e.message));
   await context.route("**/*", route=>{
     const req=route.request(), url=new URL(req.url());
     if (![app,db].includes(url.origin)) return route.abort();
-    if(url.pathname.startsWith("/api/") && new URL(page.url()).pathname==="/onboarding") {
+    if(url.origin===app && url.pathname.startsWith("/api/") && ["/onboarding","/today"].includes(new URL(page.url()).pathname)) {
+      // No server API execution or provider/network side effects in this browser journey.
+      requests.push({path:url.pathname, method:req.method()});
       if(/^\/api\/(ai|projects|onboarding|user\/welcome-email)\//.test(url.pathname) || url.pathname==="/api/user/welcome-email") blocked.push(url.pathname);
       return route.fulfill({json:{ok:true}});
     }
@@ -113,6 +115,28 @@ async function check(width, height, dark = false) {
     assert.deepEqual(blocked,[]);
     assert.equal(await page.getByText("Install BuildMind for daily reminders", {exact:true}).count(),0);
     console.log("PASS",width,dark?"dark":"light","zero-project routing, labels, bounds, back twice, all concerns, one vs competing goals, no AI or project submission");
+    if(submit){
+      assert.equal(await page.evaluate(()=>sessionStorage.getItem("bm_first_step")),null);
+      await button("Start with Today").click();
+      await page.waitForURL(/\/today\?first_session=true/,{waitUntil:"domcontentloaded",timeout:90000});
+      const evidence=await page.evaluate(async origin=>{
+        const r=await fetch(origin+"/fixture/audit");if(!r.ok)throw Error("fixture audit unavailable");return r.json();
+      },db);
+      assert.equal(evidence.created,1);
+      assert.equal(evidence.project.name,"Cedar");
+      assert.equal(evidence.project.description,details);
+      assert.equal(evidence.project.biggest_blocker,null);
+      assert.equal(evidence.completed,true);
+      assert.equal(evidence.userUpdates,1);
+      assert.ok(evidence.authUpdates>=2);
+      assert.equal(evidence.deniedMutation,0);
+      assert.equal(await page.evaluate(({user_id,id})=>localStorage.getItem("bm_u:"+user_id+":buildmind_active_project_id")===id,evidence.project),true);
+      assert.equal(await page.evaluate(()=>sessionStorage.getItem("bm_first_step")),null);
+      assert.equal(requests.filter(x=>x.path==="/api/ai/generate-roadmap"&&x.method==="POST").length,1);
+      assert.ok(!requests.some(x=>x.path==="/api/ai/reflexion-strike"));
+      await shot("today-handoff");
+      console.log("PASS synthetic owner project creation, competing goals -> actual Today route, no fabricated blocker or first step, existing roadmap request intercepted, no provider egress or unexpected DB mutation");
+    }
   } catch(e) {
     console.log("Failure path",new URL(page.url()).pathname,errors);
     await page.screenshot({path:"first-project-"+width+"-failure.png",fullPage:true}).catch(()=>{});
@@ -120,5 +144,5 @@ async function check(width, height, dark = false) {
   } finally { await context.close(); }
 }
 try {
-  for(const dims of [[1440,960],[390,844],[320,720],[390,844,true]]) await check(...dims);
+  for(const dims of [[1440,960],[390,844],[320,720],[390,844,true,true]]) await check(...dims);
 } finally {await browser.close();}

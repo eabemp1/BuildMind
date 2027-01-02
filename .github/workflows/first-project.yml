@@ -4,6 +4,7 @@ on:
     paths:
       - 'app/onboarding/**'
       - 'scripts/first-project.mjs'
+      - 'scripts/first-project-fixture.mjs'
       - '.github/workflows/first-project.yml'
 permissions:
   contents: read
@@ -41,10 +42,8 @@ jobs:
           chmod 644 "$tmp/cert.pem"
           docker network create --internal bm-auth-origin-internal
           test "$(docker network inspect --format '{{.Internal}}' bm-auth-origin-internal)" = true
-          # Use the same read-only fixture with a new founder and no project rows.
-          sed -e 's/data=\[project\];/data=[];/' -e 's/onboarding_completed:true/onboarding_completed:false/' scripts/auth-origin-fixture.mjs > "$tmp/first-project-fixture.mjs"
-          grep -F 'data=[];' "$tmp/first-project-fixture.mjs"
-          ! grep -Fq 'data=[project]' "$tmp/first-project-fixture.mjs"
+          # Dedicated ephemeral owner-scoped fixture; allows only expected creation writes.
+          cp scripts/first-project-fixture.mjs "$tmp/first-project-fixture.mjs"
           docker run -d --name bm-auth-origin-fixture --network bm-auth-origin-internal --network-alias fixture-supabase --network-alias bm-auth-fixture-20270101.supabase.co \
             --mount "type=bind,src=$tmp,dst=/tls,readonly" --mount "type=bind,src=$tmp/first-project-fixture.mjs,dst=/fixture.mjs,readonly" \
             node:22-bookworm-slim node /fixture.mjs
