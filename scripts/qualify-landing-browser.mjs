@@ -258,8 +258,9 @@ async function visit({ width, height, dark, javascript = true, exercise = false 
       console.log("PASS intercepted wording-only and unavailable result labels; no live provider call");
       await demo.scrollIntoViewIfNeeded();await demo.focus();await demo.press("Enter");
       await page.waitForURL(url=>url.pathname==="/try",{timeout:30000});
-      await page.getByRole("heading",{name:"Try one action for your startup."}).waitFor({timeout:30000});
-      assert.ok(await page.getByText("Free example · no signup",{exact:true}).isVisible());
+      await page.getByRole("heading",{name:"What should you do next?",exact:true}).waitFor({timeout:30000});
+      assert.ok(await page.getByText("Reflexion demo · No signup",{exact:true}).isVisible());
+      assert.ok(await page.getByRole("button",{name:"Use sample startup"}).isVisible());
       await page.goto(origin+"/?qa=1",{waitUntil:"domcontentloaded",timeout:60000});
       await signup.focus();await signup.press("Enter");
       await page.waitForURL(url=>url.pathname==="/auth/login"&&url.searchParams.get("tab")==="signup",{timeout:30000});
