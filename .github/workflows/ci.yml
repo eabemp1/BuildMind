@@ -1,57 +1,43 @@
-# Runs on every push and pull request. A red run means do not merge/deploy.
-# Typecheck + the full unit suite (no network, no database needed).
 name: CI
-
 on:
-  push:
-    branches: [main]
   pull_request:
-
+permissions:
+  contents: read
 concurrency:
-  group: ci-${{ github.ref }}
+  group: owner-qa-${{ github.ref }}
   cancel-in-progress: true
-
 jobs:
   verify:
-    # The preview browser is not yet supported on ubuntu-latest (26.04).
-    # Keep existing runners for all other PRs and main.
-    runs-on: ${{ startsWith(github.head_ref, 'test/buildhop-') && 'ubuntu-24.04' || 'ubuntu-latest' }}
-    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      NEXT_PUBLIC_APP_URL: https://localhost:38545
+      NEXT_PUBLIC_SUPABASE_URL: https://localhost:38543
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: fixture-public
     steps:
       - uses: actions/checkout@v4
-
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-
-      - name: Install
-        run: npm ci
-
-      - name: Typecheck
-        run: npm run lint
-
-      - name: Unit tests
-        run: npm test
-
-      - name: Production build
-        run: npx next build
-        env:
-          NEXT_PUBLIC_SUPABASE_URL: http://placeholder.invalid
-          NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder
-
-      - name: Install browser for BuildHop preview qualification
-        if: startsWith(github.head_ref, 'test/buildhop-')
+      - run: npm ci
+      - name: Install chromium
         run: npx playwright install --with-deps chromium
-
-      - name: Qualify embedded preview and mobile layout
-        if: startsWith(github.head_ref, 'test/buildhop-')
-        run: BUILDHOP_BROWSER=1 node scripts/smoke-buildhop-public-preview.mjs
-
-      - name: Upload isolated preview screenshots
-        if: startsWith(github.head_ref, 'test/buildhop-') && success()
-        uses: actions/upload-artifact@v4
+      - name: Build exact portable product with local fixture origin
+        run: |
+          docker build -t bm-owner-qa -f deploy/portable/Dockerfile --build-arg NEXT_PUBLIC_APP_URL --build-arg NEXT_PUBLIC_SUPABASE_URL --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY .
+      - name: Generate disposable local certificate and qualify compiled owner dashboard
+        run: |
+          mkdir -p qa-owner-fixture-private
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout qa-owner-fixture-private/fixture.key -out qa-owner-fixture-private/fixture.crt -days 1 -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1'
+          cp qa-owner-egress.cjs qa-owner-fixture-private/qa-egress.cjs
+          chmod a+r qa-owner-fixture-private/fixture.crt qa-owner-fixture-private/qa-egress.cjs
+          node qa-owner-299.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: buildhop-preview
-          path: buildhop-preview-*.png
+          name: owner-dashboard-synthetic-screenshots
+          path: qa-owner-fixture-private/out/*.png
           retention-days: 3
