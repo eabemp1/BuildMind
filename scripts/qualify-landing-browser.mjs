@@ -8,7 +8,7 @@ const browser=await chromium.launch({...(process.env.BM_QA_CHROMIUM?{executableP
 const marker="synthetic-landing-input-not-a-real-idea-qa";
 let blockedAI=0,attemptedFunnelWrites=0,attemptedStats=0,leakedMarker=0;
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
-async function contextFor(width,height,dark,js=true,motion="reduce",record=false){
+async function contextFor(width,height,dark,js=true,motion="reduce",record=false,slow=false){
  const ctx=await browser.newContext({viewport:{width,height},deviceScaleFactor:1,isMobile:width<500,hasTouch:width<500,javaScriptEnabled:js,reducedMotion:motion,serviceWorkers:"block",acceptDownloads:true,...(record?{recordVideo:{dir:".landing-motion-recordings",size:{width,height}}}:{})});
  if(js)await ctx.addInitScript(dark=>{localStorage.setItem("bm_theme",dark?"dark":"light");localStorage.setItem("bm_qa","1");},dark);
  const assets=new Set();
@@ -17,6 +17,7 @@ async function contextFor(width,height,dark,js=true,motion="reduce",record=false
   if(req.postData()?.includes(marker)||url.href.includes(marker))leakedMarker++;
   if(url.hostname==="fonts.googleapis.com"){await pause(3500);return route.fulfill({contentType:"text/css",body:"/* delayed optional typography */ :root{--landing-qa-font-loaded:yes}"});}
   if(url.origin===origin&&url.pathname.startsWith("/demo/product/"))assets.add(url.pathname);
+  if(slow&&url.origin===origin&&url.pathname.includes("/overview/")){const n=Number(url.pathname.match(/(?:hinge|frame)-(\d+)/)?.[1]??0);await pause(url.pathname.endsWith(".mp4")?750:40+(n*17%7)*55);}
   if(url.origin===origin&&!url.pathname.startsWith("/api/")&&req.method()==="GET")return route.continue();
   if(url.pathname.startsWith("/api/ai/")&&req.method()!=="GET")blockedAI++;
   if(url.pathname==="/api/analytics/funnel-event")attemptedFunnelWrites++;
@@ -59,7 +60,7 @@ async function visit(width,height,dark,js=true,exercise=false){
  const page=await ctx.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));
  try{
   const hero=await ready(page),s=await state(page);assert.equal(s.scrollWidth,width);assert.ok(s.ctaBottom<height,"primary value in first viewport");assert.ok(s.ctaWidth>100&&s.contrast>=4.5);assert.ok(s.figureTop<height*.92);assert.ok(s.heading.includes("Stop guessing.")&&s.heading.includes("Find your next move."));
-  assert.equal(s.regularMotion,false);assert.match(s.image,width<=680?/overview\/phone\/frame-29\.webp$/:/overview\/desk\/hinge-23\.webp$/);
+  assert.equal(s.regularMotion,false);assert.ok(await page.locator('[data-device-frame="opening"]').isHidden(),"static/no-JS uses ordinary poster");assert.match(s.image,width<=680?/overview\/phone\/frame-29\.webp$/:/overview\/desk\/hinge-23\.webp$/);
   if(js)assert.equal(s.theme.includes("light-mode"),!dark);
   const rendered=[...assets].filter(x=>/overview\/(?:desk|phone|laptop)\//.test(x));assert.ok(rendered.includes(width<=680?"/demo/product/overview/phone/frame-29.webp":"/demo/product/overview/desk/hinge-23.webp"));assert.ok(!rendered.includes(width<=680?"/demo/product/overview/desk/hinge-23.webp":"/demo/product/overview/phone/frame-29.webp"),"responsive poster only");assert.equal([...assets].filter(x=>/overview\/.*\.mp4$/.test(x)).length,0,"reduced-motion/no-JS must not fetch clips");
   assert.equal([...assets].filter(x=>/\/(today|today-mobile|work|reflect)\.png$/.test(x)).length,0,"actual original screenshots on demand only");
@@ -112,7 +113,7 @@ async function motion(width,height,dark){
     await page.evaluate(y=>scrollTo({top:y,behavior:"instant"}),y);
   }
   await page.waitForFunction(()=>{const v=document.querySelector('[data-overview="main"]');return v&&v.currentTime>.2&&!v.paused&&v.dataset.active==="true";},{},{timeout:30000});
-  assert.equal(await opening.getAttribute("data-current"),mobile?"29":"23");
+  assert.equal(await opening.getAttribute("data-current"),mobile?"29":"23");assert.equal(await page.locator('[data-device-frame="opening"]').getAttribute("data-frame"),mobile?"29":"23");assert.match(await opening.evaluate(e=>e.currentSrc),mobile?/phone\/frame-29\.webp$/:/desk\/hinge-23\.webp$/);
   assert.equal(await main.evaluate(v=>v.muted&&v.playsInline),true);
   assert.match(await main.getAttribute("src"),mobile?/mobile-screen\.mp4$/:/desktop-screen\.mp4$/);
   assert.equal([...assets].some(x=>x.includes(mobile?"/overview/desk/":"/overview/phone/")),false,"no opposite hardware waterfall");
@@ -150,13 +151,14 @@ async function motion(width,height,dark){
   await page.waitForFunction(n=>Number(document.querySelector('[data-hinge="closing"]').dataset.current)===n,mobile?21:23);
   await page.evaluate(top=>scrollTo({top:top-innerHeight*.45,behavior:"instant"}),top);
   await page.waitForFunction(n=>{const f=Number(document.querySelector('[data-hinge="closing"]').dataset.current);return f>0&&f<n;},mobile?21:23);
+  assert.equal(await page.locator('[data-closing-black="main"]').getAttribute("data-active"),"true","closing receipt must fade to black rather than stale Today");
   await page.evaluate(top=>scrollTo({top:top-innerHeight*.16,behavior:"instant"}),top);
   await page.waitForFunction(()=>document.querySelector('[data-hinge="closing"]').dataset.current==="0");
   assert.equal(await page.locator('[data-closing-receipt="main"]').getAttribute("data-active"),null);
   await page.emulateMedia({reducedMotion:"reduce"});await pause(200);
   assert.ok(await output.evaluate(e=>getComputedStyle(e).transform==="none"&&getComputedStyle(e).opacity==="1"));
   assert.equal(await page.locator(".studio-story").getAttribute("data-motion-active"),null);
-  assert.equal(await main.getAttribute("src"),null);assert.ok(await button.isHidden());if(mobile){assert.equal(await page.locator(".hero-device").getAttribute("data-ambient"),null);assert.equal(await page.locator(".hero-device").evaluate(e=>getComputedStyle(e).animationName),"none");}
+  assert.equal(await main.getAttribute("src"),null);assert.ok(await button.isHidden());assert.ok(await page.locator('[data-device-frame="opening"]').isHidden());assert.equal(await opening.evaluate(e=>getComputedStyle(e).opacity),"1");if(mobile){assert.equal(await page.locator(".hero-device").getAttribute("data-ambient"),null);assert.equal(await page.locator(".hero-device").evaluate(e=>getComputedStyle(e).animationName),"none");}
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);assert.equal(errors.length,0,errors.join("\n"));console.log("PASS physical device, optional media, offscreen sleep, comparison, close and motion fallback",JSON.stringify({width,entering,settled,assets:[...assets].filter(x=>x.endsWith(".mp4"))}));
  }finally{await ctx.close();}
  const recording=await contextFor(width,height,dark,true,"no-preference",true);const pg=await recording.ctx.newPage(),clip=pg.video(),errors2=[];pg.on("pageerror",e=>errors2.push(e.message));
@@ -175,6 +177,25 @@ async function motion(width,height,dark){
  }finally{await recording.ctx.close();if(clip)await clip.saveAs(`landing-proof-${width}-real-scroll.webm`);}
 }
 
+async function continuity(width,height,dark){
+ const {ctx}=await contextFor(width,height,dark,true,"no-preference",false,true),page=await ctx.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));
+ try{
+  await ready(page);
+  const mobile=width<=680,poster=await page.locator('[data-hinge="opening"]').evaluate(e=>e.currentSrc);
+  if(mobile){const y=await page.locator(".hero-device").evaluate(e=>Math.max(0,scrollY+e.getBoundingClientRect().bottom-innerHeight*.90));await page.evaluate(y=>scrollTo({top:y,behavior:"instant"}),y);}
+  const states=await page.evaluate(async()=>{const rows=[],started=performance.now();while(performance.now()-started<15000){
+   const img=document.querySelector('[data-hinge="opening"]'),canvas=document.querySelector('[data-device-frame="opening"]'),v=document.querySelector('[data-overview="main"]');
+   let opaque=0;if(!canvas.hidden){const pixels=canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data;for(let i=3;i<pixels.length;i+=4*61)if(pixels[i]>20)opaque++;}
+   rows.push({src:img.currentSrc,loaded:img.complete&&img.naturalWidth>0,opacity:getComputedStyle(img).opacity,canvasHidden:canvas.hidden,opaque,frame:img.dataset.current??null,painted:canvas.dataset.frame??null,active:v.dataset.active??null,time:v.currentTime});
+   if(v.dataset.active==="true"&&v.currentTime>2)break;await new Promise(r=>setTimeout(r,85));
+  }return rows;});
+  const valid=states.filter(x=>x.loaded);assert.ok(valid.length>4);assert.ok(valid.every(x=>x.src===poster),"visible responsive poster URL never changes");
+  for(const x of valid){if(x.canvasHidden)assert.equal(x.opacity,"1","poster visible until decoded canvas");else{assert.equal(x.opacity,"0");assert.ok(x.opaque>100,"no empty device bitmap");assert.equal(x.frame,x.painted,"projected screen matches presented physical frame");}}
+  const frames=valid.filter(x=>!x.canvasHidden).map(x=>Number(x.frame));assert.ok(new Set(frames).size>=2);assert.equal(Math.max(...frames),mobile?29:23);assert.ok(valid.some(x=>x.active==="true"&&x.time>2),"video only appears when ready under delayed media");
+  assert.equal(errors.length,0);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+  console.log("PASS slow decoded continuity",JSON.stringify({width,samples:valid.length,distinctFrames:new Set(frames).size,stablePoster:true,blankFrames:0}));
+ }finally{await ctx.close();}
+}
 try{
  for(const [w,h,d,js,exercise] of [[320,720,false,false,false],[390,844,true,true,true],[390,844,false,true,false],[1440,900,true,true,false],[1440,900,false,true,true]])await visit(w,h,d,js,exercise);
  {
@@ -182,6 +203,7 @@ try{
    await ctx.addInitScript(()=>{try{Object.defineProperty(navigator,"connection",{configurable:true,value:{saveData:true}});}catch{}});
    const pg=await ctx.newPage();try{await ready(pg);await pause(300);assert.ok(await pg.locator("[data-overview-controls]").isHidden());assert.equal(await pg.locator('[data-overview="main"]').getAttribute("src"),null);assert.equal([...assets].filter(x=>x.endsWith(".mp4")).length,0);console.log("PASS data-saving static poster");}finally{await ctx.close();}
  }
+ await continuity(390,844,true);await continuity(1440,900,false);
  await motion(390,844,true);await motion(1440,900,false);
  assert.equal(attemptedStats,0);assert.equal(attemptedFunnelWrites,0);assert.equal(blockedAI,0);assert.equal(leakedMarker,0);
  console.log("PASS privacy/no new provider requests",JSON.stringify({attemptedStats,attemptedFunnelWrites,blockedAI,leakedMarker}));
