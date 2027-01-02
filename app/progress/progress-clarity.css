@@ -1,0 +1,10 @@
+/* Five equal, visible choices rather than unequal wrapping tabs. */
+.progress-clarity-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:18px}
+.progress-clarity-heading>div{min-width:0;flex:1 1 220px}
+.progress-clarity-intro{font-size:var(--text-md);line-height:1.55;color:var(--bm-text2);margin:6px 0 0;max-width:52ch}
+.progress-clarity-tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:3px;border-bottom:1px solid var(--bm-border2);min-width:0}
+.progress-clarity-tab{min-width:0;min-height:46px;display:grid;place-items:center;white-space:normal;overflow-wrap:anywhere;padding:8px 5px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--bm-text2);font-family:inherit;font-size:var(--text-base);line-height:1.35;text-align:center;font-weight:500;cursor:pointer}
+.progress-clarity-tab[aria-pressed="true"]{color:var(--bm-text);font-weight:700;background:var(--bm-bg2);border-bottom-color:var(--bm-accent);border-radius:8px 8px 0 0}
+.progress-clarity-tab:hover{background:var(--bm-bg3)}
+.progress-clarity-tab:focus-visible{outline:2px solid var(--bm-accent-text);outline-offset:-2px;border-radius:8px}
+@media(max-width:620px){.progress-clarity-tabs{grid-template-columns:repeat(6,minmax(0,1fr));gap:4px}.progress-clarity-tab{grid-column:span 2;border-radius:8px}.progress-clarity-tab:nth-child(n+4){grid-column:span 3}.progress-clarity-heading>div{flex-basis:100%}}

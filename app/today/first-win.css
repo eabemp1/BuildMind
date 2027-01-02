@@ -24,3 +24,26 @@
   .first-win-header{gap:4px;font-size:13px}
   .first-win-header button{font-size:13px}
 }
+
+/* Clear daily hierarchy. The task and action controls are the primary surface;
+   evidence and context follow instead of crowding the starting decision. */
+.today-clarity-command .first-win{padding:clamp(16px,2.4vw,26px);border-radius:16px}
+.today-clarity-command .first-win h1{font-size:clamp(24px,2.8vw,34px);line-height:1.2;overflow-wrap:anywhere}
+.today-clarity-command .first-win-proof{margin:16px 0;border-left-width:2px;padding-left:12px}
+.today-clarity-command .first-win-label{font-size:var(--text-sm);letter-spacing:.02em}
+.today-clarity-command .first-win-controls .first-win-primary{min-height:48px}
+.today-clarity-command .today-clarity-actions .bm-ink-link{min-height:44px}
+.today-clarity-command .today-clarity-evidence{max-width:64ch;margin:16px 0 0;padding:4px 0 4px 14px;border-left:2px solid var(--bm-accent);overflow-wrap:anywhere}
+.today-clarity-command .today-clarity-evidence strong{display:block;font-size:var(--text-sm);color:var(--bm-text)}
+.today-clarity-command .today-clarity-evidence p{font-size:var(--text-md);line-height:1.55;color:var(--bm-text2);margin:5px 0 0}
+.today-clarity-command .today-clarity-context{max-width:64ch;margin:16px 0 0;border-top:1px solid var(--bm-border2);border-bottom:1px solid var(--bm-border2);overflow-wrap:anywhere}
+.today-clarity-command .today-clarity-context summary{min-height:44px;padding:11px 2px;cursor:pointer;line-height:1.4;font-size:var(--text-base);font-weight:600;color:var(--bm-text)}
+.today-clarity-command .today-clarity-context p,.today-clarity-command .today-clarity-context li{font-size:var(--text-md);line-height:1.65;color:var(--bm-text2)}
+.today-clarity-command .today-clarity-context p{margin:0 0 12px}
+.today-clarity-command .today-clarity-context ul{margin:0 0 14px;padding-left:20px}
+.today-clarity-command .today-clarity-context summary:focus-visible{outline:2px solid var(--bm-accent-text);outline-offset:2px;border-radius:6px}
+@media(max-width:480px){
+  .today-clarity-command .today-clarity-secondary{width:100%;justify-content:flex-start}
+  .today-clarity-command .first-win-controls{justify-content:flex-start}
+  .today-clarity-command .today-clarity-heading{line-height:1.25!important}
+}

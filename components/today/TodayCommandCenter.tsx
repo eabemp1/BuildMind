@@ -237,7 +237,7 @@ export default function TodayCommandCenter({ guided, action, kicker, accent, rat
   const display: React.CSSProperties = { fontFamily: "var(--font-syne), 'Syne', sans-serif" };
   const mono: React.CSSProperties = { fontFamily: "'DM Mono', monospace" };
   const link = (extra: React.CSSProperties = {}): React.CSSProperties => ({
-    background: "none", border: "none", padding: "10px 2px", margin: 0, cursor: "pointer", font: "inherit", fontSize: 14,
+    minHeight: 44, background: "none", border: "none", padding: "10px 2px", margin: 0, cursor: "pointer", font: "inherit", fontSize: 14,
     color: "var(--bm-text2)", textDecoration: "underline", textUnderlineOffset: 4, textDecorationColor: "var(--bm-border3)", ...extra,
   });
   const clockMin = (d: Date) => d.getHours() * 60 + d.getMinutes();
@@ -246,7 +246,7 @@ export default function TodayCommandCenter({ guided, action, kicker, accent, rat
   const week = snap?.weekDays ?? [];
 
   return (
-    <section aria-label="Today" data-tour="today-task" style={{ margin: "0 0 22px", minWidth: 0 }}>
+    <section aria-label="Today" data-tour="today-task" className="today-clarity-command" style={{ margin: "0 0 22px", minWidth: 0 }}>
       <style>{`
         @keyframes bm-word-in { from { opacity: 0; transform: translateY(0.35em); } to { opacity: 1; transform: none; } }
         .bm-ink-word { display: inline-block; animation: bm-word-in .6s cubic-bezier(.16,1,.3,1) both; transition: color .5s ease; }
@@ -280,15 +280,16 @@ export default function TodayCommandCenter({ guided, action, kicker, accent, rat
       </div>
       <DayLine nowMin={clockMin(now)} color={ink} done={done} blockStart={running ? blockStart : null} blockEnd={running ? blockEnd : null} />
 
-      <div style={{ marginTop: narrow ? 14 : 20, display: "flex", alignItems: "baseline", gap: 14, flexWrap: "wrap" }}>
+      <div className="today-clarity-kicker" style={{ marginTop: narrow ? 10 : 16, display: "flex", alignItems: "baseline", gap: "4px 14px", flexWrap: "wrap" }}>
         <span style={{ ...mono, fontSize: 12, color: ink }}>{done ? "Done" : lowConfidence ? "Finding out first" : kicker ?? "Today"}</span>
         {timeText ? <span style={{ ...mono, fontSize: 12, color: "var(--bm-text3)" }}>Your time today: {timeText}</span> : null}
       </div>
 
       <h2
         data-mood-title
+        className="today-clarity-heading"
         style={{
-          margin: "10px 0 0", ...display, fontWeight: 700, color: "var(--bm-text)", textWrap: "balance",
+          margin: "8px 0 0", ...display, fontWeight: 700, color: "var(--bm-text)", textWrap: "balance", overflowWrap: "anywhere",
           fontSize: headlineSize(narrow, nodesLength(action ?? actionTitle)), lineHeight: 1.2, letterSpacing: "-0.02em",
         }}
       >
@@ -300,7 +301,7 @@ export default function TodayCommandCenter({ guided, action, kicker, accent, rat
       ) : null}
 
       {firstStep && !done ? (
-        <p style={{ margin: "14px 0 0", maxWidth: "58ch", fontSize: 14, lineHeight: 1.55, color: "var(--bm-text2)" }}>
+        <p style={{ margin: "12px 0 0", maxWidth: "58ch", fontSize: 15, lineHeight: 1.55, color: "var(--bm-text2)" }}>
           <span style={{ ...mono, fontSize: 12, color: ink, marginRight: 8 }}>First move</span>{firstStep}
         </p>
       ) : null}
@@ -310,25 +311,18 @@ export default function TodayCommandCenter({ guided, action, kicker, accent, rat
           This is a question for the real world, not a guess. What you learn shapes the next recommendation.
         </p>
       ) : null}
-      {rationale ? <p style={{ margin: "18px 0 0", maxWidth: "60ch", fontSize: 14, lineHeight: 1.6, color: "var(--bm-text2)" }}>{rationale}</p> : null}
-      {reasons && reasons.length > 0 ? (
-        <ul style={{ margin: "10px 0 0", padding: 0, listStyle: "none", display: "grid", gap: 3 }}>
-          {reasons.slice(0, 2).map((r) => <li key={r} style={{ fontSize: 13, lineHeight: 1.5, color: "var(--bm-text3)" }}>{r}</li>)}
-        </ul>
-      ) : null}
-      {expectedEvidence ? <p style={{ margin: "12px 0 0", maxWidth: "60ch", fontSize: 13, lineHeight: 1.55, color: "var(--bm-text3)" }}>You will know it worked when: {expectedEvidence}</p> : null}
 
       {/* Start / running / finished: one control, in the sentence's own colour */}
-      <div style={{ marginTop: narrow ? 16 : 22, minWidth: 0 }}>
+      <div className="today-clarity-actions" style={{ marginTop: narrow ? 16 : 24, minWidth: 0 }}>
         {focus.mode === "idle" && !done && (
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: narrow ? 10 : 18 }}>
             <button type="button" data-tour="today-start" className="bm-ink-btn" onClick={start} disabled={!actionTitle}
-              style={{ fontSize: 16, fontWeight: 700, padding: "14px 24px", borderRadius: 999, cursor: actionTitle ? "pointer" : "not-allowed", opacity: actionTitle ? 1 : 0.5, color: "var(--mood-on-accent, #15130a)", background: ink, border: "none", fontFamily: "inherit", flex: narrow ? "1 1 100%" : "0 0 auto" }}>
+              style={{ fontSize: 16, fontWeight: 700, minHeight: 48, padding: "12px 20px", borderRadius: 12, cursor: actionTitle ? "pointer" : "not-allowed", opacity: actionTitle ? 1 : 0.5, color: "var(--mood-on-accent, #15130a)", background: ink, border: "none", fontFamily: "inherit", flex: narrow ? "1 1 100%" : "0 0 auto" }}>
               Start a {minutes}-minute focus block
             </button>
             {onExecute ? (
               <button type="button" data-tour="today-work" className="bm-ink-link" onClick={onExecute}
-                style={{ fontSize: 14, fontWeight: 600, padding: "12px 18px", borderRadius: 999, cursor: "pointer", color: "var(--bm-text)", background: "transparent", border: `1.5px solid ${ink}`, fontFamily: "inherit", flex: narrow ? "1 1 100%" : "0 0 auto" }}>
+                style={{ fontSize: 14, fontWeight: 600, minHeight: 44, padding: "10px 16px", borderRadius: 12, cursor: "pointer", color: "var(--bm-text)", background: "transparent", border: `1.5px solid ${ink}`, fontFamily: "inherit", flex: narrow ? "1 1 100%" : "0 0 auto" }}>
                 {executeLabel}
               </button>
             ) : null}
@@ -340,7 +334,7 @@ export default function TodayCommandCenter({ guided, action, kicker, accent, rat
                 </button>
               ))}
             </div>
-            <span style={{ display: "inline-flex", gap: 14, flexWrap: "wrap", marginLeft: narrow ? 0 : "auto" }}>
+            <span className="today-clarity-secondary" style={{ display: "inline-flex", gap: "0 14px", flexWrap: "wrap", marginLeft: narrow ? 0 : "auto" }}>
               <button type="button" className="bm-ink-link bm-readable-control" onClick={goToCheckIn} style={link()}>Check in</button>
               <button type="button" data-tour="today-why" className="bm-ink-link" onClick={showWhy} style={link()}>Why this</button>
               <button type="button" className="bm-ink-link" onClick={askCoach} style={link()}>Ask Coach</button>
@@ -380,6 +374,24 @@ export default function TodayCommandCenter({ guided, action, kicker, accent, rat
           <button type="button" className="bm-ink-link" onClick={goToCheckIn} style={link({ padding: "10px 0" })}>{reflected ? "Open today's reflection" : "Reflect on today"}</button>
         )}
       </div>
+
+      {/* Keep the success criterion in sight; detailed reasoning remains one
+          keyboard-accessible disclosure away, never between the action and Start. */}
+      {expectedEvidence && <div className="today-clarity-evidence">
+        <strong>You will know it worked when:</strong>
+        <p>{expectedEvidence}</p>
+      </div>}
+      {(rationale || (reasons && reasons.length > 0)) && (
+        <details className="today-clarity-context">
+          <summary>Recommendation context</summary>
+          {rationale ? <p>{rationale}</p> : null}
+          {reasons && reasons.length > 0 ? (
+            <ul>
+              {reasons.slice(0, 2).map((r) => <li key={r}>{r}</li>)}
+            </ul>
+          ) : null}
+        </details>
+      )}
 
       {/* The numbers that matter, in one line, with the week as seven dots */}
       <div style={{ marginTop: narrow ? 26 : 34, paddingTop: 16, borderTop: "1px solid var(--bm-border)", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 14, flexWrap: "wrap" }}>

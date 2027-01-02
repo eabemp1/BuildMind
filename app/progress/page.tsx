@@ -34,6 +34,7 @@ import { BuildMindCalibrating } from "@/components/BuildMindCalibrating";
 import { useActiveProjectId } from "@/lib/queries";
 import { LiveVisual } from "@/components/visuals/LiveVisual";
 import { RecordedProgress } from "@/app/progress/components/RecordedProgress";
+import "./progress-clarity.css";
 
 // ── Lazy-loaded tab content ───────────────────────────────────────────────────
 
@@ -122,11 +123,11 @@ function ProgressContent() {
   }, [activeProjectId, retry]);
 
   const TABS: { id: Tab; label: string; desc: string }[] = [
-    { id: "week",     label: "This week",  desc: "" },
-    { id: "patterns", label: "Patterns",   desc: "" },
-    { id: "execution", label: "Execution", desc: "" },
-    { id: "mirror",   label: "Founder Mirror", desc: "" },
-    { id: "visual",   label: "Charts",     desc: "" },
+    { id: "week",     label: "This week",  desc: "Review the work you recorded and what comes next." },
+    { id: "patterns", label: "Patterns",   desc: "Review recurring choices, obstacles and habits." },
+    { id: "execution", label: "Execution", desc: "See how your actions and milestones are moving." },
+    { id: "mirror",   label: "Founder Mirror", desc: "Reflect on your founder journey and working style." },
+    { id: "visual",   label: "Charts",     desc: "Explore visual summaries of progress and execution." },
   ];
 
   // Execution and Founder Mirror are full pages with their own width and padding,
@@ -135,8 +136,9 @@ function ProgressContent() {
   const ownLayout = activeTab === "execution" || activeTab === "mirror";
   return (
     <>
-      <div style={{ maxWidth: WIDTH[activeTab], margin: "0 auto", padding: ownLayout ? "28px 20px 0" : "28px 16px 24px" }}>
-        <div style={{ marginBottom: 20, display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 12, flexWrap: "wrap" }}>
+      <div className="progress-clarity" style={{ maxWidth: WIDTH[activeTab], margin: "0 auto", padding: ownLayout ? "12px 12px 0" : "12px 8px 20px" }}>
+        <div className="progress-clarity-heading">
+          <div>
           <h1 style={{
             fontFamily: "'Syne', sans-serif",
             fontSize: "clamp(24px, 6vw, 30px)", fontWeight: 700, color: "var(--bm-text)",
@@ -144,44 +146,18 @@ function ProgressContent() {
           }}>
             Progress
           </h1>
-          <OpenBesideButton label="Open Coach panel" request={{ kind: "coach", title: "Progress chart", prompt: "Chart my progress" }} />
+          <p className="progress-clarity-intro">{TABS.find(tab => tab.id === activeTab)?.desc}</p>
+          </div>
+          <OpenBesideButton label="Open Coach panel" style={{ minHeight: 44, fontSize: 13 }} request={{ kind: "coach", title: "Progress chart", prompt: "Chart my progress" }} />
         </div>
 
         {/* Tab bar */}
-        <div
-          style={{
-            display: "flex",
-            gap: 4, flexWrap: "wrap",
-            background: "var(--bm-bg2)",
-            border: "1px solid var(--bm-border)",
-            borderRadius: 12,
-            padding: 4,
-            minWidth: 0,
-          }}
-        >
+        <div className="progress-clarity-tabs" role="group" aria-label="Progress views">
           {TABS.map((tab) => (
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
-              aria-pressed={activeTab === tab.id} className="bm-readable-control"
-              style={{
-                flex: "1 1 104px",
-                padding: "10px 12px",
-                whiteSpace: "normal",
-                borderRadius: 9,
-                border: "none",
-                background: activeTab === tab.id ? "var(--bm-bg4)" : "transparent",
-                color: activeTab === tab.id ? "var(--bm-text)" : "var(--bm-text3)",
-                fontSize: "var(--text-sm)",
-                fontWeight: activeTab === tab.id ? 600 : 400,
-                cursor: "pointer",
-                fontFamily: "inherit",
-                transition: "all 0.15s",
-                display: "flex",
-                flexDirection: "column",
-                alignItems: "center",
-                gap: 1,
-              }}
+              aria-pressed={activeTab === tab.id} className="bm-readable-control progress-clarity-tab"
             >
               <span>{tab.label}</span>
             </button>
