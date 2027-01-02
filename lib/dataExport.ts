@@ -64,6 +64,7 @@ export const EXPORT_CATEGORIES: ReadonlyArray<ExportCategory> = [
   { table: "market_watch_snapshots", ownerCol: "user_id", group: "work", label: "Market Watch weekly scans", orderBy: "created_at" },
   { table: "market_watch_competitors", ownerCol: "user_id", group: "work", label: "Market Watch competitors you added", orderBy: "created_at" },
   { table: "work_items", ownerCol: "user_id", group: "work", label: "Work library (prepared drafts and documents)", orderBy: "created_at", aiGenerated: true },
+  { table: "work_missions", ownerCol: "user_id", group: "work", label: "Test-only Work mission requests and prepared review packets", orderBy: "created_at", orderTieBreak: "id", projectOwner: true, thirdParty: true, columns: "id,user_id,project_id,goal,request,test_only,max_spend_micros,state,revision,attempts,artifact,reason,created_at,updated_at,expires_at" },
   { table: "prepared_work", ownerCol: "user_id", group: "work", label: "Prepared work (drafts and kits)", orderBy: "created_at", aiGenerated: true },
   { table: "discovery_explorations", ownerCol: "user_id", group: "work", label: "Discovery explorations (your inputs, market routes, saved evidence and decisions)", orderBy: "created_at" },
   { table: "discovery_approvals", ownerCol: "user_id", group: "work", label: "Discovery approvals (which check you put on Today, for which project and day)", orderBy: "created_at" },
