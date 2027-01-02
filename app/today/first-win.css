@@ -24,3 +24,112 @@
   .first-win-header{gap:4px;font-size:13px}
   .first-win-header button{font-size:13px}
 }
+
+/* Clear daily hierarchy. The task and action controls are the primary surface;
+   evidence and context follow instead of crowding the starting decision. */
+.today-clarity-command .first-win{padding:clamp(16px,2.4vw,26px);border-radius:16px}
+.today-clarity-command .first-win h1{font-size:clamp(24px,2.8vw,34px);line-height:1.2;overflow-wrap:anywhere}
+.today-clarity-command .first-win-proof{margin:16px 0;border-left-width:2px;padding-left:12px}
+.today-clarity-command .first-win-label{font-size:var(--text-sm);letter-spacing:.02em}
+.today-clarity-command .first-win-controls .first-win-primary{min-height:48px}
+.today-clarity-command .today-clarity-actions .bm-ink-link{min-height:44px}
+.today-clarity-command .today-clarity-evidence{max-width:64ch;margin:16px 0 0;padding:4px 0 4px 14px;border-left:2px solid var(--bm-accent);overflow-wrap:anywhere}
+.today-clarity-command .today-clarity-evidence strong{display:block;font-size:var(--text-sm);color:var(--bm-text)}
+.today-clarity-command .today-clarity-evidence p{font-size:var(--text-md);line-height:1.55;color:var(--bm-text2);margin:5px 0 0}
+.today-clarity-command .today-clarity-context{max-width:64ch;margin:16px 0 0;border-top:1px solid var(--bm-border2);border-bottom:1px solid var(--bm-border2);overflow-wrap:anywhere}
+.today-clarity-command .today-clarity-context summary{min-height:44px;padding:11px 2px;cursor:pointer;line-height:1.4;font-size:var(--text-base);font-weight:600;color:var(--bm-text)}
+.today-clarity-command .today-clarity-context p,.today-clarity-command .today-clarity-context li{font-size:var(--text-md);line-height:1.65;color:var(--bm-text2)}
+.today-clarity-command .today-clarity-context p{margin:0 0 12px}
+.today-clarity-command .today-clarity-context ul{margin:0 0 14px;padding-left:20px}
+.today-clarity-command .today-clarity-context summary:focus-visible{outline:2px solid var(--bm-accent-text);outline-offset:2px;border-radius:6px}
+@media(max-width:480px){
+  .today-clarity-command .today-clarity-secondary{width:100%;justify-content:flex-start}
+  .today-clarity-command .first-win-controls{justify-content:flex-start}
+  .today-clarity-command .today-clarity-heading{line-height:1.25!important}
+}
+
+/* Today editorial surface: one decision, one prominent action, quieter support.
+   All information is real and the existing guided/full, timer and disclosure
+   branches remain mounted exactly according to their original state. */
+.today-mood[data-mood]::before{height:1px;opacity:.2}
+.today-mood .first-win-header{min-height:44px;gap:8px}
+.today-mood .first-win-header button{color:var(--bm-text2);background:transparent;border:0;border-radius:8px;text-decoration:none;padding:8px 10px}
+.today-mood .first-win-header button:hover{background:var(--bm-bg2)}
+.today-clarity-command .today-editorial-hero{
+  --today-hero-surface:var(--bm-bg2);
+  min-width:0;position:relative;padding:clamp(18px,2.6vw,32px);
+  border-radius:18px;border:1px solid var(--bm-border2);
+  background:linear-gradient(155deg,color-mix(in srgb,var(--bm-accent) 5%,var(--today-hero-surface)) 0%,var(--today-hero-surface) 45%);
+  box-shadow:0 12px 34px rgba(0,0,0,.055);overflow-wrap:anywhere;
+}
+.today-clarity-command .today-editorial-day{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}
+.today-clarity-command .today-editorial-dayline{margin-bottom:13px}
+.today-clarity-command .today-editorial-dayline>div{margin-top:4px!important;height:14px!important}
+.today-clarity-command .today-editorial-meta{display:flex;align-items:center;justify-content:space-between;gap:6px 12px;flex-wrap:wrap;margin-top:0}
+.today-editorial-category{font-size:12px;font-weight:750;letter-spacing:.065em;text-transform:uppercase;color:var(--bm-accent-text)}
+.today-editorial-time{display:inline-flex;gap:5px;align-items:center;color:var(--bm-text2);font-size:13px;font-weight:550;white-space:nowrap}
+.today-clarity-command .today-clarity-heading{max-width:27ch;letter-spacing:-.025em!important;line-height:1.19!important}
+.today-clarity-command .today-editorial-first{margin-top:14px;max-width:64ch}
+.today-editorial-label{display:block;font-size:12px;font-weight:650;letter-spacing:.015em;color:var(--bm-text2)}
+.today-editorial-first p{margin:4px 0 0;line-height:1.5;font-size:15px;color:var(--bm-text)}
+.today-clarity-command .today-clarity-actions{margin-top:18px;min-width:0}
+.today-editorial-main-controls{display:flex;flex-wrap:wrap;align-items:stretch;gap:8px}
+.today-editorial-primary,.today-editorial-draft{display:flex;min-height:48px;align-items:center;justify-content:center;gap:8px;border-radius:10px;font:inherit;font-size:14px;font-weight:700;line-height:1.25;padding:12px 16px;cursor:pointer;text-align:center}
+.today-editorial-primary{border:0;min-width:0}
+.today-editorial-primary:disabled{opacity:.5;cursor:not-allowed}
+.today-editorial-draft{color:var(--bm-text);border:1px solid transparent;background:var(--bm-bg3);font-weight:600}
+.today-editorial-draft:hover{border-color:var(--bm-border3)}
+.today-editorial-primary svg,.today-editorial-draft svg{flex:none}
+.today-clarity-command .today-clarity-evidence{border:0;max-width:68ch;padding:13px 0 0;margin-top:18px;border-top:1px solid var(--bm-border2)}
+.today-clarity-command .today-clarity-evidence strong,.today-clarity-command .first-win-proof strong{display:flex;gap:7px;align-items:center;font-size:13px;font-weight:700}
+.today-clarity-command .today-clarity-evidence strong svg,.today-clarity-command .first-win-proof strong svg{color:var(--bm-accent-text);flex:none}
+.today-clarity-command .today-clarity-evidence p{margin:5px 0 0;font-size:14px;line-height:1.55;color:var(--bm-text2)}
+.today-editorial-utility{padding:9px 0 3px}
+.today-editorial-utility-row{display:flex;justify-content:space-between;align-items:center;gap:0 14px;flex-wrap:wrap}
+.today-editorial-presets{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.today-editorial-presets .today-editorial-label{margin-right:5px}
+.today-editorial-presets button,.today-clarity-command .today-clarity-secondary button{
+  border:0;background:transparent;color:var(--bm-text2);font:inherit;font-size:13px;min-height:44px;
+  padding:8px 10px;border-radius:8px;cursor:pointer;font-weight:600;
+}
+.today-editorial-presets button[aria-pressed="true"]{color:var(--bm-text);background:var(--bm-bg3)}
+.today-editorial-presets button:hover,.today-clarity-command .today-clarity-secondary button:hover{background:var(--bm-bg3)}
+.today-clarity-command .today-clarity-secondary{display:flex;width:auto;gap:2px;flex-wrap:wrap;align-items:center}
+.today-editorial-reminders>div{margin-top:0!important;gap:3px 8px!important;flex-wrap:wrap}
+.today-editorial-reminders button.bm-ink-link{min-height:44px!important;padding:7px 9px!important;border:0!important;border-radius:8px!important;text-decoration:underline;text-underline-offset:3px}
+.today-editorial-reminders button.bm-ink-link:hover{background:var(--bm-bg2)}
+.today-clarity-command .today-clarity-context{max-width:none;margin:6px 0 0;border-bottom:0}
+.today-clarity-command .today-clarity-context summary{padding:12px 4px}
+.today-editorial-week{display:flex;align-items:center;justify-content:space-between;gap:8px 16px;flex-wrap:wrap;margin-top:4px;padding:14px 0 0;border-top:1px solid var(--bm-border2)}
+.today-clarity-command .today-editorial-hero.today-editorial-guided{padding:clamp(18px,2.6vw,30px);border-radius:18px}
+.today-clarity-command .today-editorial-guided h1{margin:12px 0 8px;line-height:1.2;max-width:28ch}
+.today-clarity-command .today-editorial-guided .first-win-proof{border:0;border-top:1px solid var(--bm-border2);padding:13px 0 0;margin:14px 0 16px}
+.today-clarity-command .today-editorial-guided .first-win-primary{display:flex;align-items:center;justify-content:space-between;gap:8px;border-radius:10px}
+@media(max-width:540px){
+ .today-clarity-command .today-editorial-hero{padding:16px;border-radius:14px}
+ .today-clarity-command .today-editorial-category{letter-spacing:.035em;font-size:11px}
+ .today-editorial-main-controls{display:grid;grid-template-columns:minmax(0,1fr)}
+ .today-editorial-primary,.today-editorial-draft{width:100%;min-height:46px}
+ .today-editorial-draft{min-height:44px}
+ .today-clarity-command .today-clarity-heading{max-width:none;line-height:1.21!important}
+ .today-clarity-command .today-editorial-time{font-size:12px}
+ .today-clarity-command .today-editorial-first{margin-top:10px}
+ .today-clarity-command .today-clarity-actions{margin-top:14px}
+ .today-clarity-command .today-clarity-evidence{margin-top:14px;padding-top:11px}
+ .today-editorial-utility-row{gap:0}
+ .today-editorial-presets{flex:1 1 100%}
+ .today-clarity-command .today-clarity-secondary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%;gap:2px}
+ .today-editorial-week{margin-top:5px}
+}
+/* The neutral light-mode mood uses gold, whose white-text contrast is below
+   AA. Keep the brand gold but use the existing dark-on-accent colour. All
+   other light moods retain their darker, white-on-accent palette. */
+.light-mode .today-mood[data-mood="default"]{--mood-on-accent:#15130a}
+.light-mode .today-mood[data-mood="default"] .today-editorial-category,
+.light-mode .today-mood[data-mood="default"] .today-editorial-reminders button.bm-ink-link{color:var(--bm-accent-text)!important}
+/* Keep the actual date and day arc in the same surface without placing them
+   ahead of the recommendation. The task is the opening visual anchor. */
+.today-editorial-day-footer{margin-top:14px}
+.today-clarity-command .today-editorial-day-footer .today-editorial-day>div:first-child{font-size:12px!important;color:var(--bm-text2)!important;font-weight:600!important}
+.today-clarity-command .today-editorial-day-footer .today-editorial-day>div:last-child{font-size:12px!important}
+.today-clarity-command .today-editorial-day-footer .today-editorial-dayline{margin:0}

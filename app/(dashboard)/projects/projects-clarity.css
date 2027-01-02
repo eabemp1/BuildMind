@@ -1,0 +1,17 @@
+/* Use one calm surface per project; task, status and open route remain explicit. */
+.projects-clarity header{padding-bottom:20px}
+.projects-clarity header p{font-size:var(--text-md)!important;line-height:1.55!important}
+.projects-clarity-filters button{min-height:44px;font-size:var(--text-base)}
+.projects-clarity-card{position:relative;border-radius:14px!important;overflow:visible;box-shadow:none}
+.projects-clarity-card[data-current="true"]{border-color:var(--bm-accent-bd);border-left:3px solid var(--bm-accent)}
+.projects-clarity-card[data-menu-open="true"]{z-index:2}
+.projects-clarity-body{padding:clamp(14px,2vw,22px)}
+.projects-clarity-next{padding:16px 0 14px;margin-top:12px;border-top:1px solid var(--bm-border2);overflow-wrap:anywhere}
+.projects-clarity-footer{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;border-top:1px solid var(--bm-border);padding-top:14px}
+.projects-clarity-meter{flex:1 1 170px;min-width:0;display:flex;flex-direction:column;align-items:stretch;gap:7px}
+.projects-clarity-open{display:flex;align-items:center;justify-content:center;gap:8px;flex:none;min-height:44px;padding:9px 16px;border-radius:10px;border:1px solid var(--bm-border2);color:var(--bm-text);font-family:inherit;font-weight:600;font-size:var(--text-base);line-height:1.2;text-decoration:none;white-space:nowrap}
+.projects-clarity-open[data-current="true"]{background:var(--bm-accent);border-color:transparent;color:var(--bm-on-accent)}
+.projects-clarity-open:not([data-current="true"]):hover{background:var(--bm-bg3)}
+.projects-clarity-menu{box-shadow:0 8px 24px rgba(0,0,0,.18);border-color:var(--bm-border3)}
+.projects-clarity :is(button,a):focus-visible{outline:2px solid var(--bm-accent-text);outline-offset:2px}
+@media(max-width:540px){.projects-clarity-footer{gap:12px}.projects-clarity-open{flex:1 1 100%}.projects-clarity-meter{flex-basis:100%}}

@@ -28,6 +28,7 @@ import { OpenBesideButton } from "@/components/layout/OpenBesideButton";
 import { VisualBoard } from "@/components/visuals/VisualBoard";
 import { nextStepFor } from "@/lib/projects/nextStep";
 import { buildPortfolioVisual } from "@/lib/visuals/portfolioVisual";
+import "./projects-clarity.css";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 const STAGE_OPTIONS = ["Idea", "Validation", "MVP", "Launch", "Growth", "Revenue"] as const;
@@ -124,7 +125,7 @@ export default function ProjectsPage() {
     verify();
     return () => { live = false; ++sequence; clearTimeout(timer); subscription.unsubscribe(); };
   }, [retry]);
-  if (!owner) return <div className="mx-auto max-w-[760px] px-4 py-6 sm:px-6 sm:py-8">
+  if (!owner) return <div className="projects-clarity mx-auto max-w-[900px] px-2 py-2 sm:px-6 sm:py-4">
     <PageHeader title="Your projects" subtitle="Each project holds a startup idea and the steps to test it."/>
     {checked ? <Card className="mt-6 p-5" role="alert">
       <p className="text-[var(--text-base)] font-semibold">Could not verify your account.</p>
@@ -201,7 +202,7 @@ function OwnedProjects({owner}:{owner:string}) {
   }
 
   return (
-    <div className="mx-auto max-w-[760px] px-4 py-6 sm:px-6 sm:py-8">
+    <div className="projects-clarity mx-auto max-w-[900px] px-2 py-2 sm:px-6 sm:py-4">
       <PageHeader
         title="Your projects"
         subtitle={summaries.length > 0
@@ -209,7 +210,7 @@ function OwnedProjects({owner}:{owner:string}) {
           : "Each project holds one startup idea and the steps to test it."}
         action={
           <Link href={createHref ?? "#"} onClick={handleCreateClick} className="block w-full sm:w-auto">
-            <Button size="sm" disabled={!canCreateProject} className="w-full sm:w-auto">
+            <Button size="md" disabled={!canCreateProject} className="w-full sm:w-auto" style={{ minHeight: 44 }}>
               <Plus size={14} />
               New project
             </Button>
@@ -262,9 +263,9 @@ function OwnedProjects({owner}:{owner:string}) {
       {data!==undefined && summaries.length > 0 && (
         <>
           {stagesPresent.length > 1 && (
-            <div className="-mx-4 mt-5 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+            <div className="mt-5 overflow-x-auto">
               <Tabs value={stageFilter} onValueChange={setStageFilter} variant="pill">
-                <TabsList className="flex-nowrap">
+                <TabsList className="flex-nowrap projects-clarity-filters">
                   <TabsTrigger value="all">All</TabsTrigger>
                   {stagesPresent.map((st) => <TabsTrigger key={st} value={st}>{st}</TabsTrigger>)}
                 </TabsList>
@@ -272,7 +273,7 @@ function OwnedProjects({owner}:{owner:string}) {
             </div>
           )}
 
-          <ul className="mt-5 flex flex-col gap-3">
+          <ul className="projects-clarity-list mt-5 flex flex-col gap-4">
             {filteredSummaries.map((s) => {
               const name = s.name ?? s.title ?? "Untitled project";
               const stageNorm = normalizeStage(s.startup_stage ?? "");
@@ -286,11 +287,11 @@ function OwnedProjects({owner}:{owner:string}) {
 
               return (
                 <li key={s.id}>
-                  <Card className="overflow-hidden" style={isActive ? { borderColor: "var(--bm-accent-bd)" } : undefined}>
-                    <div className="p-4 sm:p-5">
+                  <Card className="projects-clarity-card" data-current={isActive} data-menu-open={menuOpen === s.id}>
+                    <div className="projects-clarity-body">
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
-                          <h2 className="break-words text-[16px] font-semibold leading-snug text-[var(--bm-text)]">{name}</h2>
+                          <h2 className="break-words text-[18px] font-semibold leading-snug text-[var(--bm-text)]">{name}</h2>
                           <div className="mt-2 flex flex-wrap items-center gap-1.5">
                             <Badge variant={STAGE_BADGE_VARIANT[stageNorm] ?? "neutral"} size="sm">{stageNorm}</Badge>
                             <Badge variant={healthMeta.variant} size="sm" dot>{healthMeta.label}</Badge>
@@ -304,18 +305,20 @@ function OwnedProjects({owner}:{owner:string}) {
                             aria-expanded={menuOpen === s.id}
                             disabled={!trust.fresh}
                             onClick={() => setMenuOpen(menuOpen === s.id ? null : s.id)}
-                            className="flex h-10 w-10 items-center justify-center rounded-lg text-[var(--bm-text3)] hover:bg-[var(--bm-bg3)]"
+                            onKeyDown={(e) => { if (e.key === "Escape") setMenuOpen(null); }}
+                            className="projects-clarity-more flex h-11 w-11 items-center justify-center rounded-lg text-[var(--bm-text2)] hover:bg-[var(--bm-bg3)]"
                           >
                             <MoreHorizontal size={18} />
                           </button>
                           {trust.fresh && menuOpen === s.id && (
-                            <div className="absolute right-0 top-11 z-20 w-48 overflow-hidden rounded-[10px] border border-[var(--bm-border)] bg-[var(--bm-bg2)] py-1 shadow-lg">
+                            <div className="projects-clarity-menu absolute right-0 top-12 z-20 w-48 rounded-[10px] border border-[var(--bm-border2)] bg-[var(--bm-bg2)] py-1 shadow-lg"
+                              onKeyDown={(e) => { if (e.key === "Escape") { setMenuOpen(null); const trigger = e.currentTarget.previousElementSibling; if (trigger instanceof HTMLButtonElement) trigger.focus(); } }}>
                               {!isActive && (
-                                <button type="button" onClick={() => void handleSetActive(s.id)} className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-[13px] text-[var(--bm-text2)] hover:bg-[var(--bm-bg3)]">
+                                <button type="button" onClick={() => void handleSetActive(s.id)} className="flex w-full items-center gap-2 px-3 py-2.5 min-h-11 text-left text-[13px] text-[var(--bm-text2)] hover:bg-[var(--bm-bg3)]">
                                   <Check size={14} /> Make this the current project
                                 </button>
                               )}
-                              <button type="button" onClick={() => { setMenuOpen(null); setDeleteConfirm(s.id); }} className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-[13px] text-[var(--bm-red)] hover:bg-[rgba(224,85,85,0.08)]">
+                              <button type="button" onClick={() => { setMenuOpen(null); setDeleteConfirm(s.id); }} className="flex w-full items-center gap-2 px-3 py-2.5 min-h-11 text-left text-[13px] text-[var(--bm-red)] hover:bg-[rgba(224,85,85,0.08)]">
                                 <Trash2 size={14} /> Delete project
                               </button>
                             </div>
@@ -323,25 +326,24 @@ function OwnedProjects({owner}:{owner:string}) {
                         </div>
                       </div>
 
-                      <div className="mt-4 rounded-[10px] p-3.5" style={{ background: "var(--bm-bg3)" }}>
-                        <p className="text-[12px] font-medium text-[var(--bm-text3)]">
+                      <div className="projects-clarity-next">
+                        <p className="text-[13px] font-semibold text-[var(--bm-text2)]">
                           {next.kind === "task" ? "Next roadmap task" : next.kind === "done" ? "All done" : "Get started"}
                         </p>
-                        <p className="mt-1 break-words text-[14px] leading-relaxed text-[var(--bm-text)] line-clamp-3">{next.text}</p>
+                        <p className="mt-1 break-words text-[15px] leading-relaxed text-[var(--bm-text)]">{next.text}</p>
                       </div>
 
-                      <div className="mt-4 flex items-center gap-3">
-                        <div className="flex-1"><ProgressBar value={done} max={total} /></div>
-                        <span className="shrink-0 text-[12px] text-[var(--bm-text3)]">
-                          {total > 0 ? `${done} of ${total} tasks done` : "No tasks yet"}
-                        </span>
+                      <div className="projects-clarity-footer">
+                        <div className="projects-clarity-meter">
+                          <span className="text-[13px] text-[var(--bm-text2)]">
+                            {total > 0 ? `${done} of ${total} tasks done` : "No tasks yet"}
+                          </span>
+                          <div><ProgressBar value={done} max={total} /></div>
+                        </div>
+                        <Link href={`/projects/${s.id}`} className="projects-clarity-open" data-current={isActive}>
+                          Open project <ArrowRight size={15} aria-hidden="true" />
+                        </Link>
                       </div>
-
-                      <Link href={`/projects/${s.id}`} className="mt-4 block">
-                        <Button className="w-full sm:w-auto">
-                          Open project <ArrowRight size={14} />
-                        </Button>
-                      </Link>
                     </div>
 
                     <AnimatePresence>
@@ -372,7 +374,7 @@ function OwnedProjects({owner}:{owner:string}) {
               type="button"
               onClick={() => setShowPortfolio((v) => !v)}
               aria-expanded={showPortfolio}
-              className="rounded-[10px] border border-[var(--bm-border2)] bg-transparent px-3.5 py-2.5 text-[13px] font-medium text-[var(--bm-text2)] hover:bg-[var(--bm-bg3)]"
+              className="min-h-11 rounded-[10px] border border-[var(--bm-border2)] bg-transparent px-3.5 py-2.5 text-[14px] font-medium text-[var(--bm-text2)] hover:bg-[var(--bm-bg3)]"
             >
               {showPortfolio ? "Hide" : "Show"} progress chart
             </button>
