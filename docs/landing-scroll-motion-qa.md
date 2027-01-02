@@ -1,0 +1,7 @@
+# Visual motion follow-up
+
+Owner feedback: prior 12px entrance was too subtle. The actual product device now travels with scroll position in both directions. Work and Reflect have a perspective entrance from opposite sides, with a 132px mobile / 188px desktop maximum vertical sweep and bounded horizontal movement, perspective yaw, roll, scale and opacity (never below 0.72). At viewport centre the motion layer is fully opaque, neutral and readable; the original small device angle remains. Today gets a smaller sweep to keep its above-the-fold primary action compact. Text/buttons remain stationary. The four-step journey changes scenes with a stronger one-time perspective swap; the actual sample screen still carries its explicit example caption.
+
+Motion uses one passive scroll listener and one scheduled animation frame per nearby device. An IntersectionObserver stops offscreen work; no animation loop, React scroll state, new assets/dependencies, scroll hijacking or server/inference costs. SSR/no-JS and reduced-motion are static; a change to reduced-motion while viewing clears motion styles immediately.
+
+The existing isolated browser qualification remains the authority. It exercises seven reduced/no-JS layouts plus real normal-motion 390 and 1440 views, verifies scroll-linked position at entry, centre, exit, and reverse; checks visible opacity, device bounds, stage transition and live reduced-motion changes. It retains actual screenshots and a real Chromium mobile screen recording, not a synthetic reconstruction.

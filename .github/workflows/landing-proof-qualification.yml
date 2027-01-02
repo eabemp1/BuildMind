@@ -68,5 +68,7 @@ jobs:
         if: always()
         with:
           name: buildmind-landing-proof
-          path: landing-proof-*.png
+          path: |
+            landing-proof-*.png
+            landing-proof-390-real-scroll.webm
           retention-days: 3

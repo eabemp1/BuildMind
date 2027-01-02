@@ -52,6 +52,7 @@ const DAY_TIMELINE = [
 
 function DayTimeline() {
   const [active, setActive] = useState(0);
+  const [hasChanged, setHasChanged] = useState(false);
   const selected = DAY_TIMELINE[active];
 
   return (
@@ -60,7 +61,7 @@ function DayTimeline() {
         <ol className="m-0 grid grid-cols-4 list-none gap-1 p-0">
           {DAY_TIMELINE.map((item, i) => (
             <li key={item.label}>
-              <button type="button" aria-pressed={active===i} aria-controls="landing-timeline-detail" onClick={()=>setActive(i)}
+              <button type="button" aria-pressed={active===i} aria-controls="landing-timeline-detail" onClick={()=>{if (i !== active) { setHasChanged(true); setActive(i); }}}
                 className="flex min-h-12 w-full flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-2 text-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bm-accent-text)]"
                 style={{background:active===i?"var(--bm-accent-dim)":"transparent",color:active===i?"var(--bm-accent-text)":"var(--bm-text2)"}}>
                 <span aria-hidden="true" className="text-[10px] font-semibold tabular-nums">0{i+1}</span>
@@ -79,6 +80,7 @@ function DayTimeline() {
         </div>
       </div>
       <figure className="m-0 min-w-0 rounded-[28px] bg-[var(--bm-bg2)] px-3 py-5 sm:p-8" style={{background:"radial-gradient(ellipse at 50% 80%, var(--bm-accent-dim), var(--bm-bg2) 75%)"}}>
+        <div key={active} data-journey-scene={selected.label.toLowerCase()} data-scene-transition={hasChanged ? "true" : undefined}>
         {active === 0 ? (
           <div className="mx-auto max-w-sm px-3 py-5 sm:py-10">
             <p className="mb-2 text-xs font-semibold uppercase tracking-widest text-[var(--bm-accent-text)]">Example startup context</p>
@@ -106,6 +108,7 @@ function DayTimeline() {
             <p className="text-base leading-relaxed text-[var(--bm-text2)]">One reported observation changed the next question. This is a suggested test, not proof of demand.</p>
           </div>
         )}
+        </div>
         <figcaption className="mt-3 text-center text-sm leading-relaxed text-[var(--bm-text2)]">{active === 1 ? "Work · Actual screen detail on small screens, fictional project" : active === 2 ? "Reflect · Actual screen, fictional project" : "Illustrative scenario · not a live result"}</figcaption>
       </figure>
     </div>
@@ -715,15 +718,30 @@ function LandingAestheticLayer() {
         }
       }
 
-      /* The screenshot appears when it enters the viewport. It is never hidden,
-         including SSR, no JavaScript, fast scrolling and reduced motion. */
+      /* The device travels with scroll position; the copy and controls stay
+         anchored. Stable measuring wrapper, compositor-friendly layer only. */
       @media (prefers-reduced-motion: no-preference) {
-        [data-product-motion][data-revealed="true"] {
-          animation: bm-product-arrive 700ms cubic-bezier(.2,.7,.2,1) both;
+        [data-product-motion] { padding-block: 46px; }
+        .bm-hero-window [data-product-motion] { padding-block: 20px; }
+        [data-product-motion][data-motion-active="true"] > [data-product-layer] {
+          transform: translate3d(var(--product-x, 0px), var(--product-y, 0px), 0) perspective(1000px) rotateY(var(--product-depth, 0deg)) rotateZ(var(--product-tilt, 0deg)) scale(var(--product-scale, 1));
+          opacity: var(--product-opacity, 1);
         }
-        @keyframes bm-product-arrive {
-          from { opacity: .82; transform: translateY(12px); }
-          to { opacity: 1; transform: translateY(0); }
+        [data-journey-scene][data-scene-transition="true"] {
+          animation: bm-journey-swap 620ms cubic-bezier(.2,.8,.2,1) both;
+          transform-origin: center;
+        }
+        @keyframes bm-journey-swap {
+          from { opacity: .68; transform: translateX(24px) perspective(900px) rotateY(12deg) scale(.94); }
+          to { opacity: 1; transform: translateX(0) perspective(900px) rotateY(0) scale(1); }
+        }
+      }
+      @media (min-width: 640px) and (prefers-reduced-motion: no-preference) {
+        [data-product-motion] { padding-block: 68px; }
+        .bm-hero-window [data-product-motion] { padding-block: 30px; }
+        @keyframes bm-journey-swap {
+          from { opacity: .68; transform: translateX(56px) perspective(900px) rotateY(18deg) scale(.92); }
+          to { opacity: 1; transform: translateX(0) perspective(900px) rotateY(0) scale(1); }
         }
       }
       /* Mobile art direction: focus on the actual interview setup instead of

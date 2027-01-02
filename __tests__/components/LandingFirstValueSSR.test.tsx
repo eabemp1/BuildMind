@@ -39,7 +39,8 @@ it("renders the problem, result, both first-value entries and illustrative scree
   expect(proof?.querySelector("a, input, [role=button]")).toBeNull();
   expect(proof?.querySelectorAll("button")).toHaveLength(1);
   expect(proof?.querySelector("button")?.getAttribute("aria-label")).toBe("Enlarge Today product screen");
-  expect(proof?.querySelector("[data-product-motion]")?.getAttribute("data-revealed")).toBeNull();
+  expect(proof?.querySelector("[data-product-motion]")?.getAttribute("data-motion-active")).toBeNull();
+  expect(proof?.querySelector("[data-product-layer]")).toBeTruthy();
   expect(proof?.textContent).not.toContain("Live");
   expect(hero.textContent).not.toContain("Founders signed up");
   expect(hero.textContent).not.toContain("Projects created");
@@ -61,7 +62,10 @@ it("ships same-origin static product captures and a read-only preview and retain
   expect(proof).toContain("IntersectionObserver");
   expect(proof).toContain("prefers-reduced-motion: reduce");
   expect(client).toContain("prefers-reduced-motion: no-preference");
-  expect(client).toContain("bm-product-arrive");
+  expect(proof).toContain("requestAnimationFrame");
+  expect(proof).toContain('window.addEventListener("scroll", queue, { passive: true })');
+  expect(client).toContain("bm-journey-swap");
+  expect(client).toContain("var(--product-y, 0px)");
   expect(client).not.toContain('channel("public-stats-live")');
   expect(client).toContain('track("landing_view")');
   expect(client).toContain('track("landing_cta_click")');

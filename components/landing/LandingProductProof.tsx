@@ -9,23 +9,82 @@ const DESCRIPTIONS: Record<Scene, string> = {
   reflect: "BuildMind Reflect screen asking what happened, with outcome choices and an evidence field.",
 };
 
-// Once-only reveal. The capture is always present and legible on the server,
-// with no JavaScript, before hydration, and when motion is reduced.
+// Scroll-linked device motion. Keep the measuring wrapper stationary, move only
+// the photograph layer, and leave the original capture visible with no JS,
+// before hydration, and whenever reduced motion is selected.
 function ScreenMotion({ children, className = "" }: { children: ReactNode; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = ref.current;
-    if (!el || typeof IntersectionObserver === "undefined" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const observer = new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting)) {
-        el.dataset.revealed = "true";
-        observer.disconnect();
+    if (!el) return;
+    const layer = el.querySelector<HTMLElement>("[data-product-layer]");
+    if (!layer) return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let frame = 0;
+    let listening = false;
+    let observer: IntersectionObserver | null = null;
+    const paint = () => {
+      frame = 0;
+      if (reduced.matches) return;
+      const rect = el.getBoundingClientRect();
+      const vh = window.innerHeight;
+      const distance = Math.max(-1, Math.min(1, (rect.top + rect.height / 2 - vh / 2) / Math.max(1, (vh + rect.height) / 2)));
+      const mobile = window.innerWidth < 640;
+      const scene = layer.querySelector("[data-landing-device]")?.getAttribute("data-landing-device");
+      const hero = scene === "today";
+      const direction = scene === "work" ? 1 : -1;
+      // Devices arrive from alternating directions with a deeper but bounded
+      // perspective entrance, then face the reader around the viewport centre.
+      // Keep the above-fold hero compact and reduce horizontal sweep on phones.
+      const travel = hero ? (mobile ? 34 : 46) : (mobile ? 66 : 94);
+      layer.style.setProperty("--product-y", `${(distance * travel).toFixed(2)}px`);
+      layer.style.setProperty("--product-x", `${(distance * direction * (mobile ? 12 : 40)).toFixed(2)}px`);
+      layer.style.setProperty("--product-depth", `${(distance * direction * (mobile ? 11 : 21)).toFixed(2)}deg`);
+      layer.style.setProperty("--product-tilt", `${(distance * direction * (mobile ? 2.5 : 5)).toFixed(2)}deg`);
+      layer.style.setProperty("--product-opacity", (1 - Math.abs(distance) * .28).toFixed(3));
+      layer.style.setProperty("--product-scale", (1 - Math.abs(distance) * .12).toFixed(3));
+      el.dataset.motionActive = "true";
+    };
+    const queue = () => { if (!frame) frame = window.requestAnimationFrame(paint); };
+    const stopListening = () => {
+      if (listening) {
+        window.removeEventListener("scroll", queue);
+        window.removeEventListener("resize", queue);
+        listening = false;
       }
-    }, { threshold: 0.15 });
-    observer.observe(el);
-    return () => observer.disconnect();
+      if (frame) window.cancelAnimationFrame(frame);
+      frame = 0;
+    };
+    const startListening = () => {
+      if (listening || reduced.matches) return;
+      listening = true;
+      window.addEventListener("scroll", queue, { passive: true });
+      window.addEventListener("resize", queue, { passive: true });
+      queue();
+    };
+    const reset = () => {
+      observer?.disconnect();
+      observer = null;
+      stopListening();
+      delete el.dataset.motionActive;
+      for (const key of ["--product-y", "--product-x", "--product-depth", "--product-tilt", "--product-opacity", "--product-scale"]) layer.style.removeProperty(key);
+      if (reduced.matches) return;
+      if (typeof IntersectionObserver === "undefined") { startListening(); return; }
+      observer = new IntersectionObserver(entries => {
+        if (entries.some(entry => entry.isIntersecting)) startListening();
+        else stopListening();
+      }, { rootMargin: "160px 0px", threshold: 0 });
+      observer.observe(el);
+    };
+    reset();
+    reduced.addEventListener("change", reset);
+    return () => {
+      reduced.removeEventListener("change", reset);
+      observer?.disconnect();
+      stopListening();
+    };
   }, []);
-  return <div ref={ref} data-product-motion="" className={className}>{children}</div>;
+  return <div ref={ref} data-product-motion="" className={className}><div data-product-layer="">{children}</div></div>;
 }
 
 /** An optional, read-only native image viewer: no fake workspace controls. */
