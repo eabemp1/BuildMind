@@ -1,0 +1,165 @@
+"use client";
+/* eslint-disable @next/next/no-img-element -- static responsive poster and local physical frame sequence */
+import { useEffect, type RefObject } from "react";
+import { ScreenPreviewButton } from "@/components/landing/LandingProductProof";
+import geometry from "./landing-device-geometry.json";
+
+const ROOT = "/demo/product/overview/";
+const COUNTS = {desk:24,phone:12,laptop:22} as const;
+type Kind = keyof typeof COUNTS;
+type Plane = HTMLVideoElement | HTMLImageElement;
+const frameURL = (kind:Kind,n:number) => ROOT+kind+"/"+(kind==="desk"?"hinge-":"frame-")+String(n).padStart(2,"0")+".webp";
+const STAGES: readonly [number,string][] = [
+  [0,"Today · Read the next task and preparation option"],
+  [2.4,"Work · Open a private café interview guide"],
+  [4.6,"Work · Actual draft editor, separate booking-reminder fixture"],
+  [6.8,"Illustrative email handoff · Review and send yourself; not sent"],
+  [9.2,"Reflect · Record a synthetic example observation"],
+  [11.6,"Fixture receipt · Reported partial progress, not proof of results"],
+];
+const clamp = (n:number) => Math.max(0,Math.min(1,n));
+const smooth = (n:number) => n*n*(3-2*n);
+
+export function LandingOpeningDevice(){
+ return <figure className="hero-stage" aria-label="Actual BuildMind product overview in a physical device rendering" data-rendered-product="actual-captures">
+  <div className="overview-panel" data-overview-controls hidden><span className="overview-caption" data-overview-caption role="status" aria-live="polite">{STAGES[0][1]}</span><button className="overview-toggle" type="button" data-play-toggle aria-label="Play product overview">Play overview</button></div>
+  <div className="hero-device" data-scene="hero"><picture><source data-mobile="phone" media="(max-width:680px)" srcSet={frameURL("phone",11)} width={392} height={677}/><img className="device-responsive hinge-image" data-hinge="opening" src={frameURL("desk",23)} alt="Actual BuildMind Today capture. Today recommends interviewing independent café owners, on a rendered physical device." width={693} height={505} decoding="async" loading="eager"/></picture><video className="screen-plane main-plane" data-overview="main" aria-hidden="true" muted playsInline preload="none"/><video className="screen-plane companion-plane" data-overview="companion" aria-hidden="true" muted playsInline preload="none"/></div>
+  <figcaption className="hero-caption">Actual product captures · fictional café project<br/><ScreenPreviewButton scene="today" compact/><p className="overview-disclosure">Real BuildMind fixture captures and an illustrative handoff. No messages sent or real results claimed.</p><details className="overview-transcript"><summary>Overview transcript</summary><ol><li>Today: read a sample recommendation and open the preparation path.</li><li>Work: prepare a café interview and review a saved draft.</li><li>Draft editor: actual separate booking-reminder fixture, shown cropped for readability.</li><li>Illustrative email destination: review and send yourself. No real recipient or submission.</li><li>Reflect: return and record an example action and observation.</li><li>Fixture receipt: reported partial progress, not proof of demand or a completed real customer task.</li></ol></details></figcaption>
+ </figure>;
+}
+
+export function LandingWorkflowComparison(){
+ return <section className="compare-section" aria-labelledby="compare-title"><div className="shell"><div className="compare-head"><div><p className="chapter-number">A CONNECTED WORKFLOW</p><h2 id="compare-title">An answer is useful.<em>Keep the work connected.</em></h2></div><p>A general-purpose chat can help you think. BuildMind is built around a project, the next action, prepared work and what you report learning.</p></div><div className="compare-rows">
+ <div className="compare-route"><div><h3>A common chat-based workflow</h3><p className="route-note">When context and records live separately</p></div><ol><li>Explain the project</li><li>Ask for guidance</li><li>Copy the draft</li><li>Record the outcome separately</li><li>Reintroduce the context</li></ol></div>
+ <div className="compare-route connected"><div><h3>BuildMind’s connected path</h3><p className="route-note">One founder project and learning loop</p></div><ol><li>Project context</li><li>Today’s next task</li><li>Work draft or guide</li><li>Reflect on evidence</li><li>Next decision</li></ol></div>
+ </div><p className="compare-note">Illustrative workflows, not a claim about every LLM or integration. You still review and send messages yourself, and record what actually happened. BuildMind does not automatically contact customers or guarantee outcomes.</p></div></section>;
+}
+
+export function LandingClosingDevice(){
+ return <section className="narrative-closure" aria-labelledby="closure-title"><div className="shell closure-grid"><div className="closure-copy"><p className="chapter-number">04 / TAKE A BREATH</p><h2 id="closure-title">One meaningful step done.<br/><em>Go live your life.</em></h2><p className="desc">In this example, a founder followed a useful action, learned something, and knows what to test next. BuildMind helps make the work manageable. The work and the decisions are still yours.</p><div className="completion-note"><span aria-hidden="true">✓</span><strong>A clearer next move</strong></div><p className="closure-status">Illustrative founder journey, not an automated completion or guaranteed business result.</p></div><figure className="closure-stage" aria-label="Physical laptop closes as an illustrative end to the founder's work session"><div className="closure-device"><picture><source data-mobile="laptop" media="(max-width:680px)" srcSet={frameURL("laptop",0)} width={440} height={315}/><img className="hinge-image" data-hinge="closing" src={frameURL("desk",0)} alt="The physical laptop is closed, a metaphor for a meaningful step done." width={693} height={505} decoding="async" loading="lazy"/></picture><img className="screen-plane receipt-plane" data-closing-receipt="main" alt="" aria-hidden="true"/><img className="screen-plane companion-plane" data-closing-receipt="phone" alt="" aria-hidden="true"/></div><figcaption className="closure-caption">One honest step. Then, time for what matters.</figcaption></figure></div></section>;
+}
+
+/** Project a local screenshot/video onto the four actual rendered device glass
+ * corners. The homography stays attached to the physical hinge, not the page. */
+function project(el:Plane, img:HTMLImageElement, quad:readonly (readonly number[])[] | undefined, W:number,H:number,kind:Kind,opacity=1){
+ const hide=()=>el.removeAttribute("data-active");
+ if(!quad || quad.length!==4 || !img.complete || !img.naturalWidth || opacity<=.03){hide();return;}
+ const parent=img.closest(".hero-device,.closure-device");if(!parent){hide();return;}
+ const p=img.getBoundingClientRect(),box=parent.getBoundingClientRect();if(!p.width||!p.height){hide();return;}
+ const [[x0,y0],[x1,y1],[x2,y2],[x3,y3]]=quad.map(q=>[p.left-box.left+q[0]*p.width,p.top-box.top+q[1]*p.height]);
+ const dx1=x1-x2,dx2=x3-x2,dx3=x0-x1+x2-x3,dy1=y1-y2,dy2=y3-y2,dy3=y0-y1+y2-y3,det=dx1*dy2-dx2*dy1;
+ let g=0,h=0;if(Math.abs(det)>.000001){g=(dx3*dy2-dx2*dy3)/det;h=(dx1*dy3-dx3*dy1)/det;}
+ const a=x1-x0+g*x1,b=x3-x0+h*x3,d=y1-y0+g*y1,e=y3-y0+h*y3;
+ const matrix=[a/W,d/W,0,g/W,b/H,e/H,0,h/H,0,0,1,0,x0,y0,0,1];
+ el.style.width=W+"px";el.style.height=H+"px";el.style.transform="matrix3d("+matrix.join(",")+")";el.style.opacity=String(opacity);el.dataset.kind=kind;el.dataset.active="true";
+}
+
+export function useLandingDeviceMotion(scope:RefObject<HTMLDivElement>){
+ useEffect(()=>{
+  const root=scope.current;if(!root)return;
+  const opening=root.querySelector<HTMLImageElement>('[data-hinge="opening"]'),closing=root.querySelector<HTMLImageElement>('[data-hinge="closing"]'),phoneSource=root.querySelector<HTMLSourceElement>('[data-mobile="phone"]'),laptopSource=root.querySelector<HTMLSourceElement>('[data-mobile="laptop"]');
+  const hero=root.querySelector<HTMLElement>(".hero-stage"),device=root.querySelector<HTMLElement>(".hero-device"),closure=root.querySelector<HTMLElement>(".closure-stage");
+  const main=root.querySelector<HTMLVideoElement>('[data-overview="main"]'),companion=root.querySelector<HTMLVideoElement>('[data-overview="companion"]'),receipt=root.querySelector<HTMLImageElement>('[data-closing-receipt="main"]'),phoneReceipt=root.querySelector<HTMLImageElement>('[data-closing-receipt="phone"]');
+  const panel=root.querySelector<HTMLElement>("[data-overview-controls]"),caption=root.querySelector<HTMLElement>("[data-overview-caption]"),toggle=root.querySelector<HTMLButtonElement>("[data-play-toggle]");
+  if(!opening||!closing||!phoneSource||!laptopSource||!hero||!device||!closure||!main||!companion||!receipt||!phoneReceipt||!panel||!caption||!toggle)return;
+  // The guarded local references are constant for the lifetime of this effect.
+  const k={opening,closing,phoneSource,laptopSource,hero,device,closure,main,companion,receipt,phoneReceipt,panel,caption,toggle};
+  const reduced=window.matchMedia("(prefers-reduced-motion: reduce)");
+  const connection=(navigator as Navigator & {connection?:{saveData?:boolean}}).connection;
+  const staticMode=()=>reduced.matches||connection?.saveData===true;
+  let dead=false,task=0,mode:"mobile"|"desk"|""="",openingStart=0,ready=false,loadedVideo=false,userPaused=false,autoplayBlocked=false,playRequested=false,lastStage=-1;
+  let assets:Partial<Record<Kind,HTMLImageElement[]>>={};
+  let generation=0;
+  const hide=(el:Plane)=>el.removeAttribute("data-active");
+  const visible=(el:HTMLElement,threshold=.25)=>{const r=el.getBoundingClientRect();return !document.hidden&&Math.max(0,Math.min(r.bottom,innerHeight)-Math.max(r.top,0))/Math.max(1,r.height)>=threshold;};
+  const near=(el:HTMLElement)=>{const r=el.getBoundingClientRect();return r.top<innerHeight*1.5&&r.bottom>-innerHeight*.5;};
+  const layoutTop=(el:HTMLElement)=>{let y=0;let n:HTMLElement|null=el;while(n){y+=n.offsetTop;n=n.offsetParent as HTMLElement|null;}return y-scrollY;};
+  function updateButton(){k.toggle.textContent=k.main.ended?"Replay overview":k.main.paused?"Play overview":"Pause overview";k.toggle.setAttribute("aria-label",k.main.ended?"Replay product overview":k.main.paused?"Play product overview":"Pause product overview");}
+  function updateCaption(){const t=k.main.currentTime||0;let i=STAGES.length-1;while(i>0&&t<STAGES[i][0])i--;if(i!==lastStage){lastStage=i;k.caption.textContent=STAGES[i][1];}if(mode==="desk"&&k.companion.readyState>=2&&Math.abs(k.companion.currentTime-t)>.35)k.companion.currentTime=t;}
+  function pause(){playRequested=false;k.main.pause();k.companion.pause();updateButton();}
+  function unload(){pause();for(const v of [k.main,k.companion]){v.removeAttribute("src");v.load();hide(v);}loadedVideo=false;ready=false;lastStage=-1;}
+  function staticPoster(){
+   generation++;assets={};openingStart=0;mode="";unload();autoplayBlocked=false;userPaused=false;k.panel.hidden=true;delete k.hero.dataset.overviewMode;
+   k.opening.src=frameURL("desk",23);k.phoneSource.srcset=frameURL("phone",11);k.closing.src=frameURL("desk",0);k.laptopSource.srcset=frameURL("laptop",0);k.opening.removeAttribute("data-current");k.closing.removeAttribute("data-current");for(const prop of ["--phone-lift","--phone-y","--phone-pitch","--phone-scale"])k.device.style.removeProperty(prop);for(const el of [k.receipt,k.phoneReceipt]){hide(el);el.removeAttribute("src");}
+  }
+  function preload(kind:Kind){
+   if(assets[kind])return;const list:HTMLImageElement[]=[];assets[kind]=list;const token=generation,N=COUNTS[kind];const order=[0,N-1,Math.round(N*.34),...Array.from({length:N},(_,i)=>i)].filter((n,i,a)=>a.indexOf(n)===i);
+   for(const i of order){const img=new Image();img.decoding="async";img.addEventListener("load",()=>{if(dead||generation!==token)return;list[i]=img;queue();},{once:true});img.src=frameURL(kind,i);}
+  }
+  function setFrame(img:HTMLImageElement,source:HTMLSourceElement|null,p:number,kind:Kind){
+   const seq=assets[kind]||[],N=COUNTS[kind],n=Math.round(clamp(p)*(N-1));let available=seq[n]?n:-1;
+   if(available<0)for(let d=1;d<N;d++){if(seq[n-d]){available=n-d;break;}if(seq[n+d]){available=n+d;break;}}
+   if(available>=0&&img.dataset.current!==String(available)){if(source)source.srcset=frameURL(kind,available);else img.src=frameURL(kind,available);img.dataset.current=String(available);}
+   return available;
+  }
+  function loadVideos(mobile:boolean){
+   if(loadedVideo)return;loadedVideo=true;k.main.defaultMuted=true;k.main.muted=true;k.main.src=ROOT+(mobile?"mobile-screen.mp4":"desktop-screen.mp4");k.main.playsInline=true;
+   if(!mobile){k.companion.defaultMuted=true;k.companion.muted=true;k.companion.playsInline=true;k.companion.src=ROOT+"companion-screen.mp4";}
+   k.panel.hidden=false;lastStage=-1;updateCaption();
+  }
+  function resume(mobile:boolean){
+   if(staticMode()||userPaused||autoplayBlocked||k.main.ended||!visible(k.device,.30)||!ready)return;
+   loadVideos(mobile);if(playRequested)return;playRequested=true;
+   k.main.play().catch(()=>{playRequested=false;autoplayBlocked=true;updateButton();});if(!mobile){if(k.companion.readyState>=2)k.companion.currentTime=k.main.currentTime;k.companion.play().catch(()=>{});}
+  }
+  function playClick(){
+   if(!k.main.paused){userPaused=true;pause();return;}
+   userPaused=false;autoplayBlocked=false;if(k.main.ended){k.main.currentTime=0;if(mode==="desk")k.companion.currentTime=0;}
+   if(!visible(k.device,.35))k.device.scrollIntoView({block:"center",behavior:"instant"});
+   resume(mode==="mobile");queue();
+  }
+  function onEnded(){playRequested=false;k.companion.pause();updateButton();}
+  function paint(){
+   task=0;if(dead||staticMode())return;const mobile=innerWidth<=680,newMode=mobile?"mobile":"desk";
+   if(mode!==newMode){staticPoster();mode=newMode;k.hero.dataset.overviewMode=newMode;}
+   const heroVisible=visible(k.hero,.15),closeVisible=near(k.closure);
+   if(heroVisible||openingStart||near(k.hero)){
+     preload(mobile?"phone":"desk");
+     const r=k.device.getBoundingClientRect();
+     // A mobile phone starts flat and dark as the visitor reaches the device.
+     // Begin the physical rise only when its lower edge has arrived on screen.
+     const hasArrived=mobile?r.bottom<=innerHeight*.985&&r.top<innerHeight*.84&&r.bottom>0:heroVisible;
+     if(hasArrived&&!openingStart)openingStart=performance.now();
+   }
+   if(closeVisible)preload(mobile?"laptop":"desk");
+   const elapsed=openingStart?clamp((performance.now()-openingStart)/1450):0;
+   const timed=smooth(elapsed);
+   const r=k.device.getBoundingClientRect();
+   const scrollArrival=clamp((innerHeight*.985-r.bottom)/(innerHeight*.36));
+   const waking=visible(k.device,.35)&&elapsed>=1;
+   // All motion comes from the rendered physical pivot: dark flat, rise,
+   // restrained rebound, dark rest, then a separate awake frame. The final
+   // frame is also the readable SSR / reduced-motion poster.
+   const mobileProgress=elapsed>=1?(waking?1:10/11):Math.min(10/11,Math.max(elapsed,scrollArrival*.78)*10/11);
+   const desktopProgress=Math.max(.23+.77*smooth(clamp(scrollY/165)),.23+.77*timed);
+   const hFrame=setFrame(k.opening,mobile?k.phoneSource:null,mobile?mobileProgress:desktopProgress,mobile?"phone":"desk");
+   ready=hFrame===(mobile?11:23)&&(!mobile||waking);
+   if(ready&&visible(k.device,.35))resume(mobile);else if(loadedVideo)pause();
+   if(ready&&k.main.readyState>=2&&loadedVideo){
+    if(mobile){project(k.main,k.opening,geometry.phone,390,844,"phone");hide(k.companion);}
+    else {project(k.main,k.opening,geometry.desk[23].laptop,960,600,"desk");if(k.companion.readyState>=2)project(k.companion,k.opening,geometry.desk[23].phone,390,844,"phone");else hide(k.companion);}
+   }else{hide(k.main);hide(k.companion);}
+   const closeP=1-smooth(clamp((innerHeight*.68-layoutTop(k.closure))/(innerHeight*.48)));
+   const cFrame=setFrame(k.closing,mobile?k.laptopSource:null,closeP,mobile?"laptop":"desk");
+   if(visible(k.closure,.02)&&cFrame>=3){
+    if(!k.receipt.getAttribute("src"))k.receipt.src=ROOT+"desktop-final-receipt.webp";
+    if(k.receipt.complete&&k.receipt.naturalWidth)project(k.receipt,k.closing,mobile?geometry.laptop[cFrame]:geometry.desk[cFrame].laptop,960,600,mobile?"laptop":"desk",Math.min(1,closeP*5));
+    if(!mobile){if(!k.phoneReceipt.getAttribute("src"))k.phoneReceipt.src=ROOT+"mobile-final-receipt.webp";if(k.phoneReceipt.complete&&k.phoneReceipt.naturalWidth)project(k.phoneReceipt,k.closing,geometry.desk[cFrame].phone,390,844,"phone",Math.min(1,closeP*4));}else hide(k.phoneReceipt);
+   }else{hide(k.receipt);hide(k.phoneReceipt);}
+   if(heroVisible&&openingStart&&elapsed<1)queue();
+  }
+  function queue(){if(!dead&&!task&&!staticMode())task=requestAnimationFrame(paint);}
+  function reset(){if(task)cancelAnimationFrame(task);task=0;staticPoster();queue();}
+  function visibility(){if(document.hidden)pause();else queue();}
+  function failed(){pause();autoplayBlocked=true;hide(k.main);hide(k.companion);k.panel.hidden=true;}
+  const observers:IntersectionObserver[]=[];
+  if(typeof IntersectionObserver!=="undefined"){const observer=new IntersectionObserver(queue,{rootMargin:"0px 0px 50% 0px",threshold:[0,.15,.3,.6]});observer.observe(k.hero);observer.observe(k.closure);observers.push(observer);}
+  const events=["loadeddata","playing","seeked","canplay"] as const;
+  for(const v of [k.main,k.companion])for(const ev of events)v.addEventListener(ev,queue);
+  k.main.addEventListener("timeupdate",updateCaption);k.main.addEventListener("play",updateButton);k.main.addEventListener("pause",updateButton);k.main.addEventListener("ended",onEnded);k.main.addEventListener("error",failed);
+  for(const img of [k.opening,k.closing,k.receipt,k.phoneReceipt])img.addEventListener("load",queue);
+  k.toggle.addEventListener("click",playClick);window.addEventListener("scroll",queue,{passive:true});window.addEventListener("resize",queue,{passive:true});reduced.addEventListener("change",reset);document.addEventListener("visibilitychange",visibility);
+  if(!staticMode())queue();
+  return()=>{dead=true;generation++;if(task)cancelAnimationFrame(task);observers.forEach(o=>o.disconnect());for(const v of [k.main,k.companion])for(const ev of events)v.removeEventListener(ev,queue);k.main.removeEventListener("timeupdate",updateCaption);k.main.removeEventListener("play",updateButton);k.main.removeEventListener("pause",updateButton);k.main.removeEventListener("ended",onEnded);k.main.removeEventListener("error",failed);for(const img of [k.opening,k.closing,k.receipt,k.phoneReceipt])img.removeEventListener("load",queue);k.toggle.removeEventListener("click",playClick);window.removeEventListener("scroll",queue);window.removeEventListener("resize",queue);reduced.removeEventListener("change",reset);document.removeEventListener("visibilitychange",visibility);unload();};
+ },[scope]);
+}

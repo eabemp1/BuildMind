@@ -32,7 +32,7 @@ async function ready(page){
  let cssReady=false;
  for(let i=0;i<75;i++){cssReady=await page.evaluate(()=>{const e=document.querySelector('.bm-hero-window a[href="/try"]');return e&&getComputedStyle(e).backgroundColor!=="rgba(0, 0, 0, 0)"&&getComputedStyle(e).backgroundColor!=="transparent"});if(cssReady)break;await pause(200);}
  assert.ok(cssReady,"critical landing CSS applied independently of late optional fonts");
- await hero.locator("img.device-responsive").evaluate(async el=>{await el.decode();assertImage(el);function assertImage(e){if(!e.complete||!e.naturalWidth)throw Error("actual responsive render missing");}});
+ await page.waitForFunction(()=>{const el=document.querySelector(".bm-hero-window img.device-responsive");return el?.complete&&el.naturalWidth>0;},{},{timeout:30000});
  await pause(180); // allow decoded pixels to composite before capture
  return hero;
 }
@@ -59,16 +59,18 @@ async function visit(width,height,dark,js=true,exercise=false){
  const page=await ctx.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));
  try{
   const hero=await ready(page),s=await state(page);assert.equal(s.scrollWidth,width);assert.ok(s.ctaBottom<height,"primary value in first viewport");assert.ok(s.ctaWidth>100&&s.contrast>=4.5);assert.ok(s.figureTop<height*.92);assert.ok(s.heading.includes("Stop guessing.")&&s.heading.includes("Find your next move."));
-  assert.equal(s.regularMotion,false);assert.match(s.image,width<=680?/studio-phone\.webp$/:/studio-hero\.webp$/);
+  assert.equal(s.regularMotion,false);assert.match(s.image,width<=680?/overview\/phone\/frame-11\.webp$/:/overview\/desk\/hinge-23\.webp$/);
   if(js)assert.equal(s.theme.includes("light-mode"),!dark);
-  const rendered=[...assets].filter(x=>/studio-(?:hero|phone)\.webp$/.test(x));assert.ok(rendered.includes(width<=680?"/demo/product/studio-phone.webp":"/demo/product/studio-hero.webp"));assert.ok(!rendered.includes(width<=680?"/demo/product/studio-hero.webp":"/demo/product/studio-phone.webp"),"only the responsive device asset downloaded");
+  const rendered=[...assets].filter(x=>/overview\/(?:desk|phone|laptop)\//.test(x));assert.ok(rendered.includes(width<=680?"/demo/product/overview/phone/frame-11.webp":"/demo/product/overview/desk/hinge-23.webp"));assert.ok(!rendered.includes(width<=680?"/demo/product/overview/desk/hinge-23.webp":"/demo/product/overview/phone/frame-11.webp"),"responsive poster only");assert.equal([...assets].filter(x=>/overview\/.*\.mp4$/.test(x)).length,0,"reduced-motion/no-JS must not fetch clips");
   assert.equal([...assets].filter(x=>/\/(today|today-mobile|work|reflect)\.png$/.test(x)).length,0,"actual original screenshots on demand only");
-  assert.equal(await page.locator(".studio-story img").count(),1);
+  assert.equal(await page.locator(".studio-story img[src]").count(),2);
+  assert.equal(await page.locator(".studio-story video[src]").count(),0);
+  assert.ok(await page.locator("[data-overview-controls]").isHidden());
   assert.equal(await page.locator(".narrative-decision img,.narrative-work img,.narrative-reflect img").count(),0);
   assert.equal(await page.locator('a[href="/try"]').count(),2);assert.equal(await page.locator('a[href="/auth/login?tab=signup"]').count(),3);
   assert.ok(await hero.getByText("Actual product captures · fictional café project",{exact:false}).isVisible());
   await page.screenshot({path:`landing-proof-${suffix}.png`,animations:"disabled"});
-  for(const sel of ["#how","#work",".narrative-reflect","#features","#break","#pricing"]){
+  for(const sel of ["#how","#work",".narrative-reflect",".compare-section",".narrative-closure","#features","#break","#pricing"]){
     const section=page.locator(sel);await section.scrollIntoViewIfNeeded();assert.ok(await section.locator("h2").isVisible());
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
     if(width!==320)await section.screenshot({path:`landing-proof-${suffix}-section-${sel.replace(/^[#.]/,"")}.png`,animations:"disabled"});
@@ -98,39 +100,83 @@ async function visit(width,height,dark,js=true,exercise=false){
  }finally{await ctx.close();}
 }
 async function motion(width,height,dark){
- const {ctx}=await contextFor(width,height,dark,true,"no-preference",false);const page=await ctx.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));
+ const {ctx,assets}=await contextFor(width,height,dark,true,"no-preference",false);const page=await ctx.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));
  try{
   await ready(page);await page.waitForFunction(()=>document.querySelector(".studio-story")?.dataset.motionActive==="true");
-  const hero=page.locator(".hero-device"),initial=await hero.evaluate(e=>getComputedStyle(e).transform);
-  await page.evaluate(y=>scrollTo({top:y,behavior:"instant"}),width===390?360:420);
-  await page.waitForTimeout(100);const mid=await hero.evaluate(e=>getComputedStyle(e).transform);assert.notEqual(initial,mid,"hardware actually moves");
+  const opening=page.locator('[data-hinge="opening"]'),main=page.locator('[data-overview="main"]'),companion=page.locator('[data-overview="companion"]'),mobile=width<=680;
+  const button=page.locator("[data-play-toggle]");
+  if(mobile){
+    await page.waitForFunction(()=>Number(document.querySelector('[data-hinge="opening"]').dataset.current)<=1);
+    assert.equal(await main.getAttribute("src"),null,"flat phone remains dark, no autoplay out of view");
+    const y=await page.locator(".hero-device").evaluate(e=>Math.max(0,scrollY+e.getBoundingClientRect().bottom-innerHeight*.90));
+    await page.evaluate(y=>scrollTo({top:y,behavior:"instant"}),y);
+  }
+  await page.waitForFunction(()=>{const v=document.querySelector('[data-overview="main"]');return v&&v.currentTime>.2&&!v.paused&&v.dataset.active==="true";},{},{timeout:30000});
+  assert.equal(await opening.getAttribute("data-current"),mobile?"11":"23");
+  assert.equal(await main.evaluate(v=>v.muted&&v.playsInline),true);
+  assert.match(await main.getAttribute("src"),mobile?/mobile-screen\.mp4$/:/desktop-screen\.mp4$/);
+  assert.equal([...assets].some(x=>x.includes(mobile?"/overview/desk/":"/overview/phone/")),false,"no opposite hardware waterfall");
+  assert.equal([...assets].filter(x=>x.endsWith(".mp4")).length,mobile?1:2);
+  if(!mobile)await page.waitForFunction(()=>document.querySelector('[data-overview="companion"]').dataset.active==="true");
+  await button.click();await page.waitForFunction(()=>document.querySelector('[data-overview="main"]').paused);
+  const t=await main.evaluate(v=>v.currentTime);await pause(300);assert.ok(Math.abs(await main.evaluate(v=>v.currentTime)-t)<.05);
+  await button.click();await page.waitForFunction(t=>{const v=document.querySelector('[data-overview="main"]');return !v.paused&&v.currentTime>t+.1;},t);
+  const far=await page.locator(".compare-section").evaluate(e=>e.getBoundingClientRect().top+scrollY);
+  await page.evaluate(y=>scrollTo({top:y,behavior:"instant"}),far);
+  await page.waitForFunction(()=>document.querySelector('[data-overview="main"]').paused);
+  if(mobile){await page.waitForFunction(()=>document.querySelector('[data-hinge="opening"]').dataset.current==="10");assert.equal(await main.getAttribute("data-active"),null,"phone sleeps offscreen");}else assert.ok(await companion.evaluate(v=>v.paused));
+  const back=mobile?await page.locator(".hero-device").evaluate(e=>Math.max(0,scrollY+e.getBoundingClientRect().bottom-innerHeight*.90)):0;
+  await page.evaluate(y=>scrollTo({top:y,behavior:"instant"}),back);
+  await page.waitForFunction(()=>{const v=document.querySelector('[data-overview="main"]');return !v.paused&&v.dataset.active==="true";});
+  // Actual playback can finish/replay with the explicit adjacent button. Test
+  // seeking only here; the separately recorded walkthrough is uninterrupted.
+  await main.evaluate(v=>{v.currentTime=v.duration-.12;});
+  await page.waitForFunction(()=>document.querySelector('[data-overview="main"]').ended);
+  assert.equal(await button.innerText(),"Replay overview");
+  await button.click();await page.waitForFunction(()=>{const v=document.querySelector('[data-overview="main"]');return !v.paused&&v.currentTime<2;});
   const output=page.locator(".signal-output");
   const target=await output.evaluate(e=>{let y=0,n=e;while(n){y+=n.offsetTop;n=n.offsetParent;}return y;});
-  await page.evaluate(({target})=>scrollTo({top:target-innerHeight*.88,behavior:"instant"}),{target});await page.waitForTimeout(100);
-  const entering=await output.evaluate(e=>({x:parseFloat(e.style.getPropertyValue("--dx")),opacity:parseFloat(getComputedStyle(e).opacity)}));assert.ok(entering.x>50&&entering.opacity<.95,"visible off-axis recommendation entrance");
-  await page.evaluate(({target})=>scrollTo({top:target-innerHeight*.30,behavior:"instant"}),{target});await page.waitForTimeout(100);
-  const settled=await output.evaluate(e=>({x:parseFloat(e.style.getPropertyValue("--dx")),opacity:parseFloat(getComputedStyle(e).opacity)}));assert.ok(Math.abs(settled.x)<1&&settled.opacity>.99,"recommendation settles legibly");
-  await page.evaluate(({target})=>scrollTo({top:target-innerHeight*.88,behavior:"instant"}),{target});await page.waitForTimeout(100);
-  const reversed=await output.evaluate(e=>parseFloat(e.style.getPropertyValue("--dx")));assert.ok(Math.abs(reversed-entering.x)<2,"reverses naturally");
-  await page.emulateMedia({reducedMotion:"reduce"});await page.waitForTimeout(75);
+  await page.evaluate(({target})=>scrollTo({top:target-innerHeight*.91,behavior:"instant"}),{target});await pause(160);
+  const entering=await output.evaluate(e=>({x:parseFloat(e.style.getPropertyValue("--gentle-x")),opacity:parseFloat(getComputedStyle(e).opacity)}));assert.ok(entering.x>8&&entering.opacity<.96,"restrained visible entrance");
+  await page.evaluate(({target})=>scrollTo({top:target-innerHeight*.30,behavior:"instant"}),{target});await pause(160);
+  const settled=await output.evaluate(e=>({x:parseFloat(e.style.getPropertyValue("--gentle-x")),opacity:parseFloat(getComputedStyle(e).opacity)}));assert.ok(Math.abs(settled.x)<1&&settled.opacity>.99,"recommendation settles legibly");
+  const close=page.locator(".closure-stage"),top=await close.evaluate(e=>{let y=0,n=e;while(n){y+=n.offsetTop;n=n.offsetParent;}return y;});
+  await page.evaluate(top=>scrollTo({top:top-innerHeight*.69,behavior:"instant"}),top);
+  await page.waitForFunction(n=>Number(document.querySelector('[data-hinge="closing"]').dataset.current)===n,mobile?21:23);
+  await page.evaluate(top=>scrollTo({top:top-innerHeight*.45,behavior:"instant"}),top);
+  await page.waitForFunction(n=>{const f=Number(document.querySelector('[data-hinge="closing"]').dataset.current);return f>0&&f<n;},mobile?21:23);
+  await page.evaluate(top=>scrollTo({top:top-innerHeight*.16,behavior:"instant"}),top);
+  await page.waitForFunction(()=>document.querySelector('[data-hinge="closing"]').dataset.current==="0");
+  assert.equal(await page.locator('[data-closing-receipt="main"]').getAttribute("data-active"),null);
+  await page.emulateMedia({reducedMotion:"reduce"});await pause(200);
   assert.ok(await output.evaluate(e=>getComputedStyle(e).transform==="none"&&getComputedStyle(e).opacity==="1"));
   assert.equal(await page.locator(".studio-story").getAttribute("data-motion-active"),null);
-  await page.emulateMedia({reducedMotion:"no-preference"});await page.evaluate(()=>scrollTo({top:0,behavior:"instant"}));await page.waitForTimeout(250);
-  // Use a new recording for the continuous scene (the preceding motion checks
-  // run in a separate context below; keep only the actual walkthrough artifact).
-  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);assert.equal(errors.length,0,errors.join("\n"));console.log("PASS native motion",JSON.stringify({width,initial,mid,entering,settled,reversed}));
+  assert.equal(await main.getAttribute("src"),null);assert.ok(await button.isHidden());
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);assert.equal(errors.length,0,errors.join("\n"));console.log("PASS physical device, optional media, offscreen sleep, comparison, close and motion fallback",JSON.stringify({width,entering,settled,assets:[...assets].filter(x=>x.endsWith(".mp4"))}));
  }finally{await ctx.close();}
  const recording=await contextFor(width,height,dark,true,"no-preference",true);const pg=await recording.ctx.newPage(),clip=pg.video(),errors2=[];pg.on("pageerror",e=>errors2.push(e.message));
  try{
   await ready(pg);await pg.waitForFunction(()=>document.querySelector(".studio-story")?.dataset.motionActive==="true");
-  await pg.waitForTimeout(400);
-  const end=await pg.locator(".learning-path").evaluate(e=>{let y=0,n=e;while(n){y+=n.offsetTop;n=n.offsetParent;}return Math.round(y+e.offsetHeight-innerHeight*.60);});
-  await pg.evaluate(async({end})=>{const start=performance.now();await new Promise(resolve=>{const step=t=>{const p=Math.min(1,(t-start)/14000);scrollTo({top:end*p,behavior:"instant"});if(p<1)requestAnimationFrame(step);else resolve();};requestAnimationFrame(step);});},{end});
-  await pg.waitForTimeout(650);assert.ok(await pg.locator(".adapt-task").isVisible());assert.equal(await pg.evaluate(()=>document.documentElement.scrollWidth),width);assert.equal(errors2.length,0,errors2.join("\n"));
+  if(width<=680){
+    const y=await pg.locator(".hero-device").evaluate(e=>Math.round(Math.max(0,scrollY+e.getBoundingClientRect().bottom-innerHeight*.83)));
+    await pg.evaluate(async y=>{const from=scrollY,start=performance.now();await new Promise(resolve=>{const step=t=>{const p=Math.min(1,(t-start)/2100);scrollTo({top:from+(y-from)*p,behavior:"instant"});if(p<1)requestAnimationFrame(step);else resolve();};requestAnimationFrame(step);});},y);
+  }
+  await pg.waitForFunction(()=>{const v=document.querySelector('[data-overview="main"]');return !v.paused&&v.currentTime>.05;},{},{timeout:30000});
+  await pg.waitForFunction(()=>document.querySelector('[data-overview="main"]').ended,{},{timeout:30000});
+  const end=await pg.locator(".closure-stage").evaluate(e=>Math.round(e.getBoundingClientRect().top+scrollY-innerHeight*.16));
+  await pg.evaluate(async end=>{const from=scrollY,start=performance.now();await new Promise(resolve=>{const step=t=>{const p=Math.min(1,(t-start)/13000);scrollTo({top:from+(end-from)*p,behavior:"instant"});if(p<1)requestAnimationFrame(step);else resolve();};requestAnimationFrame(step);});},end);
+  await pg.waitForFunction(()=>document.querySelector('[data-hinge="closing"]').dataset.current==="0");
+  await pg.waitForTimeout(650);assert.equal(await pg.evaluate(()=>document.documentElement.scrollWidth),width);assert.equal(errors2.length,0,errors2.join("\n"));
  }finally{await recording.ctx.close();if(clip)await clip.saveAs(`landing-proof-${width}-real-scroll.webm`);}
 }
+
 try{
  for(const [w,h,d,js,exercise] of [[320,720,false,false,false],[390,844,true,true,true],[390,844,false,true,false],[1440,900,true,true,false],[1440,900,false,true,true]])await visit(w,h,d,js,exercise);
+ {
+   const {ctx,assets}=await contextFor(390,844,true,true,"no-preference",false);
+   await ctx.addInitScript(()=>{try{Object.defineProperty(navigator,"connection",{configurable:true,value:{saveData:true}});}catch{}});
+   const pg=await ctx.newPage();try{await ready(pg);await pause(300);assert.ok(await pg.locator("[data-overview-controls]").isHidden());assert.equal(await pg.locator('[data-overview="main"]').getAttribute("src"),null);assert.equal([...assets].filter(x=>x.endsWith(".mp4")).length,0);console.log("PASS data-saving static poster");}finally{await ctx.close();}
+ }
  await motion(390,844,true);await motion(1440,900,false);
  assert.equal(attemptedStats,0);assert.equal(attemptedFunnelWrites,0);assert.equal(blockedAI,0);assert.equal(leakedMarker,0);
  console.log("PASS privacy/no new provider requests",JSON.stringify({attemptedStats,attemptedFunnelWrites,blockedAI,leakedMarker}));

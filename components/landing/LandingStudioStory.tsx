@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ScreenPreviewButton } from "@/components/landing/LandingProductProof";
+import { LandingOpeningDevice, LandingWorkflowComparison, LandingClosingDevice, useLandingDeviceMotion } from "./LandingDeviceOverview";
 
 const QUESTIONS = [
   {label:"Last booking",q:"How did you handle your last reservation?",r:"Start with a real past event instead of asking whether someone might use your product."},
@@ -10,8 +11,7 @@ const QUESTIONS = [
   {label:"Missed booking",q:"What happened the last time a booking was missed?",r:"Look for the frequency and consequences of a real problem, rather than a hypothetical concern."},
 ] as const;
 
-// Owner-approved, pre-polish motion. Scroll changes only small CSS-variable
-// expressions and SVG coordinates; no API calls, animation library or rAF loop.
+// Restrained native story transitions and one physical device overview; all primary text and actions render before hydration.
 export default function LandingStudioStory({onSignup,onDemo}:{onSignup:()=>void;onDemo:()=>void}) {
   const scope = useRef<HTMLDivElement>(null);
   const questionRef = useRef<HTMLDivElement>(null);
@@ -19,35 +19,31 @@ export default function LandingStudioStory({onSignup,onDemo}:{onSignup:()=>void;
   const changed = useRef(false);
   function selectQuestion(i:number) { if(i!==activeQuestion){changed.current=true;setActiveQuestion(i);} }
   useEffect(()=>{if(!changed.current)return;const el=questionRef.current;if(!el)return;el.removeAttribute("data-changed");const id=requestAnimationFrame(()=>el.setAttribute("data-changed","true"));return()=>cancelAnimationFrame(id);},[activeQuestion]);
+  useLandingDeviceMotion(scope);
   useEffect(()=>{
-    const target=scope.current;if(!target)return;const root=target;
-    const media=window.matchMedia("(prefers-reduced-motion: reduce)");let frame=0;
-const clamp=(n:number,a=0,b=1)=>Math.max(a,Math.min(b,n));const smooth=(n:number)=>n*n*(3-2*n);const prop=(el:HTMLElement|null,o:Record<string,string|number>)=>{if(el)Object.entries(o).forEach(([k,v])=>el.style.setProperty(k,String(v)))};
-function entrance(el:HTMLElement|null,start=.99,end=.43){if(!el)return 1;let y=0,n:HTMLElement|null=el;while(n){y+=n.offsetTop;n=n.offsetParent as HTMLElement|null}return smooth(clamp((innerHeight*start-(y-scrollY))/(innerHeight*(start-end))))}
-const hero=root.querySelector<HTMLElement>('.hero-device'),stage=root.querySelector<HTMLElement>('.hero-stage'),con=root.querySelector<HTMLElement>('.convergence'),guide=root.querySelector<HTMLElement>('.question-illustration'),learn=root.querySelector<HTMLElement>('.learning-path');
-const animEls={headings:[...root.querySelectorAll<HTMLElement>('.narrative-heading h2,.field-guide-intro h2')],inputs:[...root.querySelectorAll<HTMLElement>('.signal-input')],output:root.querySelector<HTMLElement>('.signal-output'),sc:root.querySelector<HTMLElement>('.signal-center'),steps:[...root.querySelectorAll<HTMLElement>('.guide-option')],obs:root.querySelector<HTMLElement>('.observation'),adapt:root.querySelector<HTMLElement>('.adapt-output'),lc:root.querySelector<HTMLElement>('.learn-transform')};
-function glide(el:HTMLElement|null,p:number,x:number,y:number,yaw:number,roll:number,scale=.74){let q=1-p;prop(el,{'--dx':(x*q)+'px','--dy':(y*q)+'px','--ry':(yaw*q)+'deg','--rz':(roll*q)+'deg','--sc':scale+(1-scale)*p,'--op':.37+.63*p})}
-function traveler(el:SVGCircleElement|null,path:SVGPathElement|null,p:number){if(!el||!path)return;let pt=path.getPointAtLength(path.getTotalLength()*p);el.setAttribute('cx',pt.x.toFixed(2));el.setAttribute('cy',pt.y.toFixed(2))}
-function paint(){frame=0;if(media.matches)return;root.dataset.motionActive='true';let mobile=innerWidth<680;
- if(hero&&stage){let p=mobile?entrance(stage,1.09,.46):1;let exit=mobile?smooth(clamp((-stage.getBoundingClientRect().bottom+innerHeight*.42)/(innerHeight*.39))):smooth(clamp(scrollY/620));let q=1-p;prop(hero,{'--hx':((mobile?142:0)*q+exit*(mobile?-100:220))+'px','--hy':((mobile?122:0)*q-exit*(mobile?100:180))+'px','--hz':(-q*180-exit*130)+'px','--hry':(q*63-exit*47)+'deg','--hrx':(q*-18+exit*13)+'deg','--hrz':(q*14-exit*8)+'deg','--hs':1-q*.24-exit*.14,'--hop':1-q*.27-exit*.36});prop(stage,{'--orbit':1+q*.32+exit*.24,'--halo':1-exit*.5});}
- animEls.headings.forEach((el,i)=>{let p=entrance(el,1.12,.51);prop(el,{'--title-y':((1-p)*(mobile?78:115))+'px','--title-sc':.78+.22*p,'--title-op':.27+.73*p})});animEls.inputs.forEach((el,i)=>glide(el,entrance(el,1.04-i*.035,.54-i*.035),mobile?-130:-240,mobile?54:86,mobile?-24:-38,-8,.70));
- let sp=entrance(animEls.sc,1.06,.40);prop(con,{'--draw':(1-sp)*100,'--spin':(sp*300)+'deg','--ring':.70+.30*sp});prop(animEls.sc,{'--pulse':.36+.64*sp+.24*Math.sin(sp*Math.PI),'--vis':.30+.70*sp,'--shine':Math.round(28*Math.sin(sp*Math.PI))+'px','--orbit':(sp*260)+'deg','--orbit-scale':.5+.7*sp,'--orbit-opacity':Math.sin(sp*Math.PI)*.7});traveler(con?.querySelector<SVGCircleElement>('.signal-traveler')??null,con?.querySelector<SVGPathElement>('.signal-line:nth-of-type(2)')??null,sp);
- let sop=entrance(animEls.output,1.10,.46);glide(animEls.output,sop,mobile?135:260,mobile?85:135,mobile?33:55,9,.68);
- let gp=entrance(guide,1.00,.43);glide(guide,gp,mobile?128:240,mobile?95:135,mobile?36:58,13,.70);prop(guide,{'--glow':((1-gp)*100)+'deg'});animEls.steps.forEach((el,i)=>{let s=smooth(clamp((gp-.15-i*.12)/.61));prop(el,{'--step-y':((1-s)*55)+'px','--step-op':.45+.55*s})});
- glide(animEls.obs,entrance(animEls.obs,1.06,.49),mobile?-140:-260,mobile?75:100,mobile?-30:-46,-12,.71);
- let lp=entrance(animEls.lc,1.04,.39);prop(learn,{'--draw':(1-lp)*100,'--dash':lp*-72});prop(animEls.lc,{'--pulse':.3+.7*lp+.25*Math.sin(lp*Math.PI),'--vis':.32+.68*lp,'--shine':Math.round(24*Math.sin(lp*Math.PI))+'px','--orbit':(-lp*250)+'deg','--orbit-scale':.55+.65*lp,'--orbit-opacity':Math.sin(lp*Math.PI)*.75});traveler(learn?.querySelector<SVGCircleElement>('.learn-traveler')??null,learn?.querySelector<SVGPathElement>('.learn-line')??null,lp);
- glide(animEls.adapt,entrance(animEls.adapt,1.10,.44),mobile?142:250,mobile?100:140,mobile?32:52,8,.68);
-}
-
-    const queue=()=>{if(!frame&&!media.matches)frame=requestAnimationFrame(paint)};
-    function reset(){if(frame)cancelAnimationFrame(frame);frame=0;delete root.dataset.motionActive;root.querySelectorAll<HTMLElement>(".hero-device,.hero-stage,.narrative-heading h2,.field-guide-intro h2,.signal-input,.signal-output,.signal-center,.convergence,.question-illustration,.guide-option,.observation,.adapt-output,.learn-transform,.learning-path").forEach(el=>Array.from(el.style).filter(k=>k.startsWith("--")).forEach(k=>el.style.removeProperty(k)));root.querySelector<SVGCircleElement>(".signal-traveler")?.setAttribute("cx","145");root.querySelector<SVGCircleElement>(".signal-traveler")?.setAttribute("cy","135");root.querySelector<SVGCircleElement>(".learn-traveler")?.setAttribute("cx","125");root.querySelector<SVGCircleElement>(".learn-traveler")?.setAttribute("cy","95");queue();}
-    window.addEventListener("scroll",queue,{passive:true});
-    window.addEventListener("resize",queue,{passive:true});
-    media.addEventListener("change",reset);queue();
-    return()=>{window.removeEventListener("scroll",queue);window.removeEventListener("resize",queue);media.removeEventListener("change",reset);if(frame)cancelAnimationFrame(frame);};
+    const root=scope.current;if(!root)return;
+    const reduced=window.matchMedia("(prefers-reduced-motion: reduce)");
+    let frame=0;
+    const clamp=(n:number)=>Math.max(0,Math.min(1,n));const smooth=(p:number)=>p*p*(3-2*p);
+    const entrance=(el:HTMLElement|null,start=1.03,end=.48)=>{if(!el)return 1;let y=0,n:HTMLElement|null=el;while(n){y+=n.offsetTop;n=n.offsetParent as HTMLElement|null;}return smooth(clamp((innerHeight*start-(y-scrollY))/(innerHeight*(start-end))));};
+    const prop=(el:HTMLElement|null,o:Record<string,string|number>)=>{if(el)Object.entries(o).forEach(([k,v])=>el.style.setProperty(k,String(v)));};
+    const natural=(el:HTMLElement|null,p:number,x:number,y:number)=>{if(el)prop(el,{"--gentle-x":x*(1-p)+"px","--gentle-y":y*(1-p)+"px","--gentle-opacity":.65+.35*p});};
+    const con=root.querySelector<HTMLElement>(".convergence"),guide=root.querySelector<HTMLElement>(".question-illustration"),learn=root.querySelector<HTMLElement>(".learning-path");
+    const traveler=(el:SVGCircleElement|null,path:SVGPathElement|null,p:number)=>{if(!el||!path)return;const pt=path.getPointAtLength(path.getTotalLength()*p);el.setAttribute("cx",String(pt.x));el.setAttribute("cy",String(pt.y));};
+    function paint(){frame=0;if(reduced.matches)return;root!.dataset.motionActive="true";const mobile=innerWidth<=680;
+      con?.querySelectorAll<HTMLElement>(".signal-input").forEach((el,i)=>natural(el,entrance(el,1.02-i*.03,.55),mobile?-26:-65,0));
+      const sc=con?.querySelector<HTMLElement>(".signal-center")??null,sp=entrance(sc,1.05,.42);prop(con,{"--draw":(1-sp)*100,"--spin":sp*155+"deg"});traveler(con?.querySelector<SVGCircleElement>(".signal-traveler")??null,con?.querySelector<SVGPathElement>(".signal-line:nth-of-type(2)")??null,sp);
+      const output=con?.querySelector<HTMLElement>(".signal-output")??null;natural(output,entrance(output,1.04,.48),mobile?27:65,0);natural(guide,entrance(guide,1.04,.49),mobile?23:52,8);
+      const obs=learn?.querySelector<HTMLElement>(".observation")??null,adapt=learn?.querySelector<HTMLElement>(".adapt-output")??null,lc=learn?.querySelector<HTMLElement>(".learn-transform")??null;
+      natural(obs,entrance(obs,1.03,.5),mobile?-22:-52,0);const lp=entrance(lc,1.06,.40);prop(learn,{"--draw":(1-lp)*100,"--dash":lp*-40});traveler(learn?.querySelector<SVGCircleElement>(".learn-traveler")??null,learn?.querySelector<SVGPathElement>(".learn-line")??null,lp);natural(adapt,entrance(adapt,1.02,.48),mobile?25:52,0);
+    }
+    function queue(){if(!frame&&!reduced.matches)frame=requestAnimationFrame(paint);}
+    function reset(){if(frame)cancelAnimationFrame(frame);frame=0;delete root!.dataset.motionActive;root!.querySelectorAll<HTMLElement>(".signal-input,.signal-output,.observation,.adapt-output,.question-illustration,.convergence,.learning-path").forEach(el=>Array.from(el.style).filter(k=>k.startsWith("--")).forEach(k=>el.style.removeProperty(k)));root!.querySelector<SVGCircleElement>(".signal-traveler")?.setAttribute("cx","145");root!.querySelector<SVGCircleElement>(".signal-traveler")?.setAttribute("cy","135");root!.querySelector<SVGCircleElement>(".learn-traveler")?.setAttribute("cx","125");root!.querySelector<SVGCircleElement>(".learn-traveler")?.setAttribute("cy","95");queue();}
+    window.addEventListener("scroll",queue,{passive:true});window.addEventListener("resize",queue,{passive:true});reduced.addEventListener("change",reset);queue();
+    return()=>{window.removeEventListener("scroll",queue);window.removeEventListener("resize",queue);reduced.removeEventListener("change",reset);if(frame)cancelAnimationFrame(frame);};
   },[]);
   return <div ref={scope} className="studio-story">
-<section className="hero" aria-labelledby="hero-title"><div className="shell hero-grid bm-hero-window"><div className="hero-copy"><p className="markline">For founders in motion</p><h1 id="hero-title">Stop guessing.<em>Find your next move.</em></h1><p className="lede">BuildMind turns your startup context into a practical task, prepares the work, and adapts when you record what happened.</p><div className="actions"><Link className="primary" href="/try">Try interactive demo <span aria-hidden="true">→</span></Link><Link className="secondary" href="/auth/login?tab=signup" onClick={onSignup}>Start free</Link></div><p className="micro">Explore a sample without an account.</p></div><figure className="hero-stage" style={{margin:0}} aria-label="Actual BuildMind Today and Reflect screens in a physical laptop and phone rendering" data-rendered-product="actual-captures"><div className="hero-device" data-scene="hero"><picture><source media="(max-width:680px)" srcSet="/demo/product/studio-phone.webp" width={464} height={888} /><img className="device-responsive" src="/demo/product/studio-hero.webp" width={1130} height={799} alt="Actual BuildMind product captures on realistic devices: Today recommends interviewing independent café owners; Reflect records the outcome." decoding="async" loading="eager" /></picture></div><figcaption className="hero-caption">Actual product captures · fictional café project<br/><ScreenPreviewButton scene="today" compact /></figcaption></figure></div><div className="shell hero-base"><span>One task. One action. One piece of evidence.</span><span className="arrow" aria-hidden="true">↓</span></div></section>
+<section className="hero" aria-labelledby="hero-title"><div className="shell hero-grid bm-hero-window"><div className="hero-copy"><p className="markline">For founders in motion</p><h1 id="hero-title">Stop guessing.<em>Find your next move.</em></h1><p className="lede">BuildMind turns your startup context into a practical task, prepares the work, and adapts when you record what happened.</p><div className="actions"><Link className="primary" href="/try">Try interactive demo <span aria-hidden="true">→</span></Link><Link className="secondary" href="/auth/login?tab=signup" onClick={onSignup}>Start free</Link></div><p className="micro">Explore a sample without an account.</p></div><LandingOpeningDevice/></div><div className="shell hero-base"><span>One task. One action. One piece of evidence.</span><span className="arrow" aria-hidden="true">↓</span></div></section>
 <section className="chapter decision narrative-decision" id="how" aria-labelledby="decision-title">
   <div className="shell">
     <div className="chapter-number">01 / DECIDE</div>
@@ -132,5 +128,7 @@ function paint(){frame=0;if(media.matches)return;root.dataset.motionActive='true
     <p className="narrative-note">Fictional observation and illustrative next move. This is not market proof or a recorded customer result. <ScreenPreviewButton scene="reflect" compact /></p><div className="studio-walkthrough"><button type="button" onClick={onDemo}>Watch the 30-second walkthrough <span aria-hidden="true">→</span></button><span>Your context, your decisions. BuildMind does not watch your screen or contact people for you.</span></div>
   </div>
 </section>
+<LandingWorkflowComparison/>
+<LandingClosingDevice/>
 </div>;
 }

@@ -5,11 +5,14 @@ import { expect, it } from "vitest";
 import LandingPageClient from "@/components/landing/LandingPageClient";
 import { PLAN_LIMITS } from "@/lib/plan";
 (globalThis as unknown as { React: typeof React }).React = React;
-it("renders the full narrative and all real landing sections with one hero device composition only",()=>{
+it("renders the full narrative and all real landing sections with the physical opening and closing device motif",()=>{
  const doc=new JSDOM(renderToStaticMarkup(<LandingPageClient/>)).window.document;
  for(const id of ["how","work","features","break","pricing"]){expect(doc.querySelectorAll("#"+id)).toHaveLength(1);expect(doc.querySelector("#"+id+" h2")?.textContent?.trim()).toBeTruthy();}
  expect(doc.querySelector(".narrative-reflect h2")?.textContent).toContain("changes the plan.");
- expect(doc.querySelectorAll(".studio-story img")).toHaveLength(1);
+ expect(doc.querySelectorAll(".studio-story img[src]")).toHaveLength(2);
+ expect(doc.querySelectorAll(".studio-story video[src]")).toHaveLength(0);
+ expect(doc.querySelector(".compare-section")?.textContent).toContain("BuildMind’s connected path");
+ expect(doc.querySelector(".closure-stage")?.textContent).toContain("One honest step.");
  expect(doc.querySelector(".narrative-decision img,.narrative-work img,.narrative-reflect img")).toBeNull();
  expect([...doc.querySelectorAll('#work button[aria-controls="question-content"]')].map(b=>b.getAttribute("aria-pressed"))).toEqual(["true","false","false"]);
  expect(doc.querySelector("#question-content")?.getAttribute("aria-live")).toBe("polite");
