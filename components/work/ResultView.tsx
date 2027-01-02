@@ -9,6 +9,7 @@ import PublishPage from "@/components/today/PublishPage";
 import { useActiveProjectId } from "@/lib/queries";
 import { surveyGuide } from "@/lib/work/surveyWorkspace";
 import SurveyWorkspace from "./SurveyWorkspace";
+import OutreachSessionWorksheet from "./OutreachSessionWorksheet";
 
 export interface WorkItem {
   id: string | null; kind: string; title: string; inputs: Record<string, string>;
@@ -38,7 +39,12 @@ function DraftEditor({ item, spec, regenerating, onRegenerate, onEditBrief, onBa
     return t;
   });
   const [undo, setUndo] = React.useState<Record<string, string>>({});
-  const { phase, operation, problem, queue, flush, run } = useDraftWrites(item.id);
+  const outreachScope = spec.group === "reach" && Boolean(item.id && projectId && item.project_id === projectId);
+  const [outreachNotes, setOutreachNotes] = React.useState(false);
+  const [surveyNotes, setSurveyNotes] = React.useState(false);
+  React.useEffect(() => { if (!outreachScope) setOutreachNotes(false); }, [outreachScope]);
+  const hasSessionNotes = surveyNotes || (outreachScope && outreachNotes);
+  const { phase, operation, problem, queue, flush, run } = useDraftWrites(item.id, hasSessionNotes);
   const busy = regenerating || !!operation;
   const [status, setStatus] = React.useState(item.status);
   const [note, setNote] = React.useState(item.note ?? "");
@@ -103,8 +109,15 @@ function DraftEditor({ item, spec, regenerating, onRegenerate, onEditBrief, onBa
     setUndo({ ...undo, [active]: text });
     edit(active, r.data.text); setInstruction("");
   }
+  function confirmSessionLoss() {
+    return !hasSessionNotes || window.confirm("Leave these session-only notes? Copy them before leaving or replacing this draft.");
+  }
   function replaceLocal(action: () => void) {
-    if (item.id || window.confirm("Replace this local draft? Download a backup first to keep your work.")) action();
+    if (hasSessionNotes) { if (confirmSessionLoss()) action(); }
+    else if (item.id || window.confirm("Replace this local draft? Download a backup first to keep your work.")) action();
+  }
+  function leave() {
+    if (hasSessionNotes ? confirmSessionLoss() : item.id || window.confirm("Leave this local draft? Copy or download it first to keep it.")) void run("leave", onBack);
   }
 
   function mark(next: WorkItem["status"]) {
@@ -114,7 +127,7 @@ function DraftEditor({ item, spec, regenerating, onRegenerate, onEditBrief, onBa
   }
 
   function remove() {
-    if (!window.confirm(item.id ? "Delete this from your library?" : "Discard this local draft?")) return;
+    if (!window.confirm((item.id ? "Delete this from your library?" : "Discard this local draft?") + (hasSessionNotes ? " Session-only notes will also be lost." : ""))) return;
     if (!item.id) return onDeleted();
     void run("remove", onDeleted);
   }
@@ -127,7 +140,7 @@ function DraftEditor({ item, spec, regenerating, onRegenerate, onEditBrief, onBa
   return (
     <div className="wk-fade" style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr)", gap: 18, maxWidth: 720, minWidth: 0, overflowWrap: "anywhere" }}>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
-        <button type="button" className="wk-btn" disabled={busy || refining} onClick={() => { if (item.id || window.confirm("Leave this local draft? Copy or download it first to keep it.")) void run("leave", onBack); }} style={small()}>Back</button>
+        <button type="button" className="wk-btn" disabled={busy || refining} onClick={leave} style={small()}>Back</button>
         <div style={{ display: "flex", gap: 6 }}>
           <button type="button" className="wk-btn" onClick={() => replaceLocal(onEditBrief)} disabled={busy || mustReopen || refining} style={small()}>Edit brief</button>
           <button type="button" className="wk-btn" onClick={() => replaceLocal(onRegenerate)} disabled={busy || mustReopen || refining} style={{ ...small(), opacity: regenerating || mustReopen || refining ? 0.55 : 1 }}>{regenerating ? "Preparing…" : "Redo"}</button>
@@ -140,7 +153,7 @@ function DraftEditor({ item, spec, regenerating, onRegenerate, onEditBrief, onBa
           <button className="wk-btn" type="button" disabled={busy} style={btn(true)} onClick={() => void flush()}>Retry save</button>
           <button className="wk-btn" type="button" style={btn()} onClick={backup}>Download backup</button>
           <button className="wk-btn" type="button" disabled={busy || refining} style={btn()} onClick={() => {
-            if (window.confirm("Leave and lose your unsaved changes?")) onBack();
+            if (window.confirm("Leave and lose your unsaved changes?" + (hasSessionNotes ? " Session-only notes will also be lost." : ""))) onBack();
           }}>Discard changes</button>
         </div>
       </div>}
@@ -208,7 +221,8 @@ function DraftEditor({ item, spec, regenerating, onRegenerate, onEditBrief, onBa
         </div>
       )}
 
-      {guide && <SurveyWorkspace key={JSON.stringify([item.id, item.project_id, payload.title, guide])} title={payload.title} guide={guide} workId={item.id} projectId={item.project_id ?? null} payload={payload} evidenceEnabled={surveyEvidenceEnabled} />}
+      {guide && <SurveyWorkspace key={JSON.stringify([item.id, item.project_id, payload.title, guide])} title={payload.title} guide={guide} workId={item.id} projectId={item.project_id ?? null} payload={payload} evidenceEnabled={surveyEvidenceEnabled} onHasNotesChange={setSurveyNotes} />}
+      {outreachScope && <OutreachSessionWorksheet key={JSON.stringify([item.id, item.project_id, item.updated_at])} title={payload.title} onHasNotesChange={setOutreachNotes} />}
 
       {/* The same designed-page editor Today uses: choose the look, preview on phone and desktop, then publish. */}
       {item.kind === "landing" && wholeDoc.trim() && <PublishPage draft={wholeDoc} task={payload.title} projectId={item.project_id ?? projectId} draftKey={item.id ? `work:${item.id}` : undefined} />}
