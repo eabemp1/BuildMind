@@ -8,7 +8,7 @@ async function verify(width,height,dark){
   const context=await browser.newContext({viewport:{width,height},isMobile:width<760,hasTouch:width<760,ignoreHTTPSErrors:true,serviceWorkers:"block",reducedMotion:"reduce"});
   const page=await context.newPage();page.setDefaultTimeout(30000);
   await page.addInitScript(theme=>localStorage.setItem("bm_theme",theme),dark?"dark":"light");
-  let profileReads=0,uid=null,release,fail=true,preferenceFail=true;
+  let profileReads=0,uid=null,release,fail=true,preferenceFail=true,readUnavailable=true;
   const gate=new Promise(r=>release=r),writes=[],preferences=[],errors=[];
   let profile={name:"Returning Founder",username:"cedar",bio:"Synthetic profile only",avatar_url:null,public_profile:false};
   const json=(route,status,value)=>route.fulfill({status,json:value,headers:cors});
@@ -21,7 +21,8 @@ async function verify(width,height,dark){
       if(req.method()==="GET"&&u.searchParams.get("select")==="name,username,bio,avatar_url,public_profile"){
         const id=u.searchParams.get("id")?.replace(/^eq\./,"");assert.match(id,/^[0-9a-f-]{36}$/);
         if(uid!==null)assert.equal(id,uid);uid=id;
-        if(++profileReads===1){await gate;return json(route,503,{message:"Synthetic unavailable"});}
+        profileReads++;
+        if(readUnavailable){await gate;return json(route,503,{message:"Synthetic unavailable"});}
         return json(route,200,[profile]);
       }
       if(req.method()==="GET"&&u.searchParams.get("username")!==null)return json(route,200,[]);
@@ -53,7 +54,7 @@ async function verify(width,height,dark){
   const btn=name=>page.getByRole("button",{name,exact:true});
   const field=placeholder=>page.getByPlaceholder(placeholder,{exact:true});
   const save=()=>btn("Save changes");
-  const shot=async name=>{await page.screenshot({path:"settings-trust-"+width+"-"+(dark?"dark":"light")+"-"+name+".png",fullPage:true,animations:"disabled"});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"page horizontal overflow");};
+  const shot=async name=>{await page.waitForTimeout(400);await page.screenshot({path:"settings-trust-"+width+"-"+(dark?"dark":"light")+"-"+name+".png",fullPage:true,animations:"disabled"});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"page horizontal overflow");};
   try{
     await page.goto(app+"/auth/login?next="+encodeURIComponent("/settings"),{waitUntil:"domcontentloaded",timeout:60000});
     await page.getByLabel(/^Email$/i).fill("qa@fixture.invalid");await page.getByLabel(/^Password$/i).fill("fixture-password-not-real");
@@ -63,7 +64,7 @@ async function verify(width,height,dark){
     await shot("loading");release();
     await page.getByText(/Could not load your profile/).waitFor();
     assert.ok(await save().isDisabled());assert.equal(writes.length,0);await shot("unavailable");
-    await btn("Retry").click();
+    readUnavailable=false;await btn("Retry").click();
     await field("Alex Johnson").waitFor();assert.equal(await field("Alex Johnson").inputValue(),"Returning Founder");
     await field("Alex Johnson").fill("Edited Founder");
     await save().click();await page.getByText(/Could not save your profile/).waitFor();
@@ -84,6 +85,7 @@ async function verify(width,height,dark){
     assert.equal(preferences.length,2);assert.equal(preferences[1].values.ai_personality,"challenger");assert.equal(writes.length,4);
     await shot("ai-confirmed");assert.deepEqual(errors,[]);
     console.log("PASS",width,dark?"dark":"light","real synthetic login, profile 503 failure/retry, draft retained on rejected write, confirmed scoped profile/public, AI only separate expected-owner PATCH, no provider or actual database writes");
-  }finally{release();await context.close();}
+  }catch(e){console.log("STATIC_DIAGNOSTIC",JSON.stringify({path:new URL(page.url()).pathname,profileReads,writes:writes.length,preferences:preferences.length,pageErrors:errors.length})); await page.screenshot({path:"settings-trust-"+width+"-failure.png",fullPage:true}).catch(()=>{});throw e;}
+  finally{release();await context.close();}
 }
 try{for(const dims of [[1440,960,false],[390,844,true],[320,720,false]])await verify(...dims);}finally{await browser.close();}
