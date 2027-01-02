@@ -10,6 +10,10 @@ Choosing **Prepare editable transcript** is the separate consent to upload the r
 
 The client decodes recordings selected by the browser and normalizes to 16 kHz mono PCM WAV. The API independently caps body bytes, validates the WAV and duration, and rejects missing/invalid/cross-project scope before reserving a call. The pilot reserves at most 3 requests per founder and 10 globally, per UTC day, in PostgreSQL before contacting the provider. Reservation is conservative: a duplicate operation ID is refused and an accepted reservation isn't returned if the provider fails. Audio and transcript content are not written to the quota table; only founder ID, attempt ID, UTC day and milliseconds are retained there.
 
+## Explicit primary-key recovery mode
+
+For an individually approved owner-only pilot, `VOICE_REFLECTION_USE_PRIMARY_KEY=1` reuses `OPENAI_API_KEY` without copying it into another secret. The mode requires exactly one valid allowlisted UUID, `OPENAI_FIRST=on`, a valid positive `OPENAI_MONTHLY_BUDGET_CENTS`, and an absent dedicated voice key. It preserves explicit recording consent, check-in ownership, 30-second/three-daily user limits, and replay fencing. Before contacting OpenAI it additionally reserves a conservative 9,000 micro-USD per clip from the existing atomic monthly ledger (twice the current full-minute rate of gpt-transcribe). Budget denial, missing configuration or database failure fail closed. No text entitlement changes or model calls from setup. No public or automatic activation.
+
 ## Isolated staging verification before any rollout
 
 1. Verify #152's exact scoped written flow in isolated staging. Apply the additive voice quota migration to isolated staging only after separate approval.

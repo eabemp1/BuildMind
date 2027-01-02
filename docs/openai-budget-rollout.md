@@ -28,8 +28,7 @@ very large model payloads. Monitor reservation and provider invoice usage.
 OpenAI search and embeddings have separate pricing and are not admitted under
 this text budget. They require independent opt-in (which must remain off in
 production); free research providers and non-embedding tag heuristics remain.
-The separate voice pilot/key remains disabled. Avoid activating these paths until
-their own cost admission is qualified.
+The voice pilot remains off by default. A separately approved single-owner pilot can explicitly reuse the primary credential with `VOICE_REFLECTION_USE_PRIMARY_KEY=1`, only when its dedicated key is absent, `OPENAI_FIRST=on`, and the monthly cap is valid. Its existing daily quota and replay check run first; each clip then reserves 9,000 micro-USD from this same shared ledger before contacting gpt-transcribe. No general paid-user entitlement changes. Keep it off until isolated qualification and owner approval.
 
 Production rollout order:
 1. Verify native CI and application CI for the exact merged code.

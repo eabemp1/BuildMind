@@ -1,4 +1,4 @@
-/** Durable, conservative admission control for paid OpenAI text requests.
+/** Durable, conservative admission control for paid OpenAI requests.
  * Amounts are integer micro-USD. Reservations are never refunded on timeouts
  * because the provider may still bill. This meters BuildMind's admitted calls,
  * not other uses of the API key, taxes, or an exact provider invoice.
@@ -33,11 +33,10 @@ export function reservationMicros(model: string, body: string, maxCompletionToke
   const estimate = Math.ceil((bytes + 4096) * rate[0] + maxCompletionTokens * rate[1]);
   return Number.isSafeInteger(estimate) && estimate > 0 ? estimate : null;
 }
-export async function reserveOpenAIChat(model: string, body: string, maxCompletionTokens: number, signal?: AbortSignal): Promise<boolean> {
+async function reserveOpenAIAmount(amount: number | null, signal?: AbortSignal): Promise<boolean> {
   if (typeof window !== "undefined" || signal?.aborted) return false;
   const cents = monthlyBudgetCents();
-  const amount = reservationMicros(model,body,maxCompletionTokens);
-  if (!cents || amount === null || amount > cents * 10_000) return false;
+  if (!cents || amount === null || !Number.isSafeInteger(amount) || amount < 1 || amount > cents * 10_000) return false;
   try {
     const { createAdminClient } = await import("@/lib/supabase/admin");
     const timeout = AbortSignal.timeout(2000);
@@ -48,4 +47,18 @@ export async function reserveOpenAIChat(model: string, body: string, maxCompleti
     }).abortSignal(combined);
     return !error && data === true && !combined.aborted;
   } catch { return false; }
+}
+
+export async function reserveOpenAIChat(model: string, body: string, maxCompletionTokens: number, signal?: AbortSignal): Promise<boolean> {
+  if (typeof window !== "undefined" || signal?.aborted) return false;
+  return reserveOpenAIAmount(reservationMicros(model,body,maxCompletionTokens), signal);
+}
+
+/** One bounded gpt-transcribe clip (at most 30s). Reserve twice the current
+ * published full-minute rate ($0.0045/min), rather than trusting fractional
+ * billing, to remain conservative. No refund if the provider call fails. */
+export const VOICE_RESERVATION_MICRO_USD = 9_000;
+export async function reserveOpenAIVoice(durationMs: number, signal?: AbortSignal): Promise<boolean> {
+  if (!Number.isSafeInteger(durationMs) || durationMs < 1 || durationMs > 30_000) return false;
+  return reserveOpenAIAmount(VOICE_RESERVATION_MICRO_USD, signal);
 }

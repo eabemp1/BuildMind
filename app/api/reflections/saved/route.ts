@@ -8,6 +8,7 @@ import { NextResponse } from "next/server";
 import { getRouteUser } from "@/app/api/ai/_planCheck";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { voiceReflectionEnabledFor } from "@/lib/voiceReflectionPilot";
+import { resolveVoiceReflectionProvider } from "@/lib/server/voiceReflectionProvider";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -56,7 +57,7 @@ export async function GET(request: Request) {
     ...(checkin?.task_title && UUID.test(checkin.operation_id) && reviewable.includes(checkin.outcome)
       ? { checkinId: checkin.operation_id } : {}),
     ...(checkin?.task_title && UUID.test(checkin.operation_id) && reviewable.includes(checkin.outcome) && voiceReflectionEnabledFor(u.userId)
-      && Boolean(process.env.VOICE_REFLECTION_OPENAI_KEY?.trim())
+      && resolveVoiceReflectionProvider() !== null
       ? { voiceCheckinId: checkin.operation_id } : {}),
   }, { headers: { "Cache-Control": "private, no-store" } });
 }

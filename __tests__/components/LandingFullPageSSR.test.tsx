@@ -22,7 +22,7 @@ it("renders all landing sections without hidden entry animations or duplicated l
     }
   }
   const timeline=doc.querySelector("#how")!;
-  expect([...timeline.querySelectorAll("button")].map(b=>b.getAttribute("aria-pressed"))).toEqual(["true","false","false","false"]);
+  expect([...timeline.querySelectorAll('button[aria-controls="landing-timeline-detail"]')].map(b=>b.getAttribute("aria-pressed"))).toEqual(["true","false","false","false"]);
   expect(timeline.textContent).toContain("Sample scenario only. No live model");
   expect(timeline.textContent).toContain("A booking tool for independent cafés");
   expect(timeline.textContent).toContain("Example startup context");
