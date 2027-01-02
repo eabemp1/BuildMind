@@ -338,7 +338,10 @@ try {
       assert.equal(await scene.evaluate(el=>getComputedStyle(el).opacity),"1");
       await capture(page,`${width}-motion-reflect`);
       await page.emulateMedia({reducedMotion:"reduce"});
-      await page.waitForFunction(()=>!document.querySelector("#work [data-product-motion]")?.hasAttribute("data-motion-active"));
+      await page.waitForFunction(()=>{
+        const wrapper=document.querySelector("#work [data-product-motion]"), el=wrapper?.querySelector("[data-product-layer]");
+        return window.matchMedia("(prefers-reduced-motion: reduce)").matches && !wrapper?.hasAttribute("data-motion-active") && !!el && getComputedStyle(el).opacity==="1" && getComputedStyle(el).transform==="none";
+      });
       assert.deepEqual(await layer.evaluate(el=>({opacity:getComputedStyle(el).opacity,transform:getComputedStyle(el).transform})),{opacity:"1",transform:"none"});
       assert.equal(await scene.evaluate(el=>getComputedStyle(el).animationName),"none");
       console.log("PASS actual continuous, reversible scroll motion and reduced-motion change",JSON.stringify({width,entering,middle,leaving,reverse}));

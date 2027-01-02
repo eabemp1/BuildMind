@@ -718,6 +718,13 @@ function LandingAestheticLayer() {
         }
       }
 
+      @media (prefers-reduced-motion: reduce) {
+        [data-product-layer], [data-journey-scene] {
+          transform: none !important;
+          opacity: 1 !important;
+          animation: none !important;
+        }
+      }
       /* The device travels with scroll position; the copy and controls stay
          anchored. Stable measuring wrapper, compositor-friendly layer only. */
       @media (prefers-reduced-motion: no-preference) {
