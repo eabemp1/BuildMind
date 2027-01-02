@@ -25,7 +25,7 @@ export function buildEnvironment({env,stack,origin,port,home,path}){
 }
 export function runtimeEnvironment({env,stack,origin,port,home,path,owner,phase='paused',signedPing=false}){
  const p=approval(env),base=buildEnvironment({env,stack,origin,port,home,path});
- const legacy=env.GITHUB_REF_NAME==='test/ghana-paystack-actual-20270101'&&env.BM_QA_LEGACY_SIGNATURE==='1'&&!env.PAYSTACK_WEBHOOK_SIGNING_SECRET;
+ const legacy=env.GITHUB_REF_NAME==='test/ghana-paystack-actual-20270102'&&env.BM_QA_LEGACY_SIGNATURE==='1'&&!env.PAYSTACK_WEBHOOK_SIGNING_SECRET;
  insist(UUID.test(owner??'')&&env.PAYSTACK_PROVIDER_MODE==='test'&&/^sk_test_[A-Za-z0-9_-]{12,}$/.test(env.PAYSTACK_SECRET_KEY??'')&&(legacy||/^whsec_[A-Za-z0-9_-]{12,}$/.test(env.PAYSTACK_WEBHOOK_SIGNING_SECRET??''))&&!env.BUILDMIND_PAYSTACK_PRODUCTION_MODE&&!env.POLAR_ACCESS_TOKEN&&!env.POLAR_SANDBOX_ACCESS_TOKEN,'test-credential-mode');
  insist(/^PLN_[A-Za-z0-9]+$/.test(env.BM_TEST_PLAN_CODE??'')&&/^[1-9][0-9]{0,9}$/.test(env.BM_TEST_AMOUNT_MINOR??'')&&Number(env.BM_TEST_AMOUNT_MINOR)<=2147483647,'test-quote');
  insist(phase==='paused'||phase==='admitted'&&signedPing===true,'ingress-not-qualified');

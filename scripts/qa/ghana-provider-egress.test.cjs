@@ -5,7 +5,7 @@ const fixture=`
 const fs=require('node:fs'),assert=require('node:assert/strict'),path=require('node:path');
 const scenario=process.argv[1],guard=process.argv[2],home=process.env.HOME;
 const key='sk_test_fakefixtureonly00000000000000';
-process.env.PAYSTACK_SECRET_KEY=key;
+process.env.PAYSTACK_SECRET_KEY=key;process.env.PAYSTACK_BUILDER_PLAN_CODE='PLN_fixture';process.env.PAYSTACK_TEST_QA_USER_ID='11111111-1111-4111-8111-111111111111';process.env.PAYSTACK_TEST_APP_ORIGIN='https://fixture.trycloudflare.com';
 process.env.NEXT_PUBLIC_SUPABASE_URL='http://127.0.0.1:54321';process.env.PORT='3017';
 let calls=0;
 const ref='bm-momo-11111111-1111-1111-1111-111111111111';
@@ -17,10 +17,13 @@ global.fetch=async (u,opt)=>{calls++; if(scenario==='transport')throw Error('sec
  throw Error('mock should not be called');
 };
 require(guard);
-const body={currency:'GHS',amount:200,channels:['mobile_money'],reference:ref,email:fakeEmail};
+const body={currency:'GHS',amount:200,channels:['mobile_money'],reference:ref,email:fakeEmail,callback_url:process.env.PAYSTACK_TEST_APP_ORIGIN+'/upgrade',metadata:{user_id:process.env.PAYSTACK_TEST_QA_USER_ID,plan:'builder',payment_kind:'builder_calendar_month_momo',buildmind_commitment_reference:ref}};
 const req=(b=body,authorization='Bearer '+key,url='https://api.paystack.co/transaction/initialize')=>fetch(url,{method:'POST',headers:{Authorization:authorization},body:JSON.stringify(b)});
 (async()=>{
- if(scenario==='denied'){await assert.rejects(req({...body,amount:201}));assert.equal(calls,0);}
+ if(scenario==='plan-deny'){await assert.rejects(fetch('https://api.paystack.co/plan/PLN_other',{headers:{Authorization:'Bearer '+key}}));assert.equal(calls,0);}
+ else if(scenario==='owner-deny'){await assert.rejects(req({...body,metadata:{...body.metadata,user_id:'other'}}));assert.equal(calls,0);}
+ else if(scenario==='verify-deny'){await assert.rejects(fetch('https://api.paystack.co/transaction/verify/'+ref,{headers:{Authorization:'Bearer '+key}}));assert.equal(calls,0);}
+ else if(scenario==='denied'){await assert.rejects(req({...body,amount:201}));assert.equal(calls,0);}
  else if(scenario==='auth'){await assert.rejects(req(body,'Bearer sk_live_fake'));assert.equal(calls,0);}
  else if(scenario==='host'){await assert.rejects(req(body,'Bearer '+key,'https://private.invalid/transaction/initialize'));assert.equal(calls,0);}
  else if(scenario==='transport'){await assert.rejects(req(),/test-network-transport-error/);assert.equal(calls,1);}
@@ -42,3 +45,8 @@ test('guard rejects live authorization before mock network',()=>{assert.equal(sc
 test('guard rejects unknown host before mock network',()=>{assert.equal(scenario('host').calls,0)});
 test('transport failure emits only static phase',()=>{assert.deepEqual(scenario('transport').diagnostic,{phase:'provider-transport-error'})});
 test('oversized mock response remains available; diagnostic bounded',()=>{const r=scenario('large');assert.equal(r.diagnostic.httpStatus,502);assert.equal(r.diagnostic.category,'absent')});
+
+test('unapproved plan lookup is refused before transport',()=>assert.equal(scenario('plan-deny').calls,0));
+
+test('wrong owner metadata denied before transport',()=>assert.equal(scenario('owner-deny').calls,0));
+test('verification before exact committed initialization denied',()=>assert.equal(scenario('verify-deny').calls,0));

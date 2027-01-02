@@ -1,0 +1,24 @@
+name: Ghana actual session preparation (offline only)
+on:
+  push:
+    branches: [test/ghana-actual-prepared-20270102]
+    paths: ['scripts/qa/ghana-*','docs/qa/ghana-paystack-actual-momo.yml.template','.github/workflows/ghana-actual-prepared-offline.yml']
+permissions:
+  contents: read
+jobs:
+  hermetic:
+    if: github.repository == 'eabemp1/BuildMind'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - name: Verify inactive template, no handoff key and offline exact guards
+        run: |
+          test ! -e .github/workflows/ghana-paystack-actual-momo.yml
+          test ! -e scripts/qa/ghana-actual-handoff-public.pem
+          node --check scripts/qa/ghana-provider-actual.mjs
+          node --test scripts/qa/ghana-provider-{preflight,adapter,session,session-diagnostic,fixture-binding,legacy,loopback}.test.mjs scripts/qa/ghana-local-schema.test.mjs scripts/qa/ghana-runtime-lifecycle.test.mjs scripts/qa/checkout-hold-classification.test.cjs scripts/qa/ghana-provider-egress.test.cjs scripts/qa/ghana-infra-preflight.test.mjs scripts/qa/ghana-actual-handoff.test.mjs
+          node scripts/qa/ghana-local-schema.mjs --check

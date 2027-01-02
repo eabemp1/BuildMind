@@ -8,7 +8,7 @@ export function exactOrigin(input){
 }
 export function approval(e){
  const heldTemplate=e.GITHUB_REF_NAME==='test/ghana-paystack-provider-preparation-20270101'&&e.GITHUB_EVENT_NAME==='workflow_dispatch';
- const actual=e.GITHUB_REF_NAME==='test/ghana-paystack-actual-20270101'&&e.GITHUB_REF==='refs/heads/test/ghana-paystack-actual-20270101'&&e.GITHUB_EVENT_NAME==='push'&&e.GITHUB_RUN_ATTEMPT==='1'&&/^[a-f0-9]{40}$/.test(e.BM_EXPECTED_SHA??'')&&e.GITHUB_SHA===e.BM_EXPECTED_SHA&&e.BM_EXPECTED_ENDPOINTS_SHA256==='4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'&&e.BM_INSTRUMENT==='momo';
+ const actual=e.GITHUB_REF_NAME==='test/ghana-paystack-actual-20270102'&&e.GITHUB_REF==='refs/heads/test/ghana-paystack-actual-20270102'&&e.GITHUB_EVENT_NAME==='push'&&e.GITHUB_RUN_ATTEMPT==='1'&&/^[a-f0-9]{40}$/.test(e.BM_EXPECTED_SHA??'')&&e.GITHUB_SHA===e.BM_EXPECTED_SHA&&/^[a-f0-9]{64}$/.test(e.BM_EXPECTED_ENDPOINTS_SHA256??'')&&/^[a-f0-9]{64}$/.test(e.BM_HANDOFF_PUBLIC_SHA256??'')&&/^PLN_[A-Za-z0-9]+$/.test(e.BM_TEST_PLAN_CODE??'')&&e.BM_TEST_AMOUNT_MINOR==='200'&&e.BM_INSTRUMENT==='momo';
  if(e.GITHUB_ACTIONS!=='true'||e.GITHUB_REPOSITORY!=='eabemp1/BuildMind'||(!heldTemplate&&!actual)||e.BM_PAYSTACK_TEST_APPROVED!=='1'||e.BM_CONFIRMATION!==ACK||!['card','momo'].includes(e.BM_INSTRUMENT)||!/^[a-f0-9]{64}$/.test(e.BM_EXPECTED_ENDPOINTS_SHA256??'')||!/^\d+$/.test(e.GITHUB_RUN_ID??'')||!/^\d+$/.test(e.GITHUB_RUN_ATTEMPT??''))throw Error('Test-only approval not established');
  return {instrument:e.BM_INSTRUMENT,expectedFingerprint:e.BM_EXPECTED_ENDPOINTS_SHA256,label:'BuildMind-Ghana-QA-'+e.GITHUB_RUN_ID+'-'+e.GITHUB_RUN_ATTEMPT+'-'+e.BM_INSTRUMENT};
 }

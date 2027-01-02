@@ -49,7 +49,7 @@ export function routeDecision({origin,method,target,rawHeaders,body,secret,guard
 }
 export async function createRestrictedProxy({env,appPort,guardToken=randomBytes(32).toString('hex'),serverFactory=createServer,forward=localRequest}){
  approval(env);
- const legacyKey=env.GITHUB_REF_NAME==='test/ghana-paystack-actual-20270101'&&env.BM_QA_LEGACY_SIGNATURE==='1'&&/^sk_test_[A-Za-z0-9_-]{12,}$/.test(env.PAYSTACK_SECRET_KEY??'')&&!env.PAYSTACK_WEBHOOK_SIGNING_SECRET?env.PAYSTACK_SECRET_KEY:undefined;
+ const legacyKey=env.GITHUB_REF_NAME==='test/ghana-paystack-actual-20270102'&&env.BM_QA_LEGACY_SIGNATURE==='1'&&/^sk_test_[A-Za-z0-9_-]{12,}$/.test(env.PAYSTACK_SECRET_KEY??'')&&!env.PAYSTACK_WEBHOOK_SIGNING_SECRET?env.PAYSTACK_SECRET_KEY:undefined;
  if(env.PAYSTACK_PROVIDER_MODE!=='test'||(!legacyKey&&!/^whsec_[A-Za-z0-9_-]{12,}$/.test(env.PAYSTACK_WEBHOOK_SIGNING_SECRET??''))||!Number.isInteger(appPort)||appPort<1024||appPort>65535||!/^[a-f0-9]{64}$/.test(guardToken))throw Error('proxy-test-config-invalid');
  let origin=null,ref=null,pings=0;const sockets=new Set();
  const counts={exactWebhookRequests:0,wrongHost:0,modernPresent:0,legacyPresent:0,duplicateSignature:0,unauthenticated:0,authenticatedPing:0,upstreamPing200:0,upstreamPingNon200:0,upstreamPingError:0};
