@@ -128,10 +128,8 @@ async function motion(width,height,dark){
   const back=mobile?await page.locator(".hero-device").evaluate(e=>Math.max(0,scrollY+e.getBoundingClientRect().bottom-innerHeight*.90)):0;
   await page.evaluate(y=>scrollTo({top:y,behavior:"instant"}),back);
   await page.waitForFunction(()=>{const v=document.querySelector('[data-overview="main"]');return !v.paused&&v.dataset.active==="true";});
-  // Actual playback can finish/replay with the explicit adjacent button. Test
-  // seeking only here; the separately recorded walkthrough is uninterrupted.
-  await main.evaluate(v=>{v.currentTime=v.duration-.12;});
-  await page.waitForFunction(()=>document.querySelector('[data-overview="main"]').ended);
+  // Actual playback finishes naturally; no artificial seek or browser range assumptions.
+  await page.waitForFunction(()=>document.querySelector('[data-overview="main"]').ended,{},{timeout:30000});
   assert.equal(await button.innerText(),"Replay overview");
   await button.click();await page.waitForFunction(()=>{const v=document.querySelector('[data-overview="main"]');return !v.paused&&v.currentTime<2;});
   const output=page.locator(".signal-output");

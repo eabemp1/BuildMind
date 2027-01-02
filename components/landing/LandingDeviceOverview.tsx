@@ -67,7 +67,7 @@ export function useLandingDeviceMotion(scope:RefObject<HTMLDivElement>){
   const reduced=window.matchMedia("(prefers-reduced-motion: reduce)");
   const connection=(navigator as Navigator & {connection?:{saveData?:boolean}}).connection;
   const staticMode=()=>reduced.matches||connection?.saveData===true;
-  let dead=false,task=0,mode:"mobile"|"desk"|""="",openingStart=0,ready=false,loadedVideo=false,userPaused=false,autoplayBlocked=false,playRequested=false,lastStage=-1;
+  let dead=false,task=0,mode:"mobile"|"desk"|""="",openingStart=0,ready=false,loadedVideo=false,userPaused=false,autoplayBlocked=false,playRequested=false,lastStage=-1,retries=0,requestEpoch=0;
   let assets:Partial<Record<Kind,HTMLImageElement[]>>={};
   let generation=0;
   const hide=(el:Plane)=>el.removeAttribute("data-active");
@@ -76,8 +76,8 @@ export function useLandingDeviceMotion(scope:RefObject<HTMLDivElement>){
   const layoutTop=(el:HTMLElement)=>{let y=0;let n:HTMLElement|null=el;while(n){y+=n.offsetTop;n=n.offsetParent as HTMLElement|null;}return y-scrollY;};
   function updateButton(){k.toggle.textContent=k.main.ended?"Replay overview":k.main.paused?"Play overview":"Pause overview";k.toggle.setAttribute("aria-label",k.main.ended?"Replay product overview":k.main.paused?"Play product overview":"Pause product overview");}
   function updateCaption(){const t=k.main.currentTime||0;let i=STAGES.length-1;while(i>0&&t<STAGES[i][0])i--;if(i!==lastStage){lastStage=i;k.caption.textContent=STAGES[i][1];}if(mode==="desk"&&k.companion.readyState>=2&&Math.abs(k.companion.currentTime-t)>.35)k.companion.currentTime=t;}
-  function pause(){playRequested=false;k.main.pause();k.companion.pause();updateButton();}
-  function unload(){pause();for(const v of [k.main,k.companion]){v.removeAttribute("src");v.load();hide(v);}loadedVideo=false;ready=false;lastStage=-1;}
+  function pause(){requestEpoch++;playRequested=false;k.main.pause();k.companion.pause();updateButton();}
+  function unload(){pause();for(const v of [k.main,k.companion]){v.removeAttribute("src");v.load();hide(v);}loadedVideo=false;ready=false;lastStage=-1;retries=0;}
   function staticPoster(){
    generation++;assets={};openingStart=0;mode="";unload();autoplayBlocked=false;userPaused=false;k.panel.hidden=true;delete k.hero.dataset.overviewMode;
    k.opening.src=frameURL("desk",23);k.phoneSource.srcset=frameURL("phone",11);k.closing.src=frameURL("desk",0);k.laptopSource.srcset=frameURL("laptop",0);k.opening.removeAttribute("data-current");k.closing.removeAttribute("data-current");for(const prop of ["--phone-lift","--phone-y","--phone-pitch","--phone-scale"])k.device.style.removeProperty(prop);for(const el of [k.receipt,k.phoneReceipt]){hide(el);el.removeAttribute("src");}
@@ -99,16 +99,26 @@ export function useLandingDeviceMotion(scope:RefObject<HTMLDivElement>){
   }
   function resume(mobile:boolean){
    if(staticMode()||userPaused||autoplayBlocked||k.main.ended||!visible(k.device,.30)||!ready)return;
-   loadVideos(mobile);if(playRequested)return;playRequested=true;
-   k.main.play().catch(()=>{playRequested=false;autoplayBlocked=true;updateButton();});if(!mobile){if(k.companion.readyState>=2)k.companion.currentTime=k.main.currentTime;k.companion.play().catch(()=>{});}
+   loadVideos(mobile);if(playRequested)return;if(!k.main.paused){playRequested=true;return;}playRequested=true;
+   const token=generation,attempt=++requestEpoch;
+   k.main.play().then(()=>{if(!dead&&token===generation&&attempt===requestEpoch)retries=0;}).catch((error:unknown)=>{
+    if(dead||token!==generation||attempt!==requestEpoch)return;
+    playRequested=false;const name=error instanceof DOMException?error.name:"";
+    // An interrupted start while layout/frame loading settles is not a browser
+    // autoplay denial. Recover only a bounded number of times, and only in view.
+    if(name==="AbortError"&&retries<2&&!userPaused){retries++;queue();}
+    else if(name!=="AbortError"||!userPaused)autoplayBlocked=true;
+    updateButton();
+   });if(!mobile){if(k.companion.readyState>=2)k.companion.currentTime=k.main.currentTime;k.companion.play().catch(()=>{});}
   }
   function playClick(){
    if(!k.main.paused){userPaused=true;pause();return;}
-   userPaused=false;autoplayBlocked=false;if(k.main.ended){k.main.currentTime=0;if(mode==="desk")k.companion.currentTime=0;}
+   userPaused=false;autoplayBlocked=false;retries=0;if(k.main.ended){k.main.currentTime=0;if(mode==="desk")k.companion.currentTime=0;}
    if(!visible(k.device,.35))k.device.scrollIntoView({block:"center",behavior:"instant"});
    resume(mode==="mobile");queue();
   }
   function onEnded(){playRequested=false;k.companion.pause();updateButton();}
+  function onPause(){requestEpoch++;playRequested=false;updateButton();if(!userPaused&&!autoplayBlocked&&!k.main.ended&&ready&&visible(k.device,.35))queue();}
   function paint(){
    task=0;if(dead||staticMode())return;const mobile=innerWidth<=680,newMode=mobile?"mobile":"desk";
    if(mode!==newMode){staticPoster();mode=newMode;k.hero.dataset.overviewMode=newMode;}
@@ -156,10 +166,10 @@ export function useLandingDeviceMotion(scope:RefObject<HTMLDivElement>){
   if(typeof IntersectionObserver!=="undefined"){const observer=new IntersectionObserver(queue,{rootMargin:"0px 0px 50% 0px",threshold:[0,.15,.3,.6]});observer.observe(k.hero);observer.observe(k.closure);observers.push(observer);}
   const events=["loadeddata","playing","seeked","canplay"] as const;
   for(const v of [k.main,k.companion])for(const ev of events)v.addEventListener(ev,queue);
-  k.main.addEventListener("timeupdate",updateCaption);k.main.addEventListener("play",updateButton);k.main.addEventListener("pause",updateButton);k.main.addEventListener("ended",onEnded);k.main.addEventListener("error",failed);
+  k.main.addEventListener("timeupdate",updateCaption);k.main.addEventListener("play",updateButton);k.main.addEventListener("pause",onPause);k.main.addEventListener("ended",onEnded);k.main.addEventListener("error",failed);
   for(const img of [k.opening,k.closing,k.receipt,k.phoneReceipt])img.addEventListener("load",queue);
   k.toggle.addEventListener("click",playClick);window.addEventListener("scroll",queue,{passive:true});window.addEventListener("resize",queue,{passive:true});reduced.addEventListener("change",reset);document.addEventListener("visibilitychange",visibility);
   if(!staticMode())queue();
-  return()=>{dead=true;generation++;if(task)cancelAnimationFrame(task);observers.forEach(o=>o.disconnect());for(const v of [k.main,k.companion])for(const ev of events)v.removeEventListener(ev,queue);k.main.removeEventListener("timeupdate",updateCaption);k.main.removeEventListener("play",updateButton);k.main.removeEventListener("pause",updateButton);k.main.removeEventListener("ended",onEnded);k.main.removeEventListener("error",failed);for(const img of [k.opening,k.closing,k.receipt,k.phoneReceipt])img.removeEventListener("load",queue);k.toggle.removeEventListener("click",playClick);window.removeEventListener("scroll",queue);window.removeEventListener("resize",queue);reduced.removeEventListener("change",reset);document.removeEventListener("visibilitychange",visibility);unload();};
+  return()=>{dead=true;generation++;if(task)cancelAnimationFrame(task);observers.forEach(o=>o.disconnect());for(const v of [k.main,k.companion])for(const ev of events)v.removeEventListener(ev,queue);k.main.removeEventListener("timeupdate",updateCaption);k.main.removeEventListener("play",updateButton);k.main.removeEventListener("pause",onPause);k.main.removeEventListener("ended",onEnded);k.main.removeEventListener("error",failed);for(const img of [k.opening,k.closing,k.receipt,k.phoneReceipt])img.removeEventListener("load",queue);k.toggle.removeEventListener("click",playClick);window.removeEventListener("scroll",queue);window.removeEventListener("resize",queue);reduced.removeEventListener("change",reset);document.removeEventListener("visibilitychange",visibility);unload();};
  },[scope]);
 }
