@@ -108,3 +108,15 @@
   grid-template-areas: "task" "brief";
   gap: 0;
 }
+
+/* Compact editorial context, without a second heavy mobile card. The entire
+   summary remains a native disclosure target and full details stay mounted. */
+.mobileToggle{background:transparent;border:0;border-radius:10px;padding:4px 6px;gap:8px;min-height:44px}
+.mobileToggle:hover{background:var(--bm-bg2)}
+.mobileHeading{font-size:12px;white-space:normal;color:var(--bm-text);font-weight:700}
+.mobileSignal{font-size:12px;line-height:1.4;white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+.mobileSignal.urgent{-webkit-line-clamp:unset}
+.mobileAction{font-size:13px;color:var(--bm-text);padding:6px 3px}
+.card{padding:18px;border-radius:14px;background:var(--bm-bg2);box-shadow:none}
+.headline{border-top:0;padding-top:0;margin-top:18px}
+.desktopToggle{margin-top:4px;border-top:0}

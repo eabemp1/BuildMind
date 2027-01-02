@@ -21,9 +21,15 @@ export default function BriefForm({ spec, project, given, busy, error, onSubmit,
   onSubmit: (values: Record<string, string>) => void; onBack: () => void;
 }) {
   const [values, setValues] = React.useState<Record<string, string>>(() => initial(spec, project, given));
-  const touched = React.useRef(new Set<string>());
+  const touched = React.useRef(new Map<string, string>());
+  const [showBackup, setShowBackup] = React.useState(false);
+  const [copyStatus, setCopyStatus] = React.useState("");
+  const backupRef = React.useRef<HTMLTextAreaElement>(null);
+  const copyVersion = React.useRef(0);
   function change(key: string, value: string) {
-    touched.current.add(key);
+    if (!touched.current.has(key)) touched.current.set(key, values[key] ?? "");
+    copyVersion.current++;
+    setCopyStatus("");
     setValues(v => ({ ...v, [key]: value }));
   }
   React.useEffect(() => {
@@ -38,6 +44,29 @@ export default function BriefForm({ spec, project, given, busy, error, onSubmit,
   React.useEffect(() => { try { localStorage.removeItem(KEY(spec.id)); } catch { /* legacy cache never read */ } }, [spec.id]);
   const ready = spec.fields.every((f) => f.optional || (values[f.key] ?? "").trim().length > 0);
 
+  const dirty = Array.from(touched.current).some(([key, original]) => (values[key] ?? "") !== original);
+  const hasContent = spec.fields.some(f => (values[f.key] ?? "").trim());
+  const backup = [spec.label + " — unsaved brief", ...spec.fields.map(f => `${f.label}\n${values[f.key] ?? ""}`)].join("\n\n");
+
+  function back() {
+    if (dirty && !window.confirm("Leave this brief? Unsaved answers will be lost. You can keep a copy before leaving.")) return;
+    onBack();
+  }
+
+  async function copyBackup() {
+    const version = ++copyVersion.current;
+    try {
+      await navigator.clipboard.writeText(backup);
+      if (version !== copyVersion.current) return;
+      setCopyStatus("Copied the brief. Keep it somewhere you trust.");
+    } catch {
+      if (version !== copyVersion.current) return;
+      backupRef.current?.focus();
+      backupRef.current?.select();
+      setCopyStatus("Could not copy automatically. Select and copy the brief manually.");
+    }
+  }
+
   function submit() {
     if (!ready || busy) return;
     onSubmit(values);
@@ -45,24 +74,24 @@ export default function BriefForm({ spec, project, given, busy, error, onSubmit,
 
   return (
     <div className="wk-fade" style={{ display: "grid", gap: 18, maxWidth: 640 }}>
-      <button type="button" className="wk-btn" onClick={onBack} style={{ ...btn(), width: "fit-content" }}>Back</button>
+      <button type="button" className="wk-btn" onClick={back} style={{ ...btn(), width: "fit-content" }}>Back</button>
       <div>
         <h2 style={{ fontFamily: "'Syne', sans-serif", fontSize: 22, fontWeight: 700, color: "var(--bm-text)", margin: "0 0 4px" }}>{spec.label}</h2>
         <p style={{ ...muted, fontSize: 14 }}>{spec.blurb}</p>
       </div>
-      <div style={{ display: "grid", gap: 16 }} onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") submit(); }}>
+      <div style={{ display: "grid", gap: 16 }} onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && (e.target as HTMLElement).id.startsWith("f-")) { e.preventDefault(); submit(); } }}>
         {spec.fields.map((f) => (
           <div key={f.key}>
             <label htmlFor={`f-${f.key}`} style={label}>{f.label}{f.optional ? " (optional)" : ""}</label>
             {f.type === "long" ? (
-              <textarea id={`f-${f.key}`} rows={3} maxLength={f.max} value={values[f.key] ?? ""} placeholder={f.placeholder} onChange={(e) => change(f.key, e.target.value)} style={{ ...input, resize: "vertical" }} />
+              <textarea id={`f-${f.key}`} rows={3} maxLength={f.max} value={values[f.key] ?? ""} placeholder={f.placeholder} onChange={(e) => change(f.key, e.target.value)} style={{ ...input, fontSize: 16, resize: "vertical" }} />
             ) : f.type === "choice" ? (
-              <select id={`f-${f.key}`} value={values[f.key] ?? ""} onChange={(e) => change(f.key, e.target.value)} style={input}>
+              <select id={`f-${f.key}`} value={values[f.key] ?? ""} onChange={(e) => change(f.key, e.target.value)} style={{ ...input, fontSize: 16, minHeight: 44 }}>
                 <option value="">Choose</option>
                 {(f.options ?? []).map((o) => <option key={o} value={o}>{o}</option>)}
               </select>
             ) : (
-              <input id={`f-${f.key}`} maxLength={f.max} value={values[f.key] ?? ""} placeholder={f.placeholder} onChange={(e) => change(f.key, e.target.value)} style={input} />
+              <input id={`f-${f.key}`} maxLength={f.max} value={values[f.key] ?? ""} placeholder={f.placeholder} onChange={(e) => change(f.key, e.target.value)} style={{ ...input, fontSize: 16, minHeight: 44 }} />
             )}
             {f.type !== "choice" && f.max && (values[f.key]?.length ?? 0) >= f.max * 0.7 && (
               <p aria-live="polite" style={{ ...muted, marginTop: 4, color: (values[f.key]?.length ?? 0) >= f.max ? "var(--bm-red)" : undefined }}>
@@ -73,9 +102,23 @@ export default function BriefForm({ spec, project, given, busy, error, onSubmit,
         ))}
         {error && <p role="alert" style={{ ...muted, color: "var(--bm-red)" }}>{error}</p>}
         <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
-          <button type="button" className="wk-btn" disabled={!ready || busy} onClick={submit} style={{ ...btn(true), minHeight: 42, padding: "0 22px", opacity: !ready || busy ? 0.55 : 1 }}>{busy ? "Preparing…" : "Prepare"}</button>
+          <button type="button" className="wk-btn" disabled={!ready || busy} onClick={submit} style={{ ...btn(true), minHeight: 44, padding: "0 22px", opacity: !ready || busy ? 0.55 : 1 }}>{busy ? "Preparing…" : "Prepare"}</button>
           <span style={muted}>{busy ? "About 15 seconds." : "Unknowns are marked [add: ...]."}</span>
         </div>
+        {hasContent && (dirty || error) && (
+          <div style={{ display: "grid", gap: 8 }}>
+            <button type="button" className="wk-btn" style={{ ...btn(showBackup), width: "fit-content" }} aria-expanded={showBackup} aria-controls="work-brief-backup" onClick={() => { copyVersion.current++; setShowBackup(v => !v); setCopyStatus(""); }}>
+              {showBackup ? "Hide brief backup" : "Keep a copy of this brief"}
+            </button>
+            <div id="work-brief-backup" hidden={!showBackup}>
+              <p style={muted}>This is a local, unsaved copy of your current answers. Nothing is stored or sent by this backup.</p>
+              <textarea ref={backupRef} aria-label="Unsaved brief backup" readOnly rows={6} value={backup} style={{ ...input, fontSize: 16, marginTop: 8, resize: "vertical" }} />
+              <button type="button" className="wk-btn" style={{ ...btn(), marginTop: 8 }} onClick={() => void copyBackup()}>Copy brief</button>
+              {copyStatus && <p role="status" style={muted}>{copyStatus}</p>}
+            </div>
+          </div>
+        )}
+
       </div>
     </div>
   );

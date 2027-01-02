@@ -28,6 +28,7 @@
  */
 
 import WhenToday from "@/components/today/WhenToday";
+import { ArrowRight, Play, Clock3, CheckCircle2 } from "lucide-react";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { storage } from "@/lib/storage";
 import { useCountUp } from "@/components/today/useCountUp";
@@ -255,41 +256,42 @@ export default function TodayCommandCenter({ guided, action, kicker, accent, rat
       `}</style>
 
       {guided && !done && focus.mode === "idle" ? (
-        <div className="first-win" data-first-win="task">
-          <div className="first-win-label">Today’s action{timeText && <span> · {timeText}</span>}</div>
+        <div className="first-win today-editorial-hero today-editorial-guided" data-first-win="task">
+          <div className="today-editorial-meta"><span className="today-editorial-category">Today’s action</span>{timeText && <span className="today-editorial-time"><Clock3 size={14} aria-hidden="true" /> {timeText}</span>}</div>
           <h1>{action ?? actionTitle}</h1>
           {firstStep && firstStep !== actionTitle && <p>{firstStep}</p>}
           {lowConfidence && <p>Try this as a small test. We still need evidence.</p>}
           <div className="first-win-proof">
-            <strong>What to bring back</strong>
+            <strong><CheckCircle2 size={15} aria-hidden="true" /> What to bring back</strong>
             <p>{expectedEvidence || guided.evidence}</p>
           </div>
           <div className="first-win-controls">
-            {onExecute && <button type="button" data-tour="today-work" className="first-win-primary" onClick={onExecute}>{executeLabel} <span aria-hidden="true">→</span></button>}
+            {onExecute && <button type="button" data-tour="today-work" className="first-win-primary" onClick={onExecute}>{executeLabel} <ArrowRight size={16} aria-hidden="true" /></button>}
             <button type="button" aria-controls="checkin" onClick={guided.checkIn}>Check in</button>
             <button type="button" data-tour="today-why" onClick={showWhy}>Why this</button>
           </div>
         </div>
       ) : <>
-      {/* The date and the day as one hairline: lit up to now, a running block drawn on it */}
-      <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12 }}>
+      <div className="today-editorial-hero">
+      {/* The date and real working-day line stay compact within one decision surface. */}
+      <div className="today-editorial-day">
         <div suppressHydrationWarning style={{ ...display, fontSize: narrow ? 14 : 15, fontWeight: 600, color: "var(--bm-text)", letterSpacing: "-0.01em" }}>
           {now.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}
         </div>
         <div suppressHydrationWarning style={{ ...mono, fontSize: 12, color: "var(--bm-text3)" }}>{done ? "done for today" : dayLeft}</div>
       </div>
-      <DayLine nowMin={clockMin(now)} color={ink} done={done} blockStart={running ? blockStart : null} blockEnd={running ? blockEnd : null} />
+      <div className="today-editorial-dayline"><DayLine nowMin={clockMin(now)} color={ink} done={done} blockStart={running ? blockStart : null} blockEnd={running ? blockEnd : null} /></div>
 
-      <div className="today-clarity-kicker" style={{ marginTop: narrow ? 10 : 16, display: "flex", alignItems: "baseline", gap: "4px 14px", flexWrap: "wrap" }}>
-        <span style={{ ...mono, fontSize: 12, color: ink }}>{done ? "Done" : lowConfidence ? "Finding out first" : kicker ?? "Today"}</span>
-        {timeText ? <span style={{ ...mono, fontSize: 12, color: "var(--bm-text3)" }}>Your time today: {timeText}</span> : null}
+      <div className="today-editorial-meta">
+        <span className="today-editorial-category" style={{ color: ink }}>{done ? "Done" : lowConfidence ? "Finding out first" : kicker ?? "Today"}</span>
+        {timeText ? <span className="today-editorial-time"><Clock3 size={14} aria-hidden="true" /> {timeText}</span> : null}
       </div>
 
       <h2
         data-mood-title
         className="today-clarity-heading"
         style={{
-          margin: "8px 0 0", ...display, fontWeight: 700, color: "var(--bm-text)", textWrap: "balance", overflowWrap: "anywhere",
+          margin: "12px 0 0", ...display, fontWeight: 700, color: "var(--bm-text)", textWrap: "balance", overflowWrap: "anywhere",
           fontSize: headlineSize(narrow, nodesLength(action ?? actionTitle)), lineHeight: 1.2, letterSpacing: "-0.02em",
         }}
       >
@@ -301,9 +303,9 @@ export default function TodayCommandCenter({ guided, action, kicker, accent, rat
       ) : null}
 
       {firstStep && !done ? (
-        <p style={{ margin: "12px 0 0", maxWidth: "58ch", fontSize: 15, lineHeight: 1.55, color: "var(--bm-text2)" }}>
-          <span style={{ ...mono, fontSize: 12, color: ink, marginRight: 8 }}>First move</span>{firstStep}
-        </p>
+        <div className="today-editorial-first">
+          <span className="today-editorial-label">First move</span><p>{firstStep}</p>
+        </div>
       ) : null}
 
       {lowConfidence ? (
@@ -313,35 +315,20 @@ export default function TodayCommandCenter({ guided, action, kicker, accent, rat
       ) : null}
 
       {/* Start / running / finished: one control, in the sentence's own colour */}
-      <div className="today-clarity-actions" style={{ marginTop: narrow ? 16 : 24, minWidth: 0 }}>
+      <div className="today-clarity-actions">
         {focus.mode === "idle" && !done && (
-          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: narrow ? 10 : 18 }}>
-            <button type="button" data-tour="today-start" className="bm-ink-btn" onClick={start} disabled={!actionTitle}
-              style={{ fontSize: 16, fontWeight: 700, minHeight: 48, padding: "12px 20px", borderRadius: 12, cursor: actionTitle ? "pointer" : "not-allowed", opacity: actionTitle ? 1 : 0.5, color: "var(--mood-on-accent, #15130a)", background: ink, border: "none", fontFamily: "inherit", flex: narrow ? "1 1 100%" : "0 0 auto" }}>
-              Start a {minutes}-minute focus block
+          <div className="today-editorial-main-controls">
+            <button type="button" data-tour="today-start" className="bm-ink-btn today-editorial-primary" onClick={start} disabled={!actionTitle}
+              style={{ color: "var(--mood-on-accent, #15130a)", background: ink }}>
+              <Play size={16} fill="currentColor" aria-hidden="true" /> <span>Start a {minutes}-minute focus block</span>
             </button>
             {onExecute ? (
-              <button type="button" data-tour="today-work" className="bm-ink-link" onClick={onExecute}
-                style={{ fontSize: 14, fontWeight: 600, minHeight: 44, padding: "10px 16px", borderRadius: 12, cursor: "pointer", color: "var(--bm-text)", background: "transparent", border: `1.5px solid ${ink}`, fontFamily: "inherit", flex: narrow ? "1 1 100%" : "0 0 auto" }}>
-                {executeLabel}
+              <button type="button" data-tour="today-work" className="bm-ink-link today-editorial-draft" onClick={onExecute}>
+                <span>{executeLabel}</span><ArrowRight size={15} aria-hidden="true" />
               </button>
             ) : null}
-            <div role="group" aria-label="Block length" style={{ display: "flex", gap: 4, alignItems: "center" }}>
-              {FOCUS_PRESETS.map((p) => (
-                <button key={p} type="button" className="bm-ink-link" aria-pressed={minutes === p} onClick={() => { setMinutes(p); setFocus((f) => resetFocus(f, p)); }}
-                  style={link({ ...mono, padding: "10px 8px", textDecoration: minutes === p ? "underline" : "none", textDecorationColor: ink, color: minutes === p ? "var(--bm-text)" : "var(--bm-text3)" })}>
-                  {p}m
-                </button>
-              ))}
-            </div>
-            <span className="today-clarity-secondary" style={{ display: "inline-flex", gap: "0 14px", flexWrap: "wrap", marginLeft: narrow ? 0 : "auto" }}>
-              <button type="button" className="bm-ink-link bm-readable-control" onClick={goToCheckIn} style={link()}>Check in</button>
-              <button type="button" data-tour="today-why" className="bm-ink-link" onClick={showWhy} style={link()}>Why this</button>
-              <button type="button" className="bm-ink-link" onClick={askCoach} style={link()}>Ask Coach</button>
-            </span>
           </div>
         )}
-        {focus.mode === "idle" && !done && actionTitle ? <WhenToday task={actionTitle} ink={ink} /> : null}
 
         {(running || paused || finished) && (
           <div style={{ display: "flex", alignItems: "baseline", gap: narrow ? 14 : 22, flexWrap: "wrap" }}>
@@ -378,9 +365,31 @@ export default function TodayCommandCenter({ guided, action, kicker, accent, rat
       {/* Keep the success criterion in sight; detailed reasoning remains one
           keyboard-accessible disclosure away, never between the action and Start. */}
       {expectedEvidence && <div className="today-clarity-evidence">
-        <strong>You will know it worked when:</strong>
+        <strong><CheckCircle2 size={15} aria-hidden="true" /> You will know it worked when:</strong>
         <p>{expectedEvidence}</p>
       </div>}
+      </div>
+
+      {focus.mode === "idle" && !done && (
+        <div className="today-editorial-utility">
+          <div className="today-editorial-utility-row">
+            <div role="group" aria-label="Block length" className="today-editorial-presets">
+              <span className="today-editorial-label">Block length</span>
+              {FOCUS_PRESETS.map((p) => (
+                <button key={p} type="button" className="bm-ink-link" aria-pressed={minutes === p} onClick={() => { setMinutes(p); setFocus((f) => resetFocus(f, p)); }}>
+                  {p}m
+                </button>
+              ))}
+            </div>
+            <span className="today-clarity-secondary">
+              <button type="button" className="bm-ink-link bm-readable-control" onClick={goToCheckIn}>Check in</button>
+              <button type="button" data-tour="today-why" className="bm-ink-link" onClick={showWhy}>Why this</button>
+              <button type="button" className="bm-ink-link" onClick={askCoach}>Ask Coach</button>
+            </span>
+          </div>
+          {actionTitle ? <div className="today-editorial-reminders"><WhenToday task={actionTitle} ink={ink} /></div> : null}
+        </div>
+      )}
       {(rationale || (reasons && reasons.length > 0)) && (
         <details className="today-clarity-context">
           <summary>Recommendation context</summary>
@@ -394,7 +403,7 @@ export default function TodayCommandCenter({ guided, action, kicker, accent, rat
       )}
 
       {/* The numbers that matter, in one line, with the week as seven dots */}
-      <div style={{ marginTop: narrow ? 26 : 34, paddingTop: 16, borderTop: "1px solid var(--bm-border)", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
+      <div className="today-editorial-week">
         <div style={{ fontSize: narrow ? 13 : 14, color: "var(--bm-text2)", lineHeight: 1.6, flex: "1 1 260px", minWidth: 0 }}>
           <span style={{ ...mono, color: "var(--bm-text)" }}>{streakShown}</span>-day streak
           {snap ? <> &middot; <span style={{ ...mono, color: "var(--bm-text)" }}>{snap.activeDaysThisWeek}/{snap.daysElapsedThisWeek}</span> days this week</> : null}
@@ -487,8 +496,8 @@ function nodesLength(v: unknown): number {
  * out at 30px so it reads as a heading, not a banner.
  */
 function headlineSize(narrow: boolean, len: number): string {
-  if (narrow) return len <= 70 ? "clamp(20px, 6vw, 24px)" : "clamp(18px, 5.2vw, 21px)";
-  if (len <= 60) return "clamp(24px, 3vw, 30px)";
-  if (len <= 110) return "clamp(21px, 2.5vw, 25px)";
-  return "clamp(19px, 2.1vw, 22px)";
+  if (narrow) return len <= 70 ? "clamp(22px, 6.4vw, 27px)" : "clamp(20px, 5.6vw, 23px)";
+  if (len <= 60) return "clamp(27px, 3vw, 36px)";
+  if (len <= 110) return "clamp(24px, 2.6vw, 31px)";
+  return "clamp(21px, 2.3vw, 26px)";
 }

@@ -71,12 +71,38 @@ async function check(label, width, height, theme, device) {
       await disclosure.press("Enter");
       assert.notEqual(await contextDetails.getAttribute('open'),null);
       assert.match(await contextDetails.innerText(),/Before building a new reminder/);
+      await shot("today-context-open");
       await disclosure.press("Enter");
       assert.equal(await contextDetails.getAttribute('open'),null);
+      // The native brief opens the original detail content without moving the task.
+      const brief = width < 950
+        ? page.getByRole('button',{name:/Founder brief.*View/}).first()
+        : page.getByRole('button',{name:'See details',exact:true});
+      assert.ok(await hit(brief),'Founder brief must be an accessible touch target');
+      await brief.press('Enter');
+      assert.equal(await brief.getAttribute('aria-expanded'),'true');
+      await page.getByRole('heading',{name:'Founder brief details',exact:true}).waitFor();
+      if(width<950) {
+        const close=page.getByRole('button',{name:'Close',exact:true}).first();
+        await close.press('Enter');
+        assert.ok(await brief.evaluate(el=>document.activeElement===el));
+      } else await brief.press('Enter');
+      assert.equal(await brief.getAttribute('aria-expanded'),'false');
+      // A preset is real timer state, not a decorative chip.
+      const presets=task.getByRole('group',{name:'Block length'});
+      const ten=presets.getByRole('button',{name:'10m',exact:true});
+      assert.ok(await hit(ten),'Focus preset touch target');
+      await ten.press('Enter');
+      assert.equal(await ten.getAttribute('aria-pressed'),'true');
+      assert.match(await start.innerText(),/10-minute focus block/);
       await start.press("Enter");
       await task.getByRole('timer').waitFor();
+      await top();await shot("today-focusing");
       await task.getByRole('button',{name:"Pause",exact:true}).press("Enter");
       await task.getByRole('button',{name:"Resume",exact:true}).waitFor();
+      await top();await shot("today-paused");
+      await task.getByRole('button',{name:"Resume",exact:true}).press("Enter");
+      await task.getByRole('button',{name:"Pause",exact:true}).waitFor();
       await task.getByRole('button',{name:"Stop",exact:true}).press("Enter");
       await start.waitFor();
     }
