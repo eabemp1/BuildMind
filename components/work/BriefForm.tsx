@@ -101,6 +101,10 @@ export default function BriefForm({ spec, project, given, busy, error, onSubmit,
           </div>
         ))}
         {error && <p role="alert" style={{ ...muted, color: "var(--bm-red)" }}>{error}</p>}
+        <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+          <button type="button" className="wk-btn" disabled={!ready || busy} onClick={submit} style={{ ...btn(true), minHeight: 44, padding: "0 22px", opacity: !ready || busy ? 0.55 : 1 }}>{busy ? "Preparing…" : "Prepare"}</button>
+          <span style={muted}>{busy ? "About 15 seconds." : "Unknowns are marked [add: ...]."}</span>
+        </div>
         {hasContent && (dirty || error) && (
           <div style={{ display: "grid", gap: 8 }}>
             <button type="button" className="wk-btn" style={{ ...btn(showBackup), width: "fit-content" }} aria-expanded={showBackup} aria-controls="work-brief-backup" onClick={() => { copyVersion.current++; setShowBackup(v => !v); setCopyStatus(""); }}>
@@ -114,10 +118,7 @@ export default function BriefForm({ spec, project, given, busy, error, onSubmit,
             </div>
           </div>
         )}
-        <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
-          <button type="button" className="wk-btn" disabled={!ready || busy} onClick={submit} style={{ ...btn(true), minHeight: 44, padding: "0 22px", opacity: !ready || busy ? 0.55 : 1 }}>{busy ? "Preparing…" : "Prepare"}</button>
-          <span style={muted}>{busy ? "About 15 seconds." : "Unknowns are marked [add: ...]."}</span>
-        </div>
+
       </div>
     </div>
   );

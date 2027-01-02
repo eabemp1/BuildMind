@@ -37,7 +37,9 @@ it("keeps a current private backup after preparation fails, rejects stale copy s
  try{
   await render(); await click("Back");expect(onBack).toHaveBeenCalledTimes(1);expect(confirm).not.toHaveBeenCalled();
   await change("Test <literal> 你好");await click("Prepare");expect(onSubmit).toHaveBeenCalledWith({learn:"Test <literal> 你好",audience:"Founder"});
-  await render("Could not reach BuildMind");await click("Keep a copy of this brief");
+  await render("Could not reach BuildMind");
+  const buttons=Array.from(host.querySelectorAll("button"));expect(buttons.findIndex(b=>b.textContent==="Prepare")).toBeLessThan(buttons.findIndex(b=>b.textContent==="Keep a copy of this brief"));
+  await click("Keep a copy of this brief");
   const backup=host.querySelector('[aria-label="Unsaved brief backup"]') as HTMLTextAreaElement;expect(backup.readOnly).toBe(true);expect(backup.value).toContain("Test <literal> 你好");expect(backup.value).toContain("Founder");
   await click("Copy brief");expect(writeText).toHaveBeenCalledWith(backup.value);expect(host.textContent).toContain("Could not copy automatically");expect(document.activeElement).toBe(backup);
   await act(async()=>backup.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",ctrlKey:true,bubbles:true})));expect(onSubmit).toHaveBeenCalledTimes(1);
