@@ -47,6 +47,7 @@ type Snap = {
 };
 
 export interface TodayCommandCenterProps {
+  guided?: { evidence: string; checkIn: () => void };
   /** The task sentence as shown (may contain channel links). Falls back to actionTitle. */
   action?: React.ReactNode;
   kicker?: string;
@@ -79,7 +80,7 @@ export interface TodayCommandCenterProps {
 const WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const STORAGE_KEY = "bm_focus_state_v1";
 
-export default function TodayCommandCenter({ action, kicker, accent, rationale, whyMore, reasons, expectedEvidence, lowConfidence = false, onExecute, executeLabel = "Open script", whyNow, whyNowHref, actionTitle, reflected = false, timeText, done, streak, firstStep, onEngage }: TodayCommandCenterProps) {
+export default function TodayCommandCenter({ guided, action, kicker, accent, rationale, whyMore, reasons, expectedEvidence, lowConfidence = false, onExecute, executeLabel = "Open script", whyNow, whyNowHref, actionTitle, reflected = false, timeText, done, streak, firstStep, onEngage }: TodayCommandCenterProps) {
   const { openPane } = useSidePane();
   const askCoach = () => openPane({ kind: "coach", title: "Coach on today's task", prompt: actionTitle ? `I'm about to work on this: "${actionTitle}". What is the smallest first move, and what usually makes people stall on it?` : undefined });
   const showWhy = () => openPane({
@@ -203,7 +204,7 @@ export default function TodayCommandCenter({ action, kicker, accent, rationale, 
     return () => window.removeEventListener("bm:focus-start", onStart);
   }, [minutes]);
 
-  const goToCheckIn = () => document.getElementById("checkin")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const goToCheckIn = guided?.checkIn ?? (() => document.getElementById("checkin")?.scrollIntoView({ behavior: "smooth", block: "start" }));
   const arc = dayArc(now);
   const running = focus.mode === "running";
   const paused = focus.mode === "paused";
@@ -253,6 +254,23 @@ export default function TodayCommandCenter({ action, kicker, accent, rationale, 
         @media (prefers-reduced-motion: reduce) { .bm-ink-word { animation: none; transition: none; } }
       `}</style>
 
+      {guided && !done && focus.mode === "idle" ? (
+        <div className="first-win" data-first-win="task">
+          <div className="first-win-label">Today’s action{timeText && <span> · {timeText}</span>}</div>
+          <h1>{action ?? actionTitle}</h1>
+          {firstStep && firstStep !== actionTitle && <p>{firstStep}</p>}
+          {lowConfidence && <p>Try this as a small test. We still need evidence.</p>}
+          <div className="first-win-proof">
+            <strong>What to bring back</strong>
+            <p>{expectedEvidence || guided.evidence}</p>
+          </div>
+          <div className="first-win-controls">
+            {onExecute && <button type="button" data-tour="today-work" className="first-win-primary" onClick={onExecute}>{executeLabel} <span aria-hidden="true">→</span></button>}
+            <button type="button" aria-controls="checkin" onClick={guided.checkIn}>Check in</button>
+            <button type="button" data-tour="today-why" onClick={showWhy}>Why this</button>
+          </div>
+        </div>
+      ) : <>
       {/* The date and the day as one hairline: lit up to now, a running block drawn on it */}
       <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12 }}>
         <div suppressHydrationWarning style={{ ...display, fontSize: narrow ? 14 : 15, fontWeight: 600, color: "var(--bm-text)", letterSpacing: "-0.01em" }}>
@@ -382,6 +400,7 @@ export default function TodayCommandCenter({ action, kicker, accent, rationale, 
           </div>
         )}
       </div>
+      </>}
     </section>
   );
 }

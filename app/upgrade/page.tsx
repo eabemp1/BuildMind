@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { usePlan } from "@/lib/usePlan";
 import { Check, Loader2, ArrowRight, Zap, Shield } from "lucide-react";
 import { Price, RegionalNote } from "@/components/Price";
+import { canCheckCheckout, parseCheckoutAvailability, type CheckoutAvailability } from "@/lib/billing/checkoutAvailability";
 
 
 const VALUE_MOMENTS = [
@@ -49,6 +50,9 @@ export default function UpgradePage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [payInGhs, setPayInGhs] = useState(false);
+  const [availability,setAvailability]=useState<CheckoutAvailability|null>(null);
+  const [availabilityChecking,setAvailabilityChecking]=useState(true);
+  const [availabilityRetry,setAvailabilityRetry]=useState(0);
   const [quote, setQuote] = useState<{ url: string; amount: number; test: boolean; currency:"GHS"|"USD" } | null>(null);
   const [polarReturn,setPolarReturn]=useState(false);
   const [callbackRef, setCallbackRef] = useState<string | null>(null);
@@ -117,11 +121,41 @@ export default function UpgradePage() {
     }
   }, [plan, planLoading, trialActive, router]);
 
+  // Only check new-payment options. Provider return verification and an
+  // already committed quote retain their existing independent path.
+  useEffect(() => {
+    if (!callbackChecked || callbackRef || polarReturn || paymentHeld || planLoading || (plan==="builder"&&!trialActive)) return;
+    const controller=new AbortController();
+    setAvailability(null);
+    setAvailabilityChecking(true);
+    void (async()=>{
+      try{
+        const res=await fetch("/api/billing/availability",{cache:"no-store",signal:controller.signal});
+        const data=res.ok?parseCheckoutAvailability(await res.json()):null;
+        if(!controller.signal.aborted){
+          setAvailability(data);
+          if(!canCheckCheckout(data?.paystack))setPayInGhs(false);
+        }
+      }catch{
+        if(!controller.signal.aborted){setAvailability(null);setPayInGhs(false);}
+      }finally{if(!controller.signal.aborted)setAvailabilityChecking(false);}
+    })();
+    return()=>controller.abort();
+  },[callbackChecked,callbackRef,polarReturn,paymentHeld,planLoading,plan,trialActive,availabilityRetry]);
+
+  const paystackReady=canCheckCheckout(availability?.paystack);
+  const polarReady=canCheckCheckout(availability?.polar);
+  const canStart=payInGhs?paystackReady:polarReady;
+  const isRecovery=Boolean(callbackRef||polarReturn);
+  const upgradeDisabled=loading||!callbackChecked||(paymentHeld&&!isRecovery)||(!isRecovery&&!quote&&!canStart);
+  const selectedTest=payInGhs?availability?.paystack==="test":availability?.polar==="test";
+
   async function handleUpgrade() {
     if (callbackRef) { await verifyExisting(callbackRef); return; }
     if(polarReturn){await verifyPolarReturn();return;}
     if (paymentHeld || !callbackChecked) return;
     if (quote) { window.location.assign(quote.url); return; }
+    if (!canStart || loading) return;
     setLoading(true);
     setError(null);
     let responseSeen = false;
@@ -257,11 +291,30 @@ export default function UpgradePage() {
             </div>
           )}
 
-          {!quote && !paymentHeld && !callbackRef && (
-            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "var(--bm-text2)", marginBottom: 12 }}>
-              <input type="checkbox" checked={payInGhs} onChange={(e) => setPayInGhs(e.target.checked)} />
-              Use Ghana cedi checkout (Paystack)
-            </label>
+          {!quote && !paymentHeld && !isRecovery && (
+            <div style={{marginBottom:12}}>
+              <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "var(--bm-text2)", marginBottom: 5 }}>
+                <input type="checkbox" checked={payInGhs} disabled={!paystackReady||loading} aria-describedby="ghana-payment-status"
+                  onChange={(e) => {if(paystackReady&&!loading)setPayInGhs(e.target.checked);}} />
+                Use Ghana cedi checkout (Paystack)
+              </label>
+              <p id="ghana-payment-status" style={{fontSize:12,lineHeight:1.5,color:"var(--bm-text2)",marginBottom:8}}>
+                {availabilityChecking?"Checking local payment availability…":availability?.paystack==="paused"?"Ghana cedi checkout is temporarily paused. No Ghana cedi payment will be started.":availability?.paystack==="test"?"Ghana test checkout only; no live entitlement.":paystackReady?"Local checkout price and eligibility are confirmed before redirect.":"Ghana cedi checkout is currently unavailable."}
+              </p>
+              <p role="status" style={{fontSize:12,lineHeight:1.5,color:"var(--bm-text2)",marginBottom:8}}>
+                {availabilityChecking?"Checking international checkout…":availability?.polar==="test"?"International checkout is Sandbox only; no live entitlement.":polarReady?"International checkout: $39/month plus applicable taxes, subject to server confirmation.":"International checkout is currently unavailable."}
+              </p>
+              {!availabilityChecking&&(!availability||(!paystackReady&&!polarReady))&&(
+                <div role="status" style={{fontSize:12,lineHeight:1.5,color:"var(--bm-text2)"}}>
+                  {!availability?"Payment options could not be checked. No checkout can start until they are confirmed.":"No new checkout is available right now. Check again later."}
+                  <button type="button" onClick={()=>setAvailabilityRetry(n=>n+1)} style={{display:"block",border:"none",background:"transparent",color:"var(--bm-text)",textDecoration:"underline",fontSize:12,padding:"6px 0",cursor:"pointer"}}>Check payment options again</button>
+                </div>
+              )}
+              {!availabilityChecking&&availability&&!canStart&&paystackReady&&!payInGhs&&(
+                <p style={{fontSize:12,lineHeight:1.5,color:"var(--bm-text2)"}}>Select Ghana cedi checkout to check the local option.</p>
+              )}
+              {selectedTest&&<p role="status" style={{fontSize:12,color:"var(--bm-text2)",lineHeight:1.5}}>Selected option is test-only and does not provide a live subscription.</p>}
+            </div>
           )}
           {quote && (
             <p role="status" style={{ fontSize: 13, color: "var(--bm-text2)", marginBottom: 12 }}>
@@ -270,19 +323,19 @@ export default function UpgradePage() {
           )}
           <button
             onClick={() => void handleUpgrade()}
-            disabled={loading || !callbackChecked || (paymentHeld && !callbackRef && !polarReturn)}
+            disabled={upgradeDisabled}
             style={{ width: "100%", padding: "clamp(13px, 3vw, 16px) 0",
               borderRadius: 12, border: "none",
-              background: loading || (paymentHeld && !callbackRef && !polarReturn) ? "var(--bm-bg3)" : "var(--bm-accent)",
-              color: loading || (paymentHeld && !callbackRef && !polarReturn) ? "var(--bm-text3)" : "#000",
+              background: upgradeDisabled ? "var(--bm-bg3)" : "var(--bm-accent)",
+              color: upgradeDisabled ? "var(--bm-text2)" : "var(--bm-on-accent, #09090A)",
               fontFamily: "inherit", fontSize: "clamp(14px, 2.5vw, 16px)", fontWeight: 700,
-              cursor: loading || (paymentHeld && !callbackRef && !polarReturn) ? "not-allowed" : "pointer",
+              cursor: upgradeDisabled ? "not-allowed" : "pointer",
               display: "flex", alignItems: "center", justifyContent: "center", gap: 8,
               transition: "all 0.15s" }}>
             {loading
               ? <><Loader2 size={16} className="animate-spin" /> {callbackRef||polarReturn ? "Verifying payment..." : "Preparing checkout..."}</>
               : callbackRef ? "Verify previous payment" : polarReturn ? "Check payment status" : paymentHeld ? "Payment held for verification"
-              : quote ? <>Continue to {quote.currency==="USD"?"Polar":"Paystack"} <ArrowRight size={14} /></> : <><Zap size={15} /> Upgrade to Builder <ArrowRight size={14} /></>}
+              : quote ? <>Continue to {quote.currency==="USD"?"Polar":"Paystack"} <ArrowRight size={14} /></> : !canStart ? (availabilityChecking?"Checking payment options…":"Checkout unavailable") : <><Zap size={15} /> {selectedTest?"Check test checkout":"Upgrade to Builder"} <ArrowRight size={14} /></>}
           </button>
 
           <div style={{ display: "flex", alignItems: "center", justifyContent: "center",

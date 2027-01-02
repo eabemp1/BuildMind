@@ -1,0 +1,26 @@
+.first-win-header,.first-win-controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.first-win-header{width:100%;justify-content:space-between;color:var(--bm-text);font-size:var(--text-sm)}
+.first-win-header button,.first-win-controls button,.first-win-options summary{
+  min-height:44px;font-family:inherit;font-weight:600;font-size:var(--text-sm);
+  color:var(--bm-text2);cursor:pointer;background:transparent;border:0;padding:8px 6px
+}
+.first-win-header button{font-weight:500;text-decoration:underline;text-underline-offset:4px}
+.first-win{background:var(--bm-bg2);border:1px solid var(--bm-border2);border-radius:18px;padding:clamp(16px,3vw,32px);color:var(--bm-text);overflow-wrap:anywhere}
+.first-win h1{font:700 clamp(24px,3vw,38px)/1.16 'Syne',sans-serif;letter-spacing:-.03em;margin:12px 0;text-wrap:balance}
+.first-win p{font-size:var(--text-base);line-height:1.6;color:var(--bm-text2);margin:4px 0 0;max-width:64ch}
+.first-win-label{font-size:13px;font-weight:700;color:var(--bm-accent-text)}
+.first-win-label span{color:var(--bm-text2);font-weight:500}
+.first-win-proof{margin:22px 0;border-left:3px solid var(--bm-accent);padding:2px 14px;font-size:var(--text-sm)}
+.first-win-controls button{border-radius:10px;padding:10px 14px}
+.first-win-controls .first-win-primary{background:var(--bm-text);color:var(--bm-bg);font-size:var(--text-base);padding:13px 20px}
+.first-win-primary span{margin-left:8px}
+.first-win-controls button:not(.first-win-primary):hover{background:var(--bm-bg3)}
+.today-mood[data-view="guided"] :is(button,summary):focus-visible{outline:2px solid var(--bm-accent-text);outline-offset:2px}
+.today-mood[data-view="guided"] #checkin[hidden],.first-win-options summary[hidden]{display:none}
+.today-mood[data-view="guided"] #checkin{scroll-margin-top:80px}
+@media(max-width:540px){
+  .first-win-controls{justify-content:center;gap:4px}
+  .first-win-controls .first-win-primary{width:100%}
+  .first-win-header{gap:4px;font-size:13px}
+  .first-win-header button{font-size:13px}
+}

@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import LandingPageClient from "@/components/landing/LandingPageClient";
-import { getPublicStats, PUBLIC_STATS_FALLBACK } from "@/lib/server/publicStats";
 
 export const dynamic = "force-dynamic";
 
@@ -11,8 +10,8 @@ export const metadata: Metadata = {
   alternates: { canonical: "https://buildmind.live" },
 };
 
-export default async function LandingPage() {
-  const stats = await getPublicStats().catch(() => PUBLIC_STATS_FALLBACK);
-
-  return <LandingPageClient initialStats={stats} />;
+export default function LandingPage() {
+  // Product proof is static and honest; no account enumeration is needed
+  // on a public first visit. The stats API and owner dashboard remain intact.
+  return <LandingPageClient />;
 }

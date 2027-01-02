@@ -7,6 +7,9 @@ import { motion } from "framer-motion";
 import { Input } from "@/components/ui/input";
 import { createClient } from "@/lib/supabase/client";
 import { signOutToLogin } from "@/lib/auth/sessionNavigation";
+import { useInstallOption } from "@/components/PwaProvider";
+import { useTodayFocus } from "./TodayFocus";
+import { useProductTour } from "@/components/tour/TourProvider";
 import NotificationBell from "@/components/NotificationBell";
 import CompanionButton from "@/components/companion/CompanionButton";
 import { syncTasksCompletedFromServer } from "@/lib/nav-config";
@@ -15,9 +18,13 @@ import { useSidePane } from "@/components/layout/side-pane-context";
 type TopbarProps = { onToggleSidebar?: () => void; navOpen?: boolean };
 
 export default function Topbar({ onToggleSidebar, navOpen = true }: TopbarProps) {
+  const focus = useTodayFocus();
   const { pane, openPane, closePane } = useSidePane();
   const router = useRouter();
+  const install = useInstallOption();
+  const openTour = useProductTour();
   const pathname = usePathname();
+  const [menuReady, setMenuReady] = useState(false);
   const [email, setEmail] = useState("");
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [avatarBroken, setAvatarBroken] = useState(false);
@@ -49,6 +56,7 @@ export default function Topbar({ onToggleSidebar, navOpen = true }: TopbarProps)
   const [open, setOpen] = useState(false);
   const [briefOpen, setBriefOpen] = useState(false);
   const [briefCount, setBriefCount] = useState<number | null>(null);
+  const accountButton = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const initials = useMemo(() => (email ? email.slice(0, 1).toUpperCase() : "BM"), [email]);
 
@@ -57,7 +65,12 @@ export default function Topbar({ onToggleSidebar, navOpen = true }: TopbarProps)
     await signOutToLogin();
   };
 
-  useEffect(() => { setOpen(false); }, [pathname]);
+  // The header is present in the initial HTML. Do not accept a lost click
+  // before hydration or while the first route effect resets the dropdown.
+  useEffect(() => {
+    setOpen(false);
+    setMenuReady(true);
+  }, [pathname]);
   useEffect(() => {
     const show = () => setBriefOpen(true);
     window.addEventListener("bm:open-brief", show);
@@ -132,22 +145,30 @@ export default function Topbar({ onToggleSidebar, navOpen = true }: TopbarProps)
           style={{ display: "grid", placeItems: "center", width: 40, height: 40, borderRadius: 8, border: "1px solid var(--bm-border2)", background: "transparent", color: "var(--bm-text3)", cursor: "pointer" }}>
           <Search size={15} />
         </button>
-        <button type="button" onClick={() => (pane?.kind === "coach" ? closePane() : openPane({ kind: "coach" }))}
+        {focus === "full" && <button type="button" onClick={() => (pane?.kind === "coach" ? closePane() : openPane({ kind: "coach" }))}
           title="Ask your coach beside this page (Ctrl+J)" aria-label="Coach" aria-pressed={pane?.kind === "coach"}
           className="hidden md:inline-flex" style={{ alignItems: "center", justifyContent: "center", gap: 6, height: 40, minWidth: 40, padding: "0 10px", borderRadius: 8, cursor: "pointer", fontFamily: "inherit", fontSize: 12.5, fontWeight: 600,
             border: `1px solid ${pane?.kind === "coach" ? "var(--bm-accent-bd)" : "var(--bm-border2)"}`,
             background: pane?.kind === "coach" ? "var(--bm-accent-dim)" : "transparent",
             color: pane?.kind === "coach" ? "var(--bm-accent)" : "var(--bm-text3)" }}>
           <Sparkles size={14} /><span className="hidden sm:inline">Coach</span>
-        </button>
+        </button>}
         <CompanionButton hideTrigger open={briefOpen} onOpenChange={setBriefOpen} onCount={setBriefCount} />
         <NotificationBell />
 
         {/* Avatar menu */}
-        <div style={{ position: "relative" }} ref={menuRef}>
+        <div style={{ position: "relative" }} ref={menuRef}
+          onKeyDown={e => {
+            if (open && e.key === "Escape") {
+              e.preventDefault();
+              setOpen(false);
+              accountButton.current?.focus();
+            }
+          }}>
           <button
+            ref={accountButton}
             onClick={() => setOpen(s => !s)}
-            aria-label="Account menu" aria-expanded={open}
+            aria-label="Account menu" aria-expanded={open} disabled={!menuReady}
             style={{
               width: 40, height: 40, borderRadius: 8,
               border: "1px solid var(--bm-border2)",
@@ -173,7 +194,7 @@ export default function Topbar({ onToggleSidebar, navOpen = true }: TopbarProps)
               transition={{ duration: 0.12 }}
               style={{
                 position: "absolute", right: 0, marginTop: 6,
-                width: 200, zIndex: 70,
+                width: 200, zIndex: 70, maxHeight: "calc(100dvh - 68px)", overflowY: "auto",
                 background: "var(--bm-bg2)",
                 border: "1px solid var(--bm-border2)",
                 borderRadius: 10, padding: 5,
@@ -191,6 +212,21 @@ export default function Topbar({ onToggleSidebar, navOpen = true }: TopbarProps)
                   onMouseLeave={e => e.currentTarget.style.background = "none"}>
                   <span>Daily brief</span>
                   {briefCount > 0 && <span style={{ minWidth: 18, height: 18, borderRadius: 9, background: "var(--bm-accent)", color: "#15130a", fontSize: 10.5, fontWeight: 700, display: "grid", placeItems: "center", padding: "0 5px" }}>{briefCount}</span>}
+                </button>
+              )}
+              <button type="button" style={{ ...dropBtn, minHeight: 44, color: "var(--bm-text)" }}
+                onClick={() => { setOpen(false); openTour("resume", accountButton.current); }}>
+                Product tour
+              </button>
+              {install === "ios" ? (
+                <details style={{ ...dropBtn, minHeight: 44, color: "var(--bm-text)" }}>
+                  <summary>Install BuildMind</summary>
+                  <p style={{ margin: "8px 0", lineHeight: 1.5 }}>In Safari, tap Share, then Add to Home Screen.</p>
+                </details>
+              ) : install && (
+                <button type="button" style={{ ...dropBtn, minHeight: 44, color: "var(--bm-text)" }}
+                  onClick={() => { setOpen(false); accountButton.current?.focus(); void install(); }}>
+                  Install BuildMind
                 </button>
               )}
               <button type="button" onClick={() => { setOpen(false); router.push("/settings"); }} style={{ ...dropBtn, color: "var(--bm-text)" }}

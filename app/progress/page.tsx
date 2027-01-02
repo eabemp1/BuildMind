@@ -131,7 +131,7 @@ function ProgressContent() {
 
   // Execution and Founder Mirror are full pages with their own width and padding,
   // so they get their native width instead of being squeezed into the narrow column.
-  const WIDTH: Record<Tab, number> = { week: 760, patterns: 760, visual: 760, execution: 860, mirror: 1120 };
+  const WIDTH: Record<Tab, number> = { week: 760, patterns: 1200, visual: 760, execution: 860, mirror: 1120 };
   const ownLayout = activeTab === "execution" || activeTab === "mirror";
   return (
     <>
@@ -190,7 +190,7 @@ function ProgressContent() {
       </div>
 
       {/* Tab content */}
-      <div style={ownLayout ? undefined : { maxWidth: 760, margin: "0 auto", padding: "0 16px 24px" }}>
+      <div style={ownLayout ? undefined : { maxWidth: activeTab === "patterns" ? 1200 : 760, margin: "0 auto", padding: activeTab === "patterns" ? "0 2px 24px" : "0 16px 24px" }}>
         <AnimatePresence mode="wait">
           <motion.div
             key={activeTab}

@@ -10,9 +10,8 @@
  * Behaviour that matters:
  *  - Resumable and cross-device: state lives in localStorage and in the account
  *    (user_behavior_state "tour_state"), so a finished or skipped tour never returns.
- *  - First-timers only: auto-starts once on /today when no state exists and no task
- *    has been completed yet. Anyone can start it again from the command palette
- *    (it listens for the "bm:start-tour" window event).
+ *  - Only mounted after a request. The account menu resumes an active step,
+ *    and the command palette restarts the tour from the beginning.
  *  - Never traps people: Esc skips, the page behind is inert to clicks while it runs,
  *    and a missing or hidden target (collapsed sidebar on a phone) falls back to a
  *    centred card instead of pointing at nothing.
@@ -27,11 +26,10 @@ import { storage } from "@/lib/storage";
 import { fetchBehaviorState, persistBehaviorState } from "@/lib/userBehaviorState";
 import {
   TOUR_BEHAVIOR_KEY, TOUR_STEPS, TOUR_STORAGE_KEY,
-  mergeTourState, nextState, padBox, parseTourState, placePopover, shouldAutoStart,
+  mergeTourState, nextState, padBox, parseTourState, placePopover, requestedTour,
   type Box, type TourState,
 } from "@/lib/tour/tour";
 
-export const START_TOUR_EVENT = "bm:start-tour";
 const PAD = 8;
 const Z = 9000;
 
@@ -53,11 +51,10 @@ function visibleBox(target: string | undefined): { el: HTMLElement; box: Box } |
   return { el, box: { top: r.top, left: r.left, width: r.width, height: r.height } };
 }
 
-export default function ProductTour() {
+export default function ProductTour({ mode, onClose }: { mode: "resume" | "restart"; onClose: () => void }) {
   const router = useRouter();
   const pathname = usePathname();
   const [state, setState] = useState<TourState | null>(null);
-  const [loaded, setLoaded] = useState(false);
   const [target, setTarget] = useState<Box | null>(null);
   const [vp, setVp] = useState({ width: 1024, height: 768 });
   const [popSize, setPopSize] = useState({ width: 360, height: 220 });
@@ -69,54 +66,42 @@ export default function ProductTour() {
   const step = TOUR_STEPS[Math.min(state?.step ?? 0, TOUR_STEPS.length - 1)];
   const isMobile = vp.width < 640;
 
-  // ── Load persisted state (device + account) ───────────────────────────────
+  // Read progress only on demand. A palette restart has no dependency on sync.
   useEffect(() => {
     reduceMotion.current = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
     let alive = true;
-    const local = readLocal();
-    setState(local);
-    fetchBehaviorState<Record<string, unknown>>([TOUR_BEHAVIOR_KEY]).then((v) => {
+    const start = async () => {
+      const local = mode === "resume" ? readLocal() : null;
+      const values = mode === "resume"
+        ? await fetchBehaviorState<Record<string, unknown>>([TOUR_BEHAVIOR_KEY])
+        : null;
       if (!alive) return;
-      const merged = mergeTourState(local, parseTourState(v[TOUR_BEHAVIOR_KEY]));
-      setState(merged);
-      if (merged && merged !== local) { try { storage.set(TOUR_STORAGE_KEY, JSON.stringify(merged)); } catch { /* ignore */ } }
-      setLoaded(true);
-    }).catch(() => { if (alive) setLoaded(true); });
+      const saved = mergeTourState(local, parseTourState(values?.[TOUR_BEHAVIOR_KEY]));
+      const initial = requestedTour(saved);
+      setState(initial);
+      if (initial !== saved) saveState(initial);
+    };
+    void start();
     return () => { alive = false; };
-  }, []);
+  }, [mode]);
 
   const update = useCallback((action: Parameters<typeof nextState>[1]) => {
-    setState((prev) => { const n = nextState(prev, action); saveState(n); return n; });
-  }, []);
+    const next = nextState(state, action);
+    saveState(next);
+    if (next.status !== "active") onClose();
+    else setState(next);
+  }, [state, onClose]);
 
-  // ── Start: auto for first-timers, or on request ───────────────────────────
+  // Navigate on step changes only. Back, logout or a separate navigation
+  // should leave the tour instead of pulling the founder back into it.
+  const previousPath = useRef(pathname);
   useEffect(() => {
-    const onStart = () => setState(() => { const n = nextState(null, "start"); saveState(n); return n; });
-    window.addEventListener(START_TOUR_EVENT, onStart);
-    return () => window.removeEventListener(START_TOUR_EVENT, onStart);
-  }, []);
-
-  useEffect(() => {
-    if (!loaded) return;
-    const firstTaskDone = (() => { try { return Boolean(storage.get("bm_first_task_completed_tracked")); } catch { return false; } })();
-    if (!shouldAutoStart(state, { firstTaskDone, pathname: pathname ?? "" })) return;
-    let tries = 0;
-    const timer = window.setInterval(() => {
-      tries += 1;
-      // Never open over another dialog (onboarding, paywall, welcome): wait, then give up quietly.
-      const blocked = document.querySelector('[role="dialog"]:not([data-tour-ui])');
-      if (!blocked && document.querySelector('[data-tour="today-task"]')) {
-        window.clearInterval(timer);
-        setState((prev) => { if (prev) return prev; const n = nextState(null, "start"); saveState(n); return n; });
-      } else if (tries > 20) window.clearInterval(timer);
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [loaded, state, pathname]);
-
-  // ── Navigate to the step's page ───────────────────────────────────────────
-  useEffect(() => {
-    if (active && step && pathname !== step.route) router.push(step.route);
-  }, [active, step, pathname, router]);
+    const changed = previousPath.current !== pathname;
+    previousPath.current = pathname;
+    if (!step || pathname === step.route) return;
+    if (changed) onClose();
+    else if (active) router.push(step.route);
+  }, [active, step, pathname, router, onClose]);
 
   // ── Track the target (scroll, resize, layout shifts) ──────────────────────
   useEffect(() => {

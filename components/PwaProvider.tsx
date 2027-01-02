@@ -13,7 +13,7 @@
 
 "use client";
 
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import {
   registerServiceWorker,
   getPushStatus,
@@ -36,7 +36,10 @@ const PROMPT_KEY = "bm_push_prompted";
 const FIRST_SEEN_KEY = "bm_first_seen";
 // Dismiss the persistent banner for the session
 const BANNER_DISMISSED_KEY = "bm_push_banner_dismissed";
-const INSTALL_PROMPT_KEY_PREFIX = "bm_install_prompt_shown";
+
+type InstallOption = "ios" | (() => Promise<void>) | null;
+const InstallContext = createContext<InstallOption>(null);
+export const useInstallOption = () => useContext(InstallContext);
 
 export default function PwaProvider({
   userId: userIdProp,
@@ -54,7 +57,7 @@ export default function PwaProvider({
   const [showPersistentBanner, setShowPersistentBanner] = useState(false);
   // iOS in-browser (not installed) — show install instructions instead
   const [isIosNotInstalled, setIsIosNotInstalled] = useState(false);
-  const [showInstallPrompt, setShowInstallPrompt] = useState(false);
+  const [installed, setInstalled] = useState(false);
   const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null);
 
   // ── Hydrate userId from Supabase if not passed ─────────────────────────
@@ -75,14 +78,17 @@ export default function PwaProvider({
     registerServiceWorker();
     // Detect iOS Safari in browser tab (not installed PWA)
     const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
-    const isStandalone = (window.navigator as { standalone?: boolean }).standalone === true;
+    const isStandalone = window.matchMedia?.("(display-mode: standalone)").matches ||
+      (window.navigator as { standalone?: boolean }).standalone === true;
+    setInstalled(isStandalone);
     setIsIosNotInstalled(isIos && !isStandalone);
     const onBeforeInstallPrompt = (event: Event) => {
       event.preventDefault();
       setInstallEvent(event as BeforeInstallPromptEvent);
     };
     const onAppInstalled = () => {
-      setShowInstallPrompt(false);
+      setInstalled(true);
+      setIsIosNotInstalled(false);
       setInstallEvent(null);
     };
 
@@ -100,25 +106,6 @@ export default function PwaProvider({
     storage.onSignIn(userId);
     if (!storage.get(FIRST_SEEN_KEY)) {
       storage.set(FIRST_SEEN_KEY, String(Date.now()));
-    }
-    const key = `${INSTALL_PROMPT_KEY_PREFIX}_${userId}`;
-    if (storage.get(key) === "1") return;
-
-    fetchBehaviorState<{ install_prompt_shown: boolean }>(["install_prompt_shown"]).then(values => {
-      if (values.install_prompt_shown === true) {
-        storage.set(key, "1");
-        setShowInstallPrompt(false);
-      }
-    }).catch(() => {});
-
-    const isStandalone =
-      window.matchMedia("(display-mode: standalone)").matches ||
-      (window.navigator as { standalone?: boolean }).standalone === true;
-
-    if (!isStandalone) {
-      setShowInstallPrompt(true);
-      storage.set(key, "1");
-      persistBehaviorState({ install_prompt_shown: true });
     }
   }, [userId]);
 
@@ -234,18 +221,13 @@ export default function PwaProvider({
   }
 
   async function handleInstallApp() {
-    if (!installEvent) {
-      setShowInstallPrompt(false);
-      return;
-    }
+    if (!installEvent) return;
+    setInstallEvent(null);
     try {
       await installEvent.prompt();
       await installEvent.userChoice;
     } catch {
       // Non-fatal: browser may block or dismiss install prompt.
-    } finally {
-      setInstallEvent(null);
-      setShowInstallPrompt(false);
     }
   }
 
@@ -256,59 +238,12 @@ export default function PwaProvider({
     if (ua.includes("firefox")) { window.open("about:preferences#privacy", "_blank"); }
   }
 
+  // Offer installation only after an explicit menu action. A browser without
+  // an install event must never present a dead "Install" button.
+  const installOption = installed ? null : installEvent ? handleInstallApp : isIosNotInstalled ? "ios" : null;
   return (
-    <>
+    <InstallContext.Provider value={installOption}>
       {children}
-
-      {/* ── First-sign-in install prompt (one-time per user) ─────────────── */}
-      {showInstallPrompt && (
-        <div style={{
-          position: "fixed", inset: 0, zIndex: 10020,
-          background: "rgba(0,0,0,0.58)",
-          display: "flex", alignItems: "center", justifyContent: "center", padding: 16,
-        }}>
-          <div style={{
-            width: "100%", maxWidth: 440,
-            borderRadius: 18, border: "1px solid var(--bm-border2)",
-            background: "var(--bm-bg3)", padding: "20px 18px",
-            boxShadow: "0 16px 48px rgba(0,0,0,0.45)",
-          }}>
-            <div style={{ fontSize: 16, fontWeight: 800, color: "var(--bm-text)", marginBottom: 8 }}>
-              Install BuildMind for daily reminders
-            </div>
-            <p style={{ fontSize: 13, color: "var(--bm-text2)", lineHeight: 1.6, margin: "0 0 12px" }}>
-              Install the app so you can receive morning action notifications and stay on streak, even when your browser is closed.
-            </p>
-            {isIosNotInstalled && (
-              <p style={{ fontSize: 12, color: "var(--bm-text3)", lineHeight: 1.6, margin: "0 0 12px" }}>
-                On iPhone/iPad: Safari → Share (square with arrow) → Add to Home Screen.
-              </p>
-            )}
-            <div style={{ display: "flex", gap: 8 }}>
-              <button
-                onClick={() => void handleInstallApp()}
-                style={{
-                  flex: 1, padding: "10px 12px", borderRadius: 9, border: "none",
-                  background: "var(--grad-primary)", color: "#fff", fontSize: 12, fontWeight: 700,
-                  cursor: "pointer", fontFamily: "inherit",
-                }}
-              >
-                Install app
-              </button>
-              <button
-                onClick={() => setShowInstallPrompt(false)}
-                style={{
-                  flex: 1, padding: "10px 12px", borderRadius: 9,
-                  border: "1px solid var(--bm-border2)", background: "transparent", color: "var(--bm-text3)",
-                  fontSize: 12, cursor: "pointer", fontFamily: "inherit",
-                }}
-              >
-                Not now
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* ── Persistent top banner — shown after 3 days without subscribing ── */}
       {showPersistentBanner && !isIosNotInstalled && (
@@ -462,6 +397,6 @@ export default function PwaProvider({
           </div>
         </div>
       )}
-    </>
+    </InstallContext.Provider>
   );
 }
