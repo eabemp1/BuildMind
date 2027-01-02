@@ -21,7 +21,7 @@ const DAY = 86_400_000;
 
 export async function GET(request: Request) {
   const user = await getRouteUser();
-  if (!user || !(await isAdminUser(user.userId))) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  if (!user || !(await isAdminUser(user.userId))) return NextResponse.json({ error: "Forbidden" }, { status: 403, headers:{"Cache-Control":"private, no-store"} });
   const days = Math.min(30, Math.max(1, Math.floor(Number(new URL(request.url).searchParams.get("days")) || 7)));
   const now = Date.now();
   const since = new Date(now - days * DAY).toISOString();
@@ -79,5 +79,5 @@ export async function GET(request: Request) {
   }).sort((a, b) => a.daysSince - b.daysSince);
 
   return NextResponse.json({ days, founders },{headers:{"Cache-Control":"private, no-store"}});
-  } catch {return NextResponse.json({error:"New founder source unavailable or incomplete."},{status:503});}
+  } catch {return NextResponse.json({error:"New founder source unavailable or incomplete."},{status:503,headers:{"Cache-Control":"private, no-store"}});}
 }

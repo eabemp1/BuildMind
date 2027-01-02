@@ -31,6 +31,13 @@ describe("buildFunnel", () => {
       expect(report.bySource.map(r=>[r.source,r.visitors]).sort()).toEqual([["linkedin",1],["unknown",1]]);
     }
   });
+  it("marks conflicting simultaneous signup sources unknown in either fetch order",()=>{
+    const touches=[{userId:"u",source:"x",at:d(2)},{userId:"u",source:"google",at:d(2)}];
+    for(const signupTouches of [touches,[...touches].reverse()]) {
+      const r=buildFunnel({...base,accounts:[acc("u",2)],signupTouches});
+      expect(r.bySource).toEqual([expect.objectContaining({source:"unknown",signups:1})]);
+    }
+  });
   it("does not count future return events on day 7",()=>{
     const report=buildFunnel({...base,accounts:[acc("u",7)],activity:[{userId:"u",type:"app_open",at:"2026-11-25T18:00:00Z"}]});
     expect(report.total.returnEligible).toBe(1);

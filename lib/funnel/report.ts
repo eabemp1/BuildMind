@@ -36,11 +36,14 @@ export function buildFunnel(i: FunnelInput): FunnelReport {
   const kept = accounts.filter((a) => !i.isExcluded(a));
 
   // A source is credited only when its signup event came within two days of the account being made.
-  const byUser = new Map<string, string>();
+  const byUser = new Map<string, { at: number; source: string }>();
   const owners = new Map(kept.map(a=>[a.id,a]));
-  for (const t of [...i.signupTouches].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) {
-    const a = owners.get(t.userId);
-    if (a && Date.parse(t.at) <= i.now.getTime() && !byUser.has(a.id) && Math.abs(Date.parse(t.at) - Date.parse(a.createdAt)) < 2 * DAY) byUser.set(a.id, t.source || "unknown");
+  for (const t of i.signupTouches) {
+    const a = owners.get(t.userId), at = Date.parse(t.at), source = t.source || "unknown";
+    if (!a || !Number.isFinite(at) || at > i.now.getTime() || Math.abs(at - Date.parse(a.createdAt)) >= 2 * DAY) continue;
+    const existing = byUser.get(a.id);
+    if (!existing || at < existing.at) byUser.set(a.id, { at, source });
+    else if (at === existing.at && source !== existing.source) byUser.set(a.id, { at, source: "unknown" });
   }
 
   const acts = new Map<string, Activity[]>();
@@ -69,7 +72,7 @@ export function buildFunnel(i: FunnelInput): FunnelReport {
   for (const visit of seen.values()) row(visit.source).visitors++;
 
   for (const a of kept) {
-    const r = row(byUser.get(a.id) ?? "unknown");
+    const r = row(byUser.get(a.id)?.source ?? "unknown");
     r.signups++;
     const mine = acts.get(a.id) ?? [];
     if (r.firstAction !== null && firstCompleted.has(a.id)) r.firstAction++;

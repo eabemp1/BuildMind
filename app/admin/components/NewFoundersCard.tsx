@@ -7,6 +7,9 @@ type Founder = {
   tasks: Array<{ task: string; outcome: string | null; curated: boolean }>;
 };
 
+const count = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+const validFounder = (f: Founder) => !!f && typeof f.label === "string" && typeof f.project === "string" && (f.stage === null || typeof f.stage === "string") && typeof f.saidWhoFor === "boolean" && count(f.daysSince) && count(f.recordedCompleted) && count(f.finished) && count(f.activeDays) && (f.lastSeenDays === null || count(f.lastSeenDays)) && !!f.status && ["ok","watch","risk"].includes(f.status.level) && typeof f.status.text === "string" && Array.isArray(f.tasks) && f.tasks.length <= 3 && f.tasks.every(t => !!t && typeof t.task === "string" && (t.outcome === null || typeof t.outcome === "string") && typeof t.curated === "boolean");
+
 /** The first tasks every recent signup was given, so a bad first task is seen before the founder leaves. */
 export function NewFoundersCard() {
   const [report, setReport] = React.useState<{ founders: Founder[]; days: number } | null>(null);
@@ -18,7 +21,7 @@ export function NewFoundersCard() {
     fetch("/api/admin/new-founders")
       .then((r) => (r.ok ? r.json() : Promise.reject()))
       .then((j) => {
-        if (!Array.isArray(j?.founders) || !Number.isInteger(j.days) || j.days < 1 || j.days > 30 || j.founders.some((f: Founder) => !f || !Array.isArray(f.tasks) || !Number.isInteger(f.recordedCompleted))) throw Error("Invalid report");
+        if (!Array.isArray(j?.founders) || !Number.isInteger(j.days) || j.days < 1 || j.days > 30 || !j.founders.every(validFounder)) throw Error("Invalid report");
         if (live) setReport(j);
       })
       .catch(() => live && setFailed(true));
@@ -27,10 +30,10 @@ export function NewFoundersCard() {
 
   return (
     <Panel title="Recent first-project cohort: recorded tasks" right={rows ? <span style={{ fontSize: 11, color: C.t3 }}>{rows.length} in the last {report!.days} days</span> : undefined}>
-      {failed && <div style={{ fontSize: 12, color: C.t3 }}>Could not load new founders.</div>}
+      {failed && <div style={{ fontSize: 12, color: C.t3 }}>Could not load new founders. Data unavailable.</div>}
       {!failed && !rows && <div style={{ fontSize: 12, color: C.t3 }}>Loading…</div>}
       {rows && rows.length === 0 && <div style={{ fontSize: 12, color: C.t3 }}>No qualifying first-project accounts recorded in the last {report!.days} days.</div>}
-      {rows && rows.length > 0 && <div style={{ fontSize: 11, color: C.t3, lineHeight: 1.5, marginBottom: 8 }}>Earliest currently recorded project per account. Only project-scoped Today logs are counted; these are self-reported outcomes, not verified customer actions. The list samples the first three distinct task titles, while the completed count includes the entire recorded project history in this window.</div>}
+      {rows && rows.length > 0 && <div style={{ fontSize: 11, color: C.t3, lineHeight: 1.5, marginBottom: 8 }}>Earliest currently recorded project per account. Only project-scoped Today logs are counted; these are self-reported outcomes, not verified customer actions. The list samples the first record for each of the first three distinct task titles, while the completed count includes the entire recorded project history in this window.</div>}
       {rows?.map((f) => (
         <div key={f.label} style={{ borderTop: `1px solid ${C.b}`, padding: "8px 0" }}>
           <div style={{ fontSize: 12, color: C.t, fontWeight: 600, overflowWrap: "anywhere" }}>
