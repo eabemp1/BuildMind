@@ -123,7 +123,7 @@ function DraftEditor({ item, spec, regenerating, onRegenerate, onEditBrief, onBa
       </div>}
       {mustReopen && <p role="status" style={muted}>Reopen this draft from your Library after saving to edit the brief or regenerate.</p>}
       <div>
-        <h2 style={{ fontFamily: "'Syne', sans-serif", fontSize: 22, fontWeight: 700, color: "var(--bm-text)", margin: "0 0 4px" }}>{payload.title}</h2>
+        <h2 style={{ fontSize: 22, fontWeight: 600, letterSpacing: "-0.02em", color: "var(--bm-text)", margin: "0 0 4px" }}>{payload.title}</h2>
         {payload.summary && <p style={{ ...muted, fontSize: 14 }}>{payload.summary}</p>}
       </div>
 
@@ -174,7 +174,7 @@ function DraftEditor({ item, spec, regenerating, onRegenerate, onEditBrief, onBa
             {payload.sections.map((s, i) => (
               <section key={`${s.heading}-${i}`} className="wk-card">
                 <div style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "baseline" }}>
-                  <h3 style={{ fontFamily: "'Syne', sans-serif", fontSize: 14.5, fontWeight: 700, color: "var(--bm-text)", margin: 0 }}>{s.heading}</h3>
+                  <h3 style={{ fontSize: 14.5, fontWeight: 600, color: "var(--bm-text)", margin: 0 }}>{s.heading}</h3>
                   <button type="button" className="wk-btn" onClick={() => void copy(`s${i}`, [s.heading, s.body ?? "", ...(s.bullets ?? []).map((b) => `- ${b}`)].filter(Boolean).join("\n"))} style={{ ...small(), border: 0, minHeight: 28, color: "var(--bm-text3)", flexShrink: 0 }}>{copied === `s${i}` ? "Copied" : "Copy"}</button>
                 </div>
                 {s.body && <p style={{ margin: 0, fontSize: 14, lineHeight: 1.65, color: "var(--bm-text2)", whiteSpace: "pre-wrap" }}>{s.body}</p>}

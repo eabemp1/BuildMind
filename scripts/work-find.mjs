@@ -102,16 +102,12 @@ async function check(width, height) {
     assert.equal(await page.locator(".wd-groups details[open]").count(),1);
     await warnAndCancel();
     assert.deepEqual(reads,[]);
-    await field("Tool group").selectOption("build");
     await field("Search work").fill("WhatsApp");
     await button("Show all tools").waitFor();
-    await field("Tool group").selectOption("reach");
-    await field("Search work").fill("WhatsApp");
     await page.getByRole("button",{name:/WhatsApp message/}).first().waitFor();
     await field("Search work").evaluate(el=>el.scrollIntoView({block:"center"}));
     await shot("tools");
     assert.equal(await field("Search work").inputValue(),"WhatsApp");
-    assert.equal(await field("Tool group").inputValue(),"reach");
     assert.equal(await page.getByRole("region",{name:"Recommended for you"}).count(),0);
     assert.equal(await page.getByRole("region",{name:"Reach people"}).getByRole("button",{name:/WhatsApp message/}).count(),1);
     await tab(/^Library/).press("Enter");

@@ -47,7 +47,7 @@ export default function BriefForm({ spec, project, given, busy, error, onSubmit,
     <div className="wk-fade" style={{ display: "grid", gap: 18, maxWidth: 640 }}>
       <button type="button" className="wk-btn" onClick={onBack} style={{ ...btn(), width: "fit-content" }}>Back</button>
       <div>
-        <h2 style={{ fontFamily: "'Syne', sans-serif", fontSize: 22, fontWeight: 700, color: "var(--bm-text)", margin: "0 0 4px" }}>{spec.label}</h2>
+        <h2 style={{ fontSize: 22, fontWeight: 600, letterSpacing: "-0.02em", color: "var(--bm-text)", margin: "0 0 4px" }}>{spec.label}</h2>
         <p style={{ ...muted, fontSize: 14 }}>{spec.blurb}</p>
       </div>
       <div style={{ display: "grid", gap: 16 }} onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") submit(); }}>
