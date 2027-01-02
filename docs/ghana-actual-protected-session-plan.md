@@ -51,3 +51,11 @@ After separate approval and the current catalog/inventory confirmed:
 
 This is readiness only; actual execution and all credential/merchant actions
 are separately held. The user must not be asked to repeat code/password in chat.
+
+## Exact qualification and read-only account preflight (2027-01-02)
+
+Source `3445f2ff9e89cd83c2d3adff8c708765730ceb97`, tree `8aae1a68764e7cf97b0b366535b3bf6b4b6e5116`, [83/83 offline checks](https://github.com/eabemp1/BuildMind/actions/runs/53225374604) passed, zero skipped/failure; exact curated SQL checksum unchanged. Includes synthetic key-only OAEP encryption of maximum allowable URL, rejects altered/missing hash/private/undersized PEM, unapproved catalog, wrong owner and pre-initialization verify. No actual key available or generated; no active workflow or handoff PEM.
+
+Read-only dashboard inspection verified BuildMind selected, Test mode, GHS default, Mobile Money available, active BuildMind Builder Monthly Test QA plan GHS 2.00 (code PLN_qfvtr25djo7sobv), no subscriptions/revenue. Legacy Test Webhook URL blank. The combined API Keys/Webhooks page did not expose a complete modern endpoint inventory; do not claim it is empty until the authorized actual read matches the approved empty-list fingerprint. Inspected only webhook label/field configured boolean, never key values or clipboard. No merchant settings changed.
+
+One remaining scoped approval: temporarily use existing authorized Test key (do not create/rotate) to read inventory, only create one exact temporary endpoint if approved empty fingerprint matches, one GH2 Test MoMo simulated checkout and verify/cleanup; no real charge/production activation. User alone may manually paste existing key directly into dedicated ephemeral GitHub environment secret through secure browser control, never chat or agent output. If copying key is unavailable or the key no longer exists, stop. No stored hidden secret access or unsafe workaround.
