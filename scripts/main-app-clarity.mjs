@@ -22,6 +22,9 @@ async function check(label, width, height, theme, device) {
     const req=route.request(), url=new URL(req.url());
     if (![app,db].includes(url.origin)) {blocked.push(url.origin);return route.abort();}
     if (/^\/api\/(ai\/|work\/missions|agents\/)/.test(url.pathname)) {blocked.push(url.pathname);return route.abort();}
+    // Observe the underlying dashboard for a returning founder who already dismissed
+    // this day’s briefing. This read-only fixture state avoids an unrelated modal.
+    if(req.method()==="GET"&&url.pathname==="/api/founder-memory") return route.fulfill({json:{data:{briefing_dismissed_date:new Date().toISOString().slice(0,10)}}});
     if(url.pathname==="/api/progress/recorded") {
       return route.fulfill({json:{checkins:[{day:"2027-01-01",recordedAt:"2027-01-01T12:00:00Z",title:"Asked a shop owner about missed bookings",label:"Partial",suggestedStep:"Try one more customer conversation."}],reflections:[{id:"10000000-0000-4000-8000-000000000001",day:"2027-01-01",recordedAt:"2027-01-01T12:30:00Z",title:"Recorded what the shop owner tried",label:"Reflection recorded",note:{label:"Learning",text:"The shop owner used a paper calendar. This is illustrative fixture data."},suggestedStep:"Ask another shop owner about their workaround."}]}});
     }
@@ -57,7 +60,7 @@ async function check(label, width, height, theme, device) {
     const start=task.locator('[data-tour="today-start"]');
     await start.waitFor({timeout:30000});
     await top();await shot("today-full");
-    assert.ok(await task.getByText("Ask 3 founders",{exact:false}).first().isVisible().catch(()=>true) || await task.innerText().then(t=>t.includes('Ask 3 founders')));
+    assert.match(await task.innerText(),/Ask 3 founders/);
     if(!baseline){
       const disclosure=task.getByText("Recommendation context",{exact:true});
       const contextDetails=task.locator('.today-clarity-context');
