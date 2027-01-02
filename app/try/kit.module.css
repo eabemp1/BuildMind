@@ -103,3 +103,29 @@
   .stages button{flex-basis:28%;padding-inline:4px}
   .outcomes button{flex-basis:42%}
 }
+
+.main .measure, .main .reading button {
+  padding: 10px 14px;
+  border: var(--line);
+  border-radius: 10px;
+  text-align: left;
+  background: var(--bm-bg3);
+  color: var(--bm-text);
+}
+.measure > span { float: right; }
+.main .reading {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+}
+.main .reading p { font-size: 14px; }
+.main .reading div {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr));
+}
+.main .reading label { display: grid; gap: 5px; font-size: 14px; align-content: end; }
+.main .reading input { font-variant-numeric: tabular-nums; }
+.main .reading button[aria-pressed=true] { color: var(--bm-bg); background: var(--bm-text); }

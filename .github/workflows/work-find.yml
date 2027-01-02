@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'components/work/Catalog.tsx'
+      - 'components/work/searchByGoal.ts'
+      - 'scripts/work-goals.mjs'
       - 'components/work/discovery.css'
       - 'components/work/WorkApp.tsx'
       - 'components/work/Library.tsx'
@@ -61,6 +63,7 @@ jobs:
           done
           curl -fsS --noproxy '*' --max-time 20 --cacert "$tmp/cert.pem" --resolve "fixture-supabase:38445:$ip" https://fixture-supabase:38445/ocr/worker.min.js >/dev/null
           node scripts/work-find.mjs "$ip"
+          node scripts/work-goals.mjs "$ip"
           docker exec bm-auth-origin-app sh -c 'test "$(awk "/^oom_kill /{print \$2}" /sys/fs/cgroup/memory.events)" = 0; cat /sys/fs/cgroup/memory.peak'
 
       - uses: actions/upload-artifact@v4
