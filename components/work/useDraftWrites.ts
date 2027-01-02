@@ -11,7 +11,7 @@ const endpoint = "/api/work/items";
 
 // The parent keys this editor by the saved revision. Each editor owns one
 // pending snapshot and at most one PATCH. Newer values always win on retry.
-export function useDraftWrites(id: string | null) {
+export function useDraftWrites(id: string | null, sessionNotes = false) {
   const [phase, setPhase] = useState<Phase>("idle");
   const [operation, setOperation] = useState<Operation | null>(null);
   const [problem, setProblem] = useState("");
@@ -32,7 +32,7 @@ export function useDraftWrites(id: string | null) {
   }, []);
 
   useEffect(() => {
-    if (id && phase === "idle" && !operation) return;
+    if (id && phase === "idle" && !operation && !sessionNotes) return;
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = true;
@@ -46,7 +46,7 @@ export function useDraftWrites(id: string | null) {
       if (!link || link.hasAttribute("download") || (link.target && link.target !== "_self") ||
           link.origin !== location.origin || (link.pathname === location.pathname &&
           link.search === location.search && link.hash)) return;
-      if (!window.confirm("Leave this draft? Unconfirmed changes may be lost. Cancel to stay and download a backup.")) {
+      if (!window.confirm(sessionNotes ? "Leave this draft? Session-only notes and any unconfirmed changes may be lost. Cancel to stay and copy your notes." : "Leave this draft? Unconfirmed changes may be lost. Cancel to stay and download a backup.")) {
         event.preventDefault();
         event.stopPropagation();
       }
@@ -57,7 +57,7 @@ export function useDraftWrites(id: string | null) {
       window.removeEventListener("beforeunload", warn);
       document.removeEventListener("click", checkLink, true);
     };
-  }, [id, phase, operation]);
+  }, [id, phase, operation, sessionNotes]);
 
   async function request(patch: Patch | { status: WorkItem["status"] } | null) {
     if (!id || !active.current) return false;
