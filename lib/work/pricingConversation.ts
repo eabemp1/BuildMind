@@ -21,7 +21,7 @@ export function pricingConversationSummary(form: PricingConversation) {
   const behavior = form.currentBehavior.trim().slice(0, MAX_PRICING_NOTE);
   const price = form.pricePresented.trim().slice(0, MAX_PRICE_DESCRIPTION);
   const observation = form.observation.trim().slice(0, MAX_PRICING_NOTE);
-  const reaction = Object.prototype.hasOwnProperty.call(PRICING_REACTIONS, form.reaction) ? form.reaction as keyof typeof PRICING_REACTIONS : "";
+  const reaction: PricingReaction = Object.prototype.hasOwnProperty.call(PRICING_REACTIONS, form.reaction) ? form.reaction : "";
   const error = reaction && reaction !== "not_discussed" && !price
     ? "Record the actual price and terms presented before classifying the reaction."
     : reaction === "not_discussed" && price ? "Clear the presented price or choose the reaction to that offer." : "";
