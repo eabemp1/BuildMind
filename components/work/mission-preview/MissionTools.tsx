@@ -11,7 +11,7 @@ const goals: Record<WorkGroup, { title: string; needs: string; check: string; do
   build: { title: "Plan the next sprint", needs: "A project goal and real constraints", check: "Compare milestones with actual work and feedback.", done: "A reviewed plan or gap assessment" },
 };
 
-function capability(entry: CatalogEntry) {
+function capability(entry: CatalogEntry,pilot=false) {
   const goal = goals[entry.group];
   const spec = entry.source === "spec" ? SPEC_BY_ID[entry.id] : undefined;
   const example = previewTools.some(id => entry.id === id);
@@ -20,19 +20,19 @@ function capability(entry: CatalogEntry) {
     needs: entry.source === "tool" ? "A redacted screenshot" :
       spec?.fields.filter(f => !f.optional).map(f => f.label).join(", ") || goal.needs,
     output: entry.blurb, evidence: goal.check, completion: spec?.you || goal.done,
-    permission: example ? "Fictional project data only · $0 · approve scope before preview" :
+    permission: example ? (pilot?"First-customer test mission uses owned saved sources · $0 · approve exact scope":"Fictional project data only · $0 · approve scope before preview") :
       "Manual only · no mission access or budget. Check limits in the tool.",
   };
 }
 
-export default function MissionTools({ entries, onFind }: { entries: CatalogEntry[]; onFind: (entry: CatalogEntry) => void }) {
+export default function MissionTools({ entries, onFind, pilot=false }: { entries: CatalogEntry[]; onFind: (entry: CatalogEntry) => void; pilot?:boolean }) {
   const [search, setSearch] = React.useState("");
   const matches = searchCatalog(entries, search);
   return <details className="wk-list">
     <summary>Explore all {entries.length} tools</summary>
     <div className="mi-body">
       <input type="search" placeholder="Search tools" aria-label="Search mission tools" value={search} onChange={e => setSearch(e.target.value)} />
-      <p role="status">{matches.length} tools · Only the first-customer preview is available. All other missions are unavailable.</p>
+      <p role="status">{matches.length} tools · {pilot?"Only the first-customer test mission is available. Other tools remain manual.":"Only the first-customer preview is available. All other missions are unavailable."}</p>
       <div className="mi-categories">
       {GROUP_ORDER.map(group => {
         const list = matches.filter(entry => entry.group === group);
@@ -40,8 +40,8 @@ export default function MissionTools({ entries, onFind }: { entries: CatalogEntr
         return <details className="mi-group" key={group + (search.trim() ? "-search" : "")} open={!!search.trim()}>
           <summary>{goals[group].title} · {list.length}</summary>
           <p>{GROUP_LABEL[group].label}</p>
-          {list.map(capability).map(tool => <details key={tool.id} data-mission-tool={tool.id}>
-            <summary>{tool.label} {tool.example && <small> · Preview</small>}</summary>
+          {list.map(entry=>capability(entry,pilot)).map(tool => <details key={tool.id} data-mission-tool={tool.id}>
+            <summary>{tool.label} {tool.example && <small> · {pilot?"Test mission":"Preview"}</small>}</summary>
             <div className="mi-body">
               <strong>{tool.output}</strong>
               <p>Needs {tool.needs}</p>

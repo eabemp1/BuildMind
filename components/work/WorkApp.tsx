@@ -1,5 +1,6 @@
 "use client";
 import MissionPreview from "./mission-preview/MissionPreview";
+import MissionPilot from "./mission-preview/MissionPilot";
 import VoiceSample from "./VoiceSample";
 import React from "react";
 import { useSearchParams } from "next/navigation";
@@ -36,9 +37,9 @@ type View =
 
 const localDay = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
-export default function WorkApp({ missionPreview = false, outcomePilotEnabled = false, surveyEvidenceEnabled = false, interviewSaveEnabled = false, ownerId }: { missionPreview?: boolean; outcomePilotEnabled?: boolean; surveyEvidenceEnabled?: boolean; interviewSaveEnabled?: boolean; ownerId?: string | null } = {}) {
+export default function WorkApp({ missionPreview = false, missionPilot = false, outcomePilotEnabled = false, surveyEvidenceEnabled = false, interviewSaveEnabled = false, ownerId }: { missionPreview?: boolean; missionPilot?: boolean; outcomePilotEnabled?: boolean; surveyEvidenceEnabled?: boolean; interviewSaveEnabled?: boolean; ownerId?: string | null } = {}) {
   const projectId = useActiveProjectId();
-  const [tab, setTab] = React.useState<"new" | "library" | "missions">(missionPreview ? "missions" : "new");
+  const [tab, setTab] = React.useState<"new" | "library" | "missions">(missionPreview||missionPilot ? "missions" : "new");
   const [found, setFound] = React.useState<CatalogEntry>();
   // Keep the current search and return to its row after reading a saved item.
   const libraryOrigin = React.useRef<HTMLButtonElement | null>(null);
@@ -268,9 +269,9 @@ export default function WorkApp({ missionPreview = false, outcomePilotEnabled = 
         <header style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
           <div>
             <h1 style={{ fontFamily: "'Syne', sans-serif", fontSize: 30, fontWeight: 800, letterSpacing: "-0.02em", color: "var(--bm-text)", margin: 0 }}>Work</h1>
-            <p style={{ ...muted, fontSize: 14, marginTop: 4 }}>{tab === "missions" ? "Interactive preview · Fictional data only. Edits reset on reload or project change." : tab === "library" ? "Reopen a draft or check a result you recorded." : "Choose one thing to work on. You decide what to share."}</p>
+            <p style={{ ...muted, fontSize: 14, marginTop: 4 }}>{tab === "missions" ? (missionPilot&&!missionPreview?"Isolated test-only mission · Server status, no outreach, spend or real outcomes.":"Interactive preview · Fictional data only. Edits reset on reload or project change.") : tab === "library" ? "Reopen a draft or check a result you recorded." : "Choose one thing to work on. You decide what to share."}</p>
           </div>
-          <div role="tablist" aria-label="Work views" className={missionPreview ? "wk-tabs mi-tabs" : "wk-tabs"}
+          <div role="tablist" aria-label="Work views" className={missionPreview||missionPilot ? "wk-tabs mi-tabs" : "wk-tabs"}
             onKeyDown={e => {
               if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
               const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
@@ -281,7 +282,7 @@ export default function WorkApp({ missionPreview = false, outcomePilotEnabled = 
               tabs[next].focus();
               tabs[next].click();
             }}>
-            {missionPreview && <button role="tab" aria-selected={tab === "missions"} type="button" className="wk-tab"
+            {(missionPreview||missionPilot) && <button role="tab" aria-selected={tab === "missions"} type="button" className="wk-tab"
               onClick={() => { openVersion.current++; setFound(undefined); setError(""); setTab("missions"); }}>Missions</button>}
             <button role="tab" aria-selected={tab === "new"} type="button" className="wk-tab" onClick={() => { openVersion.current++; setError(""); setTab("new"); }}>New</button>
             <button role="tab" aria-selected={tab === "library"} type="button" className="wk-tab" onClick={() => { openVersion.current++; setError(""); setTab("library"); }}>Library{rows.length ? ` ${rows.length}` : ""}</button>
@@ -297,6 +298,13 @@ export default function WorkApp({ missionPreview = false, outcomePilotEnabled = 
             setFound(entry);
             setTab("new");
             requestAnimationFrame(() => foundTitle.current?.focus());
+          }} />
+        </div>
+      )}
+      {missionPilot && !missionPreview && ownerId && (
+        <div hidden={!home || tab !== "missions"}>
+          <MissionPilot key={ownerId+":"+(projectId??"unselected")} ownerId={ownerId} projectId={projectId} projectName={scopedProject?.name} entries={entries} onFind={entry => {
+            openVersion.current++; setFound(entry); setTab("new"); requestAnimationFrame(()=>foundTitle.current?.focus());
           }} />
         </div>
       )}
