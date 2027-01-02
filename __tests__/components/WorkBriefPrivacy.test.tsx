@@ -25,3 +25,25 @@ it("late project default fills only untouched blank audience, never overwrites a
  await render({name:"Owned",targetUsers:"Updated project default",description:"",problem:""});expect(get().value).toBe("Typed choice");
  }finally{await act(async()=>root.unmount());host.remove();}
 });
+
+it("keeps a current private backup after preparation fails, rejects stale copy status and guards Back",async()=>{
+ const host=document.createElement("div");document.body.append(host);const root=createRoot(host);
+ const onBack=vi.fn(), onSubmit=vi.fn();const confirm=vi.spyOn(window,"confirm").mockReturnValue(false);
+ const clipboard=Object.getOwnPropertyDescriptor(navigator,"clipboard");const writeText=vi.fn().mockRejectedValue(new Error("denied"));
+ Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText}});
+ const render=(error="")=>act(async()=>root.render(<BriefForm spec={SPEC_BY_ID.survey} project={{name:"Owned",targetUsers:"Founder",description:"",problem:""}} busy={false} error={error} onSubmit={onSubmit} onBack={onBack}/>));
+ const click=(text:string)=>act(async()=>Array.from(host.querySelectorAll("button")).find(b=>b.textContent===text)!.click());
+ const change=(v:string)=>act(async()=>{const el=host.querySelector("#f-learn") as HTMLInputElement;Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(el,v);el.dispatchEvent(new Event("input",{bubbles:true}));});
+ try{
+  await render(); await click("Back");expect(onBack).toHaveBeenCalledTimes(1);expect(confirm).not.toHaveBeenCalled();
+  await change("Test <literal> 你好");await click("Prepare");expect(onSubmit).toHaveBeenCalledWith({learn:"Test <literal> 你好",audience:"Founder"});
+  await render("Could not reach BuildMind");await click("Keep a copy of this brief");
+  const backup=host.querySelector('[aria-label="Unsaved brief backup"]') as HTMLTextAreaElement;expect(backup.readOnly).toBe(true);expect(backup.value).toContain("Test <literal> 你好");expect(backup.value).toContain("Founder");
+  await click("Copy brief");expect(writeText).toHaveBeenCalledWith(backup.value);expect(host.textContent).toContain("Could not copy automatically");expect(document.activeElement).toBe(backup);
+  await act(async()=>backup.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",ctrlKey:true,bubbles:true})));expect(onSubmit).toHaveBeenCalledTimes(1);
+  await change("New answer");expect(backup.value).toContain("New answer");expect(backup.value).not.toContain("Test <literal>");expect(host.textContent).not.toContain("Could not copy automatically");
+  let resolve!:()=>void;writeText.mockImplementationOnce(()=>new Promise<void>(r=>{resolve=r}));await click("Copy brief");await change("Newest answer");await act(async()=>resolve());expect(host.textContent).not.toContain("Copied the brief");
+  await click("Back");expect(confirm).toHaveBeenCalledTimes(1);expect(onBack).toHaveBeenCalledTimes(1);expect(backup.value).toContain("Newest answer");
+  confirm.mockReturnValue(true);await click("Back");expect(onBack).toHaveBeenCalledTimes(2);expect(localStorage.getItem("bm_work_last_survey")).toBeNull();
+ }finally{await act(async()=>root.unmount());host.remove();confirm.mockRestore();if(clipboard)Object.defineProperty(navigator,"clipboard",clipboard);else delete (navigator as any).clipboard;}
+});
