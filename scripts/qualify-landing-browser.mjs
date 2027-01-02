@@ -364,7 +364,13 @@ try {
   try {
     const page=await recording.newPage();video=page.video();
     await page.goto(origin+"/?qa=1",{waitUntil:"domcontentloaded"});
-    await page.locator("#how").getByRole("button",{name:"Reflect",exact:true}).click();
+    // The server-rendered stage buttons appear before hydration. Wait for the
+    // actual hero motion effect to mount, then exercise the real Reflect click.
+    await page.waitForFunction(()=>document.querySelector(".bm-hero-window [data-product-motion]")?.getAttribute("data-motion-active")==="true");
+    const reflectChoice=page.locator("#how").getByRole("button",{name:"Reflect",exact:true});
+    await reflectChoice.click();
+    await page.waitForFunction(()=>document.querySelector('#how [data-journey-scene="reflect"]')!==null);
+    assert.equal(await reflectChoice.getAttribute("aria-pressed"),"true");
     const reflect=page.locator('#how [data-journey-scene="reflect"] [data-product-motion]');
     const work=page.locator("#work [data-product-motion]");
     await reflect.locator("img").evaluate(async el=>await el.decode());
