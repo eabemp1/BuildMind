@@ -33,6 +33,7 @@ async function ready(page){
  for(let i=0;i<75;i++){cssReady=await page.evaluate(()=>{const e=document.querySelector('.bm-hero-window a[href="/try"]');return e&&getComputedStyle(e).backgroundColor!=="rgba(0, 0, 0, 0)"&&getComputedStyle(e).backgroundColor!=="transparent"});if(cssReady)break;await pause(200);}
  assert.ok(cssReady,"critical landing CSS applied independently of late optional fonts");
  await hero.locator("img.device-responsive").evaluate(async el=>{await el.decode();assertImage(el);function assertImage(e){if(!e.complete||!e.naturalWidth)throw Error("actual responsive render missing");}});
+ await pause(180); // allow decoded pixels to composite before capture
  return hero;
 }
 const state=page=>page.evaluate(()=>{
@@ -97,7 +98,7 @@ async function visit(width,height,dark,js=true,exercise=false){
  }finally{await ctx.close();}
 }
 async function motion(width,height,dark){
- const {ctx}=await contextFor(width,height,dark,true,"no-preference",true);const page=await ctx.newPage(),video=page.video(),errors=[];page.on("pageerror",e=>errors.push(e.message));
+ const {ctx}=await contextFor(width,height,dark,true,"no-preference",false);const page=await ctx.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));
  try{
   await ready(page);await page.waitForFunction(()=>document.querySelector(".studio-story")?.dataset.motionActive==="true");
   const hero=page.locator(".hero-device"),initial=await hero.evaluate(e=>getComputedStyle(e).transform);
