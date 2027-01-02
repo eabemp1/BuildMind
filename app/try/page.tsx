@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/button";
 import { SAMPLE_STAGES, STAGE_SAMPLES, type SampleStage } from "@/lib/preview/stageSample";
 import { trackActionPreviewStep } from "@/lib/funnel/source";
 import { AUDIENCE_LIMIT, GOAL_LIMIT, DESCRIPTION_LIMIT, EXAMPLE, KIT, NOTE_LIMIT, adapt, briefFor, customerKit, limitField, outcomes, recommendation, type Outcome } from "@/lib/preview/customerKit";
+import WorksheetReading from "./WorksheetReading";
+import { interpret, type Fields } from "@/lib/preview/worksheetReading";
 import styles from "./kit.module.css";
 
 const PRIVATE = "ph-no-capture ph-mask ph-ignore-input rr-block rr-mask";
@@ -18,6 +20,9 @@ export default function TryPage() {
   const [taskOverride, setTaskOverride] = useState("");
   const [description, setDescription] = useState("");
   const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [values, setValues] = useState<Fields>({});
+  const [checking, setChecking] = useState(false);
+  const details = checking ? values : null;
   const [notes, setNotes] = useState<Partial<Record<SampleStage, { context: string; text: string }>>>({});
   const [confirm, setConfirm] = useState<"draft" | "all" | null>(null);
   const [invalid, setInvalid] = useState(false);
@@ -38,7 +43,9 @@ export default function TryPage() {
   const kit = KIT[stage];
   const brief = briefFor(stage, audience, goal, description, taskOverride);
   const plan = recommendation(brief);
-  const result = outcome ? adapt(brief, outcome) : null;
+  const reading = details && interpret(stage, details);
+  const result = reading && typeof reading !== "string" ? { ...reading, goal: brief.focus } : outcome ? adapt(brief, outcome) : null;
+  const resultLabel = reading && typeof reading !== "string" ? reading.summary : outcome ? outcomes[outcome] : "";
   const template = customerKit(stage, audience, goal, description, taskOverride);
   const contextKey = JSON.stringify([stage, brief.startup, brief.group, brief.focus, brief.task]);
   const entry = notes[stage];
@@ -113,8 +120,10 @@ export default function TryPage() {
     resetCopy();
     let url: string | undefined;
     try {
-      const content = step === 2 && outcome && result
-        ? [draft, "", "Reflexion demo · Illustrative only", plan.action, "Selected result · " + outcomes[outcome],
+      const content = step === 2 && result
+        ? [draft, "", "Reflexion demo · Illustrative only", plan.action, "Selected result · " + resultLabel,
+           ...(details && stage === "Growth" ? ["Reached / started / finished · " + [details.reached, details.started, details.finished].join(" / ")] : []),
+           ...(details && stage === "Revenue" ? ["Cost per use × monthly uses · " + details.cost + " × " + details.frequency] : []),
            ...(note.trim() ? ["Observation · " + note.trim()] : []), "Next action · " + result.next, "Why · " + result.reason].join("\n")
         : draft;
       url = URL.createObjectURL(new Blob([content], { type: "text/plain;charset=utf-8" }));
@@ -137,6 +146,8 @@ export default function TryPage() {
   function clearResult() {
     resetCopy();
     setConfirm(null);
+    setChecking(false);
+    setValues({});
     setOutcome(null);
     setInvalid(false);
   }
@@ -147,6 +158,8 @@ export default function TryPage() {
     setAudience("");
     setGoal("");
     setNotes({});
+    setChecking(false);
+    setValues({});
     setOutcome(null);
     setStage("Idea");
     setDrafts({});
@@ -292,11 +305,20 @@ export default function TryPage() {
               <fieldset className={styles.outcomes}>
                 <legend>Choose a result to explore</legend>
                 {Object.entries(outcomes).map(([key, label]) => <button key={key} type="button" aria-pressed={outcome === key}
-                  onClick={() => { resetCopy(); setOutcome(key as Outcome); }}>{label}</button>)}
+                  onClick={() => { resetCopy(); setChecking(false); setOutcome(key as Outcome); }}>{label}</button>)}
               </fieldset>
+              <small>Or use the worksheet to narrow down your next step.</small>
+              <button className={styles.measure} type="button" aria-expanded={!!details} aria-controls="worksheet-check"
+                onClick={() => { resetCopy(); setOutcome(null); setChecking(!checking); }}>
+                {details ? "Close worksheet check" : ({ Idea: "Check interview evidence", Validation: "Check the trial result", Launch: "Locate the first obstacle", Growth: "Calculate conversion", Revenue: "Compare costs" })[stage]}
+              </button>
+              <div id="worksheet-check" hidden={!details}>
+                {details && <WorksheetReading stage={stage} fields={details} update={values => {resetCopy(); setValues(values);}} />}
+              </div>
               <div aria-live="polite">
-                {result && outcome && <div className={styles.next}>
-                  <p className={styles.kicker}>{outcomes[outcome]} · Suggested next action</p>
+                {typeof reading === "string" && <p id="reading-feedback">{reading}</p>}
+                {result && <div className={styles.next}>
+                  <p className={styles.kicker}>{resultLabel} · Suggested next action</p>
                   <h2 id="adapted-action">{result.next}</h2>
                   <strong>Why it changed</strong>
                   <p>{result.reason}</p>
@@ -310,7 +332,7 @@ export default function TryPage() {
                   const text = limitField(e.target.value, NOTE_LIMIT);
                   setNotes(prev => ({ ...prev, [stage]: { context: contextKey, text } }));
                 }} />
-              <small>Only your selection changes the suggestion. This demo doesn’t analyze your note.</small>
+              <small>The result or worksheet check guides the suggestion. Your note is for you alone.</small>
               {result && <div className={styles.actions + " " + styles.export}>
                 <button type="button" onClick={download}><Download size={16} aria-hidden /> Save worksheet, note and next step</button>
               </div>}

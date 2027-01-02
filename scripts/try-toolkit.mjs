@@ -6,7 +6,7 @@ const ip = process.argv[2];
 assert.match(ip, /^\d+\.\d+\.\d+\.\d+$/);
 const base = "http://" + ip + ":3000";
 const browser = await chromium.launch({args:["--no-proxy-server"]});
-const markers = ["PrivateDescription55","PrivateNote44","PrivateAudience88", "PrivateGoal77", "EditOnly66"];
+const markers = ["45.17","160.22","PrivateDescription55","PrivateNote44","PrivateAudience88", "PrivateGoal77", "EditOnly66"];
 const stages = ["Idea", "Validation", "Launch", "Growth", "Revenue"];
 const titles = ["Problem interview guide","One-person trial test","First-use QA checklist","Channel experiment","Pricing worksheet"];
 const bounded = (page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
@@ -125,8 +125,54 @@ async function check(width, height, dark=false) {
         const saved=await readFile(await file.path(),"utf8");
         assert.ok(saved.startsWith(value) && saved.includes("PrivateNote44") && saved.includes(await next.textContent()));
       }
+      const names = ["Check interview evidence","Check the trial result","Locate the first obstacle","Calculate conversion","Compare costs"];
+      const field = label => page.getByLabel(label, {exact:true});
+      await button(names[i]).press("Enter");
+      assert.equal(await next.count(),0);
+      if (i < 3) {
+        await click(["A recent workaround","Tried a sample only","Finished with help"][i]);
+        assert.ok((await next.innerText()).includes(["Time one","own example","Remove one hint"][i]));
+      } else if (stage==="Growth") {
+        await field("Reached").fill("8");
+        await field("Started").fill("9");
+        await field("Finished").fill("2");
+        await page.getByText(/Started cannot exceed/).waitFor();
+        assert.equal(await next.count(),0);
+        await field("Started").fill("3");
+        assert.ok((await next.innerText()).includes("invitation"));
+        await field("Started").fill("7");
+        await page.getByText(/2 of 8 finished · 25%/).waitFor();
+        assert.ok((await next.innerText()).includes("first pause"));
+        await click("Completed");
+        await click(names[i]);
+        assert.equal(await field("Started").inputValue(),"7");
+      } else {
+        await field("Cost per use").fill("45.17");
+        await field("Uses per month").fill("3");
+        await field("Monthly price").fill("125.77");
+        await page.getByText(/Current monthly cost 135.51/).waitFor();
+        const before = await next.innerText();
+        await field("Monthly price").fill("160.22");
+        assert.notEqual(await next.innerText(),before);
+        await field("Monthly price").fill("10.009");
+        assert.equal(await next.count(),0);
+        await field("Monthly price").fill("160.22");
+      }
+      assert.ok(await bounded(page));
+      await shot("check-"+stage);
+      const download = page.waitForEvent("download");
+      await click("Save worksheet, note and next step");
+      const receipt = await readFile(await (await download).path(),"utf8");
+      assert.ok(receipt.includes(await next.innerText()) && receipt.includes("PrivateNote44"));
+      if(stage==="Growth") assert.ok(receipt.includes("8 / 7 / 2"));
+      if(stage==="Revenue") assert.ok(receipt.includes("135.51"));
+      await click("Back to worksheet");
+      assert.equal(await draft.inputValue(),value);
+      await click("Reflect and adapt");
+      assert.equal(await button(names[i]).getAttribute("aria-expanded"),"true");
       await click("Edit context");
     }
+    console.log("PASS",name,"five local checks, outcome switching, counts, price comparison, exact report and untouched worksheet");
     assert.equal(actions.size,30);
     const during=requests.slice(journeyStart).filter(r=>r.includes("/api/")&&!r.includes("/api/analytics/funnel-event"));
     assert.deepEqual(during,[]);
