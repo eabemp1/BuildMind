@@ -88,7 +88,7 @@
 .bm-studio .studio-story .secondary{color:var(--fg)}
 
 /* Physically articulated device overview and connected workflow comparison */
-.bm-studio .hero-device{transform:none!important;opacity:1!important;width:116%;margin-left:-7%;filter:drop-shadow(0 24px 27px #0004)}
+.bm-studio .hero-device{transform:none;opacity:1!important;width:116%;margin-left:-7%;filter:drop-shadow(0 24px 27px #0004)}
 .bm-studio .hero-device .hinge-image{display:block;width:100%;height:auto}
 .bm-studio .hero-stage{perspective:none}
 .bm-studio .hero-stage:after{border-color:var(--rule);box-shadow:0 0 60px var(--light);opacity:.65;transform:rotate(-15deg)}
@@ -284,3 +284,32 @@
  .bm-studio .overview-caption{max-width:none;text-wrap:balance}
 }
 @media(prefers-reduced-motion:reduce){.bm-studio .hero-stage>.overview-panel[hidden]{display:none!important}}
+
+/* Owner-approved flagship mobile: physical two-rebound entrance, rear wave,
+ * and a low-amplitude compositor-only float of the whole awake device. */
+.bm-studio .levitation-ripples{display:none}
+@keyframes bmAmbientPhoneHover{
+ 0%,50%,100%{transform:translate3d(0,0,0)}
+ 25%{transform:translate3d(0,-13px,0)}
+ 75%{transform:translate3d(0,8px,0)}
+}
+@media(max-width:680px){
+ .bm-studio .hero-device{isolation:isolate;filter:drop-shadow(0 17px 24px #0005)}
+ .bm-studio .hero-device picture{position:relative;z-index:2;transform:translate3d(0,var(--hover-travel,0px),0);will-change:transform}
+ .bm-studio .hero-device .hinge-image{width:min(100%,350px);height:auto;max-width:100%;transform:none!important}
+ .bm-studio .hero-stage:before{display:none}
+ .bm-studio .hero-stage:after{width:95%;height:83%;right:2.5%;top:7%;border:none;background:radial-gradient(ellipse,var(--light),transparent 69%);box-shadow:none;opacity:.56;transform:none}
+ .bm-studio .levitation-ripples{position:absolute;display:block;inset:0;z-index:1;pointer-events:none;overflow:visible}
+ .bm-studio .levitation-ripples i{position:absolute;left:50%;top:58%;width:107%;height:50%;border:2px solid var(--accent);border-radius:50%;box-shadow:0 0 10px var(--light);transform-origin:center;opacity:0}
+ .bm-studio .levitation-ripples i:nth-child(1){transform:translate(-50%,-50%) rotate(-12deg) scale(var(--wave-a,.73));opacity:var(--wave-a-opacity,0)}
+ .bm-studio .levitation-ripples i:nth-child(2){border-width:1.3px;transform:translate(-50%,-50%) rotate(-12deg) scale(var(--wave-b,.73));opacity:var(--wave-b-opacity,0)}
+ .bm-studio .hero-stage>.overview-panel{min-height:72px;grid-template-columns:minmax(0,1fr) auto}
+ .bm-studio .overview-caption{font-size:14px;line-height:1.35;text-wrap:pretty;font-weight:500;color:var(--fg)}
+ .bm-studio .overview-toggle{min-height:44px;font-size:12px}
+ .bm-studio .screen-plane[data-kind=phone]{border-radius:31px}
+ .bm-studio .hero-device[data-ambient="ready"]{animation:bmAmbientPhoneHover 3.6s ease-in-out infinite;animation-play-state:paused;will-change:transform}
+ .bm-studio .hero-device[data-ambient-running="true"]{animation-play-state:running}
+ .bm-studio .hero-stage:active .hero-device[data-ambient="ready"]{animation-play-state:paused}
+}
+@media(max-width:340px){.bm-studio .overview-caption{font-size:13px}.bm-studio .hero-device .hinge-image{width:100%}}
+@media(prefers-reduced-motion:reduce){.bm-studio .hero-device picture{transform:none!important;will-change:auto}.bm-studio .hero-device[data-ambient="ready"]{animation:none!important;transform:none!important;will-change:auto}.bm-studio .levitation-ripples{display:none!important}}
