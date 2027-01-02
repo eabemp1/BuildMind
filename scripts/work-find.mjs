@@ -29,6 +29,9 @@ async function check(width, height) {
     outcome:i >= 33 ? "reply" : null, updated_at:new Date().toISOString()
   }));
   items[1] = {...items[1], id:"prep:"+id(1), source:"prep", task:"Prepare a launch", title:"Launch notes"};
+  items[2] = {...items[2], kind:"whatsapp_message", title:"Pilot invitation", project_id:null};
+  let outcome = "fail", release, pending = 0;
+  const writes = [];
   items[34].kind = "evidence_test";
   const reads = [];
   let listMode = "ready";
@@ -51,6 +54,22 @@ async function check(width, height) {
     }
     if (url.pathname === "/api/work/items") {
       const key = url.searchParams.get("id");
+      if (req.method() !== "GET") {
+        const body = req.method() === "PATCH" ? req.postDataJSON() : {id:key, remove:true};
+        writes.push(body);
+        pending++;
+        const reply = outcome;
+        if (reply === "hold") await new Promise(resolve => { release = resolve; });
+        pending--;
+        if (reply === "fail") return route.fulfill({status:503,json:{ok:false}});
+        return route.fulfill({json:reply === "incomplete" ? {} : {ok:true}});
+      }
+      if (key === id(2)) return route.fulfill({json:{ok:true,item:{
+        ...items[2], inputs:{}, edits:{}, note:null,
+        payload:{title:"Pilot invitation",summary:"Ask one shop owner to try a booking reminder.",
+          variants:[{id:"v1",label:"Short",text:"Could we try this on Friday?"},{id:"v2",label:"Follow-up",text:"Does next week work?"}],
+          needs:[], sections:[]}
+      }}});
       if (!key) {
         if (listMode === "error") return route.fulfill({status:503,json:{ok:false}});
         if (listMode === "unknown") return route.fulfill({json:{ok:true}});
@@ -130,6 +149,73 @@ async function check(width, height) {
     await warnAndCancel();
     assert.deepEqual(reads,[id(34),id(34)]);
     console.log("PASS",width,"missing draft recovery, successful open, Back restores filters and keyboard focus");
+    const until = async condition => {
+      for (let i=0;i<120;i++) {
+        if (condition()) return;
+        await page.waitForTimeout(100);
+      }
+      throw Error("Expected draft request");
+    };
+    await page.getByRole("button",{name:/Pilot invitation/}).first().click();
+    const draft = field("Draft");
+    const updated = "Can we try a booking reminder with one client on Friday?";
+    await draft.fill(updated);
+    await button("Retry save").waitFor();
+    assert.equal(await draft.inputValue(),updated);
+    assert.equal(writes.length,1);
+    await button("Retry save").evaluate(el=>el.scrollIntoView({block:"center"}));
+    await shot("recover");
+    await button("Back").first().click();
+    await until(()=>writes.length===2);
+    await button("Retry save").waitFor();
+    assert.equal(await draft.inputValue(),updated);
+    outcome="hold";
+    await button("Retry save").click();
+    await until(()=>!!release);
+    await tab(/^Follow-up$/).click();
+    const latest = "Would Tuesday at 2 pm suit you better?";
+    await draft.fill(latest);
+    await page.waitForTimeout(1000);
+    assert.equal(pending,1);
+    assert.equal(writes.length,3);
+    outcome="ok";
+    release();
+    await page.getByText("Saved",{exact:true}).first().waitFor();
+    assert.deepEqual(writes[3],{id:id(2),edits:{v1:updated,v2:latest}});
+    outcome="incomplete";
+    await button("Mark sent").click();
+    await see("Status change wasn’t confirmed");
+    assert.equal(await button("Sent").count(),0);
+    outcome="ok";
+    await button("Mark sent").click();
+    await button("Sent").waitFor();
+    const note = field("What happened?");
+    await note.fill("One shop agreed to try it on Friday.");
+    outcome="fail";
+    await note.blur();
+    await button("Retry save").waitFor();
+    assert.equal(await note.inputValue(),"One shop agreed to try it on Friday.");
+    outcome="ok";
+    await button("Retry save").click();
+    await page.getByText("Saved",{exact:true}).first().waitFor();
+    assert.deepEqual(writes.at(-1), {id:id(2),note:"One shop agreed to try it on Friday."});
+    await note.evaluate(el=>el.scrollIntoView({block:"center"}));
+    await shot("confirmed");
+    outcome="fail";
+    page.once("dialog",dialog=>dialog.accept());
+    await button("Delete").click();
+    await see("Deletion wasn’t confirmed");
+    assert.deepEqual(writes.at(-1), {id:id(2),remove:true});
+    assert.equal(await draft.inputValue(),latest);
+    await button("Delete").evaluate(el=>el.scrollIntoView({block:"center"}));
+    await shot("kept");
+    outcome="ok";
+    await draft.fill("Tuesday confirmed.");
+    await button("Back").first().click();
+    await library.waitFor();
+    assert.equal(writes.at(-1).edits.v2,"Tuesday confirmed.");
+    assert.ok(writes.every(w=>w.id===id(2)));
+    console.log("PASS",width,"save failure, Back blocked, retry, serialized variants, incomplete mark, note retry, failed delete, Back flush");
     listMode="error";
     await page.reload({waitUntil:"domcontentloaded",timeout:60000});
     await button("Retry").waitFor();
