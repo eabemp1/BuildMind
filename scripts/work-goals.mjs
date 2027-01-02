@@ -26,6 +26,9 @@ async function check(width, height) {
     if (![app, db].includes(url.origin)) return route.abort();
     if (url.pathname === "/api/user/behavior-state" && request.method()==="GET" && url.search.includes("install_prompt_shown"))
       return route.fulfill({json:{ok:true, values:{install_prompt_shown:true}}});
+    // Existing VoiceSample reads once on mount, even inside closed More ways to work.
+    if (url.pathname==="/api/work/voice" && !url.search && request.method()==="GET")
+      return route.fulfill({json:{ok:true,sample:""}});
     if (url.pathname==="/api/work/items" && request.method()==="GET")
       return route.fulfill({json:{ok:true,items:[],project:{name:"Cedar",stage:"Idea",problem:"Scheduling",targetUsers:"Shops",description:"Test"}}});
     if (/^\/api\/(ai|work|agents)\//.test(url.pathname)) {
