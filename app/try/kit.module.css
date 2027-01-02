@@ -112,8 +112,7 @@
   background: var(--bm-bg3);
   color: var(--bm-text);
 }
-.measure::after { content: "+"; float: right; }
-.measure[aria-expanded=true]::after { content: "−"; }
+.measure > span { float: right; }
 .main .reading {
   display: grid;
   gap: 8px;

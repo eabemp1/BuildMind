@@ -310,7 +310,8 @@ export default function TryPage() {
               <small>Or use the worksheet to narrow down your next step.</small>
               <button className={styles.measure} type="button" aria-expanded={!!details} aria-controls="worksheet-check"
                 onClick={() => { resetCopy(); setOutcome(null); setChecking(!checking); }}>
-                {details ? "Close worksheet check" : ({ Idea: "Check interview evidence", Validation: "Check the trial result", Launch: "Locate the first obstacle", Growth: "Calculate conversion", Revenue: "Compare costs" })[stage]}
+                <span aria-hidden="true">{details ? "−" : "+"}</span>
+                {({ Idea: "Check interview evidence", Validation: "Check the trial result", Launch: "Locate the first obstacle", Growth: "Calculate conversion", Revenue: "Compare costs" })[stage]}
               </button>
               <div id="worksheet-check" hidden={!details}>
                 {details && <WorksheetReading stage={stage} fields={details} update={values => {resetCopy(); setValues(values);}} />}
