@@ -1,7 +1,7 @@
 "use client";
 import React from "react";
 import { GROUP_LABEL, GROUP_ORDER, type CatalogEntry, type WorkGroup } from "@/lib/work/registry";
-import { searchByGoal } from "./searchByGoal";
+import { firstWin, searchByGoal } from "./searchByGoal";
 import type { LucideIcon } from "lucide-react";
 import { MessageSquare, SearchCheck, Globe, Landmark, Hammer, Search } from "lucide-react";
 import type { LibraryRow } from "./Library";
@@ -33,6 +33,7 @@ export default function Catalog({ entries, recommended, projectName, recent, onP
   const matches = searchByGoal(entries, q);
   const shown = matches.filter(entry => !group || entry.group === group);
   const browsing = !q.trim() && !group;
+  const win = !browsing && shown.length === 1 ? firstWin[shown[0].id] : undefined;
   const first = recommended[0];
   const leadWithInterview = !first || first.entry.id === "existing:validation_kit";
   return (
@@ -93,6 +94,12 @@ export default function Catalog({ entries, recommended, projectName, recent, onP
           </section>
         </div>
         <aside>
+          {win && <section className="wk-card wd-win" aria-label="First win">
+            <h2>A first win</h2>
+            <p>{win[0]}</p>
+            <strong>What to record</strong>
+            <p>{win[1]}</p>
+          </section>}
           {browsing && recent.length > 0 && <section aria-label="Recent">
             <h2>Recent work</h2>
             {(loading || unavailable) && <p style={muted}>Showing the last loaded items.</p>}

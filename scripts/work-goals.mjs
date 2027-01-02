@@ -57,6 +57,8 @@ async function check(width, height) {
     assert.ok(await search.evaluate(el=>el===document.activeElement));
     const row=page.locator('[data-work-tool="existing:prospects"]');
     await row.waitFor();
+    const advice = page.getByRole("region",{name:"First win"});
+    await advice.getByText(/Keep the source/).waitFor();
     await search.evaluate(el=>el.scrollIntoView({block:"center"}));
     await shot("prospects");
     let warned=false;
@@ -71,6 +73,10 @@ async function check(width, height) {
       await search.fill(query);
       await page.locator('[data-work-tool="'+id+'"]').waitFor();
     }
+    await search.fill("What should I charge?");
+    await advice.getByText(/specific price/).waitFor();
+    await search.fill("launch my product");
+    assert.equal(await advice.count(),0);
     await search.fill("nonexistentgoal");
     await page.getByText("No matching tools",{exact:true}).waitFor();
     await button("Show all tools").click();

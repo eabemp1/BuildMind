@@ -42,3 +42,7 @@
   .wd-library .wd-items{background:none;padding:0}
   .wd-library .wd-filters .wk-search[type=search]{flex:1 1 130px}
 }
+
+.wd-home .wd-win{padding:20px;background:var(--bm-bg2);border-top:3px solid var(--bm-accent)}
+.wd-win p{font-size:15px;line-height:1.55;color:var(--bm-text2);margin:0}
+.wd-win strong{display:block;margin:18px 0 4px;font-size:14px}
