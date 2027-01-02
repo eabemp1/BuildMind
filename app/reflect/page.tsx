@@ -1,4 +1,5 @@
 "use client";
+import "./reflection-layout.css";
 
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
@@ -568,7 +569,7 @@ export default function ReflectPage() {
   };
 
   return (
-    <div className="mx-auto max-w-[720px] px-3 py-5 sm:px-6 sm:py-7">
+    <div className="reflection-page">
       <motion.div initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }} className="mb-6">
         <PageHeader
           eyebrow="Decision loop"
@@ -591,6 +592,8 @@ export default function ReflectPage() {
       {saveCheckFailed && (
         <p role="status" style={{ marginBottom: 12, fontSize: 13, color: "var(--bm-text3)" }}>We couldn't check whether you already saved a reflection for this project today. If you did, saving now would add another one.</p>
       )}
+      <div className="reflection-workspace">
+      <div className="reflection-main">
       {historySynthesis && (
         <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.04 }}
           style={{ background: "var(--bm-bg2)", border: "1px solid var(--bm-border)", borderRadius: 16, padding: "16px 18px", marginBottom: 16 }}>
@@ -620,27 +623,30 @@ export default function ReflectPage() {
         </div>
       </motion.div>
 
+      <details className="reflection-attachments">
+        <summary>{uploadedFile ? "Attached file · " + uploadedFile.name : "Add supporting evidence"}</summary>
       {outcome !== "blocked" && (
         <a href="#reflection-evidence" className="mb-3 inline-flex min-h-11 items-center gap-2 rounded-[var(--r-md)] border border-[var(--bm-border)] bg-[var(--bm-bg2)] px-3.5 text-sm font-medium text-[var(--bm-text)]">
           <ImagePlus size={16} aria-hidden="true" /> Add screenshot evidence
         </a>
       )}
-      <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.10 }}
-        style={{ border: "1px dashed var(--bm-border2)", borderRadius: 12, padding: "12px 16px", marginBottom: 12, display: "flex", alignItems: "center", gap: 10, cursor: "pointer", background: uploadedFile ? "var(--bm-bg2)" : "transparent" }}
+      <button type="button"
+        style={{ width: "100%", textAlign: "left", color: "var(--bm-text)", border: "1px dashed var(--bm-border2)", borderRadius: 12, padding: "12px 16px", marginBottom: 12, display: "flex", alignItems: "center", gap: 10, cursor: "pointer", background: uploadedFile ? "var(--bm-bg2)" : "transparent" }}
         onClick={() => document.getElementById("reflect-file-input")?.click()}>
         <span style={{ fontSize: 18 }}>📎</span>
-        <div style={{ flex: 1 }}>
-          <div style={{ fontSize: 12, fontWeight: 600, color: "var(--bm-text2)" }}>
+        <span style={{ flex: 1 }}>
+          <span style={{ display: "block", fontSize: 12, fontWeight: 600, color: "var(--bm-text2)" }}>
             {extracting ? "Extracting data from file…" : uploadedFile ? uploadedFile.name : "Upload markdown, CSV, or text log"}
-          </div>
-          <div style={{ fontSize: 11, color: "var(--bm-text4)", marginTop: 2 }}>AI will extract your data points automatically</div>
-        </div>
+          </span>
+          <span style={{ display: "block", fontSize: 11, color: "var(--bm-text4)", marginTop: 2 }}>AI will extract your data points automatically</span>
+        </span>
         {uploadedFile && !extracting && <span style={{ fontSize: 11, color: "var(--bm-green)", fontWeight: 700 }}>✓ Done</span>}
-      </motion.div>
+      </button>
 
       <input id="reflect-file-input" type="file" accept=".md,.csv,.txt" style={{ display: "none" }}
         onChange={async (e) => { const file = e.target.files?.[0]; if (!file) return; setUploadedFile(file); await handleFileExtract(file); }} />
 
+      </details>
       <ReflectionInputMode voice={voiceCheckin && voiceCheckin.projectId === activeProjectId && voiceCheckin.dayKey === reflectDayKey() ? {
         scope: JSON.stringify([userId, voiceCheckin.projectId, voiceCheckin.checkinId, voiceCheckin.dayKey]),
         review: {
@@ -684,6 +690,8 @@ export default function ReflectPage() {
       </ReflectionInputMode>
       {voiceHint && <p role="status" style={{ margin: "0 0 12px", fontSize: 13, color: "var(--bm-text2)" }}>{voiceHint}</p>}
 
+      </div>
+      <aside className="reflection-review" aria-label="Review your reflection">
       {outcome && outcome !== "blocked" && <ResolveTest projectId={activeProjectId} />}
 
       {outcome !== "blocked" && <SignalPicker value={signal} onChange={setSignal} />}
@@ -697,6 +705,8 @@ export default function ReflectPage() {
         {submitting ? "Saving reflection…" : <>Save reflection <ArrowRight size={16} /></>}
       </motion.button>
       {saveError && <p role="alert" style={{ margin: "10px 0 0", fontSize: 13, lineHeight: 1.5, color: "var(--bm-red)" }}>{saveError}</p>}
+      </aside>
+      </div>
     </div>
   );
                                 }

@@ -17,6 +17,7 @@
 import { useEffect, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { initAnalytics } from "@/lib/analytics";
+import { TourProvider } from "@/components/tour/TourProvider";
 import { ThemeProvider } from "@/components/layout/theme-provider";
 import { LimitModalProvider } from "@/components/LimitModal";
 import AchievementToast from "@/components/AchievementToast";
@@ -125,7 +126,7 @@ export default function Providers({ children, nonce }: { children: React.ReactNo
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
         <LimitModalProvider>
-          {children}
+          <TourProvider>{children}</TourProvider>
           <AchievementToast />
           {showBillingSynced && (
             <div

@@ -15,6 +15,7 @@ import { Lock, Search, X, FolderKanban, Flag, ListChecks, FileText, CornerDownLe
 import { buildCommands, type Command, type CommandGroup } from "@/lib/commandIndex";
 import { rank, pushRecent, scoreMatch, matchesSavedWork } from "@/lib/commandSearch";
 import { searchGlobal, setActiveProjectId, type SearchResultsData } from "@/lib/api";
+import { useProductTour } from "@/components/tour/TourProvider";
 import { signOutToLogin } from "@/lib/auth/sessionNavigation";
 import { usePlan } from "@/lib/usePlan";
 import { getTasksCompleted } from "@/lib/nav-config";
@@ -36,6 +37,7 @@ function readRecent(): string[] {
 
 export default function CommandPalette() {
   const router = useRouter();
+  const openTour = useProductTour();
   const pathname = usePathname();
   const { plan } = usePlan();
   const { theme, toggle } = useTheme();
@@ -70,13 +72,13 @@ export default function CommandPalette() {
     switch (c.action) {
       case "focus": if (pathname === "/today") window.dispatchEvent(new Event("bm:focus-start")); else router.push("/today?focus=1"); break;
       case "log": if (pathname === "/today") document.getElementById("today-action")?.scrollIntoView({ behavior: "smooth" }); else router.push("/today"); break;
-      case "tour": router.push("/today"); window.setTimeout(() => window.dispatchEvent(new Event("bm:start-tour")), 250); break;
+      case "tour": openTour("restart"); break;
       case "coach": pane?.kind === "coach" ? closePane() : openPane({ kind: "coach" }); break;
       case "brief": window.dispatchEvent(new Event("bm:open-brief")); break;
       case "theme": toggle(); break;
       case "signout": void signOut(); break;
     }
-  }, [close, router, pathname, pane, openPane, closePane, toggle, signOut]);
+  }, [close, router, pathname, pane, openPane, closePane, toggle, signOut, openTour]);
 
   const toRow = useCallback((c: Command): Row => ({
     id: c.id, group: c.group, label: c.label, hint: c.locked ? c.locked.reason : c.hint, icon: c.icon, shortcut: c.shortcut,

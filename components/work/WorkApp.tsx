@@ -1,4 +1,5 @@
 "use client";
+import MissionPreview from "./mission-preview/MissionPreview";
 import VoiceSample from "./VoiceSample";
 import React from "react";
 import { useSearchParams } from "next/navigation";
@@ -9,6 +10,7 @@ import { catalog, SPEC_BY_ID, EXISTING, VISUALS, TOOLS, type CatalogEntry } from
 import { LiveVisual } from "@/components/visuals/LiveVisual";
 import PreparedWork from "@/components/today/PreparedWork";
 import Catalog from "./Catalog";
+import "./discovery.css";
 import { recommendedForTask } from "@/lib/work/recommend";
 import ScreenshotReview from "./ScreenshotReview";
 import { isChannel } from "@/lib/prep/channels";
@@ -34,9 +36,13 @@ type View =
 
 const localDay = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
-export default function WorkApp({ outcomePilotEnabled = false, surveyEvidenceEnabled = false, interviewSaveEnabled = false, ownerId }: { outcomePilotEnabled?: boolean; surveyEvidenceEnabled?: boolean; interviewSaveEnabled?: boolean; ownerId?: string | null } = {}) {
+export default function WorkApp({ missionPreview = false, outcomePilotEnabled = false, surveyEvidenceEnabled = false, interviewSaveEnabled = false, ownerId }: { missionPreview?: boolean; outcomePilotEnabled?: boolean; surveyEvidenceEnabled?: boolean; interviewSaveEnabled?: boolean; ownerId?: string | null } = {}) {
   const projectId = useActiveProjectId();
-  const [tab, setTab] = React.useState<"new" | "library">("new");
+  const [tab, setTab] = React.useState<"new" | "library" | "missions">(missionPreview ? "missions" : "new");
+  const [found, setFound] = React.useState<CatalogEntry>();
+  // Keep the current search and return to its row after reading a saved item.
+  const libraryOrigin = React.useRef<HTMLButtonElement | null>(null);
+  const foundTitle = React.useRef<HTMLHeadingElement>(null);
   const [view, setView] = React.useState<View>({ name: "catalog" });
   const [rows, setRows] = React.useState<LibraryRow[]>([]);
   const [setup, setSetup] = React.useState(false);
@@ -69,10 +75,10 @@ export default function WorkApp({ outcomePilotEnabled = false, surveyEvidenceEna
       .catch(() => { if (live) setTodayTask(null); });
     return () => { live = false; };
   }, [projectId, accountBlocked]);
-  const recommended = React.useMemo(() => recommendedForTask(todayTask ?? null, scopedProject?.stage, rows.map((r) => r.kind)).flatMap((r) => {
+  const recommended = React.useMemo(() => recommendedForTask(todayTask ?? null, scopedProject?.stage, rows.filter(r => r.project_id === projectId).map(r => r.kind), 1).flatMap((r) => {
     const entry = entries.find((e) => e.id === r.id);
     return entry ? [{ entry, reason: r.reason }] : [];
-  }), [todayTask, scopedProject?.stage, rows, entries]);
+  }), [todayTask, scopedProject?.stage, rows, entries, projectId]);
 
   // Saved Work is not the active project. Invalidate an in-flight receipt when newer
   // navigation supersedes it, including A → B → A before the response arrives.
@@ -161,7 +167,7 @@ export default function WorkApp({ outcomePilotEnabled = false, surveyEvidenceEna
     const q = projectId ? `?projectId=${projectId}` : "";
     const r = await api<{ setup?: boolean; items?: LibraryRow[]; project?: Project }>(`/api/work/items${q}`);
     if (generation !== libraryRequest.current || getActiveProjectId() !== projectId) return;
-    if (r.ok && r.data) { setRows(r.data.items ?? []); setSetup(!!r.data.setup); setProject(r.data.project ?? null); setProjectScope(projectId); setLibraryState("ready"); }
+    if (r.ok && Array.isArray(r.data?.items)) { setRows(r.data.items); setSetup(!!r.data.setup); setProject(r.data.project ?? null); setProjectScope(projectId); setLibraryState("ready"); }
     else setLibraryState("error");
   }, [projectId, accountBlocked]);
   React.useEffect(() => { void load(); return () => { libraryRequest.current++; }; }, [load]);
@@ -190,18 +196,27 @@ export default function WorkApp({ outcomePilotEnabled = false, surveyEvidenceEna
     const version = ++openVersion.current;
     const selected = getActiveProjectId();
     setError("");
-    if (row?.source === "prep" && row.task) {
+    if (row?.source === "prep") {
+      if (!row.task) {
+        setError("This older plan is missing its original task. Choose a new tool to start again.");
+        return;
+      }
+      if (!window.confirm("Opening this older plan may switch projects, prepare it again and use your AI allowance. Continue?")) return;
       if (row.project_id && row.project_id !== selected) setActiveProjectId(row.project_id);
-      setTab("new"); setView({ name: "existing", kind: row.kind, task: row.task, prepId: id.replace(/^prep:/, "") }); return;
+      setView({ name: "existing", kind: row.kind, task: row.task, projectId: row.project_id ?? undefined, prepId: id.replace(/^prep:/, "") }); return;
     }
     const r = await api<{ item: WorkItem; projectName?: string | null }>(`/api/work/items?id=${encodeURIComponent(id)}`, { cache: "no-store" });
     if (openVersion.current !== version || getActiveProjectId() !== selected) return;
     if (!r.ok || r.data?.item?.id?.toLowerCase() !== id.toLowerCase()) { setError(r.error ?? "Could not open that."); return; }
     const { item, projectName } = r.data;
+    if (item.kind !== "evidence_test" && !SPEC_BY_ID[item.kind]) {
+      setError("This saved format is unavailable. Choose another item.");
+      return;
+    }
     // The same private artifact opens from a receipt or the all-project Library.
     // Opening an evidence draft does not switch the founder's current project.
     if (item.kind !== "evidence_test" && row && item.project_id && item.project_id !== selected) setActiveProjectId(item.project_id);
-    setTab("new"); setView({ name: "result", item, projectName });
+    setView({ name: "result", item, projectName });
   }
   async function generate(specId: string, values: Record<string, string>, regenerateId?: string | null, regenerateProjectId?: string | null, expectedUpdatedAt?: string | null) {
     if (accountBlocked || accountInvalidated.current) return false;
@@ -230,45 +245,84 @@ export default function WorkApp({ outcomePilotEnabled = false, surveyEvidenceEna
     openVersion.current++;
     if ((view.name === "existing" || view.name === "interview") && view.fromToday) { try { window.history.replaceState(null, "", "/work"); } catch { /* ignore */ } }
     setView({ name: "catalog" }); setError(""); void load();
+    const origin = libraryOrigin.current;
+    libraryOrigin.current = null;
+    if (origin) requestAnimationFrame(() => {
+      if (origin.isConnected && !origin.closest("[hidden]")) origin.focus();
+    });
   };
 
   if (accountBlocked) return <div role="status" style={{ ...muted, padding: 24 }}>Your account session changed or could not be verified. Reload Work to continue.</div>;
   const home = view.name === "catalog";
+  const interview = (
+    <button type="button" className="wk-hero wd-interview" style={{width:"100%",textAlign:"left",fontFamily:"inherit",cursor:"pointer"}} onClick={()=>{openVersion.current++;setError("");setView({name:"interview"});}}>
+          <span style={{display:"block",fontSize:13,fontWeight:600,color:"var(--bm-text2)",marginBottom:4}}>Interactive workspace · Free</span>
+          <span style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:12,fontFamily:"'Syne', sans-serif",fontSize:18,fontWeight:700,color:"var(--bm-text)"}}>Start a customer interview <span aria-hidden="true" className="wk-go">›</span></span>
+          <span style={{display:"block",...muted,fontSize:13.5,marginTop:4}}>Use six private questions to uncover what someone actually tried. No AI generation.</span>
+        </button>
+  );
   return (
-    <div style={{ maxWidth: 760, margin: "0 auto", padding: "24px 16px 72px", display: "grid", gap: 20 }}>
+    <div style={{ maxWidth: home ? 1240 : 760, gridTemplateColumns: "minmax(0,1fr)", margin: "0 auto", padding: home ? "4px 2px 64px" : "24px 16px 72px", display: "grid", gap: 20 }}>
       <style>{WORK_CSS}</style>
       {home && (
         <header style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
           <div>
             <h1 style={{ fontFamily: "'Syne', sans-serif", fontSize: 30, fontWeight: 800, letterSpacing: "-0.02em", color: "var(--bm-text)", margin: 0 }}>Work</h1>
-            <p style={{ ...muted, fontSize: 14, marginTop: 4 }}>Pick a job. Check the draft, then send it yourself.</p>
+            <p style={{ ...muted, fontSize: 14, marginTop: 4 }}>{tab === "missions" ? "Interactive preview · Fictional data only. Edits reset on reload or project change." : tab === "library" ? "Reopen a draft or check a result you recorded." : "Choose one thing to work on. You decide what to share."}</p>
           </div>
-          <div role="tablist" className="wk-tabs">
-            <button role="tab" aria-selected={tab === "new"} type="button" className="wk-tab" onClick={() => { openVersion.current++; setTab("new"); }}>New</button>
-            <button role="tab" aria-selected={tab === "library"} type="button" className="wk-tab" onClick={() => { openVersion.current++; setTab("library"); }}>Library{rows.length ? ` ${rows.length}` : ""}</button>
+          <div role="tablist" aria-label="Work views" className={missionPreview ? "wk-tabs mi-tabs" : "wk-tabs"}
+            onKeyDown={e => {
+              if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+              const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+              const index = tabs.indexOf(e.target as HTMLButtonElement);
+              const next = e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 :
+                (index + (e.key === "ArrowLeft" ? -1 : 1) + tabs.length) % tabs.length;
+              e.preventDefault();
+              tabs[next].focus();
+              tabs[next].click();
+            }}>
+            {missionPreview && <button role="tab" aria-selected={tab === "missions"} type="button" className="wk-tab"
+              onClick={() => { openVersion.current++; setFound(undefined); setError(""); setTab("missions"); }}>Missions</button>}
+            <button role="tab" aria-selected={tab === "new"} type="button" className="wk-tab" onClick={() => { openVersion.current++; setError(""); setTab("new"); }}>New</button>
+            <button role="tab" aria-selected={tab === "library"} type="button" className="wk-tab" onClick={() => { openVersion.current++; setError(""); setTab("library"); }}>Library{rows.length ? ` ${rows.length}` : ""}</button>
           </div>
         </header>
       )}
       {error && (home || view.name === "result") && <p role="alert" style={{ ...muted, color: "var(--bm-red)" }}>{error}</p>}
 
-      {home && (
-        <button type="button" className="wk-hero" style={{width:"100%",textAlign:"left",fontFamily:"inherit",cursor:"pointer"}} onClick={()=>{openVersion.current++;setError("");setView({name:"interview"});}}>
-          <span style={{display:"block",fontSize:13,fontWeight:600,color:"var(--bm-text2)",marginBottom:4}}>Interactive workspace · Free</span>
-          <span style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:12,fontFamily:"'Syne', sans-serif",fontSize:18,fontWeight:700,color:"var(--bm-text)"}}>Start a customer interview <span aria-hidden="true" className="wk-go">›</span></span>
-          <span style={{display:"block",...muted,fontSize:13.5,marginTop:4}}>Six private questions you can answer as you go. No AI generation.</span>
-        </button>
+      {missionPreview && ownerId && (
+        <div hidden={!home || tab !== "missions"}>
+          <MissionPreview key={projectId ?? "unselected"} entries={entries} onFind={entry => {
+            openVersion.current++;
+            setFound(entry);
+            setTab("new");
+            requestAnimationFrame(() => foundTitle.current?.focus());
+          }} />
+        </div>
       )}
-      {home && tab === "new" && (
-        <Link href="/work/conversations" className="wk-hero">
-          <span style={{ display: "block", fontFamily: "'Syne', sans-serif", fontSize: 18, fontWeight: 700, color: "var(--bm-text)" }}>Get 5 customer conversations</span>
-          <span style={{ display: "block", ...muted, fontSize: 13.5, marginTop: 4 }}>Add people, write to them, track replies.</span>
-        </Link>
+      {home && tab === "new" && found && (
+        <section className="wk-card">
+          <h2 tabIndex={-1} ref={foundTitle} style={{ margin: 0, fontSize: 18 }}>Manual tool</h2>
+          <p style={muted}>Leaving the sample opens the existing tool. Normal project and usage limits apply.</p>
+          <button className="wk-btn" type="button" style={btn()} onClick={() => { setFound(undefined); pick(found); }}>{found.label}</button>
+          <button className="wk-btn" type="button" style={btn()} onClick={() => setFound(undefined)}>Show all tools</button>
+        </section>
       )}
-      {home && tab === "new" && (
-        <Catalog entries={entries} recommended={recommended} recent={rows.slice(0, 3).map((r) => ({ id: r.id, title: r.title, kind: r.kind }))} onPick={pick} onOpenItem={(id) => void openItem(id)} />
+      {home && tab === "new" && !found && (
+        <Catalog entries={entries} onPick={pick}
+          recommended={scopedProject && todayTask !== undefined ? recommended : []}
+          projectName={scopedProject?.name}
+          loading={libraryState === "loading"}
+          unavailable={libraryState === "error"}
+          onRetry={() => void load()}
+          interview={interview}
+          recent={rows.slice(0, 3)} onOpenItem={row => void openItem(row.id, row)}
+          extras={<><Link href="/work/conversations" className="wk-row">Track customer conversations <span aria-hidden>→</span></Link><VoiceSample /></>} />
       )}
-      {home && tab === "new" && <VoiceSample />}
-      {home && tab === "library" && <Library rows={rows} setup={setup} state={libraryState} onRetry={() => void load()} onOpen={(id, row) => void openItem(id, row)} />}
+      {tab === "library" && <div hidden={!home}>
+        <Library rows={rows} setup={setup} state={libraryState} onRetry={() => void load()} onOpen={(id, row, origin) => { libraryOrigin.current = origin; void openItem(id, row); }} />
+        {libraryState === "ready" && !setup && !rows.length && <div style={{marginTop: 16}}>{interview}</div>}
+      </div>}
 
       {view.name === "interview" && (
         projectId && (!view.requestedProjectId || view.requestedProjectId === projectId) && scopedProject?.name
