@@ -670,11 +670,17 @@ function LandingAestheticLayer() {
         .bm-hero-proof { margin-top:45px; }
       }
       @media(max-width:359px) {
-        .bm-hero-window { padding-top:24px; }
-        .bm-editorial-title { font-size:2.72rem; }
-        .bm-editorial-copy { gap:12px; }
-        .bm-editorial-lede { font-size:15px; margin-bottom:13px; }
-        .bm-hero-proof { margin-top:23px; }
+        .bm-hero-window { padding-top:16px; }
+        .bm-editorial-title { font-size:2.4rem; }
+        .bm-editorial-kicker { font-size:10px; letter-spacing:.075em; white-space:nowrap; }
+        .bm-editorial-copy { gap:10px; }
+        .bm-editorial-lede { font-size:15px; margin-bottom:12px; }
+        .bm-editorial-actions > div { flex-wrap:nowrap; column-gap:9px; }
+        .bm-editorial-actions .bm-editorial-primary { font-size:13px; padding-inline:12px; gap:6px; white-space:nowrap; }
+        .bm-editorial-actions > div > a:last-child { padding-inline:0; font-size:13px; white-space:nowrap; }
+        .bm-hero-proof { margin-top:18px; }
+        .bm-proof-heading { flex-wrap:nowrap; gap:5px; padding-inline:2px; }
+        .bm-proof-heading > p, .bm-proof-heading > span { font-size:10px; white-space:nowrap; }
         .bm-hero-proof .bm-ui-today-title { font-size:22px; }
         .bm-hero-phone { width:min(71%,225px); }
       }
