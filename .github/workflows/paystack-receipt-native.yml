@@ -4,6 +4,8 @@ on:
     paths:
       - 'supabase/migrations/20261230101500_paystack_receipt_integrity.sql'
       - 'tests/billing/paystack-*'
+      - 'lib/billing/paystackPause.ts'
+      - 'app/api/billing/checkout/route.ts'
       - '.github/workflows/paystack-receipt-native.yml'
 permissions:
   contents: read

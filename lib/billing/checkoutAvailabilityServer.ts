@@ -1,14 +1,13 @@
-/** Read-only view of the existing checkout deployment gates. Never calls a
- * payment provider, reserves quota/checkout, reads subscriptions, or returns
- * provider tokens/product IDs, prices, owner IDs or deployment details.
- * A "check" option is not a quote or promise of checkout admission. */
-import type { CheckoutAvailability } from "./checkoutAvailability";
+/** Read-only configuration view; no provider or subscription query. */
+import type { CheckoutAvailability,CheckoutOptionState } from "./checkoutAvailability";
 import { paystackPaymentsPaused } from "./paystackPause";
-import { portablePolarLiveConfig,portablePolarLiveRequested,portablePolarLiveRequestAllowed } from "./polarLive";
+import { portablePolarLiveConfig,portablePolarLiveRequestAllowed } from "./polarLive";
 import { isPolarSandboxContext,polarSandboxCheckoutOrigin,polarSandboxProductId,portablePolarRequestOriginAllowed,portablePolarSandboxRequested } from "./polarPreview";
 import { configuredQuote,providerConfig,uuid } from "./paystackReceipts";
 import { effectiveTier,normalizeCountryCode } from "./regionalPricing";
-
+import {portablePaystackLiveRequested,portablePaystackCheckoutAdmitted,portablePaystackRequestAllowed,PORTABLE_PAYSTACK_ORIGIN} from "./paystackLive";
+import {portablePaystackTestRequested,portablePaystackTestConfig,portablePaystackTestRequestAllowed} from "./paystackTest";
+import {momoCheckoutAdmitted} from "./paystackMomoGate";
 type Buyer={id:string;email?:string|null;email_confirmed_at?:string|null};
 const unavailable:CheckoutAvailability={paystack:"unavailable",polar:"unavailable"};
 function callbackOriginConfigured():boolean {
@@ -16,20 +15,24 @@ function callbackOriginConfigured():boolean {
  return u.protocol==="https:"&&!u.username&&!u.password&&u.pathname==="/"&&!u.search&&!u.hash;
  }catch{return false;}
 }
-/** GET has no browser Origin on most same-origin requests. Use the same
- * existing runtime/host verification without requiring a POST-only Origin;
- * if an Origin is present it must match. Checkout still rechecks the real POST. */
 function originMatchesIfSupplied(req:Request,origin:string){const supplied=req.headers.get("origin");return supplied===null||supplied===origin;}
+function catalog(country:string){const t=effectiveTier(country);return Boolean(configuredQuote(t,false)||configuredQuote(t,true));}
+function methods(base:CheckoutAvailability,card:boolean,momo:boolean,mode:"check"|"test"):CheckoutAvailability{
+ if(!card&&!momo)return base;
+ return {...base,paystack:mode,paystackCard:card?mode:base.paystack,paystackMomo:momo?mode:base.paystack};
+}
 export function checkoutAvailability(req:Request,buyer:Buyer):CheckoutAvailability {
  if(!uuid(buyer.id)||typeof buyer.email!=="string"||!buyer.email.trim())return unavailable;
  try{
   const paused=paystackPaymentsPaused();
   const base:CheckoutAvailability={paystack:paused?"paused":"unavailable",polar:"unavailable"};
-  // Match checkout route precedence, including typo/mixed-mode fail-closed.
-  if(portablePolarLiveRequested()){
+  // The actual checkout endpoint selects the independent canonical gates first.
+  if(portablePaystackLiveRequested()){
    const live=portablePolarLiveConfig();
-   if(live?.checkoutEnabled&&paused&&buyer.email_confirmed_at&&originMatchesIfSupplied(req,live.origin)&&portablePolarLiveRequestAllowed(req,false))return {...base,polar:"check"};
-   return base;
+   const result:CheckoutAvailability={...base,polar:live?.checkoutEnabled&&buyer.email_confirmed_at&&originMatchesIfSupplied(req,live.origin)&&portablePolarLiveRequestAllowed(req,false)?"check":"unavailable"};
+   const cfg=providerConfig();
+   if(!cfg||cfg.mode!=="live"||!buyer.email_confirmed_at||!originMatchesIfSupplied(req,PORTABLE_PAYSTACK_ORIGIN)||!portablePaystackRequestAllowed(req,false)||!catalog(""))return result;
+   return methods(result,portablePaystackCheckoutAdmitted(),momoCheckoutAdmitted(),"check");
   }
   if(isPolarSandboxContext()){
    const origin=polarSandboxCheckoutOrigin(),product=polarSandboxProductId();
@@ -40,15 +43,16 @@ export function checkoutAvailability(req:Request,buyer:Buyer):CheckoutAvailabili
   if(paused)return base;
   const cfg=providerConfig();
   if(!cfg||!callbackOriginConfigured()||(cfg.mode==="test"&&cfg.qaUserId!==buyer.id))return base;
-  // The only selectable local option explicitly requests GH. A non-GH
-  // existing geo header would reject that request in the current checkout route.
+  if(portablePaystackTestRequested()){
+   const test=portablePaystackTestConfig();
+   if(!test||!buyer.email_confirmed_at||test.qaUserId!==buyer.id||!originMatchesIfSupplied(req,test.appOrigin)||!portablePaystackTestRequestAllowed(req,false)||!catalog(""))return base;
+   return methods(base,true,momoCheckoutAdmitted(),"test");
+  }
   const header=req.headers.get("x-vercel-ip-country");
   if(header&&normalizeCountryCode(header)!=="GH")return base;
   const trustedGeo=process.env.VERCEL==="1"||process.env.BUILDMIND_TRUSTED_VERCEL_GEO==="true";
-  const tier=effectiveTier(trustedGeo?"GH":"");
-  // Do not read owner subscription/founding state here. At least one server
-  // catalog quote must be configured; exact per-buyer quote remains a checkout check.
-  if(!configuredQuote(tier,false)&&!configuredQuote(tier,true))return base;
+  if(!catalog(trustedGeo?"GH":""))return base;
+  // Legacy card only; new MoMo cannot be inferred from ordinary credentials.
   return {...base,paystack:cfg.mode==="test"?"test":"check"};
  }catch{return unavailable;}
 }

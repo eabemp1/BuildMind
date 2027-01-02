@@ -464,6 +464,7 @@ function BillingTab() {
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [cancelStep, setCancelStep] = useState<CancelStep>("idle");
   const [cancelReason, setCancelReason] = useState("");
+  const [manualMoney,setManualMoney]=useState<{until:string|null}|null>(null);
   const [scheduled, setScheduled] = useState<{ until: string | null } | null>(null);
   const [doneMessage, setDoneMessage] = useState<string | null>(null);
   const [projectionPending, setProjectionPending] = useState(false);
@@ -473,6 +474,7 @@ function BillingTab() {
       const res = await fetch("/api/billing/status", { cache: "no-store" });
       const data = await res.json().catch(() => null);
       setFacts({ trialActive: Boolean(data?.trial?.active), trialEndsAt: typeof data?.trial?.endsAt === "string" ? data.trial.endsAt : null, billingStatus: typeof data?.billingStatus === "string" ? data.billingStatus : null });
+      setManualMoney(data?.billingProvider==="paystack_momo"?{until:typeof data?.currentPeriodEnd==="string"?data.currentPeriodEnd:null}:null);
       if (data?.cancelAtPeriodEnd) {
         setScheduled({ until: typeof data.currentPeriodEnd === "string" ? data.currentPeriodEnd : null });
       } else {
@@ -547,7 +549,7 @@ function BillingTab() {
             {trialOnly && <div style={{ fontSize: 12, color: "var(--bm-text3)" }}>{trialLine(facts.trialEndsAt)}</div>}
             {isPaid && (
               <div style={{ fontSize: 12, color: "var(--bm-text3)" }}>
-                {projectionPending ? "Billing update pending · recorded access unchanged" : scheduled ? `Cancellation recorded · Builder continues until ${untilLabel ?? "the end of your paid period"}` : <><Price /> · Recorded as renewing monthly</>}
+                {manualMoney ? `Mobile Money · Builder access until ${manualMoney.until?formatAccessDate(manualMoney.until):"the end of the verified paid period"}. No automatic debit.` : projectionPending ? "Billing update pending · recorded access unchanged" : scheduled ? `Cancellation recorded · Builder continues until ${untilLabel ?? "the end of your paid period"}` : <><Price /> · Recorded as renewing monthly</>}
               </div>
             )}
           </div>
@@ -564,12 +566,12 @@ function BillingTab() {
       {trialOnly && <TrialDetails endsLabel={facts.trialEndsAt && !Number.isNaN(new Date(facts.trialEndsAt).getTime()) ? new Date(facts.trialEndsAt).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" }) : null} />}
 
       {!trialOnly && <div style={{ background: "var(--bm-bg2)", border: "1px solid var(--bm-border)", borderRadius: 16, padding: isMobile ? "18px" : "22px 24px" }}>
-        <div style={{ fontSize: 13, fontWeight: 600, color: "var(--bm-text2)", marginBottom: 4 }}>Manage subscription</div>
-        <div style={{ fontSize: 12, color: "var(--bm-text3)", marginBottom: 16 }}>Cancel any time. You keep Builder until the end of the period you paid for.</div>
+        <div style={{ fontSize: 13, fontWeight: 600, color: "var(--bm-text2)", marginBottom: 4 }}>{manualMoney?"Manage one-time access":"Manage subscription"}</div>
+        <div style={{ fontSize: 12, color: "var(--bm-text3)", marginBottom: 16 }}>{manualMoney?"Mobile Money never renews automatically. When your verified month ends, renew manually from Upgrade.":"Cancel any time. You keep Builder until the end of the period you paid for."}</div>
         {doneMessage && cancelStep === "idle" && (
           <BillingChangeNotice message={doneMessage} pending={projectionPending} />
         )}
-        {!projectionPending && scheduled && cancelStep !== "final" && (
+        {!manualMoney && !projectionPending && scheduled && cancelStep !== "final" && (
           <div>
             <div style={{ fontSize: 13, color: "var(--bm-text2)", lineHeight: 1.6, marginBottom: 12 }}>
               BuildMind records renewal as stopped, and Builder access continues{untilLabel ? ` until ${untilLabel}` : " until your paid period ends"}.
@@ -581,7 +583,7 @@ function BillingTab() {
             {cancelError && <div style={{ fontSize: 11, color: "var(--bm-red)", marginTop: 10 }}>{cancelError}</div>}
           </div>
         )}
-        {!projectionPending && !scheduled && cancelStep === "idle" && isPaid && (
+        {!manualMoney && !projectionPending && !scheduled && cancelStep === "idle" && isPaid && (
           <button onClick={() => { setDoneMessage(null); setCancelStep("confirm"); }}
             style={{ padding: "9px 18px", borderRadius: 10, border: "1px solid rgba(224,85,85,0.25)", background: "rgba(224,85,85,0.06)", color: "var(--bm-red)", fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: "inherit" }}>
             Cancel subscription

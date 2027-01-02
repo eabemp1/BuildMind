@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { usePlan } from "@/lib/usePlan";
 import { Check, Loader2, ArrowRight, Zap, Shield } from "lucide-react";
-import { Price, RegionalNote } from "@/components/Price";
 import { canCheckCheckout, parseCheckoutAvailability, type CheckoutAvailability } from "@/lib/billing/checkoutAvailability";
 
 
@@ -46,14 +45,15 @@ const BUILDER_FEATURES = [
 
 export default function UpgradePage() {
   const router = useRouter();
-  const { plan, isLoading: planLoading, trialActive, trialDaysRemaining } = usePlan();
+  const { plan, isLoading: planLoading, trialActive, trialDaysRemaining, billingProvider, basePlan } = usePlan();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [payInGhs, setPayInGhs] = useState(false);
+  const [useMomo,setUseMomo]=useState(false);
   const [availability,setAvailability]=useState<CheckoutAvailability|null>(null);
   const [availabilityChecking,setAvailabilityChecking]=useState(true);
   const [availabilityRetry,setAvailabilityRetry]=useState(0);
-  const [quote, setQuote] = useState<{ url: string; amount: number; test: boolean; currency:"GHS"|"USD" } | null>(null);
+  const [quote, setQuote] = useState<{ url: string; amount: number; test: boolean; currency:"GHS"|"USD"; momo?:boolean; existing?:boolean } | null>(null);
   const [polarReturn,setPolarReturn]=useState(false);
   const [callbackRef, setCallbackRef] = useState<string | null>(null);
   const [callbackChecked, setCallbackChecked] = useState(false);
@@ -134,21 +134,29 @@ export default function UpgradePage() {
         const data=res.ok?parseCheckoutAvailability(await res.json()):null;
         if(!controller.signal.aborted){
           setAvailability(data);
-          if(!canCheckCheckout(data?.paystack))setPayInGhs(false);
+          if(!canCheckCheckout(data?.paystack)){setPayInGhs(false);setUseMomo(false);}
         }
       }catch{
-        if(!controller.signal.aborted){setAvailability(null);setPayInGhs(false);}
+        if(!controller.signal.aborted){setAvailability(null);setPayInGhs(false);setUseMomo(false);}
       }finally{if(!controller.signal.aborted)setAvailabilityChecking(false);}
     })();
     return()=>controller.abort();
   },[callbackChecked,callbackRef,polarReturn,paymentHeld,planLoading,plan,trialActive,availabilityRetry]);
 
-  const paystackReady=canCheckCheckout(availability?.paystack);
+  const cardReady=canCheckCheckout(availability?.paystackCard??availability?.paystack);
+  const momoAvailable=canCheckCheckout(availability?.paystackMomo);
+  const paystackReady=cardReady||momoAvailable;
+  useEffect(()=>{
+    if(!availability||paymentHeld||quote)return;
+    if(momoAvailable&&billingProvider==="paystack_momo"&&basePlan==="free"){setPayInGhs(true);setUseMomo(true);}
+    else if(!momoAvailable)setUseMomo(false);
+    else if(!cardReady)setUseMomo(true);
+  },[availability,cardReady,momoAvailable,billingProvider,basePlan,paymentHeld,quote]);
   const polarReady=canCheckCheckout(availability?.polar);
-  const canStart=payInGhs?paystackReady:polarReady;
+  const canStart=payInGhs?(useMomo?momoAvailable:cardReady):polarReady;
   const isRecovery=Boolean(callbackRef||polarReturn);
   const upgradeDisabled=loading||!callbackChecked||(paymentHeld&&!isRecovery)||(!isRecovery&&!quote&&!canStart);
-  const selectedTest=payInGhs?availability?.paystack==="test":availability?.polar==="test";
+  const selectedTest=payInGhs?(useMomo?availability?.paystackMomo:availability?.paystackCard??availability?.paystack)==="test":availability?.polar==="test";
 
   async function handleUpgrade() {
     if (callbackRef) { await verifyExisting(callbackRef); return; }
@@ -163,22 +171,22 @@ export default function UpgradePage() {
       const res = await fetch("/api/billing/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ plan: "builder", ...(payInGhs ? { country: "GH" } : {}) }),
+        body: JSON.stringify({ plan: "builder", ...(payInGhs ? { country: "GH" } : {}), ...(payInGhs&&useMomo ? {payment_method:"mobile_money"} : {}) }),
       });
-      const data = await res.json() as { url?: string; error?: string; hold?: boolean; amount_minor?: number; currency?: string; test?: boolean };
+      const data = await res.json() as { url?: string; error?: string; hold?: boolean; amount_minor?: number; currency?: string; test?: boolean; recurring?:boolean; payment_method?:string; period?:string; existing?:boolean; reference?:string };
       responseSeen = true;
       if (res.ok && data.url) {
         const destination = new URL(data.url);
         if (destination.hostname === "checkout.paystack.com") {
           if (destination.protocol !== "https:" || destination.username || destination.password ||
-              data.currency !== "GHS" || !Number.isSafeInteger(data.amount_minor) || !(data.amount_minor! > 0)) {
+              destination.port || data.currency !== "GHS" || (useMomo ? !(data.recurring===false&&data.payment_method==="mobile_money"&&data.period==="calendar_month_utc") : data.recurring!==true) || !Number.isSafeInteger(data.amount_minor) || !(data.amount_minor! > 0)) {
             setPaymentHeld(true);
             throw new Error("Checkout price could not be confirmed. Do not start another payment; contact support.");
           }
-          setQuote({ url: destination.href, amount: data.amount_minor!, test: data.test === true,currency:"GHS" });
+          setQuote({ url: destination.href, amount: data.amount_minor!, test: data.test === true,currency:"GHS",momo:useMomo,existing:data.existing===true });
         } else {
           const expected=data.test===true?"https://sandbox.polar.sh":"https://polar.sh";
-          if(destination.origin!==expected||destination.username||destination.password||
+          if(useMomo||destination.origin!==expected||destination.username||destination.password||
              !destination.pathname.startsWith("/checkout/")||data.currency!=="USD"||data.amount_minor!==3900){
             setPaymentHeld(true);throw new Error("Checkout price could not be confirmed. Do not start another payment; contact support.");
           }
@@ -186,7 +194,7 @@ export default function UpgradePage() {
         }
       } else {
         if (res.status === 409 || data.hold) setPaymentHeld(true);
-        throw new Error(data.error ?? "Failed to start checkout");
+        throw new Error((data.error ?? "Failed to start checkout")+(typeof data.reference==="string"&&/^bm-momo-[0-9a-f-]{36}$/.test(data.reference)?` Reference: ${data.reference}`:""));
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Checkout could not be confirmed. Do not start another payment; contact support.");
@@ -225,7 +233,7 @@ export default function UpgradePage() {
             letterSpacing: "-0.04em", color: "var(--bm-text)", lineHeight: 1.1,
             margin: "0 0 clamp(10px, 2vw, 14px)" }}>
             The full execution system.<br />
-            <span style={{ color: "var(--bm-accent)" }}>{payInGhs?<Price kind="month"/>:"$39/month"}.</span>
+            <span style={{ color: "var(--bm-accent)" }}>{payInGhs?"GHS catalog price confirmed before checkout":"$39/month"}.</span>
           </h1>
           <p style={{ fontSize: "clamp(13px, 2.5vw, 15px)", color: "var(--bm-text2)",
             lineHeight: 1.7, maxWidth: 420, margin: "0 auto" }}>
@@ -274,13 +282,13 @@ export default function UpgradePage() {
             <span style={{ fontFamily: "'Syne', sans-serif",
               fontSize: "clamp(32px, 8vw, 44px)", fontWeight: 900,
               color: "var(--bm-text)", letterSpacing: "-0.04em" }}>
-              {payInGhs?<Price kind="amount"/>:"$39"}
+              {payInGhs?(quote?.currency==="GHS"?`GH₵${(quote.amount/100).toFixed(2)}`:"GHS"):"$39"}
             </span>
             <span style={{ fontSize: 14, color: "var(--bm-text3)" }}>/month</span>
           </div>
-          {payInGhs?<RegionalNote/>:null}
+          {payInGhs&&!quote?<p style={{fontSize:12,color:"var(--bm-text3)"}}>{useMomo?"Your exact cedi amount will be confirmed before payment. Access lasts one calendar month from the verified payment time (UTC). Renew manually after expiry; no automatic debit.":"Your exact monthly cedi card subscription amount will be verified before payment."}</p>:null}
           <p style={{ fontSize: 12, color: "var(--bm-text4)", marginBottom: "clamp(16px, 3vw, 20px)" }}>
-            Cancel anytime. No contracts.
+            {payInGhs&&useMomo?"One-time payment. No automatic renewal or contract.":"Cancel anytime. No contracts."}
           </p>
 
           {error && (
@@ -295,7 +303,7 @@ export default function UpgradePage() {
             <div style={{marginBottom:12}}>
               <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "var(--bm-text2)", marginBottom: 5 }}>
                 <input type="checkbox" checked={payInGhs} disabled={!paystackReady||loading} aria-describedby="ghana-payment-status"
-                  onChange={(e) => {if(paystackReady&&!loading)setPayInGhs(e.target.checked);}} />
+                  onChange={(e) => {if(paystackReady&&!loading){setPayInGhs(e.target.checked);setUseMomo(e.target.checked&&!cardReady&&momoAvailable);}}} />
                 Use Ghana cedi checkout (Paystack)
               </label>
               <p id="ghana-payment-status" style={{fontSize:12,lineHeight:1.5,color:"var(--bm-text2)",marginBottom:8}}>
@@ -316,9 +324,16 @@ export default function UpgradePage() {
               {selectedTest&&<p role="status" style={{fontSize:12,color:"var(--bm-text2)",lineHeight:1.5}}>Selected option is test-only and does not provide a live subscription.</p>}
             </div>
           )}
+          {payInGhs && momoAvailable && !quote && !paymentHeld && !isRecovery && (
+            <fieldset style={{border:"1px solid var(--bm-border)",padding:12,borderRadius:9,marginBottom:12}}>
+              <legend style={{fontSize:12,color:"var(--bm-text3)"}}>Ghana payment method</legend>
+              <label style={{display:"flex",gap:8,fontSize:13,marginBottom:8}}><input type="radio" name="ghana-payment" checked={!useMomo} disabled={loading||!cardReady} onChange={()=>{if(cardReady)setUseMomo(false)}}/> Card · automatic monthly renewal</label>
+              <label style={{display:"flex",gap:8,fontSize:13}}><input type="radio" name="ghana-payment" checked={useMomo} disabled={loading||!momoAvailable} onChange={()=>{if(momoAvailable)setUseMomo(true)}}/> Mobile Money · pay one month manually</label>
+            </fieldset>
+          )}
           {quote && (
             <p role="status" style={{ fontSize: 13, color: "var(--bm-text2)", marginBottom: 12 }}>
-              {quote.test ? "Test checkout amount (no live entitlement):" : "Verified monthly catalog price:"} {quote.currency} {(quote.amount / 100).toFixed(2)}. {quote.currency==="USD"?"Applicable taxes are shown by Polar. ":""}Continue only if this amount is correct.
+              {quote.existing?"Your existing Mobile Money checkout:":quote.test ? "Test checkout amount (no live entitlement):" : "Verified monthly catalog price:"} {quote.currency} {(quote.amount / 100).toFixed(2)}. {quote.currency==="USD"?"Applicable taxes are shown by Polar. ":""}{quote.momo?" One calendar month from verified payment (UTC); no automatic renewal. ":" "}{quote.existing?"This is the same payment reference; do not pay again if your wallet was already debited. ":""}Continue only if this amount is correct.
             </p>
           )}
           <button
@@ -335,7 +350,7 @@ export default function UpgradePage() {
             {loading
               ? <><Loader2 size={16} className="animate-spin" /> {callbackRef||polarReturn ? "Verifying payment..." : "Preparing checkout..."}</>
               : callbackRef ? "Verify previous payment" : polarReturn ? "Check payment status" : paymentHeld ? "Payment held for verification"
-              : quote ? <>Continue to {quote.currency==="USD"?"Polar":"Paystack"} <ArrowRight size={14} /></> : !canStart ? (availabilityChecking?"Checking payment options…":"Checkout unavailable") : <><Zap size={15} /> {selectedTest?"Check test checkout":"Upgrade to Builder"} <ArrowRight size={14} /></>}
+              : quote ? <>{quote.existing?"Resume same Paystack checkout":`Continue to ${quote.currency==="USD"?"Polar":"Paystack"}`} <ArrowRight size={14} /></> : !canStart ? (availabilityChecking?"Checking payment options…":"Checkout unavailable") : <><Zap size={15} /> {selectedTest?"Check test checkout":"Upgrade to Builder"} <ArrowRight size={14} /></>}
           </button>
 
           <div style={{ display: "flex", alignItems: "center", justifyContent: "center",

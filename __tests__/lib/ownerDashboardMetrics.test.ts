@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { recordedActivity, recordedRevenue, recordedQuality, countQuota } from "@/lib/ownerDashboardMetrics";
+import { recordedActivity, recordedRevenue, verifiedMomoPayers, recordedQuality, countQuota } from "@/lib/ownerDashboardMetrics";
 const now = Date.parse("2026-12-31T18:00:00Z");
 describe("owner report integrity",()=>{
   it("never turns plan records into paid receipts, revenue or churn",()=>{
@@ -20,5 +20,19 @@ describe("owner report integrity",()=>{
     expect(countQuota(null,new Set(["a"]))).toBeNull();
     expect(countQuota([{user_id:"a",feature:"general",count:-1}],new Set(["a"]))).toBeNull();
     expect(countQuota([{user_id:"a",feature:"general",count:2},{user_id:"a",feature:"core",count:3}],new Set(["a"]))?.get("a")).toBe(5);
+  });
+});
+
+describe("verified MoMo payers only",()=>{
+  const r=(n:number,user:string,patch:Record<string,unknown>={})=>({mode:"live",reference:`bm-momo-00000000-0000-4000-8000-${String(n).padStart(12,"0")}`,user_id:user,currency:"GHS",amount_minor:44500,paid_at:"2026-12-30T00:00:00Z",revoked_at:null,...patch});
+  it("counts distinct eligible verified purchasers including renewals, not QA or reversals",()=>{
+    expect(verifiedMomoPayers([r(1,"a"),r(2,"a"),r(3,"qa"),r(4,"b",{revoked_at:"2026-12-31T00:00:00Z"})],new Set(["a","b"]),now)).toBe(1);
+    expect(verifiedMomoPayers([],new Set(["a"]),now)).toBe(0);
+  });
+  it("invalid or incomplete source is unknown, never plan-derived or test-paying",()=>{
+    expect(verifiedMomoPayers(null,new Set(["a"]),now)).toBeNull();
+    expect(verifiedMomoPayers([r(1,"a",{mode:"test"})],new Set(["a"]),now)).toBeNull();
+    expect(verifiedMomoPayers([r(1,"a",{paid_at:"2026-12-27T23:59:00Z"})],new Set(["a"]),now)).toBeNull();
+    expect(verifiedMomoPayers([r(1,"a"),r(1,"a")],new Set(["a"]),now)).toBeNull();
   });
 });

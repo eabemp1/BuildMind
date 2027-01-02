@@ -12,6 +12,7 @@ const payload={ok:true,authenticated:true,plan:"free",basePlan:"free",trial:{act
 const variants={
  "polar":{ok:true,paystack:"paused",polar:"check"},
  "ghana":{ok:true,paystack:"check",polar:"unavailable"},
+ "momo-only":{ok:true,paystack:"check",polar:"unavailable",paystackCard:"unavailable",paystackMomo:"check"},
  "sandbox":{ok:true,paystack:"paused",polar:"test"},
  "unknown":{ok:true,paystack:"paused",polar:"check"}
 };
@@ -68,7 +69,7 @@ async function contextFor(theme,width,variant){
 }
 try{
  for(const [theme,width] of [["light",390],["dark",1440]]){
-  for(const variant of ["server-held","polar","ghana","sandbox","unknown"]){
+  for(const variant of ["server-held","polar","ghana","momo-only","sandbox","unknown"]){
    const {c,reads}=await contextFor(theme,width,variant);const page=await c.newPage();
    try{
     await page.goto(app+"/upgrade",{waitUntil:"domcontentloaded",timeout:60000});
@@ -88,6 +89,11 @@ try{
      await page.getByText("Local checkout price and eligibility are confirmed before redirect.",{exact:true}).waitFor({state:"visible",timeout:60000});
      assert.ok(await check.isEnabled());assert.ok(await page.getByRole("button",{name:"Checkout unavailable",exact:true}).isDisabled());
      await dismissOptionalOverlays(page);await check.check();assert.ok(await page.getByRole("button",{name:"Upgrade to Builder",exact:true}).isEnabled());
+    }else if(variant==="momo-only"){
+     await page.getByText("Local checkout price and eligibility are confirmed before redirect.",{exact:true}).waitFor({state:"visible",timeout:60000});
+     await dismissOptionalOverlays(page);await check.check();
+     const card=page.getByRole("radio",{name:"Card · automatic monthly renewal"}),momo=page.getByRole("radio",{name:"Mobile Money · pay one month manually"});
+     assert.ok(await card.isDisabled());assert.ok(await momo.isChecked());assert.ok(await page.getByRole("button",{name:"Upgrade to Builder",exact:true}).isEnabled());
     }else if(variant==="sandbox"){
      await page.getByText("International checkout is Sandbox only; no live entitlement.",{exact:true}).waitFor({state:"visible",timeout:60000});
      assert.ok(await check.isDisabled());assert.ok(await page.getByRole("button",{name:"Check test checkout",exact:true}).isEnabled());
