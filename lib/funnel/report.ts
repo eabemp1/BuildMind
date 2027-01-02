@@ -36,11 +36,14 @@ export function buildFunnel(i: FunnelInput): FunnelReport {
   const kept = accounts.filter((a) => !i.isExcluded(a));
 
   // A source is credited only when its signup event came within two days of the account being made.
-  const byUser = new Map<string, string>();
+  const byUser = new Map<string, { at: number; source: string }>();
   const owners = new Map(kept.map(a=>[a.id,a]));
-  for (const t of [...i.signupTouches].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) {
-    const a = owners.get(t.userId);
-    if (a && Date.parse(t.at) <= i.now.getTime() && !byUser.has(a.id) && Math.abs(Date.parse(t.at) - Date.parse(a.createdAt)) < 2 * DAY) byUser.set(a.id, t.source || "unknown");
+  for (const t of i.signupTouches) {
+    const a = owners.get(t.userId), at = Date.parse(t.at), source = t.source || "unknown";
+    if (!a || !Number.isFinite(at) || at > i.now.getTime() || Math.abs(at - Date.parse(a.createdAt)) >= 2 * DAY) continue;
+    const existing = byUser.get(a.id);
+    if (!existing || at < existing.at) byUser.set(a.id, { at, source });
+    else if (at === existing.at && source !== existing.source) byUser.set(a.id, { at, source: "unknown" });
   }
 
   const acts = new Map<string, Activity[]>();
@@ -57,23 +60,26 @@ export function buildFunnel(i: FunnelInput): FunnelReport {
   const rows = new Map<string, FunnelRow>();
   const row = (s: string) => { let r = rows.get(s); if (!r) { r = { source: s, visitors: 0, signups: 0, firstAction: i.completedCheckins === null ? null : 0, returnEligible: 0, returned: 0 }; rows.set(s, r); } return r; };
 
-  const seen = new Set<string>();
+  const seen = new Map<string, { at: number; source: string }>();
   for (const v of i.visits) {
     if (!v.vid || !Number.isFinite(Date.parse(v.at)) || Date.parse(v.at) < since || Date.parse(v.at) > i.now.getTime()) continue;
-    if (seen.has(v.vid)) continue;
-    seen.add(v.vid);
-    row(v.source || "direct").visitors++;
+    const at = Date.parse(v.at), source = v.source || "direct";
+    const existing = seen.get(v.vid);
+    if (!existing || at < existing.at) seen.set(v.vid, { at, source });
+    else if (at === existing.at && source !== existing.source) seen.set(v.vid, { at, source: "unknown" });
   }
 
+  for (const visit of seen.values()) row(visit.source).visitors++;
+
   for (const a of kept) {
-    const r = row(byUser.get(a.id) ?? "unknown");
+    const r = row(byUser.get(a.id)?.source ?? "unknown");
     r.signups++;
     const mine = acts.get(a.id) ?? [];
     if (r.firstAction !== null && firstCompleted.has(a.id)) r.firstAction++;
     if (i.now.getTime() - Date.parse(a.createdAt) >= 7 * DAY) {
       r.returnEligible++;
       const d0 = dayIndex(a.createdAt);
-      if (mine.some((e) => BACK.has(e.type) && dayIndex(e.at) > d0 && dayIndex(e.at) <= d0 + 7)) r.returned++;
+      if (mine.some((e) => BACK.has(e.type) && Date.parse(e.at) <= i.now.getTime() && dayIndex(e.at) > d0 && dayIndex(e.at) <= d0 + 7)) r.returned++;
     }
   }
 
@@ -93,7 +99,7 @@ export function diagnose(t: FunnelRow): string {
     { name: "return problem", text: "eligible new accounts are not coming back within 7 days", rate: pct(t.returned, t.returnEligible), from: t.returnEligible },
   ].filter((s) => s.rate !== null);
   if (t.visitors < 50) {
-    const traffic = `Only ${t.visitors} distinct visitors, so traffic is the first limit.`;
+    const traffic = `Only ${t.visitors} distinct visitors were recorded; the traffic sample is small.`;
     return stages.length ? `${traffic} ${low(stages)}` : traffic;
   }
   return stages.length ? low(stages) : "Not enough accounts old enough to judge yet.";
@@ -104,5 +110,6 @@ function low(stages: Array<{ name: string; text: string; rate: number | null; fr
   const usable = stages.filter((s) => s.from >= 20);
   if (!usable.length) return `Too few people at each stage to call it (${stages.map((s) => `${s.from} at the ${s.name.replace(" problem", "")} stage`).join(", ")}). Treat the percentages as a first look.`;
   const worst = usable.reduce((a, b) => ((a.rate as number) <= (b.rate as number) ? a : b));
+  if (usable.every(s => s.rate === 100)) return "No loss observed at the stages with at least 20 eligible accounts." + (small.length ? " Other stages have smaller samples." : "");
   return `Weakest stage: ${worst.name}, where ${worst.text} (${worst.rate}% get through).${small.length ? " Some later stages have under 20 people, so read them loosely." : ""}`;
 }

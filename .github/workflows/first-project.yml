@@ -1,0 +1,71 @@
+name: First project browser
+on:
+  pull_request:
+    paths:
+      - 'app/onboarding/**'
+      - 'scripts/first-project.mjs'
+      - 'scripts/first-project-fixture.mjs'
+      - '.github/workflows/first-project.yml'
+permissions:
+  contents: read
+jobs:
+  browser:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      NEXT_PUBLIC_APP_URL: https://fixture-supabase:38445
+      NEXT_PUBLIC_SUPABASE_URL: https://bm-auth-fixture-20270101.supabase.co
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: fixture-public
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install browser test dependencies
+        run: npm ci && npx playwright install --with-deps chromium
+      - name: Build exact app using fixture-only public values
+        run: |
+          docker build -t bm-auth-origin-check -f deploy/portable/Dockerfile \
+            --build-arg NEXT_PUBLIC_APP_URL --build-arg NEXT_PUBLIC_SUPABASE_URL --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY .
+      - name: Check the no-project onboarding route in isolated Chromium
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'docker logs --tail 15 bm-auth-origin-fixture || true; docker logs --tail 15 bm-auth-origin-app || true; docker rm -f bm-auth-origin-fixture bm-auth-origin-app >/dev/null 2>&1 || true; docker network rm bm-auth-origin-internal >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=fixture-supabase' -addext 'subjectAltName=DNS:fixture-supabase,DNS:bm-auth-fixture-20270101.supabase.co' -keyout "$tmp/key.pem" -out "$tmp/cert.pem" >/dev/null 2>&1
+          chmod 644 "$tmp/cert.pem"
+          docker network create --internal bm-auth-origin-internal
+          test "$(docker network inspect --format '{{.Internal}}' bm-auth-origin-internal)" = true
+          # Dedicated ephemeral owner-scoped fixture; allows only expected creation writes.
+          cp scripts/first-project-fixture.mjs "$tmp/first-project-fixture.mjs"
+          docker run -d --name bm-auth-origin-fixture --network bm-auth-origin-internal --network-alias fixture-supabase --network-alias bm-auth-fixture-20270101.supabase.co \
+            --mount "type=bind,src=$tmp,dst=/tls,readonly" --mount "type=bind,src=$tmp/first-project-fixture.mjs,dst=/fixture.mjs,readonly" \
+            node:22-bookworm-slim node /fixture.mjs
+          docker run -d --name bm-auth-origin-app --network bm-auth-origin-internal --cpus=0.3 --memory=512m --memory-swap=512m \
+            --mount "type=bind,src=$tmp/cert.pem,dst=/tmp/fixture-cert.pem,readonly" \
+            -e NEXT_PUBLIC_SUPABASE_URL -e NEXT_PUBLIC_SUPABASE_ANON_KEY -e NEXT_PUBLIC_APP_URL -e APP_URL="$NEXT_PUBLIC_APP_URL" \
+            -e SUPABASE_SERVICE_ROLE_KEY=fixture-service -e GROQ_API_KEY=fixture-never-used \
+            -e CRON_SECRET=fixture-only-unused-00000000000000000000000000000000 -e BM_JOBS=off -e PORT=8000 -e NODE_EXTRA_CA_CERTS=/tmp/fixture-cert.pem \
+            -e OPENAI_FIRST=off -e OPENAI_EMBEDDINGS=off -e OPENAI_REVIEW=off -e OPENAI_SEARCH=off bm-auth-origin-check
+          ip="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' bm-auth-origin-fixture)"
+          for i in $(seq 1 60); do
+            if curl -fsS --noproxy '*' --connect-timeout 2 --max-time 4 --cacert "$tmp/cert.pem" --resolve "fixture-supabase:38445:$ip" https://fixture-supabase:38445/ocr/worker.min.js >/dev/null 2>&1; then break; fi
+            test "$(docker inspect --format '{{.State.Running}}' bm-auth-origin-app)" = true
+            sleep 1
+          done
+          curl -fsS --noproxy '*' --max-time 20 --cacert "$tmp/cert.pem" --resolve "fixture-supabase:38445:$ip" https://fixture-supabase:38445/ocr/worker.min.js >/dev/null
+          node scripts/first-project.mjs "$ip"
+          docker exec bm-auth-origin-app sh -c 'test "$(awk "/^oom_kill /{print \$2}" /sys/fs/cgroup/memory.events)" = 0; cat /sys/fs/cgroup/memory.peak'
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: first-project
+          path: first-project-*.png
+          retention-days: 7

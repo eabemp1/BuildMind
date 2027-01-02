@@ -16,7 +16,6 @@ import { usePlan } from "@/lib/usePlan";
 import { TrialDetails } from "@/components/TrialDetails";
 import { storage } from "@/lib/storage";
 import { clearFounderInsight } from "@/lib/founderMemory";
-import { fetchBehaviorState, persistBehaviorState } from "@/lib/userBehaviorState";
 import { DEFAULT_NOTIFICATION_PREFS, NOTIFICATION_PREFS_KEY, parseNotificationPrefs, type NotificationPrefs } from "@/lib/notificationPrefs";
 import { EVIDENCE_CUE_PREF } from "@/lib/evidenceCue";
 import PushNotificationToggle from "@/components/PushNotificationToggle";
@@ -224,11 +223,11 @@ function SettingsInput({ value, onChange, placeholder, type = "text", disabled }
   );
 }
 
-function SaveButton({ loading, onClick }: { loading: boolean; onClick: () => void }) {
+function SaveButton({ loading, onClick, disabled = false }: { loading: boolean; onClick: () => void; disabled?: boolean }) {
   const isMobile = useIsMobile();
   return (
-    <motion.button whileHover={{ scale: 1.01 }} whileTap={{ scale: 0.97 }} onClick={onClick} disabled={loading}
-      style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, padding: isMobile ? "13px 20px" : "10px 20px", borderRadius: 10, border: "none", background: "var(--grad-primary)", color: "var(--bm-on-accent)", fontWeight: 600, fontSize: isMobile ? 14 : 13, cursor: loading ? "not-allowed" : "pointer", fontFamily: "inherit", opacity: loading ? 0.7 : 1, transition: "opacity 0.15s", width: isMobile ? "100%" : "auto" }}>
+    <motion.button whileHover={{ scale: 1.01 }} whileTap={{ scale: 0.97 }} onClick={onClick} disabled={loading || disabled}
+      style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, padding: isMobile ? "13px 20px" : "10px 20px", borderRadius: 10, border: "none", background: "var(--grad-primary)", color: "var(--bm-on-accent)", fontWeight: 600, fontSize: isMobile ? 14 : 13, cursor: loading || disabled ? "not-allowed" : "pointer", fontFamily: "inherit", opacity: loading || disabled ? 0.7 : 1, transition: "opacity 0.15s", width: isMobile ? "100%" : "auto" }}>
       {loading ? "Saving…" : <><Check size={14} /> Save changes</>}
     </motion.button>
   );
@@ -643,6 +642,7 @@ function SettingsContent() {
     if (initialIntegrationStatus) return "integrations";
     return "profile";
   });
+  const activeTab = useRef(tab);
   const [name, setName] = useState("");
   const [username, setUsername] = useState("");
   const [bio, setBio] = useState("");
@@ -703,109 +703,186 @@ function SettingsContent() {
   const [usernameError, setUsernameError] = useState<string | null>(null);
   const [publicSaving, setPublicSaving] = useState(false);
   const [publicSaved, setPublicSaved] = useState(false);
-  // For ProfileCompletenessBar in profile tab
-  const [activeProject, setActiveProject] = useState<Record<string, unknown> | null>(null);
+  const [profileState, setProfileState] = useState<"loading" | "ready" | "error">("loading");
+  const [personalityState, setPersonalityState] = useState<"loading" | "ready" | "error">("loading");
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [personalityError, setPersonalityError] = useState<string | null>(null);
+  const [personalitySaving, setPersonalitySaving] = useState(false);
+  const [personalitySaved, setPersonalitySaved] = useState(false);
+  const [profileRetry, setProfileRetry] = useState(0);
+  const retryTarget = useRef<"both" | "profile" | "personality">("both");
+  const confirmedSlug = useRef("");
+  const owner = useRef<string | null>(null);
+  const authOwner = useRef<string | null | undefined>(undefined);
+  const epoch = useRef(0);
+  const profileBusy = useRef(false);
+  const personalityBusy = useRef(false);
 
+  // Hide the old draft immediately upon an account change; stale reads and
+  // writes may never commit their UI results into a different owner's form.
   useEffect(() => {
-    const load = async () => {
-      try {
-        const sb = createClient();
-        const { data } = await sb.auth.getUser();
-        if (!data.user) return;
-        setUserId(data.user.id);
-        setEmail(data.user.email ?? "");
-        await ensureUserProfile({ id: data.user.id, email: data.user.email ?? "" });
-        const { data: profile } = await sb
-          .from("profiles")
-          .select("name, username, bio, avatar_url, public_profile")
-          .eq("id", data.user.id)
-          .maybeSingle();
-        if (profile) {
-          setName(profile.name ?? "");
-          setUsername(profile.username ?? "");
-          setPublicUsername(profile.username ?? "");
-          setBio(profile.bio ?? "");
-          setAvatarUrl(profile.avatar_url ?? "");
-          setPublicProfile(profile.public_profile ?? false);
-        }
-        // Fetch active project for ProfileCompletenessBar
-        const { data: project } = await sb
-          .from("projects")
-          .select("description, startup_summary, startup_stage, target_users, problem")
-          .eq("user_id", data.user.id)
-          .order("created_at", { ascending: false })
-          .limit(1)
-          .maybeSingle();
-        if (project) setActiveProject(project as Record<string, unknown>);
-        const saved = storage.get("bm_ai_personality");
-        if (saved === "direct" || saved === "supportive" || saved === "challenger") {
-          setAiPersonality(saved);
-        }
-        const behavior = await fetchBehaviorState<{ ai_personality: "direct" | "supportive" | "challenger" }>(["ai_personality"]);
-        if (behavior.ai_personality === "direct" || behavior.ai_personality === "supportive" || behavior.ai_personality === "challenger") {
-          storage.set("bm_ai_personality", behavior.ai_personality);
-          setAiPersonality(behavior.ai_personality);
-        }
-      } catch {}
-    };
-    load();
+    const sb = createClient();
+    const { data: { subscription } } = sb.auth.onAuthStateChange((_event, session) => {
+      const next = session?.user.id ?? null;
+      if (authOwner.current === undefined) { authOwner.current = next; return; }
+      if (authOwner.current === next) return;
+      authOwner.current = next;
+      ++epoch.current;
+      owner.current = null;
+      profileBusy.current = personalityBusy.current = false;
+      setUserId(""); setEmail(""); setName(""); setUsername(""); setBio(""); setAvatarUrl("");
+      setPublicUsername(""); setPublicProfile(false);
+      setSaved(false); setPublicSaved(false); setPersonalitySaved(false);
+      setSaving(false); setPublicSaving(false); setPersonalitySaving(false);
+      setProfileError(null); setUsernameError(null); setPersonalityError(null);
+      setProfileState("loading"); setPersonalityState("loading");
+      retryTarget.current = "both";
+      setProfileRetry(v => v + 1);
+    });
+    return () => subscription.unsubscribe();
   }, []);
 
-  async function handleSave() {
-    setSaving(true);
-    try {
+  useEffect(() => {
+    let active = true;
+    const version = ++epoch.current;
+    const target = retryTarget.current;
+    retryTarget.current = "both";
+    if (target === "both") owner.current = null;
+    if (target !== "personality") { setProfileState("loading"); setProfileError(null); setUsernameError(null); }
+    if (target !== "profile") { setPersonalityState("loading"); setPersonalityError(null); }
+    const current = () => active && version === epoch.current;
+    const load = async () => {
       const sb = createClient();
-      const { data } = await sb.auth.getUser();
-      if (!data.user) return;
-      await sb.from("profiles").upsert({
-        id: data.user.id,
-        name: name.trim(),
-        username: username.trim().toLowerCase(),
-        bio: bio.trim(),
-        avatar_url: avatarUrl.trim() || null,
-        updated_at: new Date().toISOString(),
-      });
-      storage.set("bm_ai_personality", aiPersonality);
-      persistBehaviorState({ ai_personality: aiPersonality });
+      let uid: string;
+      try {
+        const { data, error } = await sb.auth.getUser();
+        if (!current()) return;
+        if (error || !data.user) throw Error("Sign in again");
+        uid = data.user.id;
+        if (authOwner.current !== undefined && authOwner.current !== uid) throw Error("Account changed");
+        authOwner.current = uid;
+        owner.current = uid;
+        storage.onSignIn(uid);
+        setUserId(uid); setEmail(data.user.email ?? "");
+        await ensureUserProfile({ id: uid, email: data.user.email ?? "" });
+        if (!current()) return;
+      } catch {
+        if (current()) { setProfileState("error"); setPersonalityState("error"); }
+        return;
+      }
+
+      // A successful null profile is a genuinely new account; an error is
+      // not an empty profile and cannot unlock a destructive default save.
+      const loadProfile = async () => {
+        try {
+          const { data: profile, error } = await sb.from("profiles")
+            .select("name, username, bio, avatar_url, public_profile")
+            .eq("id", uid).maybeSingle();
+          if (!current()) return;
+          if (error) throw error;
+          setName(profile?.name ?? ""); setUsername(profile?.username ?? "");
+          confirmedSlug.current = profile?.username ?? "";
+          setPublicUsername(profile?.username ?? ""); setBio(profile?.bio ?? "");
+          setAvatarUrl(profile?.avatar_url ?? ""); setPublicProfile(profile?.public_profile ?? false);
+          setProfileState("ready");
+        } catch { if (current()) setProfileState("error"); }
+      };
+      const loadPersonality = async () => {
+        try {
+          const res = await fetch("/api/user/behavior-state?keys=ai_personality&expectedOwner="+encodeURIComponent(uid), { cache:"no-store" });
+          const body = await res.json();
+          if (!res.ok || body?.ok !== true || body?.ownerVerified !== true) throw Error("Preference unavailable");
+          if (!current()) return;
+          const value = body.values?.ai_personality;
+          const resolved = value === "direct" || value === "supportive" || value === "challenger" ? value : "direct";
+          storage.set("bm_ai_personality", resolved);
+          setAiPersonality(resolved); setPersonalityState("ready");
+        } catch { if (current()) setPersonalityState("error"); }
+      };
+      await Promise.all([target !== "personality" ? loadProfile() : Promise.resolve(), target !== "profile" ? loadPersonality() : Promise.resolve()]);
+    };
+    void load();
+    return () => { active = false; };
+  }, [profileRetry]);
+
+  const verifyOwner = async (uid: string, version: number) => {
+    const sb = createClient();
+    const { data, error } = await sb.auth.getUser();
+    if (error || data.user?.id !== uid || owner.current !== uid || epoch.current !== version) throw Error("Account changed. Reload your settings.");
+    return sb;
+  };
+
+  async function handleSave() {
+    const uid = owner.current, version = epoch.current;
+    if (activeTab.current !== "profile" || profileState !== "ready" || !uid || profileBusy.current) return;
+    profileBusy.current = true;
+    setSaving(true); setSaved(false); setProfileError(null);
+    try {
+      const sb = await verifyOwner(uid, version);
+      const slug = username.trim().toLowerCase();
+      const { data, error } = await sb.from("profiles").upsert({
+        id: uid, name: name.trim(), username: slug, bio: bio.trim(),
+        avatar_url: avatarUrl.trim() || null, updated_at: new Date().toISOString(),
+      }).select("id").single();
+      if (error || data?.id !== uid) throw Error("Profile save was not confirmed.");
+      if (epoch.current !== version) return;
+      const previous = confirmedSlug.current;
+      confirmedSlug.current = slug;
+      setPublicUsername(value => value === previous ? slug : value);
       setSaved(true);
-      setTimeout(() => setSaved(false), 2500);
-    } catch {} finally { setSaving(false); }
+    } catch { if (epoch.current === version) setProfileError("Could not save your profile. Your edits are still here; try again."); }
+    finally { if (epoch.current === version) { profileBusy.current = false; setSaving(false); } }
+  }
+
+  async function handlePersonalitySave() {
+    const uid = owner.current, version = epoch.current;
+    if (activeTab.current !== "ai" || personalityState !== "ready" || !uid || personalityBusy.current) return;
+    personalityBusy.current = true;
+    setPersonalitySaving(true); setPersonalitySaved(false); setPersonalityError(null);
+    try {
+      await verifyOwner(uid, version);
+      const res = await fetch("/api/user/behavior-state", { method:"PATCH", headers:{"Content-Type":"application/json"}, body:JSON.stringify({expectedOwner:uid,values:{ai_personality:aiPersonality}}) });
+      const body = await res.json();
+      if (!res.ok || body?.ok !== true) throw Error("Preference save was not confirmed");
+      if (epoch.current !== version) return;
+      storage.set("bm_ai_personality", aiPersonality); setPersonalitySaved(true);
+    } catch { if (epoch.current === version) setPersonalityError("Could not save your preference. Your choice is still here; try again."); }
+    finally { if (epoch.current === version) { personalityBusy.current = false; setPersonalitySaving(false); } }
   }
 
   async function handlePublicSave() {
-    setUsernameError(null);
+    const uid = owner.current, version = epoch.current;
+    if (activeTab.current !== "public" || profileState !== "ready" || !uid || profileBusy.current) return;
+    setUsernameError(null); setPublicSaved(false);
     const slug = publicUsername.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "");
     if (!slug) { setUsernameError("Username is required to enable a public profile."); return; }
     if (slug.length < 3) { setUsernameError("Username must be at least 3 characters."); return; }
-
-    setPublicSaving(true);
+    profileBusy.current = true; setPublicSaving(true);
     try {
-      const sb = createClient();
-      const { data } = await sb.auth.getUser();
-      if (!data.user) return;
-
-      // Check uniqueness (only if changed)
-      if (slug !== username) {
-        const { data: existing } = await sb
-          .from("profiles")
-          .select("id")
-          .eq("username", slug)
-          .neq("id", data.user.id)
-          .maybeSingle();
+      const sb = await verifyOwner(uid, version);
+      if (slug !== confirmedSlug.current) {
+        const { data: existing, error } = await sb.from("profiles").select("id").eq("username", slug).neq("id", uid).maybeSingle();
+        if (error) throw error;
+        if (epoch.current !== version) return;
         if (existing) { setUsernameError("That username is taken. Try another."); return; }
       }
+      if (epoch.current !== version || owner.current !== uid) return;
+      const { data, error } = await sb.from("profiles").upsert({
+        id: uid, username: slug, public_profile: publicProfile, updated_at: new Date().toISOString(),
+      }).select("id").single();
+      if (error || data?.id !== uid) throw Error("Public profile save was not confirmed");
+      if (epoch.current !== version) return;
+      const previous = confirmedSlug.current;
+      confirmedSlug.current = slug;
+      setUsername(value => value === previous ? slug : value); setPublicUsername(slug); setPublicSaved(true);
+    } catch { if (epoch.current === version) setUsernameError("Could not save your public profile. Your edits are still here; try again."); }
+    finally { if (epoch.current === version) { profileBusy.current = false; setPublicSaving(false); } }
+  }
 
-      await sb.from("profiles").upsert({
-        id:             data.user.id,
-        username:       slug,
-        public_profile: publicProfile,
-        updated_at:     new Date().toISOString(),
-      });
-      setUsername(slug);
-      setPublicSaved(true);
-      setTimeout(() => setPublicSaved(false), 2500);
-    } catch { setUsernameError("Save failed — please try again."); }
-    finally { setPublicSaving(false); }
+  function readStatus(state: "loading" | "ready" | "error", label: string) {
+    return state === "ready" ? null : <div role="status" style={{fontSize:14,color:"var(--bm-text2)",lineHeight:1.5}}>
+      {state === "loading" ? `Loading ${label}…` : <>Could not load {label}. No changes made. <button type="button" className="bm-readable-control" disabled={saving || publicSaving || personalitySaving} onClick={() => {retryTarget.current=profileState==="loading"||personalityState==="loading"?"both":label==="your AI preference"?"personality":"profile";setProfileRetry(v=>v+1);}} style={{background:"transparent",color:"var(--bm-text)",border:"1px solid var(--bm-border2)",borderRadius:8,padding:"8px 12px",marginTop:8}}>Retry</button></>}
+    </div>;
   }
 
   return (
@@ -825,7 +902,7 @@ function SettingsContent() {
               const Icon = t.icon;
               const active = tab === t.id;
               return (
-                <button key={t.id} onClick={() => setTab(t.id)}
+                <button key={t.id} onClick={() => { activeTab.current = t.id; setTab(t.id); }}
                   className={`flex h-9 shrink-0 cursor-pointer items-center gap-2.5 rounded-none border-b-2 px-3.5 text-left text-[13px] transition-colors lg:w-full lg:rounded-lg lg:border-b-0 lg:border-l-2 ${
                     active
                       ? "border-[var(--bm-accent)] bg-[var(--bm-accent-dim)] font-semibold text-[var(--bm-accent)]"
@@ -849,26 +926,28 @@ function SettingsContent() {
                   {/* Profile completeness card (full card) */}
                   <ProfileCompletenessBar />
                   <div style={{ background: "var(--bm-bg2)", border: "1px solid var(--bm-border)", borderRadius: 16, padding: isMobile ? "18px" : "22px 24px" }}>
-                    <div style={{ fontSize: isMobile ? 15 : 13, fontWeight: 700, color: "var(--bm-text)", marginBottom: 20 }}>Public Profile</div>
-                    <div style={{ display: "flex", flexDirection: "column", gap: isMobile ? 18 : 16 }}>
+                    <div style={{ fontSize: isMobile ? 15 : 13, fontWeight: 700, color: "var(--bm-text)", marginBottom: 20 }}>Profile details</div>
+                    {readStatus(profileState,"your profile")}
+                    {profileState === "ready" && <fieldset disabled={saving || publicSaving} style={{border:0,padding:0,margin:0,minWidth:0,display: "flex", flexDirection: "column", gap: isMobile ? 18 : 16}}>
                       <div>
                         <FieldLabel>Profile Photo</FieldLabel>
-                        <AvatarUpload currentUrl={avatarUrl} onUpload={setAvatarUrl} />
+                        <AvatarUpload key={userId} currentUrl={avatarUrl} onUpload={value=>{if(owner.current===userId){setAvatarUrl(value);setSaved(false);}}} />
                         {/* Or paste URL */}
                         <div style={{ fontSize: 10, color: "var(--bm-text4)", marginBottom: 6 }}>or paste an image URL</div>
-                        <SettingsInput value={avatarUrl} onChange={(e) => setAvatarUrl(e.target.value)} placeholder="https://..." />
+                        <SettingsInput value={avatarUrl} onChange={(e) => {setAvatarUrl(e.target.value);setSaved(false);}} placeholder="https://..." />
                       </div>
-                      <div><FieldLabel>Full Name</FieldLabel><SettingsInput value={name} onChange={(e) => setName(e.target.value)} placeholder="Alex Johnson" /></div>
-                      <div><FieldLabel>Username</FieldLabel><SettingsInput value={username} onChange={(e) => setUsername(e.target.value)} placeholder="alexbuilds" /></div>
+                      <div><FieldLabel>Full Name</FieldLabel><SettingsInput value={name} onChange={(e) => {setName(e.target.value);setSaved(false);}} placeholder="Alex Johnson" /></div>
+                      <div><FieldLabel>Username</FieldLabel><SettingsInput value={username} onChange={(e) => {setUsername(e.target.value);setSaved(false);}} placeholder="alexbuilds" /></div>
                       <div>
                         <FieldLabel>Bio</FieldLabel>
-                        <textarea value={bio} onChange={e => setBio(e.target.value)} rows={3} placeholder="Building in public. Founder of [startup]."
+                        <textarea value={bio} onChange={e => {setBio(e.target.value);setSaved(false);}} rows={3} placeholder="Building in public. Founder of [startup]."
                           style={{ width: "100%", background: "var(--bm-bg3)", border: "1px solid var(--bm-border2)", borderRadius: 10, padding: isMobile ? "13px 14px" : "10px 14px", fontSize: isMobile ? 16 : 13, color: "var(--bm-text)", outline: "none", fontFamily: "inherit", resize: "none", boxSizing: "border-box", lineHeight: 1.55, transition: "border-color 0.15s" }}
                           onFocus={e => { e.target.style.borderColor = "var(--bm-accent-bd)"; }}
                           onBlur={e => { e.target.style.borderColor = "var(--bm-border2)"; }} />
                       </div>
-                    </div>
+                    </fieldset>}
                   </div>
+                  {profileError && <p role="alert" style={{fontSize:14,color:"var(--bm-text2)"}}>{profileError}</p>}
                   <div style={{ display: "flex", justifyContent: "flex-end", alignItems: isMobile ? "stretch" : "center", flexDirection: isMobile ? "column" : "row", gap: 14 }}>
                     <AnimatePresence>
                       {saved && (
@@ -878,7 +957,7 @@ function SettingsContent() {
                         </motion.span>
                       )}
                     </AnimatePresence>
-                    <SaveButton loading={saving} onClick={handleSave} />
+                    <SaveButton loading={saving} disabled={profileState!=="ready" || publicSaving} onClick={handleSave} />
                   </div>
                 </div>
               )}
@@ -929,13 +1008,14 @@ function SettingsContent() {
                   <div style={{ background: "var(--bm-bg2)", border: "1px solid var(--bm-border)", borderRadius: 16, padding: isMobile ? "18px" : "22px 24px" }}>
                     <div style={{ fontSize: isMobile ? 15 : 13, fontWeight: 700, color: "var(--bm-text)", marginBottom: 6 }}>AI Coach Personality</div>
                     <div style={{ fontSize: isMobile ? 13 : 12, color: "var(--bm-text3)", marginBottom: 18 }}>Choose how your AI Coach communicates with you.</div>
-                    <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
+                    {readStatus(personalityState,"your AI preference")}
+                    {personalityState==="ready" && <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
                       {([ 
                         { id: "direct" as const, label: "Direct & Honest", desc: "Straight talk. No sugarcoating. Highest clarity." },
                         { id: "supportive" as const, label: "Supportive", desc: "Encouraging tone with actionable feedback." },
                         { id: "challenger" as const, label: "Challenger", desc: "Pushes your thinking hard. High intensity." },
                       ] satisfies { id: "direct" | "supportive" | "challenger"; label: string; desc: string }[]).map(opt => (
-                        <button key={opt.id} aria-pressed={aiPersonality === opt.id} onClick={() => setAiPersonality(opt.id)}
+                        <button key={opt.id} aria-pressed={aiPersonality === opt.id} disabled={personalitySaving} onClick={() => {setAiPersonality(opt.id);setPersonalitySaved(false);}}
                           style={{ padding: isMobile ? "15px" : "13px 16px", borderRadius: 12, border: `1px solid ${aiPersonality === opt.id ? "var(--bm-accent-bd)" : "var(--bm-border)"}`, background: aiPersonality === opt.id ? "var(--bm-accent-dim)" : "var(--bm-bg3)", cursor: "pointer", fontFamily: "inherit", textAlign: "left", transition: "all 0.15s" }}>
                           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                             <div>
@@ -946,7 +1026,7 @@ function SettingsContent() {
                           </div>
                         </button>
                       ))}
-                    </div>
+                    </div>}
                   </div>
                   {/* D4 FIX: Allow founders to clear stored AI insights (privacy + accuracy) */}
                   <div style={{ background: "var(--bm-bg2)", border: "1px solid var(--bm-border)", borderRadius: 16, padding: isMobile ? "18px" : "22px 24px" }}>
@@ -981,8 +1061,10 @@ function SettingsContent() {
                     )}
                   </div>
 
+                  {personalityError && <p role="alert" style={{fontSize:14,color:"var(--bm-text2)"}}>{personalityError}</p>}
+                  {personalitySaved && <p role="status" style={{fontSize:14,color:"var(--bm-green)"}}>Preference saved.</p>}
                   <div style={{ display: "flex", justifyContent: "flex-end" }}>
-                    <SaveButton loading={saving} onClick={handleSave} />
+                    <SaveButton loading={personalitySaving} disabled={personalityState!=="ready"} onClick={handlePersonalitySave} />
                   </div>
                 </div>
               )}
@@ -998,14 +1080,16 @@ function SettingsContent() {
                   <div style={{ background: "var(--bm-bg2)", border: "1px solid var(--bm-border)", borderRadius: 16, padding: isMobile ? "18px" : "22px 24px" }}>
                     <div style={{ fontSize: isMobile ? 15 : 13, fontWeight: 700, color: "var(--bm-text)", marginBottom: 6 }}>Public Founder Score</div>
                     <div style={{ fontSize: isMobile ? 13 : 12, color: "var(--bm-text3)", lineHeight: 1.55, marginBottom: 20 }}>
-                      Share your Momentum Score publicly at <code style={{ background: "var(--bm-bg3)", padding: "2px 6px", borderRadius: 4, fontSize: 11 }}>buildmind.live/founder/{publicUsername || "your-username"}</code>
+                      Share your Momentum Score publicly at <code style={{ background: "var(--bm-bg3)", padding: "2px 6px", borderRadius: 4, fontSize: 11 }}>buildmind.live/founder/{profileState==="ready" ? publicUsername || "your-username" : "your-username"}</code>
                     </div>
 
+                    {readStatus(profileState,"your public profile")}
+                    {profileState==="ready" && <fieldset disabled={publicSaving || saving} style={{padding:0,border:0,margin:0,minWidth:0}}>
                     <div style={{ marginBottom: 16 }}>
                       <FieldLabel>Username</FieldLabel>
                       <SettingsInput
                         value={publicUsername}
-                        onChange={e => { setPublicUsername(e.target.value); setUsernameError(null); }}
+                        onChange={e => { setPublicUsername(e.target.value); setUsernameError(null); setPublicSaved(false); }}
                         placeholder="alexbuilds"
                       />
                       {publicUsername && (
@@ -1013,7 +1097,7 @@ function SettingsContent() {
                           Preview: <span style={{ color: "var(--bm-accent)" }}>buildmind.live/founder/{publicUsername.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "")}</span>
                         </div>
                       )}
-                      {usernameError && <div style={{ fontSize: 11, color: "var(--bm-red)", marginTop: 6 }}>{usernameError}</div>}
+                      {usernameError && <div role="alert" style={{ fontSize: 13, color: "var(--bm-red)", marginTop: 6 }}>{usernameError}</div>}
                     </div>
 
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 14, padding: "16px 0", borderTop: "1px solid var(--bm-border)" }}>
@@ -1025,9 +1109,10 @@ function SettingsContent() {
                             : "Currently gated — activate via FEATURES.publicFounderScore when ready."}
                         </div>
                       </div>
-                      <Toggle label="Show my Momentum Score publicly" checked={publicProfile} onChange={setPublicProfile} />
+                      <Toggle label="Show my Momentum Score publicly" checked={publicProfile} disabled={publicSaving || saving} onChange={value=>{setPublicProfile(value);setPublicSaved(false);}} />
                     </div>
 
+                    </fieldset>}
                     {!FEATURES.publicFounderScore && (
                       <div style={{ marginTop: 12, padding: "10px 14px", background: "rgba(232,160,32,0.06)", border: "1px solid rgba(232,160,32,0.18)", borderRadius: 8, fontSize: 12, color: "var(--bm-amber)" }}>
                         🔒 Public profiles are currently in private beta. Your settings will go live when this feature activates.
@@ -1044,7 +1129,7 @@ function SettingsContent() {
                         </motion.span>
                       )}
                     </AnimatePresence>
-                    <SaveButton loading={publicSaving} onClick={handlePublicSave} />
+                    <SaveButton loading={publicSaving} disabled={profileState!=="ready" || saving} onClick={handlePublicSave} />
                   </div>
                 </div>
               )}
