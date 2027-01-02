@@ -75,9 +75,13 @@ async function check(label, width, height, theme, device) {
       await disclosure.press("Enter");
       assert.equal(await contextDetails.getAttribute('open'),null);
       // The native brief opens the original detail content without moving the task.
-      const brief = width < 950
+      const initialBrief = width < 950
         ? page.getByRole('button',{name:/Founder brief.*View/}).first()
         : page.getByRole('button',{name:'See details',exact:true});
+      const briefId=await initialBrief.getAttribute('aria-controls');
+      assert.ok(briefId);
+      // Identify the same visible toggle after its View/Hide accessible name changes.
+      const brief=page.locator('button[aria-controls='+JSON.stringify(briefId)+']:visible');
       assert.ok(await hit(brief),'Founder brief must be an accessible touch target');
       await brief.press('Enter');
       assert.equal(await brief.getAttribute('aria-expanded'),'true');
