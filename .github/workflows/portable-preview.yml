@@ -103,3 +103,5 @@ jobs:
           # standalone server (not next start), with no network access.
           ( cat scripts/assert-buildhop-production-headers.mjs; printf '\nawait assertBuildHopPreview(process.env.NEXT_PUBLIC_APP_URL);\n' ) | docker exec -i bm-preview node --input-type=module
           test "$(docker inspect --format '{{.State.Running}} {{.State.OOMKilled}}' bm-preview)" = "true false"
+
+# Qualification-only trigger for the integrated product integrity candidate.
