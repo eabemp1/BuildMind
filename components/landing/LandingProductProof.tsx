@@ -57,6 +57,13 @@ function ScreenMotion({ scene, children, note, companion, className = "" }: { sc
       // The two physical hero devices move apart in depth as the reader scrolls.
       // Keep the phone within its reserved scene space and never cover the task.
       const drift = Math.max(0, Math.min(1, window.scrollY / (mobile ? 500 : 550)));
+      if (scene === "today") {
+        put(layer, "--product-y", -drift * (mobile ? 62 : 94), "px");
+        put(layer, "--product-pitch", drift * -5, "deg");
+        put(layer, "--product-depth", drift * 4, "deg");
+        put(layer, "--product-opacity", 1 - drift * .08);
+        put(layer, "--product-scale", 1 - drift * .035);
+      }
       put(phone, "--hero-phone-y", drift * (mobile ? 20 : 36), "px");
       put(phone, "--hero-phone-turn", drift * -5, "deg");
       put(evidence, "--note-x", amount * sign * (mobile ? 7 : scene === "reflect" ? 31 : 24), "px");

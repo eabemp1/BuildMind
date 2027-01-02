@@ -574,8 +574,8 @@ function LandingAestheticLayer() {
       .bm-hero-section { position: relative; isolation:isolate; overflow: clip; }
       .bm-hero-section::before { content:""; position:absolute; inset:0; z-index:-1; pointer-events:none;
         background: radial-gradient(ellipse at 74% 61%,var(--landing-stage-light),transparent 49%), linear-gradient(126deg,transparent 31%,var(--landing-stage-beam) 47%,transparent 58%); }
-      .bm-hero-window { position:relative; min-width:0; width:100%; max-width:1220px; margin-inline:auto; padding: 36px 0 18px; }
-      .bm-editorial-copy { display:grid; min-width:0; gap:15px; }
+      .bm-hero-window { position:relative; min-width:0; width:100%; max-width:1220px; margin-inline:auto; padding: 36px 0 18px; overflow:visible !important; border:0 !important; border-radius:0 !important; background:transparent !important; box-shadow:none !important; backdrop-filter:none !important; }
+      .bm-editorial-copy { position:relative; z-index:4; display:grid; min-width:0; gap:15px; }
       .bm-editorial-kicker { font-size:11px; letter-spacing:.13em; font-weight:700; color:var(--bm-accent-text); text-transform:uppercase; margin:0 0 4px; }
       .bm-editorial-title { color:var(--bm-text); font-weight:800; letter-spacing:-.06em; font-size:clamp(2.7rem,9vw,3.55rem); line-height:1.02; margin:0; }
       .bm-editorial-title em { display:block; color:var(--bm-accent-text); font-weight:500; font-family:Georgia,"Times New Roman",serif; font-style:italic; letter-spacing:-.06em; }
@@ -608,7 +608,7 @@ function LandingAestheticLayer() {
       .bm-hero-proof .bm-ui-next .bm-ui-kicker { margin-bottom:5px; }
       .bm-hero-proof .bm-ui-next p:last-child { color:var(--bm-text); font-weight:600; }
       .bm-hero-proof .bm-native-laptop-base { width:104%; margin-left:-2%; height:9px; background:linear-gradient(to bottom,color-mix(in srgb,var(--bm-text) 27%,var(--bm-bg3)),var(--bm-bg3) 25%, color-mix(in srgb,var(--bm-text) 17%,var(--bm-bg3))); }
-      .bm-hero-phone { min-width:0; width:min(66%,235px); justify-self:end; position:relative; z-index:2; margin-top:0; margin-right:8px; margin-bottom:18px; }
+      .bm-hero-phone { min-width:0; width:min(66%,235px); justify-self:end; position:relative; z-index:2; margin-top:0; margin-right:24px; margin-bottom:18px; }
       .bm-hero-phone .bm-native-device-reflect { transform:perspective(1000px) rotateY(-5deg) rotateZ(5deg); }
       .bm-hero-phone .bm-native-shell { padding:5px; border-radius:28px; }
       .bm-hero-phone .bm-native-chrome { border-radius:22px 22px 0 0; padding:18px 10px 9px; position:relative; }
@@ -637,7 +637,7 @@ function LandingAestheticLayer() {
         .bm-hero-proof [data-story-kind="today"] { grid-template-columns:minmax(0,1fr) minmax(180px,27%); align-items:center; gap:0; padding:15px 0 44px; }
         .bm-hero-proof [data-story-kind="today"] .bm-story-viewport { padding:12px 16px 24px 10px; }
         .bm-hero-proof .bm-native-device-today { transform:perspective(1600px) rotateY(-11deg) rotateX(3deg) rotateZ(-2.5deg); }
-        .bm-hero-phone { width:min(100%,245px); margin-top:60px; margin-left:-8px; margin-right:8px; margin-bottom:-24px; justify-self:end; align-self:end; }
+        .bm-hero-phone { width:min(100%,245px); margin-top:60px; margin-left:-8px; margin-right:28px; margin-bottom:-24px; justify-self:end; align-self:end; }
         .bm-hero-phone .bm-native-device-reflect { transform:perspective(1000px) rotateY(-8deg) rotateZ(6deg); }
         .bm-hero-phone .bm-native-shell { padding:6px; }
         .bm-hero-phone .bm-native-body { padding:16px 14px 22px; }
@@ -666,7 +666,7 @@ function LandingAestheticLayer() {
         .bm-hero-proof .bm-native-laptop-base { height:13px; }
         .bm-hero-phone .bm-native-shell { padding:6px; border-radius:29px; }
         .bm-hero-phone .bm-native-body { padding:14px 15px 22px; }
-        .bm-hero-phone { margin-right:13px; margin-top:115px; width:min(100%,245px); }
+        .bm-hero-phone { margin-right:34px; margin-top:115px; width:min(100%,245px); }
         .bm-hero-proof { margin-top:45px; }
       }
       @media(max-width:359px) {
