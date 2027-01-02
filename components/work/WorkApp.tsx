@@ -262,7 +262,7 @@ export default function WorkApp({ missionPreview = false, outcomePilotEnabled = 
     </button>
   );
   return (
-    <div style={{ maxWidth: 720, gridTemplateColumns: "minmax(0,1fr)", margin: "0 auto", padding: home ? "20px 2px 72px" : "24px 16px 72px", display: "grid", gap: 24 }}>
+    <div style={{ maxWidth: home && tab === "missions" ? 1240 : 720, gridTemplateColumns: "minmax(0,1fr)", margin: "0 auto", padding: home ? "20px 2px 72px" : "24px 16px 72px", display: "grid", gap: 24 }}>
       <style>{WORK_CSS}</style>
       {home && (
         <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
