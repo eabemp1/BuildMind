@@ -29,8 +29,11 @@ it("renders all landing sections without hidden entry animations or duplicated l
   expect(timeline.textContent).toContain("Do they actually miss bookings?");
   expect(timeline.querySelector("img")).toBeNull();
   expect([...doc.querySelectorAll("[data-landing-device]")].map(el=>el.getAttribute("data-landing-device"))).toEqual(["today","work"]);
-  expect(doc.querySelector("[data-landing-device] h2")).toBeNull();
-  expect(doc.querySelector('#work img[src="/demo/product/work.png"]')).toBeTruthy();
+  expect(doc.querySelector('[data-native-product="today"] h2')?.textContent).toContain("Interview three independent café owners.");
+  expect(doc.querySelector('#work [data-native-product="work"]')).toBeTruthy();
+  expect(doc.querySelector('#work [data-story-note]')?.textContent).toContain("Ask about the last booking.");
+  expect(doc.querySelector('#work [data-native-product] button, #work [data-native-product] input')).toBeNull();
+  expect(doc.querySelector('#work img')).toBeNull();
   expect(doc.querySelector("#work")?.textContent).toContain("Sample questions, not a newly generated result.");
   expect(doc.body.textContent).toContain("Feedback from friends and family");
   expect(doc.body.textContent).toContain("not independent traction or verified business results");

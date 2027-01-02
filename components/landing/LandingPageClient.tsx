@@ -71,18 +71,21 @@ function DayTimeline() {
           ))}
         </ol>
         <div id="landing-timeline-detail" aria-live="polite" className="mt-5 min-w-0 sm:mt-7">
+          <div key={active} data-journey-label={hasChanged ? "true" : undefined}>
           <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--bm-accent-text)]">Illustrative journey · {selected.label}</p>
           <h3 className="mb-2 text-2xl font-semibold leading-snug tracking-tight text-[var(--bm-text)] sm:text-3xl">{selected.title}</h3>
           <p className="mb-2 text-[15px] leading-relaxed text-[var(--bm-text)]">{selected.short}</p>
           <p className="mb-3 text-sm leading-relaxed text-[var(--bm-text2)]">{selected.detail}</p>
           <p className="m-0 text-xs font-medium leading-relaxed text-[var(--bm-text2)]">{selected.note}</p>
           <p className="mt-2 text-xs leading-relaxed text-[var(--bm-text2)]">Sample scenario only. No live model, real customer or recorded outcome in this example.</p>
+          </div>
         </div>
       </div>
-      <figure className="m-0 min-w-0 rounded-[28px] bg-[var(--bm-bg2)] px-3 py-5 sm:p-8" style={{background:"radial-gradient(ellipse at 50% 80%, var(--bm-accent-dim), var(--bm-bg2) 75%)"}}>
+      <figure className="bm-story-figure m-0 min-w-0 px-3 py-5 sm:p-6">
         <div key={active} data-journey-scene={selected.label.toLowerCase()} data-scene-transition={hasChanged ? "true" : undefined}>
         {active === 0 ? (
-          <div className="mx-auto max-w-sm px-3 py-5 sm:py-10">
+          <div className="bm-context-sheet">
+            <div className="bm-context-route"><span aria-hidden="true">01</span><span>Context → a focused decision</span></div>
             <p className="mb-2 text-xs font-semibold uppercase tracking-widest text-[var(--bm-accent-text)]">Example startup context</p>
             <p className="mb-5 text-2xl font-semibold text-[var(--bm-text)]">Café booking tool</p>
             <dl className="m-0 grid gap-4 text-base">
@@ -93,23 +96,25 @@ function DayTimeline() {
           </div>
         ) : active === 1 ? (
           <div key="action">
-            <ProductScreen scene="work" eager />
+            <ProductScreen scene="work" variant="journey" />
             <ScreenPreviewButton scene="work" />
           </div>
         ) : active === 2 ? (
           <div key="reflect">
-            <ProductScreen scene="reflect" eager />
+            <ProductScreen scene="reflect" variant="journey" />
             <ScreenPreviewButton scene="reflect" />
           </div>
         ) : (
-          <div className="mx-auto max-w-sm px-3 py-5 sm:py-10">
+          <div className="bm-context-sheet bm-adapt-sheet">
+            <div className="bm-context-route"><span aria-hidden="true">04</span><span>Reported observation → next test</span></div>
+            <p className="bm-adapt-evidence"><span aria-hidden="true">↳</span> An owner kept a paper booking log.</p>
             <p className="mb-2 text-xs font-semibold uppercase tracking-widest text-[var(--bm-accent-text)]">Example adapted task</p>
             <p className="mb-3 text-2xl font-semibold text-[var(--bm-text)]">Observe how the booking log is used.</p>
             <p className="text-base leading-relaxed text-[var(--bm-text2)]">One reported observation changed the next question. This is a suggested test, not proof of demand.</p>
           </div>
         )}
         </div>
-        <figcaption className="mt-3 text-center text-sm leading-relaxed text-[var(--bm-text2)]">{active === 1 ? "Work · Actual screen detail on small screens, fictional project" : active === 2 ? "Reflect · Actual screen, fictional project" : "Illustrative scenario · not a live result"}</figcaption>
+        <figcaption className="mt-3 text-center text-sm leading-relaxed text-[var(--bm-text2)]">{active === 1 ? "Illustrative Work flow · actual screen available" : active === 2 ? "Reflect illustration · fictional project, actual screen available" : "Illustrative scenario · not a live result"}</figcaption>
       </figure>
     </div>
   );
@@ -271,19 +276,10 @@ function WorkSection() {
   return (
     <section id="work" aria-labelledby="landing-work-title" className="relative z-[1] bg-[var(--bm-bg)] px-5 py-10 sm:px-8 sm:py-16">
       <div className="mx-auto grid max-w-[1160px] min-w-0 items-center gap-7 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,0.75fr)] lg:gap-12">
-        <figure className="m-0 min-w-0 rounded-[28px] bg-[var(--bm-bg2)] px-3 py-4 sm:p-8">
+        <figure className="bm-story-figure m-0 min-w-0 px-3 py-4 sm:p-6">
           <ProductScreen scene="work" />
           <ScreenPreviewButton scene="work" />
-          <div className="mx-auto mt-2 w-full px-3 py-3 sm:w-[85%] sm:p-5">
-            <p className="mb-2 text-[10px] font-semibold uppercase tracking-widest text-[var(--bm-accent-text)]">Sample interview kit</p>
-            <p className="mb-2 text-base font-semibold tracking-tight text-[var(--bm-text)] sm:text-lg">Ask about the last booking.</p>
-            <ol className="m-0 list-decimal space-y-1 pl-5 text-sm leading-relaxed text-[var(--bm-text2)]">
-              <li>How did you handle your last reservation?</li>
-              <li>Where did you record it, and who checked it?</li>
-              <li>What happened the last time a booking was missed?</li>
-            </ol>
-          </div>
-          <figcaption className="mt-3 text-center text-xs leading-relaxed text-[var(--bm-text2)]">Actual Work screen (detail on small screens). Sample questions, not a newly generated result.</figcaption>
+          <figcaption className="mt-3 text-center text-xs leading-relaxed text-[var(--bm-text2)]">Illustrative Work setup. Sample questions, not a newly generated result.</figcaption>
         </figure>
         <div className="row-start-1 lg:col-start-2">
           <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--bm-accent-text)]">Work</p>
@@ -718,78 +714,176 @@ function LandingAestheticLayer() {
         }
       }
 
+      /* Native product storytelling: one coherent scene in the page palette,
+         not a white cropped screenshot pasted onto a dark landing. */
+      .bm-hero-proof {
+        border-radius: 28px;
+        background-color: color-mix(in srgb, var(--bm-bg2) 88%, var(--bm-bg));
+        background-image: radial-gradient(ellipse at 75% 45%, var(--bm-accent-dim), transparent 69%);
+      }
+      .bm-story-figure {
+        border-radius: 28px;
+        background: radial-gradient(ellipse at 50% 48%, var(--bm-accent-dim), transparent 72%);
+      }
+      .bm-story-scene { position: relative; min-width: 0; isolation: isolate; }
+      .bm-story-viewport {
+        position: relative; min-width: 0; display: grid; align-items: center;
+        padding: 30px 10px 19px; isolation: isolate; overflow: visible;
+      }
+      .bm-story-aura {
+        position: absolute; inset: 3% 0 0; border-radius: 50%; pointer-events: none;
+        z-index: -1; background: radial-gradient(ellipse at 50% 59%, var(--bm-accent-dim), transparent 67%);
+      }
+      .bm-story-viewport > [data-product-layer] { position: relative; min-width: 0; z-index: 1; transform-origin: center; }
+      .bm-decision-orbit { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+      .bm-orbit-ring {
+        position: absolute; right: 4%; top: 6%; width: 92%; height: 76%;
+        border: 1px solid color-mix(in srgb, var(--bm-accent) 28%, transparent);
+        border-radius: 50%; transform: rotate(-14deg); opacity: .7;
+      }
+      .bm-orbit-signal {
+        position: absolute; top: 1px; right: 4px; width: 38px; height: 38px;
+        display: grid; place-items: center; border-radius: 50%;
+        color: var(--bm-accent-text); border: 1px solid color-mix(in srgb, var(--bm-accent) 54%, transparent);
+        background: var(--bm-bg2); box-shadow: 0 0 28px var(--bm-accent-dim);
+      }
+      .bm-orbit-signal svg { width: 32px; height: 32px; }
+      .bm-story-trail {
+        position: absolute; pointer-events: none; inset: 15% 4% 4%; z-index: -1;
+        display: flex; justify-content: center; align-items: flex-end; gap: 12px;
+      }
+      .bm-story-trail span { width: 75%; height: 1px; display: block; position: absolute; border-radius: 100%; background: linear-gradient(90deg, transparent, color-mix(in srgb,var(--bm-accent) 50%,transparent), transparent); }
+      .bm-story-trail span:nth-child(1) { bottom: 4%; }
+      .bm-story-trail span:nth-child(2) { bottom: 9%; width: 60%; opacity: .6; }
+      .bm-story-trail span:nth-child(3) { bottom: 14%; width: 45%; opacity: .35; }
+      .bm-native-device { position: relative; min-width: 0; margin-inline: auto; transform-origin: center; }
+      .bm-native-device-today { width: 100%; transform: perspective(1200px) rotateY(-3deg) rotateZ(-1deg); }
+      .bm-native-device-work { width: 100%; transform: perspective(1200px) rotateY(3deg) rotateZ(1deg); }
+      .bm-native-device-reflect { max-width: 340px; width: 100%; transform: perspective(1000px) rotateY(-3deg) rotateZ(-1.5deg); }
+      .bm-native-shell {
+        padding: 5px; border-radius: 19px; overflow: hidden;
+        border: 1px solid color-mix(in srgb,var(--bm-text) 15%,transparent);
+        background: linear-gradient(145deg,color-mix(in srgb,var(--bm-bg3) 90%,var(--bm-text)),var(--bm-bg2) 33%,var(--bm-bg) 100%);
+        box-shadow: inset 0 1px 0 color-mix(in srgb,var(--bm-text) 11%,transparent), 0 22px 52px -25px color-mix(in srgb,var(--bm-text) 35%,transparent);
+        color: var(--bm-text);
+      }
+      .bm-native-device-reflect .bm-native-shell { border-radius: 30px; padding: 7px; }
+      .bm-native-chrome {
+        display: flex; align-items: center; gap: 8px; justify-content: space-between;
+        padding: 12px 11px; border-radius: 13px 13px 0 0; min-width: 0;
+        background: var(--bm-bg2); color: var(--bm-text2);
+        box-shadow: inset 0 -1px 0 color-mix(in srgb,var(--bm-text) 9%,transparent);
+      }
+      .bm-native-device-reflect .bm-native-chrome { border-radius: 22px 22px 0 0; }
+      .bm-native-mark { display: flex; gap: 3px; flex: 0 0 auto; align-items: center; }
+      .bm-native-mark span { display: block; width: 4px; height: 4px; border-radius: 1px; transform: rotate(45deg); background: var(--bm-accent); }
+      .bm-native-mark span:nth-child(2) { height: 7px; width: 7px; }
+      .bm-native-brand { flex: 1; min-width: 0; font-size: 12px; font-weight: 700; line-height: 1.3; }
+      .bm-native-brand span { opacity: .5; }
+      .bm-native-sample { flex: none; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--bm-text2); }
+      .bm-native-body {
+        background-color: var(--bm-bg2); min-width: 0; padding: 16px; border-radius: 0 0 13px 13px;
+        color: var(--bm-text); font-size: 14px; line-height: 1.5;
+      }
+      .bm-native-device-reflect .bm-native-body { border-radius: 0 0 22px 22px; }
+      .bm-ui-kicker {
+        margin: 0 0 8px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px;
+        font-size: 10px; font-weight: 700; line-height: 1.45; text-transform: uppercase; letter-spacing: .09em; color: var(--bm-accent-text);
+      }
+      .bm-ui-kicker span { color: var(--bm-text2); letter-spacing: .03em; }
+      .bm-ui-title { margin: 0 0 7px; font-size: 20px; font-weight: 750; line-height: 1.24; letter-spacing: -.03em; color: var(--bm-text); overflow-wrap: anywhere; }
+      .bm-ui-today-title { font-size: clamp(20px, 2.4vw, 28px); }
+      .bm-ui-subtitle { margin: 0; font-size: 14px; line-height: 1.46; color: var(--bm-text); }
+      .bm-ui-next {
+        display: grid; grid-template-columns: auto minmax(0,1fr); gap: 10px; align-items: start; margin-top: 18px; padding: 13px;
+        border-radius: 10px; background: color-mix(in srgb,var(--bm-accent-dim) 58%,var(--bm-bg));
+      }
+      .bm-ui-next-icon { color: var(--bm-accent-text); font-size: 19px; line-height: 1.2; }
+      .bm-ui-next p { margin: 0; }
+      .bm-ui-next .bm-ui-kicker { margin-bottom: 3px; }
+      .bm-ui-meta { display: flex; flex-wrap: wrap; gap: 5px 14px; margin-top: 13px; font-size: 11px; color: var(--bm-text2); }
+      .bm-ui-meta span span { color: var(--bm-accent-text); }
+      .bm-ui-fields { display: grid; gap: 11px; margin: 14px 0 12px; }
+      .bm-ui-fields dt { font-size: 12px; font-weight: 600; color: var(--bm-text2); }
+      .bm-ui-fields dd { margin: 5px 0 0; padding: 9px 10px; background: var(--bm-bg); border-radius: 8px; font-size: 14px; font-weight: 500; }
+      .bm-ui-receipt { font-size: 12px; font-weight: 600; color: var(--bm-accent-text); margin: 12px 0 0; }
+      .bm-ui-outcomes { display: grid; gap: 7px; margin-top: 14px; }
+      .bm-ui-outcomes > div { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 8px 10px; background: var(--bm-bg); border-radius: 8px; font-size: 13px; font-weight: 500; }
+      .bm-ui-outcomes > div > span { flex: none; color: var(--bm-text2); width: 14px; text-align: center; }
+      .bm-ui-outcomes > .bm-ui-outcome-selected { background: var(--bm-accent-dim); color: var(--bm-accent-text); font-weight: 700; }
+      .bm-ui-outcome-selected small { font-size: 9px; margin-left: auto; font-weight: 600; color: var(--bm-accent-text); }
+      .bm-native-laptop-base { width: 102%; margin: -1px 0 0 -1%; height: 8px; border-radius: 1px 1px 50% 50%; background: linear-gradient(to bottom,color-mix(in srgb,var(--bm-text) 24%,var(--bm-bg3)),var(--bm-bg3)); position: relative; box-shadow: 0 5px 12px -4px color-mix(in srgb,var(--bm-text) 15%,transparent); }
+      .bm-native-laptop-base span { position: absolute; width: 18%; height: 2px; top: 0; left: 41%; border-radius: 0 0 6px 6px; background: color-mix(in srgb,var(--bm-text) 20%,transparent); }
+      .bm-story-note {
+        position: relative; z-index: 3; width: min(92%, 345px); margin: -3px 13px 6px auto; padding: 15px;
+        border-radius: 12px; background: var(--bm-bg2); color: var(--bm-text);
+        box-shadow: inset 0 1px 0 color-mix(in srgb,var(--bm-text) 10%,transparent), 0 12px 30px -23px color-mix(in srgb,var(--bm-text) 42%,transparent);
+        min-width: 0;
+      }
+      [data-story-kind="reflect"] .bm-story-note { margin-left: 13px; margin-right: auto; }
+      .bm-note-rail { display: flex; align-items: center; gap: 6px; font-size: 10px; font-weight: 700; color: var(--bm-accent-text); text-transform: uppercase; letter-spacing: .08em; }
+      .bm-note-rail > span:first-child { width: 19px; height: 1px; background: var(--bm-accent); position: relative; flex: none; }
+      .bm-note-rail > span:first-child::before { content: ""; position: absolute; left: 0; top:-2px; width: 5px; height: 5px; border-radius: 50%; background: var(--bm-accent); }
+      .bm-note-title { font-size: 16px; font-weight: 700; line-height: 1.32; margin: 7px 0 5px; letter-spacing: -.015em; }
+      .bm-note-detail { font-size: 13px; line-height: 1.5; color: var(--bm-text2); }
+      .bm-note-detail p { margin: 0; }
+      .bm-note-list { margin: 0; padding-left: 18px; }
+      .bm-note-list li+li { margin-top: 4px; }
+      .bm-context-sheet {
+        max-width: 400px; margin: 12px auto; padding: 22px;
+        background: var(--bm-bg2); border-radius: 16px;
+        box-shadow: inset 0 1px 0 color-mix(in srgb,var(--bm-text) 11%,transparent), 0 20px 45px -32px color-mix(in srgb,var(--bm-text) 30%,transparent);
+      }
+      .bm-context-route { display: flex; align-items: center; gap: 9px; margin-bottom: 21px; font-size: 12px; font-weight: 600; color: var(--bm-text2); }
+      .bm-context-route span:first-child { flex: none; width: 28px; height: 28px; display: grid; place-items: center; background: var(--bm-accent-dim); border-radius: 50%; color: var(--bm-accent-text); font-weight: 700; }
+      .bm-adapt-evidence { margin: 0 0 16px; padding: 10px 12px; background: var(--bm-bg); border-radius: 8px; font-size: 13px; color: var(--bm-text2); }
+      .bm-adapt-evidence span { color: var(--bm-accent-text); }
+      @media (min-width: 640px) {
+        .bm-story-viewport { padding: 47px 25px 28px; }
+        .bm-native-body { padding: 23px 24px; }
+        .bm-native-chrome { padding: 14px 19px; }
+        .bm-native-device-today { transform: perspective(1200px) rotateY(-7deg) rotateZ(-2deg); }
+        .bm-native-device-work { transform: perspective(1200px) rotateY(6deg) rotateX(2deg) rotateZ(1deg); }
+        .bm-native-device-reflect { max-width: 326px; }
+        .bm-native-laptop-base { height: 10px; }
+        .bm-orbit-signal { width: 49px; height: 49px; top: 3px; right: 11px; }
+        .bm-orbit-signal svg { width: 41px; height: 41px; }
+        .bm-ui-title { font-size: 24px; }
+        .bm-ui-today-title { font-size: clamp(24px, 2.4vw, 32px); }
+        .bm-ui-fields dd { font-size: 15px; }
+        .bm-story-note { width: min(88%, 390px); margin: -12px 20px 12px auto; padding: 17px 20px; }
+        [data-story-kind="reflect"] .bm-story-note { margin: -8px auto 12px 16px; }
+      }
+
       @media (prefers-reduced-motion: reduce) {
-        [data-product-layer], [data-journey-scene] {
-          transform: none !important;
-          opacity: 1 !important;
-          animation: none !important;
+        [data-product-layer], [data-story-orbit], [data-story-note], [data-journey-scene], [data-journey-label] {
+          transform: none !important; opacity: 1 !important; animation: none !important;
         }
       }
-      /* The device travels with scroll position; the copy and controls stay
-         anchored. Stable measuring wrapper, compositor-friendly layer only. */
       @media (prefers-reduced-motion: no-preference) {
-        [data-product-motion] {
-          display: grid;
-          align-items: center;
-          min-height: clamp(380px, 64svh, 510px);
-          padding-block: 25px;
-          overflow: hidden;
-          overflow: clip;
-          isolation: isolate;
+        .bm-story-viewport { overflow: hidden; overflow: clip; min-height: clamp(310px, 49svh, 410px); }
+        [data-story-kind="today"] .bm-story-viewport { min-height: 0; overflow: visible; }
+        [data-product-motion][data-motion-active="true"] [data-product-layer] {
+          transform: translate3d(var(--product-x,0px),var(--product-y,0px),0) perspective(880px) rotateX(var(--product-pitch,0deg)) rotateY(var(--product-depth,0deg)) rotateZ(var(--product-tilt,0deg)) scale(var(--product-scale,1));
+          opacity: var(--product-opacity,1);
         }
-        [data-product-motion]::before {
-          content: "";
-          position: absolute;
-          inset: 10% 0;
-          pointer-events: none;
-          background: radial-gradient(ellipse at 50% 52%, var(--bm-accent-dim) 0%, transparent 64%);
-          z-index: -1;
+        [data-product-motion][data-motion-active="true"] [data-story-orbit] {
+          transform: translateY(var(--story-orbit-shift,0px)) rotate(var(--story-turn,0deg));
         }
-        .bm-hero-window [data-product-motion] {
-          min-height: 0;
-          padding-block: 20px;
-          overflow: visible;
+        [data-product-motion][data-motion-active="true"] [data-story-note] {
+          transform: translate3d(var(--note-x,0px),var(--note-y,0px),0);
+          opacity: var(--note-opacity,1);
         }
-        .bm-hero-window [data-product-motion]::before { content: none; }
-        [data-product-motion][data-motion-active="true"] > [data-product-layer] {
-          transform: translate3d(var(--product-x, 0px), var(--product-y, 0px), 0) perspective(850px) rotateY(var(--product-depth, 0deg)) rotateZ(var(--product-tilt, 0deg)) scale(var(--product-scale, 1));
-          opacity: var(--product-opacity, 1);
-        }
-        [data-journey-scene][data-scene-transition="true"] {
-          animation: bm-journey-swap 620ms cubic-bezier(.2,.8,.2,1) both;
-          transform-origin: center;
-        }
-        @keyframes bm-journey-swap {
-          from { opacity: .68; transform: translateX(24px) perspective(900px) rotateY(12deg) scale(.94); }
-          to { opacity: 1; transform: translateX(0) perspective(900px) rotateY(0) scale(1); }
-        }
+        [data-journey-scene][data-scene-transition="true"] { animation: bm-journey-swap 550ms cubic-bezier(.2,.8,.2,1) both; }
+        [data-journey-label="true"] { animation: bm-label-arrive 420ms cubic-bezier(.2,.8,.2,1) both; }
+        @keyframes bm-journey-swap { from { opacity: .72; transform: translateY(17px) scale(.97); } to { opacity: 1; transform: translateY(0) scale(1); } }
+        @keyframes bm-label-arrive { from { opacity: .72; transform: translateX(-10px); } to { opacity: 1; transform: translateX(0); } }
       }
       @media (min-width: 640px) and (prefers-reduced-motion: no-preference) {
-        [data-product-motion] { min-height: clamp(460px, 70svh, 630px); padding-block: 40px; }
-        .bm-hero-window [data-product-motion] { min-height: 0; padding-block: 30px; }
-        @keyframes bm-journey-swap {
-          from { opacity: .68; transform: translateX(56px) perspective(900px) rotateY(18deg) scale(.92); }
-          to { opacity: 1; transform: translateX(0) perspective(900px) rotateY(0) scale(1); }
-        }
+        .bm-story-viewport { min-height: clamp(360px, 54svh, 480px); }
+        [data-story-kind="today"] .bm-story-viewport { min-height: 0; }
       }
-      /* Mobile art direction: focus on the actual interview setup instead of
-         shrinking a 1440px capture and its mostly empty framing to tiny text.
-         The full, unmodified source remains available through Enlarge screen. */
-      .bm-work-shot { overflow: hidden; }
-      @media (max-width: 639px) {
-        .bm-work-shot {
-          position: relative;
-          aspect-ratio: 1.04;
-        }
-        .bm-work-shot > img {
-          position: absolute;
-          width: 330%;
-          max-width: none;
-          height: auto;
-          left: -83%;
-          top: -45%;
-        }
-      }
+
       /* ── Design token extensions ──────────────────────────────────────────── */
       .bm-landing-skin {
         -webkit-font-smoothing: antialiased;

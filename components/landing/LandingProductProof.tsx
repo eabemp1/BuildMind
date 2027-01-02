@@ -9,50 +9,53 @@ const DESCRIPTIONS: Record<Scene, string> = {
   reflect: "BuildMind Reflect screen asking what happened, with outcome choices and an evidence field.",
 };
 
-// Scroll-linked device motion. Keep the measuring wrapper stationary, move only
-// the photograph layer, and leave the original capture visible with no JS,
-// before hydration, and whenever reduced motion is selected.
-function ScreenMotion({ children, className = "" }: { children: ReactNode; className?: string }) {
+// A visual story, not a second app: the screen is drawn in native HTML so it
+// remains crisp, theme-aware and readable. Only the decoration and scene
+// layers move; the surrounding page and real controls remain stationary.
+function ScreenMotion({ scene, children, note, className = "" }: { scene: Scene; children: ReactNode; note?: ReactNode; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     const layer = el.querySelector<HTMLElement>("[data-product-layer]");
+    const signal = el.querySelector<HTMLElement>("[data-story-orbit]");
+    const evidence = el.querySelector<HTMLElement>("[data-story-note]");
     if (!layer) return;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
     let frame = 0;
     let listening = false;
     let observer: IntersectionObserver | null = null;
+    const put = (target: HTMLElement | null, key: string, value: number, unit = "") => target?.style.setProperty(key, `${value.toFixed(3)}${unit}`);
     const paint = () => {
       frame = 0;
       if (reduced.matches) return;
-      const rect = el.getBoundingClientRect();
-      const vh = window.innerHeight;
+      const rect = el.getBoundingClientRect(), vh = window.innerHeight;
       const distance = Math.max(-1, Math.min(1, (rect.top + rect.height / 2 - vh / 2) / Math.max(1, (vh + rect.height) / 2)));
       const mobile = window.innerWidth < 640;
-      const scene = layer.querySelector("[data-landing-device]")?.getAttribute("data-landing-device");
-      const hero = scene === "today";
-      const direction = scene === "work" ? 1 : -1;
-      const entering = distance >= 0;
-      // A deliberate, wide reading zone around the centre: the actual
-      // screenshot faces the reader, fully opaque and full-size, there.
-      // Outside that zone, reveal from almost edge-on and from an opposite
-      // corner for each scene. Exit is less dramatic than the arrival.
-      const normalized = Math.max(0, Math.min(1, (Math.abs(distance) - .10) / .65));
+      const entering = distance >= 0, sign = entering ? 1 : -1;
+      const normalized = Math.max(0, Math.min(1, (Math.abs(distance) - .12) / .63));
       const amount = normalized * normalized * (3 - 2 * normalized);
-      const sign = entering ? 1 : -1;
-      const vertical = hero ? (mobile ? 42 : 54) : entering ? (mobile ? 150 : 190) : (mobile ? 87 : 112);
-      const sideways = hero ? (mobile ? 18 : 44) : entering ? (mobile ? 108 : 205) : (mobile ? 36 : 76);
-      const yaw = hero ? (mobile ? 20 : 29) : entering ? (mobile ? 71 : 77) : (mobile ? 28 : 39);
-      const roll = hero ? 3 : entering ? (mobile ? 8 : 11) : 4;
-      const fade = hero ? .23 : entering ? .61 : .28;
-      const scaleDrop = hero ? .08 : entering ? .35 : .14;
-      layer.style.setProperty("--product-y", `${(amount * sign * vertical).toFixed(2)}px`);
-      layer.style.setProperty("--product-x", `${(amount * sign * direction * sideways).toFixed(2)}px`);
-      layer.style.setProperty("--product-depth", `${(amount * sign * direction * yaw).toFixed(2)}deg`);
-      layer.style.setProperty("--product-tilt", `${(amount * sign * direction * roll).toFixed(2)}deg`);
-      layer.style.setProperty("--product-opacity", (1 - amount * fade).toFixed(3));
-      layer.style.setProperty("--product-scale", (1 - amount * scaleDrop).toFixed(3));
+      // Today: float with a decision orbit; Work: rise out of a plane;
+      // Reflect: turn in from the left, followed by the evidence receipt.
+      // A generous central reading zone leaves every primary detail still.
+      const values = scene === "today"
+        ? {x: mobile ? -14 : -32, y: mobile ? 76 : 86, pitch: 18, yaw: -12, roll: -4, fade: .20, scale: .10}
+        : scene === "work"
+          ? {x: mobile ? 14 : 28, y: entering ? (mobile ? 140 : 180) : 80, pitch: entering ? 59 : 27, yaw: 7, roll: 2, fade: entering ? .48 : .18, scale: entering ? .30 : .10}
+          : {x: entering ? (mobile ? -93 : -173) : -35, y: entering ? 102 : 70, pitch: 4, yaw: entering ? -66 : -29, roll: -5, fade: entering ? .50 : .22, scale: entering ? .28 : .12};
+      put(layer, "--product-x", amount * sign * values.x, "px");
+      put(layer, "--product-y", amount * sign * values.y, "px");
+      put(layer, "--product-pitch", amount * sign * values.pitch, "deg");
+      put(layer, "--product-depth", amount * sign * values.yaw, "deg");
+      put(layer, "--product-tilt", amount * sign * values.roll, "deg");
+      put(layer, "--product-opacity", 1 - amount * values.fade);
+      put(layer, "--product-scale", 1 - amount * values.scale);
+      // Only the tiny decorative decision signal makes a full turn.
+      put(signal, "--story-turn", Math.max(0, Math.min(1, window.scrollY / (mobile ? 360 : 420))) * 360, "deg");
+      put(signal, "--story-orbit-shift", distance * (mobile ? 24 : 52), "px");
+      put(evidence, "--note-x", amount * sign * (mobile ? 7 : scene === "reflect" ? 31 : 24), "px");
+      put(evidence, "--note-y", amount * sign * (mobile ? 17 : scene === "reflect" ? 36 : 48), "px");
+      put(evidence, "--note-opacity", 1 - amount * .25);
       el.dataset.motionActive = "true";
     };
     const queue = () => { if (!frame) frame = window.requestAnimationFrame(paint); };
@@ -77,7 +80,9 @@ function ScreenMotion({ children, className = "" }: { children: ReactNode; class
       observer = null;
       stopListening();
       delete el.dataset.motionActive;
-      for (const key of ["--product-y", "--product-x", "--product-depth", "--product-tilt", "--product-opacity", "--product-scale"]) layer.style.removeProperty(key);
+      for (const key of ["--product-y","--product-x","--product-pitch","--product-depth","--product-tilt","--product-opacity","--product-scale"]) layer.style.removeProperty(key);
+      for (const key of ["--story-turn","--story-orbit-shift"]) signal?.style.removeProperty(key);
+      for (const key of ["--note-x","--note-y","--note-opacity"]) evidence?.style.removeProperty(key);
       if (reduced.matches) return;
       if (typeof IntersectionObserver === "undefined") { startListening(); return; }
       observer = new IntersectionObserver(entries => {
@@ -93,8 +98,28 @@ function ScreenMotion({ children, className = "" }: { children: ReactNode; class
       observer?.disconnect();
       stopListening();
     };
-  }, []);
-  return <div ref={ref} data-product-motion="" className={className}><div data-product-layer="">{children}</div></div>;
+  }, [scene]);
+  return (
+    <div ref={ref} data-product-motion="" data-story-kind={scene} className={`bm-story-scene ${className}`}>
+      <div className="bm-story-viewport">
+      <div className="bm-story-aura" aria-hidden="true" />
+      {scene === "today" ? (
+        <div className="bm-decision-orbit" aria-hidden="true">
+          <div className="bm-orbit-ring" />
+          <div data-story-orbit="" className="bm-orbit-signal">
+            <svg viewBox="0 0 42 42" fill="none" aria-hidden="true">
+              <circle cx="21" cy="21" r="16" stroke="currentColor" strokeWidth="1.2" strokeDasharray="3 4" opacity=".6" />
+              <path d="M21 8l3.6 8.4 9.2 1.2-7 6.1 2.1 9-7.9-4.7-7.9 4.7 2.1-9-7-6.1 9.2-1.2L21 8z" fill="currentColor" fillOpacity=".2" stroke="currentColor" strokeWidth="1.3" />
+              <circle cx="21" cy="21" r="4" fill="currentColor"/>
+            </svg>
+          </div>
+        </div>
+      ) : <div className="bm-story-trail" aria-hidden="true"><span/><span/><span/></div>}
+      <div data-product-layer="">{children}</div>
+      </div>
+      {note && <div data-story-note="" className="bm-story-note">{note}</div>}
+    </div>
+  );
 }
 
 /** An optional, read-only native image viewer: no fake workspace controls. */
@@ -118,8 +143,8 @@ export function ScreenPreviewButton({ scene }: { scene: Scene }) {
   return <>
     <button ref={trigger} type="button" onClick={() => { setActual(false); setOpen(true); }}
       className="mx-auto flex min-h-11 items-center justify-center gap-2 rounded-md px-3 text-sm font-semibold text-[var(--bm-accent-text)] underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
-      aria-label={`Enlarge ${scene[0].toUpperCase() + scene.slice(1)} product screen`}>
-      Enlarge screen <span aria-hidden="true">↗</span>
+      aria-label={`View actual ${scene[0].toUpperCase() + scene.slice(1)} screen`}>
+      View actual screen <span aria-hidden="true">↗</span>
     </button>
     {open && <dialog ref={dialog} aria-label={`Actual ${scene} product screen`} onCancel={e => { e.preventDefault(); setOpen(false); }}
       className="m-auto max-h-[91vh] w-[calc(100%_-_24px)] max-w-[min(1000px,95vw)] overflow-auto rounded-2xl bg-[var(--bm-bg2)] p-4 text-[var(--bm-text)] backdrop:bg-black/75 sm:p-5">
@@ -142,66 +167,96 @@ export function ScreenPreviewButton({ scene }: { scene: Scene }) {
   </>;
 }
 
-/**
- * Product photography: complete, unmodified viewport captures from an isolated
- * compiled BuildMind instance with synthetic data. The frames are decorative;
- * actual-size read-only inspection is optional; surrounding text is real HTML.
- */
-export function ProductScreen({ scene, className = "", eager = false }: { scene: "work" | "reflect"; className?: string; eager?: boolean }) {
-  const phone = scene === "reflect";
-  const alt = DESCRIPTIONS[scene];
+
+
+/** Native, read-only illustration of actual feature concepts. It is not the
+ * pixel-exact app and its visible fields never pretend to be clickable. */
+function NativeDevice({ scene, children }: { scene: Scene; children: ReactNode }) {
   return (
-    <ScreenMotion className={`relative mx-auto min-w-0 ${phone ? "max-w-[365px] px-2 py-3 sm:max-w-[320px] sm:py-4" : "w-full px-2 py-2 sm:px-7 sm:py-5"} ${className}`}>
-      <div data-landing-device={scene} className={`relative origin-center ${phone ? "[transform:perspective(1000px)_rotateY(-2deg)_rotateZ(-1deg)] sm:[transform:perspective(1000px)_rotateY(-6deg)_rotateX(2deg)_rotateZ(-4deg)]" : "[transform:perspective(1000px)_rotateY(2deg)_rotateZ(1deg)] sm:[transform:perspective(1200px)_rotateY(11deg)_rotateX(3deg)_rotateZ(4deg)]"}`}>
-      <div className={`relative overflow-hidden bg-[#14171c] shadow-[0_24px_54px_-22px_rgba(0,0,0,.5)] ${phone ? "rounded-[24px] p-[7px]" : "rounded-[12px] p-[5px] sm:rounded-[17px] sm:p-[8px]"}`}>
-        <div aria-hidden="true" className="absolute left-1/2 top-[2px] z-10 h-[3px] w-[3px] -translate-x-1/2 rounded-full bg-[#545a64]" />
-        {/* eslint-disable-next-line @next/next/no-img-element -- fixed, same-origin, unmodified screenshot; no optimizer/server work. */}
-        <div className={phone ? "" : "bm-work-shot rounded-[6px] sm:rounded-[9px]"} data-product-detail={phone ? undefined : "work"}>
-          <img src={`/demo/product/${scene}.png`} alt={alt} width={phone ? 390 : 1440} height={phone ? 844 : 900} loading={eager ? "eager" : "lazy"} decoding={eager ? "sync" : "async"} className={`block h-auto w-full ${phone ? "rounded-[17px]" : ""}`} />
+    <div data-landing-device={scene} data-native-product={scene} className={`bm-native-device bm-native-device-${scene}`}>
+      <div className="bm-native-shell">
+        <div className="bm-native-chrome">
+          <span className="bm-native-mark" aria-hidden="true"><span/><span/><span/></span>
+          <span className="bm-native-brand">BuildMind <span aria-hidden="true">/</span> {scene === "today" ? "Today" : scene === "work" ? "Work" : "Reflect"}</span>
+          <span className="bm-native-sample">Example</span>
         </div>
+        <div className="bm-native-body">{children}</div>
       </div>
-      {!phone && <div aria-hidden="true" className="relative mx-auto hidden h-[6px] w-[106%] sm:block -translate-x-[2.8%] rounded-b-[50%] rounded-t-sm bg-gradient-to-b from-[#878d95] via-[#565b64] to-[#252a30] shadow-sm sm:h-[9px]"><div className="absolute left-1/2 top-0 h-[2px] w-1/6 -translate-x-1/2 rounded-b bg-[#252a30]" /></div>}
-      </div>
-    </ScreenMotion>
+      {scene !== "reflect" && <div className="bm-native-laptop-base" aria-hidden="true"><span/></div>}
+    </div>
   );
 }
 
-function TodayDevice() {
+function StoryNote({ label, title, children }: { label: string; title: string; children?: ReactNode }) {
+  return <>
+    <div className="bm-note-rail"><span aria-hidden="true"/> <span>{label}</span></div>
+    <p className="bm-note-title">{title}</p>
+    {children && <div className="bm-note-detail">{children}</div>}
+  </>;
+}
+
+export function ProductScreen({ scene, className = "", variant = "feature" }: { scene: "work" | "reflect"; className?: string; variant?: "feature" | "journey" }) {
+  const work = scene === "work";
   return (
-    <ScreenMotion className="relative order-2 mx-auto w-full min-w-0 max-w-[390px] px-2 py-2 sm:order-none sm:max-w-none sm:px-6 sm:py-4">
-      <div data-landing-device="today" className="relative origin-center [transform:perspective(900px)_rotateY(-2deg)_rotateZ(-1deg)] sm:[transform:perspective(1200px)_rotateY(-11deg)_rotateX(3deg)_rotateZ(-4deg)]">
-      <div className="relative overflow-hidden rounded-[24px] bg-[#14171c] p-[7px] shadow-[0_24px_54px_-22px_rgba(0,0,0,.5)] sm:rounded-[17px] sm:p-[8px]">
-        <div aria-hidden="true" className="absolute left-1/2 top-[2px] z-10 h-[3px] w-[3px] -translate-x-1/2 rounded-full bg-[#545a64]" />
-        <picture>
-          <source media="(max-width:639px)" srcSet="/demo/product/today-mobile.png" width={390} height={844} />
-          {/* eslint-disable-next-line @next/next/no-img-element -- art-directed local capture, no optimizer/server work. */}
-          <img src="/demo/product/today.png" alt="BuildMind Today screen with a sample café owner's interview recommendation, first move and focus controls." width={1440} height={900} loading="eager" decoding="async" className="block h-auto w-full rounded-[17px] sm:rounded-[9px]" />
-        </picture>
-      </div>
-      <div aria-hidden="true" className="relative mx-auto hidden h-[9px] w-[106%] -translate-x-[2.8%] rounded-b-[50%] rounded-t-sm bg-gradient-to-b from-[#878d95] via-[#565b64] to-[#252a30] shadow-sm sm:block"><div className="absolute left-1/2 top-0 h-[2px] w-1/6 -translate-x-1/2 rounded-b bg-[#252a30]" /></div>
-      </div>
+    <ScreenMotion scene={scene} className={className} note={work ? (
+      <StoryNote label="Sample interview kit" title="Ask about the last booking.">
+        {variant === "feature" ? <ol className="bm-note-list">
+          <li>How did you handle your last reservation?</li>
+          <li>Where did you record it, and who checked it?</li>
+          <li>What happened the last time a booking was missed?</li>
+        </ol> : <p>How did you handle your last reservation?</p>}
+      </StoryNote>
+    ) : (
+      <StoryNote label="Example reported observation" title="An owner kept a paper booking log.">
+        <p>A founder-reported observation, not a verified outcome.</p>
+      </StoryNote>
+    )}>
+      <NativeDevice scene={scene}>
+        {work ? <>
+          <p className="bm-ui-kicker">Customer discovery</p>
+          <p className="bm-ui-title">Start a customer interview</p>
+          <dl className="bm-ui-fields">
+            <div><dt>Who will you talk to?</dt><dd>Independent café owners</dd></div>
+            <div><dt>What do you need to learn?</dt><dd>How café owners currently manage bookings</dd></div>
+          </dl>
+          <p className="bm-ui-receipt"><span aria-hidden="true">↳</span> Prepared interview workspace</p>
+        </> : <>
+          <p className="bm-ui-kicker">Decision loop</p>
+          <p className="bm-ui-title">Close the loop</p>
+          <p className="bm-ui-subtitle">Record the evidence from today’s work.</p>
+          <div className="bm-ui-outcomes" aria-label="Illustrative outcome choices">
+            <div><span aria-hidden="true">✓</span> Nailed it</div>
+            <div><span aria-hidden="true">◐</span> Partly done</div>
+            <div><span aria-hidden="true">×</span> Got blocked</div>
+            <div className="bm-ui-outcome-selected"><span aria-hidden="true">✦</span> Learned something <small>Example</small></div>
+          </div>
+          <p className="bm-ui-receipt"><span aria-hidden="true">↳</span> What did you actually try?</p>
+        </>}
+      </NativeDevice>
     </ScreenMotion>
   );
 }
 
 export default function LandingProductProof() {
   return (
-    <figure aria-labelledby="landing-proof-title" className="m-0 min-w-0 rounded-[24px] bg-[var(--bm-bg2)] px-3 pb-3 pt-3 sm:rounded-[32px] sm:px-7 sm:pb-5 sm:pt-7" style={{
-      background: "color-mix(in srgb, var(--bm-bg2) 88%, var(--bm-bg3))",
-      boxShadow: "inset 0 1px 0 color-mix(in srgb, var(--bm-text) 7%, transparent)",
-    }}>
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-1 px-1 sm:mb-4">
+    <figure aria-labelledby="landing-proof-title" className="bm-hero-proof m-0 min-w-0 px-3 pb-3 pt-3 sm:px-5 sm:pb-5 sm:pt-5">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-1 px-1 sm:mb-4">
         <p className="m-0 flex items-center gap-2 text-xs font-semibold text-[var(--bm-text)]"><span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--bm-accent)]" /> TODAY</p>
-        <span className="text-[10px] font-medium uppercase tracking-wide text-[var(--bm-text2)]">Illustrative sample</span>
+        <span className="text-[11px] font-medium uppercase tracking-wide text-[var(--bm-text2)]">Illustrative sample</span>
       </div>
-      <div className="grid min-w-0 items-center gap-3 sm:block">
-      <TodayDevice />
-      <div className="order-1 px-1 sm:mt-5">
-        <h2 id="landing-proof-title" className="m-0 text-lg font-semibold leading-tight tracking-tight text-[var(--bm-text)] sm:text-[20px]">Interview three independent café owners.</h2>
-        <p className="m-0 mt-1 text-sm leading-relaxed text-[var(--bm-text)]">Confirm real behavior, not just interest.</p>
-      </div>
-      </div>
-      <figcaption className="mt-3 px-1 text-sm leading-relaxed text-[var(--bm-text2)]">Sample project, not a live workspace. Actual product screen with fictional data.</figcaption>
+      <ScreenMotion scene="today">
+        <NativeDevice scene="today">
+          <p className="bm-ui-kicker">Recommended today <span>Validation</span></p>
+          <h2 id="landing-proof-title" className="bm-ui-title bm-ui-today-title">Interview three independent café owners.</h2>
+          <p className="bm-ui-subtitle">Confirm real behavior, not just interest.</p>
+          <div className="bm-ui-next">
+            <span className="bm-ui-next-icon" aria-hidden="true">↗</span>
+            <div><p className="bm-ui-kicker">First move</p><p>Ask one owner how they handled their last booking.</p></div>
+          </div>
+          <div className="bm-ui-meta"><span><span aria-hidden="true">◷</span> 25 min focus</span><span><span aria-hidden="true">↳</span> Record what happened</span></div>
+        </NativeDevice>
+      </ScreenMotion>
+      <figcaption className="mt-3 px-1 text-sm leading-relaxed text-[var(--bm-text2)]">Sample project, not a live workspace. Product illustration based on the actual screen.</figcaption>
       <ScreenPreviewButton scene="today" />
     </figure>
   );

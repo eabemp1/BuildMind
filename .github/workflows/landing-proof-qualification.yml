@@ -71,4 +71,5 @@ jobs:
           path: |
             landing-proof-*.png
             landing-proof-390-real-scroll.webm
+            landing-proof-1440-real-scroll.webm
           retention-days: 3

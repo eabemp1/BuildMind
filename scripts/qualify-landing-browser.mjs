@@ -68,11 +68,12 @@ async function visit({ width, height, dark, javascript = true, exercise = false 
     assert.ok(await sample.getByText("Illustrative sample",{exact:true}).isVisible());
     assert.ok(await sample.getByText("Sample project, not a live workspace.",{exact:false}).isVisible());
     assert.equal(await sample.locator("a, input, [role=button]").count(),0);
-    assert.equal(await sample.getByRole("button",{name:"Enlarge Today product screen"}).count(),1);
-    assert.equal(await sample.locator('img[src="/demo/product/today.png"]').count(),1);
-    assert.equal(await sample.locator('picture source[srcset="/demo/product/today-mobile.png"]').count(),1);
-    let imageReady=false;for(let i=0;i<75;i++){imageReady=await sample.locator('img:visible').evaluate(el=>el.complete&&el.naturalWidth===(el.currentSrc.includes("mobile")?390:1440));if(imageReady)break;await pause(200);}assert.ok(imageReady,"complete actual product capture");
-    assert.deepEqual([...todayAssets],[width<640?"/demo/product/today-mobile.png":"/demo/product/today.png"],"load only the viewport-matched product capture");
+    assert.equal(await sample.getByRole("button",{name:"View actual Today screen"}).count(),1);
+    assert.equal(await sample.locator('[data-native-product="today"]').count(),1);
+    assert.ok(await sample.getByText("Ask one owner how they handled their last booking.",{exact:true}).isVisible());
+    assert.equal(await sample.locator("img").count(),0,"native illustration is not a pasted screenshot");
+    assert.equal(await sample.locator("[data-native-product] button, [data-native-product] input, [data-native-product] a").count(),0,"no simulated clickable app controls");
+    assert.deepEqual([...todayAssets],[],"no screenshot request before explicit actual-screen inspection");
     assert.equal(await demo.getAttribute("href"),"/try");
     assert.equal(await signup.getAttribute("href"),"/auth/login?tab=signup");
     assert.equal(await demo.locator("button").count(),0);
@@ -142,9 +143,13 @@ async function visit({ width, height, dark, javascript = true, exercise = false 
     }
     if(javascript){
       await page.locator("#how").getByRole("button",{name:"Reflect",exact:true}).click();
-      await page.locator('#how img[src="/demo/product/reflect.png"]').waitFor();
+      await page.locator('#how [data-native-product="reflect"]').waitFor();
     }
-    for(const scene of javascript?["work","reflect"]:["work"]){const photo=page.locator(`img[src="/demo/product/${scene}.png"]`);await photo.scrollIntoViewIfNeeded();let ready=false;for(let i=0;i<75;i++){ready=await photo.evaluate(el=>el.complete&&el.naturalWidth>0);if(ready)break;await pause(200);}assert.ok(ready,"product screen "+scene);}
+    for(const scene of javascript?["work","reflect"]:["work"]){
+      const native=page.locator(`[data-native-product="${scene}"]`);
+      await native.scrollIntoViewIfNeeded();
+      assert.equal(await native.locator("img,button,input,textarea,a").count(),0,"illustration is readable native content rather than a false interactive screenshot");
+    }
     const geometry=await page.evaluate(()=>{
       const devices=[...document.querySelectorAll("[data-landing-device]")];
       return devices.map(el=>{
@@ -160,13 +165,17 @@ async function visit({ width, height, dark, javascript = true, exercise = false 
       assert.notEqual(g.transform,"none","device has perspective "+g.scene);
       assert.ok(g.width>120&&g.height>95&&g.left>=0&&g.right<=width&&g.frameFits&&g.captionUntransformed,JSON.stringify(g));
     }
-    const detail=await page.locator("#work [data-product-detail='work']").evaluate(el=>({frame:el.clientWidth,photo:el.querySelector('img').clientWidth,clipped:getComputedStyle(el).overflow==="hidden"}));
-    if(width<640)assert.ok(detail.photo>detail.frame*3&&detail.clipped,"mobile Work shows enlarged actual screen detail, not tiny full-view capture");
-    else assert.ok(Math.abs(detail.photo-detail.frame)<2,"desktop Work remains full screenshot");
+    const workNative=page.locator("#work [data-native-product='work']");
+    assert.ok(await workNative.getByText("Start a customer interview",{exact:true}).isVisible());
+    assert.ok(await workNative.getByText("Independent café owners",{exact:true}).isVisible());
+    assert.ok(await page.locator("#work [data-story-note]").getByText("Ask about the last booking.",{exact:true}).isVisible());
+    const nativeReadable=await workNative.locator(".bm-ui-fields dd").evaluateAll(els=>els.every(el=>parseFloat(getComputedStyle(el).fontSize)>=14));
+    assert.ok(nativeReadable,"native mobile story text remains readable without pinching");
+    assert.equal(await page.locator('[data-native-product] img').count(),0);
     assert.equal(await demo.evaluate(el=>getComputedStyle(el).transform),"none");
     assert.equal(await headline.evaluate(el=>getComputedStyle(el).transform),"none");
     assert.equal(await page.locator("[data-product-motion]").evaluateAll(els=>els.every(el=>getComputedStyle(el).animationName==="none"&&getComputedStyle(el).opacity==="1")),true,"reduced-motion and no-script screenshots are static and legible");
-    console.log("PASS static device perspective",suffix,JSON.stringify(geometry));
+    console.log("PASS native device perspective and readable content",suffix,JSON.stringify(geometry));
     const footer=page.locator(".bm-landing-skin > footer");
     await footer.scrollIntoViewIfNeeded();
     assert.equal(await footer.getByRole("link",{name:"Privacy",exact:true}).getAttribute("href"),"/legal/privacy");
@@ -196,13 +205,23 @@ async function visit({ width, height, dark, javascript = true, exercise = false 
     await page.evaluate(()=>scrollTo(0,0));
     await page.screenshot({path:`landing-proof-${suffix}-full.png`,animations:"disabled",fullPage:true});
     console.log("PASS full landing",suffix,JSON.stringify(whole));
+    if(javascript&&width===390&&dark){
+      const inspect=sample.getByRole("button",{name:"View actual Today screen"});
+      await inspect.scrollIntoViewIfNeeded(); await inspect.click();
+      const dialog=page.getByRole("dialog",{name:"Actual today product screen"});await dialog.waitFor({state:"visible"});
+      const photo=dialog.locator("img");await photo.evaluate(async el=>{await el.decode();if(el.naturalWidth!==390)throw Error("Viewport-specific real mobile capture missing");});
+      assert.deepEqual([...todayAssets],["/demo/product/today-mobile.png"]);
+      await page.keyboard.press("Escape");await dialog.waitFor({state:"detached"});
+    }
     if (exercise) {
       const journey=page.locator("#how"),details=journey.locator("#landing-timeline-detail");
-      const enlarge=hero.getByRole("button",{name:"Enlarge Today product screen"});
+      const enlarge=hero.getByRole("button",{name:"View actual Today screen"});
       await enlarge.scrollIntoViewIfNeeded(); await enlarge.focus(); await enlarge.press("Enter");
       const screen=page.getByRole("dialog",{name:"Actual today product screen"});
       await screen.waitFor({state:"visible"});
       assert.ok(await screen.getByText(/not an active workspace/).isVisible());
+      await screen.locator("img").evaluate(async el=>{await el.decode();if(el.naturalWidth!==1440)throw Error("Actual desktop capture missing");});
+      assert.deepEqual([...todayAssets],["/demo/product/today.png"]);
       assert.ok(await screen.getByRole("button",{name:"Close",exact:true}).evaluate(el=>el===document.activeElement));
       await screen.getByRole("button",{name:"Actual size"}).click();
       assert.equal(await screen.getByRole("button",{name:"Fit screen"}).getAttribute("aria-pressed"),"true");
@@ -215,9 +234,14 @@ async function visit({ width, height, dark, javascript = true, exercise = false 
         assert.equal(await step.getAttribute("aria-pressed"),"true");
         await details.getByRole("heading",{name:heading,exact:true}).waitFor();
         if(label==="Action"||label==="Reflect"){
-          const photo=journey.locator(`img[src="/demo/product/${label==="Action"?"work":"reflect"}.png"]`);
-          await photo.waitFor();
-          await photo.evaluate(async el=>{await el.decode(); if(!el.complete||!el.naturalWidth)throw Error("Stage capture did not decode");});
+          const kind=label==="Action"?"work":"reflect", named=label==="Action"?"Work":"Reflect";
+          const native=journey.locator(`[data-native-product="${kind}"]`);await native.waitFor();
+          assert.ok(await native.getByText(label==="Action"?"Start a customer interview":"Close the loop",{exact:true}).isVisible());
+          const actual=journey.getByRole("button",{name:`View actual ${named} screen`});
+          await actual.click();const dialog=page.getByRole("dialog",{name:`Actual ${kind} product screen`});await dialog.waitFor({state:"visible"});
+          const photo=dialog.locator("img");await photo.evaluate(async el=>{await el.decode();if(!el.complete||!el.naturalWidth)throw Error("Actual evidence capture not decoded");});
+          assert.equal(await photo.getAttribute("src"),`/demo/product/${kind}.png`);
+          await page.keyboard.press("Escape");await dialog.waitFor({state:"detached"});
         }
         if(label==="Adapt") assert.ok(await journey.getByRole("figure").getByText("Observe how the booking log is used.",{exact:true}).isVisible());
         if(label==="Context") assert.ok(await journey.getByRole("figure").getByText("Café booking tool",{exact:true}).isVisible());
@@ -271,12 +295,12 @@ try {
   await visit({width:320,height:720,dark:false});
   await visit({width:320,height:720,dark:true});
   await visit({width:320,height:720,dark:false,javascript:false});
-  // Actual normal-motion browser: exercise both distinct devices at entry,
-  // centre, exit and reverse, then record a clean two-scene browser sequence.
+  // Normal-motion native story: independent choreography for decision orbit,
+  // pitch-led Work lift, and yaw-led Reflect/evidence reveal.
   async function motionContext(width,height,record=false){
     const context=await browser.newContext({viewport:{width,height},reducedMotion:"no-preference",serviceWorkers:"block",
       ...(record?{recordVideo:{dir:".landing-motion-recordings",size:{width,height}}}:{})});
-    await context.addInitScript(dark=>{localStorage.setItem("bm_qa","1");localStorage.setItem("bm_theme",dark?"dark":"light");},record);
+    await context.addInitScript(dark=>{localStorage.setItem("bm_qa","1");localStorage.setItem("bm_theme",dark?"dark":"light");},record&&width<640);
     await context.route("**/*",route=>{
       const req=route.request(), url=new URL(req.url());
       if(url.origin===origin&&!url.pathname.startsWith("/api/")&&req.method()==="GET") return route.continue();
@@ -289,13 +313,19 @@ try {
   }
   const position=async(wrapper,distance)=>{
     const r=await wrapper.evaluate(el=>{const r=el.getBoundingClientRect();return {centre:r.top+r.height/2+scrollY,span:(innerHeight+r.height)/2,vh:innerHeight};});
-    return r.centre-r.vh/2-r.span*distance;
+    return Math.max(0,r.centre-r.vh/2-r.span*distance);
   };
   async function readMotion(wrapper){
     return wrapper.evaluate(el=>{
       const layer=el.querySelector("[data-product-layer]"), css=getComputedStyle(layer), matrix=new DOMMatrixReadOnly(css.transform);
-      const r=el.getBoundingClientRect(), lr=layer.getBoundingClientRect();
-      return {y:matrix.m42,x:matrix.m41,yaw:Number.parseFloat(css.getPropertyValue("--product-depth")),opacity:Number(css.opacity),scale:Number.parseFloat(css.getPropertyValue("--product-scale")),rotation:Number.parseFloat(css.getPropertyValue("--product-tilt")),left:r.left,right:r.right,layerLeft:lr.left,layerRight:lr.right,clipped:["clip","hidden"].includes(getComputedStyle(el).overflowX),scroll:scrollY,viewport:innerWidth,pageWidth:document.documentElement.scrollWidth};
+      const viewport=el.querySelector(".bm-story-viewport"), note=el.querySelector("[data-story-note]"), signal=el.querySelector("[data-story-orbit]");
+      const r=el.getBoundingClientRect(), v=viewport.getBoundingClientRect(), lr=layer.getBoundingClientRect(), nr=note?.getBoundingClientRect();
+      const native=layer.querySelector("[data-native-product]"), tr=native.querySelector(".bm-ui-title").getBoundingClientRect();
+      return {y:matrix.m42,x:matrix.m41,yaw:Number.parseFloat(css.getPropertyValue("--product-depth")),pitch:Number.parseFloat(css.getPropertyValue("--product-pitch")),opacity:Number(css.opacity),scale:Number.parseFloat(css.getPropertyValue("--product-scale")),left:r.left,right:r.right,layerLeft:lr.left,layerRight:lr.right,
+        stageLeft:v.left,stageRight:v.right,clipped:["clip","hidden"].includes(getComputedStyle(viewport).overflowX),scroll:scrollY,viewport:innerWidth,pageWidth:document.documentElement.scrollWidth,
+        titleFits:tr.left>=v.left-1&&tr.right<=v.right+1,
+        noteLeft:nr?.left??0,noteRight:nr?.right??0,noteOpacity:note?Number(getComputedStyle(note).opacity):1,noteY:note?Number.parseFloat(getComputedStyle(note).getPropertyValue("--note-y")):0,
+        orbit:signal?Number.parseFloat(getComputedStyle(signal).getPropertyValue("--story-turn")):0};
     });
   }
   async function sampleMotion(page,wrapper,width,distance,name){
@@ -306,8 +336,9 @@ try {
     }));
     await page.waitForTimeout(100);
     const state=await readMotion(wrapper);
-    assert.ok(state.opacity>=.38&&state.opacity<=1,"device never fully hidden even entering");
-    assert.ok(state.clipped&&state.left>=0&&state.right<=width&&state.pageWidth===state.viewport,"clipped reveal stage never creates viewport overflow");
+    assert.ok(state.opacity>=.49&&state.opacity<=1,"device remains visible while entering");
+    assert.ok(state.clipped&&state.left>=0&&state.right<=width&&state.pageWidth===state.viewport,"reveal stage never creates viewport overflow");
+    assert.ok(state.noteOpacity>=.74&&state.noteLeft>=0&&state.noteRight<=width,"native sample note remains readable and in viewport");
     if(name)await capture(page,`${width}-motion-${name}`);
     return state;
   }
@@ -317,24 +348,35 @@ try {
     const leaving=await sampleMotion(page,wrapper,width,-.72,`${scene}-exit`);
     const reverse=await sampleMotion(page,wrapper,width,.72,`${scene}-reverse`);
     const readingZone=await sampleMotion(page,wrapper,width,.08);
-    const direction=scene==="work"?1:-1;
-    assert.ok(entering.y>125&&leaving.y< -70,`dramatic opposing travel ${JSON.stringify({scene,entering,leaving})}`);
-    assert.ok(entering.y-leaving.y>=(width===390?215:275),"visibly large rather than subtle scroll movement");
-    assert.ok(entering.yaw*direction>=65&&entering.x*direction>(width===390?90:180)&&entering.scale<.69&&entering.opacity<.43,"side-on depth entrance from distinct corner");
-    assert.ok(Math.abs(middle.y)<1.5&&Math.abs(middle.yaw)<1&&middle.opacity>.99&&middle.scale>.99,"stable, full-size readable centre");
-    assert.ok(Math.abs(readingZone.y)<1.5&&readingZone.opacity>.99&&readingZone.scale>.99,"generous fully readable settling zone");
-    assert.ok(leaving.yaw*direction<0&&leaving.opacity<.76,"opposite, gentler exit");
-    assert.ok(Math.abs(reverse.y-entering.y)<2,"reverse scroll recreates entrance without one-shot animation");
-    console.log("PASS dramatic continuous scene",JSON.stringify({width,scene,entering,middle,leaving,reverse,readingZone}));
+    if(scene==="work"){
+      assert.ok(entering.y>(width===390?125:165)&&entering.pitch>55&&Math.abs(entering.yaw)<9,"Work elevates through space on its pitch axis");
+    }else{
+      assert.ok(entering.yaw< -60&&entering.x< -(width===390?80:150)&&Math.abs(entering.pitch)<6,"Reflect unfolds horizontally from left, unlike Work");
+    }
+    assert.ok(entering.opacity<.56&&entering.scale<.74&&leaving.y< -60,"strong arrival, gentler exit");
+    assert.ok(Math.abs(middle.y)<1.5&&Math.abs(middle.yaw)<1&&Math.abs(middle.pitch)<1&&middle.opacity>.99&&middle.scale>.99&&middle.titleFits&&middle.noteOpacity>.99,"full readable native device and output at centre");
+    assert.ok(Math.abs(readingZone.y)<1.5&&readingZone.opacity>.99&&readingZone.scale>.99&&readingZone.noteOpacity>.99,"settled reading zone");
+    assert.ok(Math.abs(reverse.y-entering.y)<2&&Math.abs(reverse.yaw-entering.yaw)<2,"reverse scroll recreates the same scene");
+    console.log("PASS distinct continuous native story",JSON.stringify({width,scene,entering,middle,leaving,reverse,readingZone}));
+  }
+  async function readyHero(page){
+    await page.goto(origin+"/?qa=1",{waitUntil:"domcontentloaded"});
+    await page.waitForFunction(()=>document.querySelector(".bm-hero-window [data-product-motion]")?.getAttribute("data-motion-active")==="true");
+    return page.locator(".bm-hero-window [data-product-motion]");
   }
   for(const [width,height] of [[390,844],[1440,900]]){
     const context=await motionContext(width,height);
     try {
-      const page=await context.newPage();
-      await page.goto(origin+"/?qa=1",{waitUntil:"domcontentloaded"});
+      const page=await context.newPage(),hero=await readyHero(page);
+      const first=await readMotion(hero);
+      await page.evaluate(top=>scrollTo({top,behavior:"instant"}),width===390?360:420);
+      await page.waitForTimeout(120);
+      const turned=await readMotion(hero);
+      assert.ok(first.orbit<2&&turned.orbit>=350&&turned.pageWidth===width,"only the decorative decision signal completes a full scroll-linked turn");
+      assert.ok(turned.opacity>=.79,"hero value remains visible");
+      await capture(page,`${width}-motion-today-orbit`);
       const work=page.locator("#work [data-product-motion]"), layer=work.locator("[data-product-layer]");
-      assert.notEqual(await work.getAttribute("data-motion-active"),"true","offscreen screenshot not animated prematurely");
-      assert.equal(await layer.evaluate(el=>getComputedStyle(el).opacity),"1","offscreen screenshot never hidden");
+      assert.notEqual(await work.getAttribute("data-motion-active"),"true","offscreen scene not animated prematurely");
       await assertScene(page,work,width,"work");
       const how=page.locator("#how");
       await how.getByRole("button",{name:"Reflect",exact:true}).click();
@@ -342,66 +384,76 @@ try {
       await scene.waitFor();
       assert.equal(await scene.getAttribute("data-scene-transition"),"true");
       assert.equal(await scene.evaluate(el=>getComputedStyle(el).animationName),"bm-journey-swap");
-      await scene.locator("img").evaluate(async el=>await el.decode());
-      await page.waitForTimeout(680);
-      assert.equal(await scene.evaluate(el=>getComputedStyle(el).opacity),"1");
+      await page.waitForTimeout(600);
       const reflect=scene.locator("[data-product-motion]");
       await assertScene(page,reflect,width,"reflect");
       await page.emulateMedia({reducedMotion:"reduce"});
       await page.waitForFunction(()=>{
-        const wrapper=document.querySelector("#work [data-product-motion]"), el=wrapper?.querySelector("[data-product-layer]");
-        return window.matchMedia("(prefers-reduced-motion: reduce)").matches && !wrapper?.hasAttribute("data-motion-active") && !!el && getComputedStyle(el).opacity==="1" && getComputedStyle(el).transform==="none";
+        const wrapper=document.querySelector("#work [data-product-motion]"), el=wrapper?.querySelector("[data-product-layer]"), note=wrapper?.querySelector("[data-story-note]");
+        return window.matchMedia("(prefers-reduced-motion: reduce)").matches && !wrapper?.hasAttribute("data-motion-active") && !!el && !!note && getComputedStyle(el).opacity==="1" && getComputedStyle(el).transform==="none" && getComputedStyle(note).opacity==="1" && getComputedStyle(note).transform==="none";
       });
       assert.deepEqual(await layer.evaluate(el=>({opacity:getComputedStyle(el).opacity,transform:getComputedStyle(el).transform})),{opacity:"1",transform:"none"});
       assert.equal(await scene.evaluate(el=>getComputedStyle(el).animationName),"none");
-      console.log("PASS live reduced-motion change",width);
+      console.log("PASS orbit and live reduced-motion change",JSON.stringify({width,first,turned}));
     } finally {await context.close();}
   }
-  // Clean actual phone-browser recording. No fabricated frames; the test
-  // scrolls through Reflect and Work in one forward pass with reading pauses.
-  const recording=await motionContext(390,844,true);
-  let video;
-  try {
-    const page=await recording.newPage();video=page.video();
-    await page.goto(origin+"/?qa=1",{waitUntil:"domcontentloaded"});
-    // The server-rendered stage buttons appear before hydration. Wait for the
-    // actual hero motion effect to mount, then exercise the real Reflect click.
-    await page.waitForFunction(()=>document.querySelector(".bm-hero-window [data-product-motion]")?.getAttribute("data-motion-active")==="true");
-    const reflectChoice=page.locator("#how").getByRole("button",{name:"Reflect",exact:true});
-    await reflectChoice.click();
-    await page.waitForFunction(()=>document.querySelector('#how [data-journey-scene="reflect"]')!==null);
-    assert.equal(await reflectChoice.getAttribute("aria-pressed"),"true");
-    const reflect=page.locator('#how [data-journey-scene="reflect"] [data-product-motion]');
-    const work=page.locator("#work [data-product-motion]");
-    await reflect.locator("img").evaluate(async el=>await el.decode());
-    await page.evaluate(top=>scrollTo({top,behavior:"instant"}),await position(reflect,.72));
-    await page.waitForTimeout(350);
-    async function glide(top,duration){
-      await page.evaluate(async({top,duration})=>{
-        const start=scrollY;
-        await new Promise(resolve=>{
-          const now=performance.now();
-          const step=t=>{const p=Math.min(1,(t-now)/duration);const eased=p*p*(3-2*p);scrollTo({top:start+(top-start)*eased,behavior:"instant"});if(p<1)requestAnimationFrame(step);else resolve();};
-          requestAnimationFrame(step);
-        });
-      },{top,duration});
+  // Actual browser recordings of the entire coherent story, not generated
+  // frames. Mobile dark and desktop light each include the hero, local-stage
+  // context/action/reflect/adapt transitions, and the distinct Work lift.
+  for(const [width,height] of [[390,844],[1440,900]]){
+    const recording=await motionContext(width,height,true);
+    let video;
+    try {
+      const page=await recording.newPage();video=page.video();
+      const hero=await readyHero(page);
+      await page.waitForTimeout(350);
+      async function glide(top,duration){
+        await page.evaluate(async({top,duration})=>{
+          const start=scrollY;
+          await new Promise(resolve=>{
+            const now=performance.now();
+            const step=t=>{const p=Math.min(1,(t-now)/duration);const eased=p*p*(3-2*p);scrollTo({top:start+(top-start)*eased,behavior:"instant"});if(p<1)requestAnimationFrame(step);else resolve();};
+            requestAnimationFrame(step);
+          });
+        },{top,duration});
+      }
+      const how=page.locator("#how"),nav=how.locator("ol").first();
+      async function toNav(duration){
+        const top=await nav.evaluate(e=>e.getBoundingClientRect().top+scrollY-90);
+        await glide(top,duration);
+      }
+      async function choose(label,duration){
+        await toNav(duration);
+        const button=how.getByRole("button",{name:label,exact:true});
+        await button.click();
+        await page.waitForFunction(label=>document.querySelector(`#how [data-journey-scene="${label.toLowerCase()}"]`)!==null,label);
+        assert.equal(await button.getAttribute("aria-pressed"),"true");
+      }
+      const clipStarted=Date.now();
+      await glide(width===390?360:420,1800);await page.waitForTimeout(350);
+      await toNav(1200);await page.waitForTimeout(250);
+      await choose("Action",150);
+      const action=how.locator('[data-journey-scene="action"] [data-product-motion]');
+      await glide(await position(action,0),1100);await page.waitForTimeout(650);
+      await choose("Reflect",650);
+      const reflect=how.locator('[data-journey-scene="reflect"] [data-product-motion]');
+      await glide(await position(reflect,0),1500);await page.waitForTimeout(850);
+      const reflected=await readMotion(reflect);
+      assert.ok(reflected.opacity>.99&&reflected.scale>.99&&reflected.noteOpacity>.99,"recorded Reflect illustration and evidence settled");
+      await choose("Adapt",650);
+      const adapt=how.locator('[data-journey-scene="adapt"]');
+      await glide(await position(adapt,0),700);await page.waitForTimeout(600);
+      assert.ok(await adapt.getByText("Observe how the booking log is used.",{exact:true}).isVisible());
+      const work=page.locator("#work [data-product-motion]");
+      await glide(await position(work,.65),1050);
+      await glide(await position(work,0),1650);await page.waitForTimeout(950);
+      const prepared=await readMotion(work);
+      assert.ok(prepared.opacity>.99&&prepared.scale>.99&&prepared.noteOpacity>.99,"recorded Work illustration and prepared kit settled");
+      console.log("PASS complete actual native landing story",JSON.stringify({width,elapsedMs:Date.now()-clipStarted,reflected,prepared}));
+    } finally {
+      await recording.close();
+      if(video)await video.saveAs(`landing-proof-${width}-real-scroll.webm`);
     }
-    const clipStarted=Date.now();
-    await glide(await position(reflect,0),2200);
-    await page.waitForTimeout(1100);
-    const reflected=await readMotion(reflect);
-    assert.ok(reflected.opacity>.99&&reflected.scale>.99,"recorded Reflect settled and readable");
-    await glide(await position(work,.72),1500);
-    await work.locator("img").evaluate(async el=>await el.decode());
-    await page.waitForTimeout(250);
-    await glide(await position(work,0),2200);
-    await page.waitForTimeout(1100);
-    const prepared=await readMotion(work);
-    assert.ok(prepared.opacity>.99&&prepared.scale>.99,"recorded Work settled and readable");
-    console.log("PASS two distinct continuous real-browser entrances with reading pauses",JSON.stringify({elapsedMs:Date.now()-clipStarted,reflected,prepared}));
-  } finally {
-    await recording.close();
-    if(video)await video.saveAs("landing-proof-390-real-scroll.webm");
   }
   assert.equal(attemptedStats,0,"landing must not fetch public stats");
   assert.equal(attemptedFunnelWrites,0,"QA browser must never write acquisition events");

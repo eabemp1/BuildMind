@@ -7,7 +7,7 @@ import LandingPageClient from "@/components/landing/LandingPageClient";
 
 (globalThis as unknown as { React: typeof React }).React = React;
 
-it("renders the problem, result, both first-value entries and illustrative screenshot proof before hydration", () => {
+it("renders the problem, result, both first-value entries and readable native product proof before hydration", () => {
   const html = renderToStaticMarkup(<LandingPageClient />);
   const document = new JSDOM(html).window.document;
   const hero = document.querySelector(".bm-hero-window")!;
@@ -33,12 +33,14 @@ it("renders the problem, result, both first-value entries and illustrative scree
   expect(proof?.textContent).toContain("Sample project, not a live workspace.");
   expect(action?.textContent).toContain("Interview three independent café owners.");
   expect(proof?.textContent).toContain("Confirm real behavior, not just interest.");
-  expect(proof?.querySelector('img[src="/demo/product/today.png"]')?.getAttribute("alt")).toContain("interview recommendation");
-  expect(proof?.querySelector('picture source[srcset="/demo/product/today-mobile.png"]')?.getAttribute("media")).toBe("(max-width:639px)");
-  expect(proof?.querySelectorAll("img")).toHaveLength(1);
+  expect(proof?.querySelector('[data-native-product="today"]')).toBeTruthy();
+  expect(proof?.textContent).toContain("Ask one owner how they handled their last booking.");
+  expect(proof?.querySelectorAll("img")).toHaveLength(0);
+  expect(proof?.querySelector("[data-native-product] button, [data-native-product] input")).toBeNull();
+  expect(proof?.querySelector("[data-story-orbit]")?.closest('[aria-hidden="true"]')).toBeTruthy();
   expect(proof?.querySelector("a, input, [role=button]")).toBeNull();
   expect(proof?.querySelectorAll("button")).toHaveLength(1);
-  expect(proof?.querySelector("button")?.getAttribute("aria-label")).toBe("Enlarge Today product screen");
+  expect(proof?.querySelector("button")?.getAttribute("aria-label")).toBe("View actual Today screen");
   expect(proof?.querySelector("[data-product-motion]")?.getAttribute("data-motion-active")).toBeNull();
   expect(proof?.querySelector("[data-product-layer]")).toBeTruthy();
   expect(proof?.textContent).not.toContain("Live");
@@ -65,7 +67,9 @@ it("ships same-origin static product captures and a read-only preview and retain
   expect(proof).toContain("requestAnimationFrame");
   expect(proof).toContain('window.addEventListener("scroll", queue, { passive: true })');
   expect(client).toContain("bm-journey-swap");
-  expect(client).toContain("var(--product-y, 0px)");
+  expect(client).toContain("var(--product-y,0px)");
+  expect(client).toContain("rotateX(var(--product-pitch");
+  expect(client).toContain("rotate(var(--story-turn");
   expect(client).not.toContain('channel("public-stats-live")');
   expect(client).toContain('track("landing_view")');
   expect(client).toContain('track("landing_cta_click")');
