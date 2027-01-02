@@ -3,13 +3,13 @@ import { C, Panel } from "./ui";
 
 type Slo = { key: string; label: string; value: number | null; target: number; direction: "max" | "min"; status: "ok" | "warn" | "breach" | "nodata"; detail: string };
 type Resp = {
-  days: number; overall: Slo["status"]; slos: Slo[]; byRule: Array<[string, number]>; pending: number;
+  days: number; legacyTimeCount: number; overall: Slo["status"]; slos: Slo[]; byRule: Array<[string, number]>; pending: number;
   recent: Array<{ kind: string; rules: string[]; task: string | null; detail: string | null; at: string }>;
   audit?: Array<[string, number]>; auditRecent?: Array<{ rules: string[]; task: string | null }>;
 };
 type Replay = {
   days: number;
-  replay: { total: number; flagged: number; flaggedPct: number; byRule: Record<string, number>; flaggedAndRejected: number; flaggedButCompleted: number; rows: Array<{ at: string; task: string; outcome: string | null; rules: string[] }> };
+  replay: { total: number; flagged: number; flaggedPct: number | null; excludedUnscoped: number; legacyTimeCount: number; byRule: Record<string, number>; flaggedAndRejected: number; flaggedButCompleted: number; rows: Array<{ at: string; task: string; outcome: string | null; rules: string[] }> };
 };
 
 const COLOR = { ok: C.a, warn: C.amber, breach: C.red, nodata: C.t4 } as const;
@@ -26,7 +26,10 @@ export function TodayQualityCard() {
     let live = true;
     fetch("/api/admin/today-quality")
       .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then((j) => live && setD(j))
+      .then((j) => {
+        if (!j || !Array.isArray(j.slos) || !Array.isArray(j.byRule) || !Number.isSafeInteger(j.pending) || !Number.isSafeInteger(j.legacyTimeCount) || typeof j.overall !== "string") throw Error("Invalid quality report");
+        if(live)setD(j);
+      })
       .catch(() => live && setFailed(true));
     return () => { live = false; };
   }, []);
@@ -35,7 +38,10 @@ export function TodayQualityCard() {
     setRpBusy(true); setRp(null); setRpError(false);
     try {
       const r = await fetch("/api/admin/today-quality?replay=1&days=21");
-      if (!r.ok) throw Error(); setRp(await r.json());
+      if (!r.ok) throw Error();
+      const j=await r.json();
+      if(!j?.replay || !Array.isArray(j.replay.rows) || !Number.isSafeInteger(j.replay.total) || !Number.isSafeInteger(j.replay.excludedUnscoped) || (j.replay.total>0 && typeof j.replay.flaggedPct!=="number"))throw Error("Invalid replay report");
+      setRp(j);
     } catch {setRpError(true);} finally { setRpBusy(false); }
   }
 
@@ -65,7 +71,8 @@ export function TodayQualityCard() {
               </div>
             ))}
           </div>
-          <div style={{ fontSize: 11, color: C.t3, marginTop: 8 }}>Last {d.days} days · {d.pending} tasks awaiting an outcome</div>
+          <div style={{ fontSize: 11, color: C.t3, marginTop: 8 }}>Last {d.days} days · {d.pending} recorded tasks awaiting an outcome</div>
+          <div style={{ fontSize: 11, color: C.t3, lineHeight: 1.5, marginTop: 5 }}>Counts recorded Today sessions, including adopted predictions and internal/test activity. {d.legacyTimeCount > 0 && `${d.legacyTimeCount} legacy records use creation time instead of recorded show time. `}Task traction uses completed, partial, overridden and ignored outcomes only.</div>
 
           {d.byRule.length > 0 && (
             <div style={{ marginTop: 10 }}>
@@ -97,14 +104,15 @@ export function TodayQualityCard() {
             <button type="button" style={btn} disabled={rpBusy} onClick={() => void runReplay()}>
               {rpBusy ? "Replaying…" : "Replay last 21 days"}
             </button>
-            <span style={{ fontSize: 11, color: C.t4 }}>Runs past tasks through today's guards</span>
+            <span style={{ fontSize: 11, color: C.t4 }}>Tests current guards against earlier recorded history of the same project and owner</span>
           </div>
 
           {rp && (
             <div style={{ marginTop: 10, fontSize: 12, color: C.t2 }}>
               <div>
-                {rp.replay.flagged} of {rp.replay.total} past tasks would be blocked ({rp.replay.flaggedPct}%).{" "}
-                {rp.replay.flaggedAndRejected} were ignored or replaced by the founder; {rp.replay.flaggedButCompleted} were completed (review for false positives).
+                {rp.replay.total===0 ? "No eligible project-scoped recorded tasks to replay." : <>{rp.replay.flagged} of {rp.replay.total} eligible recorded tasks would be blocked ({rp.replay.flaggedPct}%).{" "}{rp.replay.flaggedAndRejected} were ignored or replaced; {rp.replay.flaggedButCompleted} had a completed outcome (review for false positives).</>}
+                {rp.replay.excludedUnscoped > 0 && <div style={{fontSize:11,color:C.t3,marginTop:4}}>{rp.replay.excludedUnscoped} records excluded because owner or project was unassigned.</div>}
+                <div style={{fontSize:11,color:C.t3,marginTop:4}}>Approximate historical replay, not proof of what the original decision knew.</div>
               </div>
               {rp.replay.rows.slice(0, 8).map((r, i) => (
                 <div key={i} style={{ marginTop: 6, paddingTop: 6, borderTop: `1px solid ${C.b}` }}>
