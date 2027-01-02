@@ -14,7 +14,7 @@ it("renders the problem, result, both first-value entries and illustrative scree
   const heading = hero.querySelector("h1");
   const preview = hero.querySelector('a[href="/try"]');
   const signup = hero.querySelector('a[href="/auth/login?tab=signup"]');
-  const stressTest = hero.querySelector('a[href="/break"]');
+  const stressTest = document.querySelector('#break form[action="/break"]');
   const proof = hero.querySelector("figure");
   const action = proof?.querySelector("h2");
   for (const el of [heading, preview, signup, stressTest, proof, action]) {
@@ -36,25 +36,32 @@ it("renders the problem, result, both first-value entries and illustrative scree
   expect(proof?.querySelector('img[src="/demo/product/today.png"]')?.getAttribute("alt")).toContain("interview recommendation");
   expect(proof?.querySelector('picture source[srcset="/demo/product/today-mobile.png"]')?.getAttribute("media")).toBe("(max-width:639px)");
   expect(proof?.querySelectorAll("img")).toHaveLength(1);
-  expect(proof?.querySelector("button, a, input, [role=button]")).toBeNull();
+  expect(proof?.querySelector("a, input, [role=button]")).toBeNull();
+  expect(proof?.querySelectorAll("button")).toHaveLength(1);
+  expect(proof?.querySelector("button")?.getAttribute("aria-label")).toBe("Enlarge Today product screen");
+  expect(proof?.querySelector("[data-product-motion]")?.getAttribute("data-revealed")).toBeNull();
   expect(proof?.textContent).not.toContain("Live");
   expect(hero.textContent).not.toContain("Founders signed up");
   expect(hero.textContent).not.toContain("Projects created");
-  expect(document.querySelector('input[aria-label="Your startup idea"]')?.classList.contains("ph-ignore-input")).toBe(true);
-  expect(document.querySelector('input[aria-label="Your startup idea"]')?.closest(".ph-no-capture")).toBeTruthy();
+  expect(document.querySelector('input[aria-label="Your startup idea"]')).toBeNull();
   expect(document.querySelector("#landing-idea")?.classList.contains("ph-ignore-input")).toBe(true);
   expect(document.querySelector("#landing-idea")?.closest(".ph-no-capture")).toBeTruthy();
 });
 
 it("ships same-origin static product captures and a read-only preview and retains the public canonical without a stats lookup", () => {
   const proof = readFileSync(new URL("../../components/landing/LandingProductProof.tsx", import.meta.url), "utf8");
-  expect(proof).not.toMatch(/\bfetch\(|\buseEffect\(|\blocalStorage\b/);
+  expect(proof).not.toMatch(/\bfetch\(|\blocalStorage\b/);
   for (const scene of ["today","today-mobile","work","reflect"]) expect(readFileSync(new URL(`../../public/demo/product/${scene}.png`, import.meta.url)).length).toBeGreaterThan(10000);
   const page = readFileSync(new URL("../../app/page.tsx", import.meta.url), "utf8");
   const client = readFileSync(new URL("../../components/landing/LandingPageClient.tsx", import.meta.url), "utf8");
   expect(page).toContain('canonical: "https://buildmind.live"');
   expect(page).not.toContain("getPublicStats");
   expect(client).not.toContain('fetch("/api/public/stats"');
+  expect(client).not.toContain('fetch("/api/ai/break-public"');
+  expect(proof).toContain("IntersectionObserver");
+  expect(proof).toContain("prefers-reduced-motion: reduce");
+  expect(client).toContain("prefers-reduced-motion: no-preference");
+  expect(client).toContain("bm-product-arrive");
   expect(client).not.toContain('channel("public-stats-live")');
   expect(client).toContain('track("landing_view")');
   expect(client).toContain('track("landing_cta_click")');

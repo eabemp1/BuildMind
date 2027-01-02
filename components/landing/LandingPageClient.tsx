@@ -2,7 +2,6 @@
 
 import { useRef, useState, useEffect, type CSSProperties } from "react";
 import Link from "next/link";
-import { motion, AnimatePresence, useMotionValue, useTransform } from "framer-motion";
 import {
   Target, Zap, Flame, LayoutDashboard, Globe,
   ArrowRight, Play, AlertTriangle, Shield,
@@ -14,12 +13,10 @@ import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { BrandMark } from "@/components/layout/logo";
 import { useTheme } from "@/components/layout/theme-provider";
-import { sanitizeOutput } from "@/lib/sanitizeOutput";
 import { Price } from "@/components/Price";
 import { PLAN_LIMITS } from "@/lib/plan";
 import { firstTouch, isQaBrowser } from "@/lib/funnel/source";
-import LandingProductProof, { ProductScreen } from "@/components/landing/LandingProductProof";
-import { LANDING_IDEA_SAMPLE, readLandingIdeaAnalysis, type LandingIdeaAnalysis } from "@/components/landing/landingIdeaAnalysis";
+import LandingProductProof, { ProductScreen, ScreenPreviewButton } from "@/components/landing/LandingProductProof";
 
 // ── "A Day With BuildMind" timeline data ──────────────────────────────────────
 const DAY_TIMELINE = [
@@ -53,239 +50,6 @@ const DAY_TIMELINE = [
   },
 ] as const;
 
-// ── Reflexion Pipeline Animation ──────────────────────────────────────────────
-function ReflexionPipelineDemo() {
-  const [activeStep, setActiveStep] = useState(0);
-  const [running, setRunning] = useState(false);
-  const [idea, setIdea] = useState("");
-  const [submitted, setSubmitted] = useState(false);
-  const [ideaResult, setIdeaResult] = useState<LandingIdeaAnalysis | null>(null);
-  const [apiError, setApiError] = useState(false);
-
-  const STEPS = [
-    {
-      agent: "01 · Frame",
-      color: "var(--bm-accent-text)",
-      action: "Example: clarify the idea and its intended customer.",
-      output: null,
-    },
-    {
-      agent: "02 · Challenge",
-      color: "var(--bm-accent-text)",
-      action: "Example: question the assumptions.",
-      output: "Illustration: if the problem is too broad, make it testable first.",
-    },
-    {
-      agent: "03 · Narrow",
-      color: "var(--bm-accent)",
-      action: "Example: select one concrete test.",
-      output: null,
-    },
-    {
-      agent: "04 · Prepare",
-      color: "var(--bm-accent-text)",
-      action: "Example: turn the test into a specific next step.",
-      output: null,
-    },
-  ];
-
-
-  async function runDemo() {
-    if (idea.trim().length < 10) return;
-    setSubmitted(true);
-    setRunning(true);
-    setActiveStep(0);
-    setIdeaResult(null);
-    setApiError(false);
-
-    // Run the step animation in parallel with the API call
-    const animationPromise = (async () => {
-      for (let i = 0; i <= STEPS.length; i++) {
-        await new Promise((r) => setTimeout(r, i === 0 ? 400 : 1200));
-        setActiveStep(i);
-      }
-    })();
-
-    const apiPromise = fetch("/api/ai/break-public", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ idea: idea.trim() }),
-    })
-      .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then((json) => {
-        const result = readLandingIdeaAnalysis(json);
-        if (!result) { setApiError(true); return; }
-        setIdeaResult(result);
-      })
-      .catch(() => setApiError(true));
-
-    await Promise.all([animationPromise, apiPromise]);
-    setRunning(false);
-  }
-
-  const finalOutput = ideaResult ?? LANDING_IDEA_SAMPLE;
-  const done = !running && activeStep === STEPS.length && submitted;
-
-  return (
-    <div
-      className="html-soft-panel ph-no-capture ph-mask min-w-0"
-      style={{
-        background: "var(--bm-bg2)",
-        border: "1px solid var(--bm-border)",
-        borderRadius: 16,
-        overflow: "hidden",
-      }}
-    >
-      {/* Header */}
-      <div
-        className="sm:border-b sm:border-[var(--bm-border)]"
-        style={{
-          padding: "14px 16px",
-          display: "flex",
-          alignItems: "center",
-          gap: 8,
-          flexWrap: "wrap",
-        }}
-      >
-        <Brain size={14} color="var(--bm-accent-text)" />
-        <span style={{ fontSize: 12, fontWeight: 700, color: "var(--bm-text2)", textTransform: "uppercase", letterSpacing: "0.07em" }}>
-          Idea stress-test · illustrative sequence
-        </span>
-        {running && (
-          <span style={{
-            marginLeft: "auto", fontSize: 10, color: "var(--bm-accent)",
-            display: "flex", alignItems: "center", gap: 5,
-          }}>
-            <span style={{
-              display: "inline-block", width: 6, height: 6, borderRadius: "50%",
-              background: "var(--bm-accent)", animation: "bm-pulse 1s ease-in-out infinite",
-            }} />
-            Requesting analysis
-          </span>
-        )}
-      </div>
-
-      <div className="p-4 sm:p-5">
-        {/* Input */}
-        {!submitted && (
-          <div>
-            <label htmlFor="landing-preview-idea" className="mb-2 block text-sm font-medium text-[var(--bm-text)]">Your startup idea (at least 10 characters)</label>
-            <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
-              <input
-                id="landing-preview-idea"
-                aria-label="Your startup idea"
-                className="ph-no-capture ph-ignore-input ph-mask focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bm-accent-text)]"
-                value={idea}
-                onChange={(e) => setIdea(e.target.value)}
-                placeholder="e.g. B2B SaaS for SME compliance..."
-                style={{
-                  minWidth: 0, width: "100%", minHeight: 44, background: "var(--bm-bg3)", border: "1px solid var(--bm-border2)",
-                  borderRadius: 9, padding: "9px 13px", fontSize: 14, color: "var(--bm-text)",
-                  fontFamily: "inherit",
-                }}
-                onKeyDown={(e) => e.key === "Enter" && runDemo()}
-              />
-              <Button size="sm" className="min-h-11" onClick={runDemo}>
-                Analyze idea <ArrowRight size={12} />
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {/* Pipeline steps */}
-        {submitted && (
-          <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: done ? 16 : 0 }}>
-            {STEPS.map((step, i) => {
-              const visible = activeStep > i;
-              const active = activeStep === i && running;
-              return (
-                <AnimatePresence key={step.agent}>
-                  {(visible || active) && (
-                    <motion.div
-                      initial={{ opacity: 0, y: 8 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      style={{
-                        background: active ? "var(--bm-accent-dim)" : "transparent", border: "none",
-                        borderRadius: 12, padding: "12px 14px",
-                        transition: "border-color 0.3s",
-                      }}
-                    >
-                      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: step.output && visible ? 8 : 0 }}>
-                        <span style={{
-                          fontSize: 12, fontWeight: 700, color: "var(--bm-accent-text)",
-                          padding: "2px 8px", borderRadius: 12,
-                          background: "transparent",
-                        }}>{step.agent}</span>
-                        <span style={{ fontSize: 13, color: "var(--bm-text2)" }}>
-                          {step.action}
-                        </span>
-                        {active && (
-                          <span style={{ marginLeft: "auto", fontSize: 10, color: "var(--bm-text2)" }}>
-                            Example step
-                          </span>
-                        )}
-                        {visible && !active && (
-                          <span style={{ marginLeft: "auto", fontSize: 12, color: "var(--bm-text2)" }}>Shown</span>
-                        )}
-                      </div>
-                      {step.output && visible && (
-                        <div style={{
-                          fontSize: 11, color: "var(--bm-amber)", background: "var(--bm-bg3)", borderRadius: 8, padding: "8px 10px",
-                          fontStyle: "italic",
-                        }}>
-                          {step.output}
-                        </div>
-                      )}
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              );
-            })}
-          </div>
-        )}
-
-        {/* Final output */}
-        <AnimatePresence>
-          {done && (
-            <motion.div
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              style={{
-                padding: 0, borderRadius: 12,
-                background: "var(--bm-accent-dim)",
-              }}
-            >
-              <div style={{ background: "transparent", borderRadius: 12, padding: "14px" }}>
-                <div style={{ fontSize: 10, fontWeight: 700, color: "var(--bm-accent)", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 10 }}>
-                  {finalOutput.heading}
-                </div>
-                {apiError ? <p role="status" className="mb-2 text-xs text-[var(--bm-text2)]">{finalOutput.scopeNote}</p> : <p className="mb-2 text-xs text-[var(--bm-text2)]">{finalOutput.scopeNote}</p>}
-                <p style={{ fontSize: 14, fontWeight: 700, color: "var(--bm-text)", lineHeight: 1.5, marginBottom: 10 }}>
-                  {finalOutput.action}
-                </p>
-                <div style={{ background: "transparent", borderRadius: 9, padding: "0", marginBottom: 12 }}>
-                  <div style={{ fontSize: 12, color: "var(--bm-text2)", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.07em", marginBottom: 4, display: "flex", alignItems: "center", gap: 4 }}>
-                    <Brain size={9} color="var(--bm-accent)" /> Why test this
-                  </div>
-                  <p style={{ fontSize: 14, color: "var(--bm-text2)", margin: 0, lineHeight: 1.6 }}>{finalOutput.why}</p>
-                </div>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
-                  <span style={{ fontSize: 12, color: "var(--bm-text2)", display: "flex", alignItems: "center", gap: 4 }}>
-                    <Clock size={10} /> No time estimate
-                  </span>
-                  <Link href="/auth/login?tab=signup" onClick={()=>track("landing_cta_click")} className="inline-flex min-h-11 items-center gap-1 rounded-md px-3 text-sm font-semibold text-[var(--bm-accent-text)] focus-visible:outline focus-visible:outline-2">
-                    Build yours free <ArrowRight size={13} aria-hidden="true" />
-                  </Link>
-                </div>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </div>
-    </div>
-  );
-}
-
 function DayTimeline() {
   const [active, setActive] = useState(0);
   const selected = DAY_TIMELINE[active];
@@ -312,14 +76,37 @@ function DayTimeline() {
           <p className="mb-3 text-sm leading-relaxed text-[var(--bm-text2)]">{selected.detail}</p>
           <p className="m-0 text-xs font-medium leading-relaxed text-[var(--bm-text2)]">{selected.note}</p>
           <p className="mt-2 text-xs leading-relaxed text-[var(--bm-text2)]">Sample scenario only. No live model, real customer or recorded outcome in this example.</p>
-          <Link href="/try" prefetch={false} className="mt-4 inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-[var(--bm-accent-text)] underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
-            Try the interactive demo <ArrowRight size={15} aria-hidden="true" />
-          </Link>
         </div>
       </div>
-      <figure className="m-0 min-w-0 overflow-hidden rounded-[28px] bg-[var(--bm-accent-dim)] p-5 sm:p-8" style={{background:"radial-gradient(ellipse at 50% 80%, var(--bm-accent-dim), var(--bm-bg2) 75%)"}}>
-        <ProductScreen scene="reflect" className="max-[359px]:max-w-[200px]" />
-        <figcaption className="mt-3 text-center text-xs leading-relaxed text-[var(--bm-text2)]">Reflect · Actual screen, fictional project</figcaption>
+      <figure className="m-0 min-w-0 rounded-[28px] bg-[var(--bm-bg2)] px-3 py-5 sm:p-8" style={{background:"radial-gradient(ellipse at 50% 80%, var(--bm-accent-dim), var(--bm-bg2) 75%)"}}>
+        {active === 0 ? (
+          <div className="mx-auto max-w-sm px-3 py-5 sm:py-10">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-widest text-[var(--bm-accent-text)]">Example startup context</p>
+            <p className="mb-5 text-2xl font-semibold text-[var(--bm-text)]">Café booking tool</p>
+            <dl className="m-0 grid gap-4 text-base">
+              <div><dt className="text-sm text-[var(--bm-text2)]">Stage</dt><dd className="m-0 font-medium text-[var(--bm-text)]">Validation</dd></div>
+              <div><dt className="text-sm text-[var(--bm-text2)]">Audience</dt><dd className="m-0 font-medium text-[var(--bm-text)]">Independent café owners</dd></div>
+              <div><dt className="text-sm text-[var(--bm-text2)]">Open question</dt><dd className="m-0 font-medium text-[var(--bm-text)]">Do they actually miss bookings?</dd></div>
+            </dl>
+          </div>
+        ) : active === 1 ? (
+          <div key="action">
+            <ProductScreen scene="work" eager />
+            <ScreenPreviewButton scene="work" />
+          </div>
+        ) : active === 2 ? (
+          <div key="reflect">
+            <ProductScreen scene="reflect" eager />
+            <ScreenPreviewButton scene="reflect" />
+          </div>
+        ) : (
+          <div className="mx-auto max-w-sm px-3 py-5 sm:py-10">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-widest text-[var(--bm-accent-text)]">Example adapted task</p>
+            <p className="mb-3 text-2xl font-semibold text-[var(--bm-text)]">Observe how the booking log is used.</p>
+            <p className="text-base leading-relaxed text-[var(--bm-text2)]">One reported observation changed the next question. This is a suggested test, not proof of demand.</p>
+          </div>
+        )}
+        <figcaption className="mt-3 text-center text-sm leading-relaxed text-[var(--bm-text2)]">{active === 1 ? "Work · Actual screen detail on small screens, fictional project" : active === 2 ? "Reflect · Actual screen, fictional project" : "Illustrative scenario · not a live result"}</figcaption>
       </figure>
     </div>
   );
@@ -449,7 +236,7 @@ interface BreakPublicResponse {
 function BreakMyStartupSection() {
   return (
     <div className="min-w-0">
-      <h3 className="mb-2 text-xl font-semibold tracking-tight text-[var(--bm-text)]">Go deeper with Break My Startup</h3>
+      <h3 className="mb-2 text-xl font-semibold tracking-tight text-[var(--bm-text)]">Break My Startup</h3>
       <p className="mb-5 text-sm leading-relaxed text-[var(--bm-text2)]">Open the full stress-test to explore risks and possible next tests. Available results depend on the information and analysis; hypotheses are not verified evidence.</p>
       <form action="/break" method="get" className="ph-no-capture ph-mask flex flex-col gap-3">
         <label htmlFor="landing-idea" className="text-sm font-medium text-[var(--bm-text)]">Describe your startup idea</label>
@@ -481,9 +268,10 @@ function WorkSection() {
   return (
     <section id="work" aria-labelledby="landing-work-title" className="relative z-[1] bg-[var(--bm-bg)] px-5 py-10 sm:px-8 sm:py-16">
       <div className="mx-auto grid max-w-[1160px] min-w-0 items-center gap-7 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,0.75fr)] lg:gap-12">
-        <figure className="m-0 min-w-0 rounded-[28px] bg-[var(--bm-bg2)] p-4 sm:p-8">
+        <figure className="m-0 min-w-0 rounded-[28px] bg-[var(--bm-bg2)] px-3 py-4 sm:p-8">
           <ProductScreen scene="work" />
-          <div className="relative mx-auto mt-[-5%] w-[94%] rounded-xl bg-[var(--bm-bg)] p-4 shadow-[0_14px_35px_-17px_rgba(0,0,0,.45)] sm:w-[76%] sm:p-5" style={{border:"1px solid var(--bm-border)"}}>
+          <ScreenPreviewButton scene="work" />
+          <div className="mx-auto mt-2 w-full px-3 py-3 sm:w-[85%] sm:p-5">
             <p className="mb-2 text-[10px] font-semibold uppercase tracking-widest text-[var(--bm-accent-text)]">Sample interview kit</p>
             <p className="mb-2 text-base font-semibold tracking-tight text-[var(--bm-text)] sm:text-lg">Ask about the last booking.</p>
             <ol className="m-0 list-decimal space-y-1 pl-5 text-sm leading-relaxed text-[var(--bm-text2)]">
@@ -492,7 +280,7 @@ function WorkSection() {
               <li>What happened the last time a booking was missed?</li>
             </ol>
           </div>
-          <figcaption className="mt-3 text-center text-xs leading-relaxed text-[var(--bm-text2)]">Actual Work screen. Sample questions, not a newly generated result.</figcaption>
+          <figcaption className="mt-3 text-center text-xs leading-relaxed text-[var(--bm-text2)]">Actual Work screen (detail on small screens). Sample questions, not a newly generated result.</figcaption>
         </figure>
         <div className="row-start-1 lg:col-start-2">
           <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--bm-accent-text)]">Work</p>
@@ -501,9 +289,6 @@ function WorkSection() {
           <ul className="m-0 flex list-none flex-wrap gap-x-4 gap-y-2 p-0 text-sm text-[var(--bm-text)]">
             {WORK_EXAMPLES.map(w=><li key={w.label} className="flex items-center gap-1.5"><span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--bm-accent)]" />{w.label}</li>)}
           </ul>
-          <Link href="/try" prefetch={false} className="mt-4 inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-[var(--bm-accent-text)] underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
-            Explore the sample <ArrowRight size={15} aria-hidden="true" />
-          </Link>
         </div>
       </div>
     </section>
@@ -532,7 +317,7 @@ function PricingSection() {
               ].map(f=><li key={f} className="flex items-start gap-2"><ChevronRight size={14} aria-hidden="true" className="mt-0.5 shrink-0 text-[var(--bm-accent-text)]" />{f}</li>)}
             </ul>
             <Link href="/auth/login?tab=signup" onClick={()=>track("landing_cta_click")} className="mt-7 inline-flex min-h-12 items-center justify-center rounded-md border border-[var(--bm-border2)] px-4 text-sm font-semibold text-[var(--bm-text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
-              Start free
+              Create a free workspace
             </Link>
           </article>
           <article className="flex min-w-0 flex-col rounded-2xl bg-[var(--bm-accent-dim)] p-5 sm:p-7" style={{border:"1px solid var(--bm-accent-bd)"}}>
@@ -548,12 +333,12 @@ function PricingSection() {
                 PLAN_LIMITS.builder.maxProjects===-1?"Multiple projects (no plan project limit)":`${PLAN_LIMITS.builder.maxProjects} projects`,
               ].map(f=><li key={f} className="flex items-start gap-2"><ChevronRight size={14} aria-hidden="true" className="mt-0.5 shrink-0 text-[var(--bm-accent-text)]" />{f}</li>)}
             </ul>
-            <Link href="/auth/login?tab=signup" onClick={()=>track("landing_cta_click")} className="mt-7 inline-flex min-h-12 items-center justify-center gap-2 rounded-md px-4 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2" style={{background:"var(--bm-accent)",color:"var(--bm-on-accent)"}}>
-              Get started <ArrowRight size={15} aria-hidden="true" />
+            <Link href="/pricing" prefetch={false} className="mt-7 inline-flex min-h-12 items-center justify-center gap-2 rounded-md px-4 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2" style={{background:"var(--bm-accent)",color:"var(--bm-on-accent)"}}>
+              Compare plans and payment options <ArrowRight size={15} aria-hidden="true" />
             </Link>
           </article>
         </div>
-        <p className="mt-4 max-w-3xl text-sm leading-relaxed text-[var(--bm-text2)]">The price displayed is a monthly plan reference. Check <Link href="/pricing" prefetch={false} className="font-semibold text-[var(--bm-accent-text)] underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">current pricing and supported payment options</Link> before you upgrade. Starting a workspace is not a paid checkout.</p>
+        <p className="mt-4 max-w-3xl text-sm leading-relaxed text-[var(--bm-text2)]">The price displayed is a monthly plan reference. Review the current pricing and supported payment options before you upgrade. Starting a workspace is not a paid checkout.</p>
       </div>
     </section>
   );
@@ -930,6 +715,35 @@ function LandingAestheticLayer() {
         }
       }
 
+      /* The screenshot appears when it enters the viewport. It is never hidden,
+         including SSR, no JavaScript, fast scrolling and reduced motion. */
+      @media (prefers-reduced-motion: no-preference) {
+        [data-product-motion][data-revealed="true"] {
+          animation: bm-product-arrive 700ms cubic-bezier(.2,.7,.2,1) both;
+        }
+        @keyframes bm-product-arrive {
+          from { opacity: .82; transform: translateY(12px); }
+          to { opacity: 1; transform: translateY(0); }
+        }
+      }
+      /* Mobile art direction: focus on the actual interview setup instead of
+         shrinking a 1440px capture and its mostly empty framing to tiny text.
+         The full, unmodified source remains available through Enlarge screen. */
+      .bm-work-shot { overflow: hidden; }
+      @media (max-width: 639px) {
+        .bm-work-shot {
+          position: relative;
+          aspect-ratio: 1.04;
+        }
+        .bm-work-shot > img {
+          position: absolute;
+          width: 330%;
+          max-width: none;
+          height: auto;
+          left: -83%;
+          top: -45%;
+        }
+      }
       /* ── Design token extensions ──────────────────────────────────────────── */
       .bm-landing-skin {
         -webkit-font-smoothing: antialiased;
@@ -1843,15 +1657,14 @@ export default function LandingPageClient() {
         <div className="hidden md:flex items-center gap-6 text-sm text-[var(--bm-text2)]">
           <a href="#how" className="hover:text-[var(--bm-text)] transition-colors">How it works</a>
           <a href="#features" className="hover:text-[var(--bm-text)] transition-colors">Features</a>
-          <a href="/break" className="hover:text-[var(--bm-text)] transition-colors">Stress-Test</a>
+          <a href="#break" className="hover:text-[var(--bm-text)] transition-colors">Stress-test</a>
           <a href="#pricing" className="hover:text-[var(--bm-text)] transition-colors">Pricing</a>
         </div>
 
         <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-          <Link href="/auth/login" className="hidden min-h-9 items-center rounded-md border border-[var(--bm-border2)] px-3 text-sm text-[var(--bm-text2)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 sm:inline-flex">Log in</Link>
-          <Link href="/auth/login?tab=signup" className="inline-flex min-h-9 items-center rounded-md border border-[var(--bm-border2)] px-3 text-sm font-medium text-[var(--bm-text)] hover:bg-[var(--bm-bg3)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
-            <span className="sm:hidden">Start</span>
-            <span className="hidden sm:inline">Get Started →</span>
+          <Link href="/auth/login" className="inline-flex min-h-11 items-center rounded-md px-2 text-sm text-[var(--bm-text2)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 sm:px-3">Log in</Link>
+          <Link href="/auth/login?tab=signup" className="inline-flex min-h-11 items-center rounded-md border border-[var(--bm-border2)] px-3 text-sm font-medium text-[var(--bm-text)] hover:bg-[var(--bm-bg3)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
+            <span>Start free</span>
           </Link>
         </div>
       </nav>
@@ -1897,12 +1710,6 @@ export default function LandingPageClient() {
 
             <LandingProductProof />
 
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-3 pt-3 text-sm text-[var(--bm-text2)] sm:border-t sm:border-[var(--bm-border)] sm:pt-4 lg:col-span-2">
-              <Link href="/break" className="underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">Free startup stress-test</Link>
-              <button type="button" onClick={() => { track("demo_play"); setDemoOpen(true); }} className="inline-flex items-center gap-2 underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
-                <Play size={13} aria-hidden="true" /> Watch the 30-second demo
-              </button>
-            </div>
           </div>
         </div>
         <p className="mx-auto mt-5 max-w-[1200px] text-center text-xs leading-relaxed text-[var(--bm-text2)]">
@@ -1917,6 +1724,9 @@ export default function LandingPageClient() {
           <h2 id="landing-how-title" className="mb-3 text-[clamp(1.75rem,3.6vw,2.5rem)] font-semibold leading-tight tracking-tight text-[var(--bm-text)]">Turn uncertainty into the next decision.</h2>
           <p className="mb-7 max-w-2xl text-base leading-relaxed text-[var(--bm-text2)]">A goal becomes a task. What you learn changes what comes next.</p>
           <DayTimeline />
+          <button type="button" onClick={() => { track("demo_play"); setDemoOpen(true); }} className="mt-4 inline-flex min-h-11 items-center gap-2 text-sm font-medium text-[var(--bm-accent-text)] underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
+            <Play size={13} aria-hidden="true" /> Watch the 30-second walkthrough
+          </button>
           <p className="mt-5 max-w-3xl text-sm leading-relaxed text-[var(--bm-text2)]">Your context, your decisions. BuildMind does not watch your screen or contact people for you.</p>
         </div>
       </section>
@@ -1942,15 +1752,24 @@ export default function LandingPageClient() {
         </div>
       </section>
 
-      {/* Preserve both existing stress-test entry points. The fixed sequence is illustrative, not the adaptive loop. */}
+      {/* One idea field for the full stress-test. The adjacent example does not invoke a model. */}
       <section id="break" aria-labelledby="landing-break-title" className="relative z-[1] bg-[var(--bm-bg)] px-5 py-10 sm:px-8 sm:py-16">
         <div className="mx-auto max-w-[1080px]">
           <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--bm-accent-text)]">Pressure-test the idea</p>
           <h2 id="landing-break-title" className="mb-3 text-[clamp(1.75rem,3.6vw,2.5rem)] font-semibold leading-tight tracking-tight text-[var(--bm-text)]">Find the assumption worth testing.</h2>
-          <p className="mb-7 max-w-3xl text-base leading-relaxed text-[var(--bm-text2)]">Test an idea before building. The preview illustrates analysis, not live agents or recorded work.</p>
+          <p className="mb-7 max-w-3xl text-base leading-relaxed text-[var(--bm-text2)]">Test an idea before building. Identify risks, then choose the next thing to investigate.</p>
           <div className="grid min-w-0 items-start gap-9 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)] lg:gap-14">
-            <div className="min-w-0"><ReflexionPipelineDemo /></div>
             <BreakMyStartupSection />
+            <div className="rounded-[28px] bg-[var(--bm-bg2)] p-5 sm:p-8">
+              <p className="mb-2 text-xs font-semibold uppercase tracking-widest text-[var(--bm-accent-text)]">Example · Café booking</p>
+              <p className="mb-4 text-xl font-semibold text-[var(--bm-text)]">Is the problem frequent enough to solve?</p>
+              <dl className="m-0 space-y-4 text-base">
+                <div><dt className="font-semibold text-[var(--bm-text)]">Assumption</dt><dd className="m-0 leading-relaxed text-[var(--bm-text2)]">Café owners regularly miss bookings.</dd></div>
+                <div><dt className="font-semibold text-[var(--bm-text)]">Risk</dt><dd className="m-0 leading-relaxed text-[var(--bm-text2)]">The existing paper log may be good enough.</dd></div>
+                <div><dt className="font-semibold text-[var(--bm-text)]">Evidence to gather</dt><dd className="m-0 leading-relaxed text-[var(--bm-text2)]">Ask owners about their most recent missed booking.</dd></div>
+              </dl>
+              <p className="mb-0 mt-4 text-sm text-[var(--bm-text2)]">Illustrative example only. No live assessment or market evidence.</p>
+            </div>
           </div>
         </div>
       </section>
@@ -1962,10 +1781,9 @@ export default function LandingPageClient() {
       <section aria-labelledby="landing-final-title" className="relative z-[1] bg-[var(--bm-bg)] px-5 py-10 sm:px-8 sm:py-16">
         <div className="mx-auto max-w-[760px] text-center">
           <h2 id="landing-final-title" className="font-display italic text-[clamp(2rem,4vw,3rem)] font-bold leading-[1.1] tracking-tight text-[var(--bm-text)]">Make the next decision count.</h2>
-          <p className="mx-auto mb-6 mt-4 max-w-xl text-[15px] leading-relaxed text-[var(--bm-text2)]">Explore an example now, or start a workspace when you are ready to work on your own startup.</p>
+          <p className="mx-auto mb-6 mt-4 max-w-xl text-[15px] leading-relaxed text-[var(--bm-text2)]">Explore an example first, then bring your own startup when you are ready.</p>
           <div className="flex flex-wrap justify-center gap-3">
             <Link href="/try" className="inline-flex min-h-12 items-center justify-center gap-2 rounded-md px-5 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2" style={{background:"var(--bm-accent)",color:"var(--bm-on-accent)"}}>Try interactive demo <ArrowRight size={15} aria-hidden="true" /></Link>
-            <Link href="/auth/login?tab=signup" onClick={()=>track("landing_cta_click")} className="inline-flex min-h-12 items-center justify-center rounded-md border border-[var(--bm-border2)] px-5 text-sm font-semibold text-[var(--bm-text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">Start free</Link>
           </div>
         </div>
       </section>
