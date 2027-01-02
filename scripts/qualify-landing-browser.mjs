@@ -70,7 +70,34 @@ async function visit(width,height,dark,js=true,exercise=false){
   assert.equal(await page.locator(".narrative-decision img,.narrative-work img,.narrative-reflect img").count(),0);
   assert.equal(await page.locator('a[href="/try"]').count(),2);assert.equal(await page.locator('a[href="/auth/login?tab=signup"]').count(),3);
   assert.ok(await hero.getByText("Actual product captures · fictional café project",{exact:false}).isVisible());
+
+  const toggle=page.getByRole("button",{name:"Dark theme",exact:true});
+  assert.equal((await toggle.textContent()).trim(),"");
+  const iconState=()=>toggle.evaluate(e=>{
+    const r=e.getBoundingClientRect(),s=getComputedStyle(e),sun=e.querySelector(".theme-sun"),moon=e.querySelector(".theme-moon");
+    return {width:r.width,height:r.height,left:r.left,right:r.right,sun:getComputedStyle(sun).display!=="none",moon:getComputedStyle(moon).display!=="none",light:document.documentElement.classList.contains("light-mode"),title:e.title,pressed:e.getAttribute("aria-pressed"),outline:s.outlineStyle,focus:document.activeElement===e};
+  });
+  const pre=await iconState();assert.ok(pre.width>=44&&pre.height>=44&&pre.left>=0&&pre.right<=width);
+  assert.equal(pre.sun,!pre.light);assert.equal(pre.moon,pre.light);
   await page.screenshot({path:`landing-proof-${suffix}.png`,animations:"disabled"});
+  if(js){
+    await page.waitForFunction(d=>document.querySelector(".nav-tail .switch").getAttribute("aria-pressed")===String(d),dark);
+    const before=await iconState();assert.equal(before.title,dark?"Switch to light theme":"Switch to dark theme");
+    await toggle.focus();await page.keyboard.press("Shift+Tab");await page.keyboard.press("Tab");
+    assert.equal((await iconState()).focus,true);
+    assert.notEqual((await iconState()).outline,"none","keyboard focus visible");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(d=>document.querySelector(".nav-tail .switch").getAttribute("aria-pressed")===String(!d),dark);
+    const next=await iconState();assert.equal(next.light,dark);assert.equal(next.sun,!dark);assert.equal(next.moon,dark);assert.equal(next.title,dark?"Switch to dark theme":"Switch to light theme");
+    assert.equal(next.left,before.left);assert.equal(next.right,before.right);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+    assert.equal(await page.evaluate(()=>localStorage.getItem("bm_theme")),dark?"light":"dark");
+    await page.screenshot({path:`landing-proof-${suffix}-theme-switched.png`,animations:"disabled"});
+    if(width<500)await toggle.tap();else await toggle.press("Space");
+    await page.waitForFunction(d=>document.querySelector(".nav-tail .switch").getAttribute("aria-pressed")===String(d),dark);
+    assert.equal((await iconState()).light,!dark);
+    console.log("PASS accessible icon-only theme",JSON.stringify({width,dark,hitWidth:pre.width,hitHeight:pre.height,keyboard:true,touch:width<500,stableGeometry:true}));
+  }
   for(const sel of ["#how","#work",".narrative-reflect",".compare-section",".narrative-closure","#features","#break","#pricing"]){
     const section=page.locator(sel);await section.scrollIntoViewIfNeeded();assert.ok(await section.locator("h2").isVisible());
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
@@ -93,7 +120,6 @@ async function visit(width,height,dark,js=true,exercise=false){
     await page.keyboard.press("Escape");await video.waitFor({state:"hidden"});assert.equal(await watch.evaluate(e=>document.activeElement===e),true);
     const stress=page.locator("#landing-idea");await stress.scrollIntoViewIfNeeded();await stress.fill(marker);await stress.blur();
     assert.ok(await stress.evaluate(e=>e.classList.contains("ph-ignore-input")&&!!e.closest(".ph-no-capture")&&e.closest("form").method==="get"&&e.closest("form").getAttribute("action")==="/break"));
-    const toggle=page.getByRole("button",{name:"Toggle light or dark theme"});await toggle.scrollIntoViewIfNeeded();await toggle.click();assert.equal(await page.evaluate(()=>document.documentElement.classList.contains("light-mode")),dark);await toggle.click();
     const demo=hero.getByRole("link",{name:"Try interactive demo"});await demo.scrollIntoViewIfNeeded();await demo.focus();await demo.press("Enter");await page.waitForURL("**/try**",{timeout:30000});await page.goBack({waitUntil:"domcontentloaded"});await page.locator(".bm-hero-window").waitFor();
     const signup=page.locator(".bm-hero-window").getByRole("link",{name:"Start free"});await signup.scrollIntoViewIfNeeded();await signup.focus();await signup.press("Enter");await page.waitForURL("**/auth/login?tab=signup**",{timeout:30000});
   }
@@ -197,7 +223,7 @@ async function continuity(width,height,dark){
  }finally{await ctx.close();}
 }
 try{
- for(const [w,h,d,js,exercise] of [[320,720,false,false,false],[390,844,true,true,true],[390,844,false,true,false],[1440,900,true,true,false],[1440,900,false,true,true]])await visit(w,h,d,js,exercise);
+ for(const [w,h,d,js,exercise] of [[320,720,false,false,false],[320,720,true,true,false],[320,720,false,true,false],[390,844,true,true,true],[390,844,false,true,false],[1440,900,true,true,false],[1440,900,false,true,true]])await visit(w,h,d,js,exercise);
  {
    const {ctx,assets}=await contextFor(390,844,true,true,"no-preference",false);
    await ctx.addInitScript(()=>{try{Object.defineProperty(navigator,"connection",{configurable:true,value:{saveData:true}});}catch{}});

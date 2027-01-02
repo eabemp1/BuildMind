@@ -44,3 +44,15 @@ it("keeps real pricing, public resources, two preview entries, three signup link
  expect(stress.closest("form")?.getAttribute("method")).toBe("get");expect(stress.getAttribute("name")).toBe("idea");
  expect(doc.querySelector(".bm-landing-skin a button")).toBeNull();
 });
+
+it("renders an accessible icon-only theme toggle with a hydration-safe pair of decorative icons",()=>{
+ const doc=new JSDOM(renderToStaticMarkup(<LandingPageClient/>)).window.document;
+ const toggle=doc.querySelector<HTMLButtonElement>('.nav-tail button.switch')!;
+ expect(toggle.getAttribute("aria-label")).toBe("Dark theme");
+ expect(toggle.getAttribute("aria-pressed")).toBe("false");
+ expect(toggle.getAttribute("title")).toBe("Switch to dark theme");
+ expect(toggle.textContent?.trim()).toBe("");
+ expect(toggle.querySelectorAll('svg[aria-hidden="true"][focusable="false"]')).toHaveLength(2);
+ expect(toggle.querySelector(".theme-sun")).toBeTruthy();
+ expect(toggle.querySelector(".theme-moon")).toBeTruthy();
+});
