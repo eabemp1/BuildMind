@@ -309,6 +309,7 @@ it("exposes a voice check-in only for an enabled pilot founder and exact project
   db().rows("today_checkin_receipts").push({
     user_id: A, project_id: P1, day_key: date, operation_id: T1, task_title: TASK, outcome: "completed", created_at: `${date}T11:00:00Z`,
   });
+  vi.stubEnv("VOICE_REFLECTION_USE_PRIMARY_KEY", "0");
   vi.stubEnv("VOICE_REFLECTION_PILOT", "0");
   vi.stubEnv("VOICE_REFLECTION_PILOT_USERS", A);
   expect((await reopen(P1, date)).body.voiceCheckinId).toBeUndefined();
@@ -321,6 +322,14 @@ it("exposes a voice check-in only for an enabled pilot founder and exact project
   vi.stubEnv("VOICE_REFLECTION_OPENAI_KEY", "synthetic-key");
   expect((await reopen(P1, date)).body.voiceCheckinId).toBe(T1);
   expect((await reopen(P2, date)).body.voiceCheckinId).toBeUndefined();
+  vi.stubEnv("VOICE_REFLECTION_OPENAI_KEY", "");
+  vi.stubEnv("VOICE_REFLECTION_USE_PRIMARY_KEY", "1");
+  vi.stubEnv("OPENAI_API_KEY", "primary-fixture");
+  vi.stubEnv("OPENAI_FIRST", "on");
+  vi.stubEnv("OPENAI_MONTHLY_BUDGET_CENTS", "0");
+  expect((await reopen(P1, date)).body.voiceCheckinId).toBeUndefined();
+  vi.stubEnv("OPENAI_MONTHLY_BUDGET_CENTS", "20000");
+  expect((await reopen(P1, date)).body.voiceCheckinId).toBe(T1);
   expect((await reopen(P1, "2026-12-12")).body.voiceCheckinId).toBeUndefined();
   h.uid = B;
   expect((await reopen(P1, date)).body.voiceCheckinId).toBeUndefined();

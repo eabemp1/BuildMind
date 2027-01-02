@@ -7,6 +7,8 @@ import { readVoiceRequestBody } from "@/lib/voiceRequestBody";
 import { createVoiceTranscriptionBoundary } from "@/lib/voiceTranscriptionBoundary";
 
 import { voiceReflectionEnabledFor } from "@/lib/voiceReflectionPilot";
+import { resolveVoiceReflectionProvider } from "@/lib/server/voiceReflectionProvider";
+import { reserveOpenAIVoice } from "@/lib/server/openaiBudget";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,8 +22,8 @@ export async function POST(request: Request) {
   if (process.env.VOICE_REFLECTION_PILOT !== "1") return reply({ ok: false, code: "disabled" }, 404);
   const user = await getRouteUser();
   if (!user || !voiceReflectionEnabledFor(user.userId)) return reply({ ok: false, code: "disabled" }, 404);
-  const key = process.env.VOICE_REFLECTION_OPENAI_KEY?.trim();
-  if (!key || !hasAdminEnv()) return reply({ ok: false, code: "unavailable" }, 503);
+  const provider = resolveVoiceReflectionProvider();
+  if (!provider || !hasAdminEnv()) return reply({ ok: false, code: "unavailable" }, 503);
   const projectId = (request.headers.get("x-voice-project") ?? "").toLowerCase();
   const checkinId = (request.headers.get("x-voice-checkin") ?? "").toLowerCase();
   const operationId = (request.headers.get("x-voice-attempt") ?? "").toLowerCase();
@@ -48,9 +50,12 @@ export async function POST(request: Request) {
           p_user: scope.ownerId, p_operation: attemptId, p_duration: duration,
         }).abortSignal(signal);
         if (error || typeof data !== "boolean") throw new Error("Could not reserve voice quota.");
-        return data;
+        // Voice quota admits one attempt first (including replay fencing). Only
+        // then reserve shared monthly spend; a denial never reaches transport.
+        if (!data || signal.aborted) return false;
+        return !provider.sharedBudget || await reserveOpenAIVoice(duration, signal);
       },
-      transcribe: createVoiceOpenAITranscriber({ apiKey: key, transport: fetch }),
+      transcribe: createVoiceOpenAITranscriber({ apiKey: provider.key, transport: fetch }),
     });
     const result = await run({
       requestedScope: { ownerId: user.userId, projectId, taskId: checkinId, dayKey },

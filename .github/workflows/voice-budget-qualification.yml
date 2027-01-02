@@ -1,0 +1,37 @@
+name: Voice shared budget qualification
+on:
+  pull_request:
+    paths:
+      - 'lib/server/voiceReflectionProvider.ts'
+      - 'lib/server/openaiBudget.ts'
+      - 'app/api/reflections/voice/route.ts'
+      - 'app/api/reflections/saved/route.ts'
+      - '__tests__/api/voiceReflectionQuota.pg.test.ts'
+      - '.github/workflows/voice-budget-qualification.yml'
+permissions:
+  contents: read
+jobs:
+  voice-ledgers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Isolated disposable backing database
+        run: npm install --prefix "$RUNNER_TEMP/voice-db" --no-audit --no-fund --ignore-scripts @electric-sql/pglite@0.3.15
+      - name: Real route and both SQL reservations (mocked transport; no credentials)
+        env:
+          VOICE_TEST_PGLITE_PATH: ${{ runner.temp }}/voice-db/node_modules/@electric-sql/pglite
+          NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:8230
+          SUPABASE_SERVICE_ROLE_KEY: isolated-fixture-no-access
+        run: npx vitest run __tests__/api/voiceReflectionQuota.pg.test.ts __tests__/api/voiceReflectionRoute.test.ts __tests__/lib/openaiBudget.test.ts __tests__/lib/voiceReflectionProvider.test.ts
+      - name: Native monthly quota concurrency
+        run: |
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          bash scripts/smoke-openai-budget-native.sh
