@@ -12,6 +12,7 @@ export default function InterviewStarter({projectId,project,taskHint,evidenceEna
   const [learn,setLearn]=React.useState((project.problem??"").slice(0,200));
   const [brief,setBrief]=React.useState<InterviewBrief|null>(null);
   const [savedId,setSavedId]=React.useState<string|null>(null);
+  const [hasNotes,setHasNotes]=React.useState(false);
   const [busy,setBusy]=React.useState(false),[message,setMessage]=React.useState("");
   const pending=React.useRef(false),alive=React.useRef(true);
   React.useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
@@ -33,7 +34,7 @@ export default function InterviewStarter({projectId,project,taskHint,evidenceEna
     finally{pending.current=false;if(alive.current)setBusy(false);}
   }
   return <div style={{display:"grid",gap:14,maxWidth:640}}>
-    <button type="button" className="wk-btn" style={{...btn(),width:"fit-content"}} onClick={onBack}>Back to Work</button>
+    <button type="button" className="wk-btn" style={{...btn(),width:"fit-content"}} onClick={()=>{if(!hasNotes||window.confirm("Leave this interview? Answers are session-only. Copy or download any notes you want to keep before leaving."))onBack();}}>Back to Work</button>
     <header><h2 style={{fontSize:22,margin:"0 0 4px",color:"var(--bm-text)"}}>Start a customer interview</h2>
       <p style={muted}>Project: {project.name||"Selected project"}. No AI generation or setup required.</p>
       {taskHint && <p style={muted}>Current plan: {taskHint}</p>}
@@ -47,11 +48,11 @@ export default function InterviewStarter({projectId,project,taskHint,evidenceEna
       <div className="wk-card" style={{gap:6}}>
         <p style={muted}><strong>{brief.audience}</strong> · Learn about: {brief.learn}</p>
         <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="wk-btn" type="button" disabled={!saveEnabled || busy || !!savedId} style={btn(true)} onClick={()=>void save()}>{busy?"Saving guide…":savedId?"Guide saved":"Save guide (not answers)"}</button>
-          <button className="wk-btn" type="button" disabled={busy} style={btn()} onClick={()=>{if(window.confirm("Change the guide? Copy or download any conversation notes first. Unsaved answers will be cleared.")){setBrief(null);setSavedId(null);setMessage("");}}}>Change guide</button></div>
+          <button className="wk-btn" type="button" disabled={busy} style={btn()} onClick={()=>{if(window.confirm("Change the guide? Copy or download any conversation notes first. Unsaved answers will be cleared.")){setBrief(null);setHasNotes(false);setSavedId(null);setMessage("");}}}>Change guide</button></div>
         <p style={muted}>{saveEnabled?"Preview and run the guide free. Saving follows your existing Work document allowance. It does not consume an AI generation.":"Saving guides is not enabled yet. You can run this private guide now and copy or download your notes."}</p>
         {message&&<p role="status" style={muted}>{message}</p>}
       </div>
-      <SurveyWorkspace key={canonicalSurveyPayload([projectId,brief])} initialOpen title={payload.title} guide={guide} projectId={projectId} workId={savedId} payload={payload} evidenceEnabled={evidenceEnabled}/>
+      <SurveyWorkspace key={canonicalSurveyPayload([projectId,brief])} initialOpen onHasNotesChange={setHasNotes} title={payload.title} guide={guide} projectId={projectId} workId={savedId} payload={payload} evidenceEnabled={evidenceEnabled}/>
       <div className="wk-card"><strong>After the conversation</strong><p style={muted}>A specific experience or workaround is an observation, not proof of demand. Missing or vague examples are inconclusive. Nothing here marks your Today task complete.</p></div>
     </>}
   </div>;
