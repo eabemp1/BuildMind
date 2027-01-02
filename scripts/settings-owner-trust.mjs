@@ -72,6 +72,8 @@ async function verify(width,height,dark){
     await save().click();await page.getByText("Saved",{exact:true}).waitFor();
     assert.equal(writes.length,2);assert.equal(writes[1].name,"Edited Founder");assert.equal(writes[1].username,"cedar");
     await btn("Public Profile").click();
+    await page.getByText("Public Founder Score",{exact:true}).waitFor();
+    await page.getByText("Profile details",{exact:true}).waitFor({state:"detached"});
     await field("alexbuilds").waitFor();assert.equal(await field("alexbuilds").inputValue(),"cedar");
     await field("alexbuilds").fill("cedar-test");fail=true;
     await save().click();await page.getByText(/Could not save your public profile/).waitFor();
@@ -79,6 +81,8 @@ async function verify(width,height,dark){
     await save().click();await page.getByText("Saved",{exact:true}).waitFor();
     assert.equal(writes.length,4);assert.equal(writes[3].username,"cedar-test");assert.equal("name" in writes[3],false);
     await btn("AI Preferences").click();
+    await page.getByText("AI Coach Personality",{exact:true}).waitFor();
+    await page.getByText("Public Founder Score",{exact:true}).waitFor({state:"detached"});
     await page.getByRole("button",{name:/Challenger/}).click();
     await save().click();await page.getByText(/Could not save your preference/).waitFor();assert.equal(writes.length,4);
     await save().click();await page.getByText("Preference saved.",{exact:true}).waitFor();

@@ -3,7 +3,7 @@ import React,{act} from "react";
 import {createRoot} from "react-dom/client";
 import {afterEach,beforeEach,describe,expect,it,vi} from "vitest";
 
-const mock=vi.hoisted(()=>({owner:"owner-a",listener:null as null|((event:string,session:any)=>void),read:vi.fn(),write:vi.fn(),lookup:vi.fn(),fetch:vi.fn()}));
+const mock=vi.hoisted(()=>({owner:"owner-a",listener:null as null|((event:string,session:any)=>void),read:vi.fn(),write:vi.fn(),lookup:vi.fn(),fetch:vi.fn(),saveHandlers:[] as Array<()=>void>}));
 vi.mock("next/navigation",()=>({useSearchParams:()=>new URLSearchParams()}));
 vi.mock("@/lib/supabase/client",()=>({createClient:()=>({
   auth:{getUser:async()=>({data:{user:{id:mock.owner,email:"fixture@example.invalid"}},error:null}),
@@ -26,7 +26,7 @@ vi.mock("@/components/TrialDetails",()=>({TrialDetails:()=>null}));
 vi.mock("framer-motion",async()=>{
   const React=await import("react");
   return {AnimatePresence:({children}:any)=>children,motion:new Proxy({},{
-    get:(_t,tag:string)=>React.forwardRef(({initial,animate,exit,transition,whileHover,whileTap,...props}:any,ref)=>React.createElement(tag,{...props,ref}))
+    get:(_t,tag:string)=>React.forwardRef(({initial,animate,exit,transition,whileHover,whileTap,...props}:any,ref)=>{if(tag==="button"&&props.style?.background==="var(--grad-primary)"&&typeof props.onClick==="function")mock.saveHandlers.push(props.onClick);return React.createElement(tag,{...props,ref});})
   })};
 });
 import SettingsPage from "@/app/(dashboard)/settings/page";
@@ -45,7 +45,7 @@ async function edit(el:HTMLInputElement,value:string){await act(async()=>{Object
 beforeEach(()=>{
   vi.stubGlobal("React",React);vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
   vi.stubGlobal("matchMedia",()=>({matches:false,addEventListener:()=>{},removeEventListener:()=>{}}));
-  mock.owner="owner-a";mock.read.mockReset();mock.write.mockReset();mock.lookup.mockReset();mock.fetch.mockReset();
+  mock.owner="owner-a";mock.saveHandlers.length=0;mock.read.mockReset();mock.write.mockReset();mock.lookup.mockReset();mock.fetch.mockReset();
   mock.read.mockResolvedValue(row("Returning Founder","cedar"));
   mock.write.mockResolvedValue({data:{id:"owner-a"},error:null});
   mock.lookup.mockResolvedValue({data:null,error:null});
@@ -94,6 +94,17 @@ describe("Settings owner-verified profile and preference saves",()=>{
     expect(mock.write).not.toHaveBeenCalled();
     const patch=mock.fetch.mock.calls.filter(([,o])=>o?.method==="PATCH").at(-1)!;
     expect(JSON.parse(patch[1].body)).toEqual({expectedOwner:"owner-a",values:{ai_personality:"challenger"}});
+  });
+  it("rejects a retained click handler from the exiting Settings tab",async()=>{
+    await act(async()=>root.render(<SettingsPage/>));
+    const stale=mock.saveHandlers.at(-1)!;
+    await click(button("Public Profile"));
+    await act(async()=>stale());
+    expect(mock.write).not.toHaveBeenCalled();
+    await click(save());
+    expect(mock.write).toHaveBeenCalledTimes(1);
+    expect(mock.write.mock.calls[0][1]).toMatchObject({id:"owner-a",username:"cedar",public_profile:false});
+    expect(mock.write.mock.calls[0][1]).not.toHaveProperty("name");
   });
   it("discards an out-of-order old-owner read and save response across account switches",async()=>{
     const first=pending<any>();mock.read.mockImplementation((id)=>id==="owner-a"?first.promise:Promise.resolve(row("Second Founder","oak")));

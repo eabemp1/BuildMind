@@ -642,6 +642,7 @@ function SettingsContent() {
     if (initialIntegrationStatus) return "integrations";
     return "profile";
   });
+  const activeTab = useRef(tab);
   const [name, setName] = useState("");
   const [username, setUsername] = useState("");
   const [bio, setBio] = useState("");
@@ -813,7 +814,7 @@ function SettingsContent() {
 
   async function handleSave() {
     const uid = owner.current, version = epoch.current;
-    if (profileState !== "ready" || !uid || profileBusy.current) return;
+    if (activeTab.current !== "profile" || profileState !== "ready" || !uid || profileBusy.current) return;
     profileBusy.current = true;
     setSaving(true); setSaved(false); setProfileError(null);
     try {
@@ -835,7 +836,7 @@ function SettingsContent() {
 
   async function handlePersonalitySave() {
     const uid = owner.current, version = epoch.current;
-    if (personalityState !== "ready" || !uid || personalityBusy.current) return;
+    if (activeTab.current !== "ai" || personalityState !== "ready" || !uid || personalityBusy.current) return;
     personalityBusy.current = true;
     setPersonalitySaving(true); setPersonalitySaved(false); setPersonalityError(null);
     try {
@@ -851,7 +852,7 @@ function SettingsContent() {
 
   async function handlePublicSave() {
     const uid = owner.current, version = epoch.current;
-    if (profileState !== "ready" || !uid || profileBusy.current) return;
+    if (activeTab.current !== "public" || profileState !== "ready" || !uid || profileBusy.current) return;
     setUsernameError(null); setPublicSaved(false);
     const slug = publicUsername.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "");
     if (!slug) { setUsernameError("Username is required to enable a public profile."); return; }
@@ -901,7 +902,7 @@ function SettingsContent() {
               const Icon = t.icon;
               const active = tab === t.id;
               return (
-                <button key={t.id} onClick={() => setTab(t.id)}
+                <button key={t.id} onClick={() => { activeTab.current = t.id; setTab(t.id); }}
                   className={`flex h-9 shrink-0 cursor-pointer items-center gap-2.5 rounded-none border-b-2 px-3.5 text-left text-[13px] transition-colors lg:w-full lg:rounded-lg lg:border-b-0 lg:border-l-2 ${
                     active
                       ? "border-[var(--bm-accent)] bg-[var(--bm-accent-dim)] font-semibold text-[var(--bm-accent)]"
