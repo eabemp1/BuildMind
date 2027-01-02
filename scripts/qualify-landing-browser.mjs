@@ -1,303 +1,188 @@
 import assert from "node:assert/strict";
 import { chromium } from "@playwright/test";
 
-// Only loopback or an explicitly isolated RFC1918 Docker bridge is allowed.
-// Never point this QA harness at a production or hosted app.
-const origin = process.argv[2];
-assert.match(origin ?? "", /^http:\/\/(?:localhost|127\.0\.0\.1|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}):\d+$/);
-const browser = await chromium.launch({
-  ...(process.env.BM_QA_CHROMIUM ? { executablePath: process.env.BM_QA_CHROMIUM } : {}),
-  headless: true, args: ["--no-sandbox", "--no-proxy-server", "--disable-background-networking"],
-});
-const marker = "synthetic-landing-input-not-a-real-idea-qa";
-let blockedAI = 0, attemptedFunnelWrites = 0, attemptedStats = 0, leakedMarker = 0;
-const capture = (page, name) => page.screenshot({ path: `landing-proof-${name}.png`, animations: "disabled" });
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
-
-async function visit({ width, height, dark, javascript = true, exercise = false }) {
-  const suffix = `${width}-${dark ? "dark" : "light"}${javascript ? "" : "-noscript"}`;
-  const context = await browser.newContext({ viewport: {width,height}, deviceScaleFactor: 1,
-    isMobile: width < 500, hasTouch: width < 500, javaScriptEnabled: javascript,
-    reducedMotion: "reduce", serviceWorkers: "block", acceptDownloads: true });
-  if (javascript) await context.addInitScript(dark => {
-    localStorage.setItem("bm_theme", dark ? "dark" : "light");
-    localStorage.setItem("bm_qa", "1");
-  }, dark);
-  const todayAssets = new Set();
-  await context.route("**/*", async route => {
-    const req = route.request(), url = new URL(req.url());
-    if (req.postData()?.includes(marker) || url.href.includes(marker)) leakedMarker++;
-    if (url.hostname === "fonts.googleapis.com") {
-      await pause(3500);
-      return route.fulfill({contentType:"text/css",body:"/* controlled late optional typography */ :root{--landing-qa-font-loaded:yes}"});
-    }
-    if (url.origin === origin && /^\/demo\/product\/today(?:-mobile)?\.png$/.test(url.pathname)) todayAssets.add(url.pathname);
-    if (url.origin === origin && !url.pathname.startsWith("/api/") && req.method() === "GET") return route.continue();
-    if (url.pathname.startsWith("/api/ai/") && req.method() !== "GET") blockedAI++;
-    if (url.pathname === "/api/analytics/funnel-event") attemptedFunnelWrites++;
-    if (url.pathname === "/api/public/stats") attemptedStats++;
-    return route.abort();
-  });
-  const page = await context.newPage();
-  try {
-    const response = await page.goto(origin + "/?qa=1", {waitUntil:"commit",timeout:60000});
-    assert.equal(response.status(),200);
-    const hero = page.locator(".bm-hero-window");
-    const headline = hero.getByRole("heading", {level:1});
-    const demo = hero.getByRole("link",{name:"Try interactive demo"});
-    const signup = hero.getByRole("link",{name:"Start free",exact:true});
-    const sample = hero.locator("figure[aria-labelledby='landing-proof-title']");
-    const task = sample.getByRole("heading",{name:"Interview three independent café owners."});
-    const reason = sample.getByText("Confirm real behavior, not just interest.",{exact:true});
-    await headline.waitFor({state:"visible",timeout:30000});
-    await demo.waitFor({state:"visible"});
-    await signup.waitFor({state:"visible"});
-    await sample.waitFor({state:"visible"});
-    await task.waitFor({state:"visible"});
-    await reason.waitFor({state:"visible"});
-    // Wait only for the critical CSS to apply, not the deliberately delayed optional fonts.
-    // Playwright's in-document RAF polling is disabled in some true
-    // no-JavaScript Chromium contexts; poll computed CSS from the host.
-    let cssReady=false;
-    for(let attempt=0;attempt<75;attempt++){
-      cssReady=await page.evaluate(()=>{const a=document.querySelector('.bm-hero-window a[href="/try"]');return a&&getComputedStyle(a).backgroundColor!=="rgba(0, 0, 0, 0)"&&getComputedStyle(a).backgroundColor!=="transparent";});
-      if(cssReady)break;
-      await pause(200);
-    }
-    assert.ok(cssReady,"critical landing CSS did not apply");
-    assert.ok(await sample.getByText("Illustrative sample",{exact:true}).isVisible());
-    assert.ok(await sample.getByText("Sample project, not a live workspace.",{exact:false}).isVisible());
-    assert.equal(await sample.locator("a, input, [role=button]").count(),0);
-    assert.equal(await sample.getByRole("button",{name:"Enlarge Today product screen"}).count(),1);
-    assert.equal(await sample.locator('img[src="/demo/product/today.png"]').count(),1);
-    assert.equal(await sample.locator('picture source[srcset="/demo/product/today-mobile.png"]').count(),1);
-    let imageReady=false;for(let i=0;i<75;i++){imageReady=await sample.locator('img:visible').evaluate(el=>el.complete&&el.naturalWidth===(el.currentSrc.includes("mobile")?390:1440));if(imageReady)break;await pause(200);}assert.ok(imageReady,"complete actual product capture");
-    assert.deepEqual([...todayAssets],[width<640?"/demo/product/today-mobile.png":"/demo/product/today.png"],"load only the viewport-matched product capture");
-    assert.equal(await demo.getAttribute("href"),"/try");
-    assert.equal(await signup.getAttribute("href"),"/auth/login?tab=signup");
-    assert.equal(await demo.locator("button").count(),0);
-    assert.equal(await signup.locator("button").count(),0);
-    assert.equal(await hero.getByText("Founders signed up",{exact:true}).count(),0);
-    const state=await page.evaluate(()=>{
-      const hero=document.querySelector(".bm-hero-window"), figure=hero.querySelector("figure"), primary=hero.querySelector('a[href="/try"]');
-      const task=figure.querySelector("h2"), reason=Array.from(figure.querySelectorAll("p")).find(el=>el.textContent==="Confirm real behavior, not just interest.");
-      const panel=task.parentElement;
-      // Parse resolved CSS sRGB values directly. Canvas readback is not reliable
-      // in a JavaScript-disabled document; explicitly composite alpha instead.
-      function parse(value){
-        const parts=(value.match(/-?\d+(?:\.\d+)?/g)||[]).map(Number);
-        if(value.startsWith("color(srgb "))return [...parts.slice(0,3).map(v=>v*255),parts[3]??1];
-        if(value.startsWith("rgb(")||value.startsWith("rgba("))return [...parts.slice(0,3),parts[3]??1];
-        throw Error("Unresolved CSS color: "+value);
-      }
-      function pixel(...layers){
-        let r=0,g=0,b=0,a=0;
-        for(const value of layers){const [nr,ng,nb,na]=parse(value);const alpha=na+a*(1-na);if(alpha){r=(nr*na+r*a*(1-na))/alpha;g=(ng*na+g*a*(1-na))/alpha;b=(nb*na+b*a*(1-na))/alpha;}a=alpha;}
-        if(a<.999)throw Error("Contrast requires opaque computed colors, got "+layers.join(" + "));
-        return [r,g,b];
-      }
-      function lum(c){return c.map(v=>v/255).map(v=>v<=0.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0);}
-      function contrast(a,b){const colors=[lum(a),lum(b)].sort((a,b)=>b-a);return (colors[0]+.05)/(colors[1]+.05);}
-      const fbg=getComputedStyle(figure).backgroundColor,pbg=getComputedStyle(panel).backgroundColor;
-      const pb=pixel(fbg,pbg), tb=pixel(getComputedStyle(primary).backgroundColor);
-      const fr=figure.getBoundingClientRect(), dr=primary.getBoundingClientRect(), tr=task.getBoundingClientRect(), rr=reason.getBoundingClientRect();
-      return {viewport:innerWidth, scrollWidth:document.documentElement.scrollWidth, proofTop:Math.round(fr.top),proofLeft:Math.round(fr.left),proofRight:Math.round(fr.right),taskTop:Math.round(tr.top),taskBottom:Math.round(tr.bottom),reasonBottom:Math.round(rr.bottom),demoBottom:Math.round(dr.bottom),theme:document.documentElement.className, contrast:contrast(tb,pixel(getComputedStyle(primary).color)),taskContrast:contrast(pb,pixel(getComputedStyle(task).color)),reasonContrast:contrast(pb,pixel(getComputedStyle(reason).color)),taskFont:parseFloat(getComputedStyle(task).fontSize),
-        colors:{cta:getComputedStyle(primary).color,ctaBackground:getComputedStyle(primary).backgroundColor,figure:fbg,panel:pbg}, navBackground:getComputedStyle(document.querySelector(".bm-landing-skin nav")).backgroundColor, fontMedia:document.getElementById("bm-webfonts")?.media, fcp:Math.round(performance.getEntriesByName("first-contentful-paint")[0]?.startTime??0)};
-    });
-    await capture(page,suffix);
-    assert.equal(state.scrollWidth,state.viewport);
-    assert.ok(state.proofLeft>=0 && state.proofRight<=state.viewport);
-    assert.ok(state.contrast>=4.5, `CTA contrast ${state.contrast}`);
-    assert.ok(state.taskContrast>=4.5 && state.reasonContrast>=4.5, `preview contrast ${JSON.stringify(state)}`);
-    assert.ok(state.taskFont>=18,`preview headline not readable: ${state.taskFont}`);
-    assert.ok(state.proofTop < height*.9, `product proof below first viewport: ${state.proofTop}`);
-    assert.ok(state.demoBottom < height);
-    assert.ok(state.taskBottom < height && state.reasonBottom < height, `example task or reason below first viewport: ${JSON.stringify(state)}`);
-    assert.equal(state.navBackground,dark&&javascript?"rgba(9, 9, 10, 0.75)":"rgba(255, 252, 246, 0.72)");
-    if(javascript) assert.equal(state.theme.includes("light-mode"),!dark);
-    else assert.ok(state.theme.includes("light-mode"));
-    console.log("PASS",suffix,JSON.stringify(state));
-    // Full page review: every essential section exists and is readable before
-    // hydration. Scroll through the actual compiled page, not isolated mocks.
-    const sections=[
-      ["how","#how","Turn uncertainty into the next decision."],
-      ["work","#work","Start with something ready to use."],
-      ["features","#features","Less scattered work. More evidence."],
-      ["break","#break","Find the assumption worth testing."],
-      ["feedback",'section[aria-labelledby="landing-feedback-title"]',"What people who tried it told us."],
-      ["pricing","#pricing","Start free. Upgrade when it helps."],
-      ["final",'section[aria-labelledby="landing-final-title"]',"Make the next decision count."],
-    ];
-    for(const [key,selector,label] of sections){
-      const section=page.locator(selector);
-      assert.equal(await section.count(),1,key);
-      const heading=section.getByRole("heading",{name:label,exact:true});
-      await heading.waitFor({state:"visible"});
-      await heading.scrollIntoViewIfNeeded();
-      assert.ok(await heading.evaluate(el=>{for(let p=el;p&&p.tagName!=="BODY";p=p.parentElement){const s=getComputedStyle(p);if(s.opacity==="0"||s.visibility==="hidden"||s.display==="none")return false;}return true;}),key+" hidden");
-      if(javascript&&(width===1440||width===390)&&["how","work","break","pricing"].includes(key)){
-        for(const image of await section.locator('img').all()){await image.scrollIntoViewIfNeeded(); await image.evaluate(async el=>{await el.decode(); if(!el.complete||!el.naturalWidth)throw Error("Section capture did not decode");});}
-        await section.screenshot({path:`landing-proof-${suffix}-section-${key}.png`,animations:"disabled"});
-      }
-    }
-    if(javascript){
-      await page.locator("#how").getByRole("button",{name:"Reflect",exact:true}).click();
-      await page.locator('#how img[src="/demo/product/reflect.png"]').waitFor();
-    }
-    for(const scene of javascript?["work","reflect"]:["work"]){const photo=page.locator(`img[src="/demo/product/${scene}.png"]`);await photo.scrollIntoViewIfNeeded();let ready=false;for(let i=0;i<75;i++){ready=await photo.evaluate(el=>el.complete&&el.naturalWidth>0);if(ready)break;await pause(200);}assert.ok(ready,"product screen "+scene);}
-    const geometry=await page.evaluate(()=>{
-      const devices=[...document.querySelectorAll("[data-landing-device]")];
-      return devices.map(el=>{
-        const r=el.getBoundingClientRect(), figure=el.closest("figure"), f=figure.getBoundingClientRect();
-        return {scene:el.getAttribute("data-landing-device"),transform:getComputedStyle(el).transform,
-          width:Math.round(r.width),height:Math.round(r.height),left:Math.round(r.left),right:Math.round(r.right),
-          frameFits:r.left>=f.left-1&&r.right<=f.right+1&&r.top>=f.top-1&&r.bottom<=f.bottom+1,
-          captionUntransformed:getComputedStyle(figure.querySelector("figcaption")).transform==="none"};
-      });
-    });
-    assert.equal(geometry.length,javascript?3:2);
-    for(const g of geometry){
-      assert.notEqual(g.transform,"none","device has perspective "+g.scene);
-      assert.ok(g.width>120&&g.height>95&&g.left>=0&&g.right<=width&&g.frameFits&&g.captionUntransformed,JSON.stringify(g));
-    }
-    const detail=await page.locator("#work [data-product-detail='work']").evaluate(el=>({frame:el.clientWidth,photo:el.querySelector('img').clientWidth,clipped:getComputedStyle(el).overflow==="hidden"}));
-    if(width<640)assert.ok(detail.photo>detail.frame*3&&detail.clipped,"mobile Work shows enlarged actual screen detail, not tiny full-view capture");
-    else assert.ok(Math.abs(detail.photo-detail.frame)<2,"desktop Work remains full screenshot");
-    assert.equal(await demo.evaluate(el=>getComputedStyle(el).transform),"none");
-    assert.equal(await headline.evaluate(el=>getComputedStyle(el).transform),"none");
-    assert.equal(await page.locator("[data-product-motion]").evaluateAll(els=>els.every(el=>getComputedStyle(el).animationName==="none"&&getComputedStyle(el).opacity==="1")),true,"reduced-motion and no-script screenshots are static and legible");
-    console.log("PASS static device perspective",suffix,JSON.stringify(geometry));
-    const footer=page.locator(".bm-landing-skin > footer");
-    await footer.scrollIntoViewIfNeeded();
-    assert.equal(await footer.getByRole("link",{name:"Privacy",exact:true}).getAttribute("href"),"/legal/privacy");
-    assert.equal(await footer.getByRole("link",{name:"Terms",exact:true}).getAttribute("href"),"/legal/terms");
-    assert.equal(await footer.getByRole("link",{name:"LinkedIn"}).count(),1);
-    assert.equal(await page.locator("#break form").getAttribute("action"),"/break");
-    assert.equal(await page.locator("#break form").getAttribute("method"),"get");
-    assert.equal(await page.locator("#landing-idea").getAttribute("name"),"idea");
-    assert.ok(await page.getByText("Feedback from friends and family",{exact:true}).isVisible());
-    assert.equal(await page.getByText("Most popular",{exact:true}).count(),0);
-    assert.ok(await page.getByRole("link",{name:"Compare plans and payment options"}).isVisible());
-    assert.equal(await page.locator('a[href="/try"]').count(),2,"one beginning and one closing preview entry");
-    assert.equal(await page.locator('a[href="/auth/login?tab=signup"]').count(),3,"navigation, hero, and free plan");
-    assert.equal(await page.locator("#break form").count(),1);
-    assert.equal(await page.locator("#break input, #break textarea").count(),1);
-    assert.equal(await page.locator('a[href="/break"]').count(),0,"full stress-test form is the only idea entry");
-    assert.equal(await page.locator('a[href="/pricing"]').count(),1,"direct pricing link is not duplicated");
-    const whole=await page.evaluate(()=>{
-      const shell=document.querySelector(".bm-landing-skin"),hero=shell.querySelector(".bm-hero-window"),sample=hero.querySelector("figure"),panel=sample.querySelector("h2").parentElement;
-      const overflows=[...shell.querySelectorAll("section h1,section h2,section h3,section p,section button,section a,section input,section textarea,footer a")].flatMap(e=>{const r=e.getBoundingClientRect();if(r.width<=0||r.height<=0)return [];return r.left<-.5||r.right>innerWidth+.5?[e.tagName+" "+(e.textContent||e.getAttribute("aria-label")||"").slice(0,40)]:[];});
-      return {height:document.documentElement.scrollHeight,viewport:innerWidth,scrollWidth:document.documentElement.scrollWidth,overflows,heroBorder:parseFloat(getComputedStyle(hero).borderTopWidth),sampleBorder:parseFloat(getComputedStyle(sample).borderTopWidth),panelBorder:parseFloat(getComputedStyle(panel).borderTopWidth)};
-    });
-    assert.deepEqual(whole.overflows,[],"content control or heading extends beyond viewport");
-    assert.equal(whole.scrollWidth,whole.viewport);
-    if(width<=390){assert.equal(whole.heroBorder,0,"mobile must not have nested hero frame");assert.equal(whole.panelBorder,0,"mobile sample must not have nested task border");assert.equal(whole.sampleBorder,0,"device frame rather than nested surface borders");}
-    assert.ok(whole.height<(width===1440?7739:width===390?11252:12502),"full landing should be shorter than the cluttered baseline");
-    await page.evaluate(()=>scrollTo(0,0));
-    await page.screenshot({path:`landing-proof-${suffix}-full.png`,animations:"disabled",fullPage:true});
-    console.log("PASS full landing",suffix,JSON.stringify(whole));
-    if (exercise) {
-      const journey=page.locator("#how"),details=journey.locator("#landing-timeline-detail");
-      const enlarge=hero.getByRole("button",{name:"Enlarge Today product screen"});
-      await enlarge.scrollIntoViewIfNeeded(); await enlarge.focus(); await enlarge.press("Enter");
-      const screen=page.getByRole("dialog",{name:"Actual today product screen"});
-      await screen.waitFor({state:"visible"});
-      assert.ok(await screen.getByText(/not an active workspace/).isVisible());
-      assert.ok(await screen.getByRole("button",{name:"Close",exact:true}).evaluate(el=>el===document.activeElement));
-      await screen.getByRole("button",{name:"Actual size"}).click();
-      assert.equal(await screen.getByRole("button",{name:"Fit screen"}).getAttribute("aria-pressed"),"true");
-      await page.keyboard.press("Escape");
-      await screen.waitFor({state:"detached"});
-      assert.ok(await enlarge.evaluate(el=>el===document.activeElement));
-      for(const [label,heading] of [["Action","Choose one useful task."],["Reflect","Record what actually happened."],["Adapt","Let the next test follow the evidence."],["Context","Start with the real question."]]){
-        const step=journey.getByRole("button",{name:new RegExp("^"+label)});
-        await step.scrollIntoViewIfNeeded();await step.focus();await step.press("Enter");
-        assert.equal(await step.getAttribute("aria-pressed"),"true");
-        await details.getByRole("heading",{name:heading,exact:true}).waitFor();
-        if(label==="Action"||label==="Reflect"){
-          const photo=journey.locator(`img[src="/demo/product/${label==="Action"?"work":"reflect"}.png"]`);
-          await photo.waitFor();
-          await photo.evaluate(async el=>{await el.decode(); if(!el.complete||!el.naturalWidth)throw Error("Stage capture did not decode");});
-        }
-        if(label==="Adapt") assert.ok(await journey.getByRole("figure").getByText("Observe how the booking log is used.",{exact:true}).isVisible());
-        if(label==="Context") assert.ok(await journey.getByRole("figure").getByText("Café booking tool",{exact:true}).isVisible());
-        await journey.screenshot({path:`landing-proof-journey-${label.toLowerCase()}.png`,animations:"disabled"});
-      }
-      console.log("PASS four-stage illustrative journey keyboard controls");
-      const watch=journey.getByRole("button",{name:"Watch the 30-second walkthrough"});
-      await watch.scrollIntoViewIfNeeded();
-      await watch.focus();
-      await watch.press("Enter");
-      const dialog=page.getByRole("dialog",{name:"30-second demo"});
-      await dialog.waitFor({state:"visible"});
-      assert.equal(await dialog.getByRole("button",{name:"Close demo"}).evaluate(el=>el===document.activeElement),true);
-      const downloadLink=dialog.getByRole("link",{name:"Download walkthrough"});
-      assert.equal(await downloadLink.getAttribute("href"),"/demo/buildmind_demo_30s.mp4");
-      const transfer=page.waitForEvent("download",{timeout:30000});
-      await downloadLink.click();
-      const download=await transfer;
-      assert.match(download.suggestedFilename(),/buildmind_demo_30s\.mp4$/);
-      assert.equal(await download.failure(),null);
-      assert.equal(await dialog.getByRole("link",{name:"Start free",exact:true}).getAttribute("href"),"/auth/login?tab=signup");
-      await page.keyboard.press("Escape");
-      await dialog.waitFor({state:"detached"});
-      assert.equal(await watch.evaluate(el=>el===document.activeElement),true);
-      const stressInput=page.locator("#landing-idea");
-      await stressInput.scrollIntoViewIfNeeded();
-      await stressInput.fill(marker);
-      await stressInput.blur();
-      assert.ok(await stressInput.evaluate(el=>el.classList.contains("ph-ignore-input")&&!!el.closest(".ph-no-capture")));
-      // No duplicate field or model-powered preview remains on the landing.
-      // The explicit full stress-test form is not submitted in QA.
-      await page.waitForTimeout(500);
-      await demo.scrollIntoViewIfNeeded();await demo.focus();await demo.press("Enter");
-      await page.waitForURL(url=>url.pathname==="/try",{timeout:30000});
-      await page.getByRole("heading",{name:"What should you do next?",exact:true}).waitFor({timeout:30000});
-      assert.ok(await page.getByText("Reflexion demo · No signup",{exact:true}).isVisible());
-      assert.ok(await page.getByRole("button",{name:"Use sample startup"}).isVisible());
-      await page.goto(origin+"/?qa=1",{waitUntil:"domcontentloaded",timeout:60000});
-      await signup.focus();await signup.press("Enter");
-      await page.waitForURL(url=>url.pathname==="/auth/login"&&url.searchParams.get("tab")==="signup",{timeout:30000});
-      await page.getByRole("heading",{name:"Create your account"}).waitFor({timeout:30000});
-      console.log("PASS keyboard preview, video download, Escape/focus return, signup and masked input (no submission)");
-    }
-  } finally { await context.close(); }
+// The qualification harness is fixture-only; production cannot be targeted.
+const origin=process.argv[2];
+assert.match(origin??"",/^http:\/\/(?:localhost|127\.0\.0\.1|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}):\d+$/);
+const browser=await chromium.launch({...(process.env.BM_QA_CHROMIUM?{executablePath:process.env.BM_QA_CHROMIUM}:{}),headless:true,args:["--no-sandbox","--no-proxy-server","--disable-background-networking"]});
+const marker="synthetic-landing-input-not-a-real-idea-qa";
+let blockedAI=0,attemptedFunnelWrites=0,attemptedStats=0,leakedMarker=0;
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+async function contextFor(width,height,dark,js=true,motion="reduce",record=false){
+ const ctx=await browser.newContext({viewport:{width,height},deviceScaleFactor:1,isMobile:width<500,hasTouch:width<500,javaScriptEnabled:js,reducedMotion:motion,serviceWorkers:"block",acceptDownloads:true,...(record?{recordVideo:{dir:".landing-motion-recordings",size:{width,height}}}:{})});
+ if(js)await ctx.addInitScript(dark=>{localStorage.setItem("bm_theme",dark?"dark":"light");localStorage.setItem("bm_qa","1");},dark);
+ const assets=new Set();
+ await ctx.route("**/*",async route=>{
+  const req=route.request(),url=new URL(req.url());
+  if(req.postData()?.includes(marker)||url.href.includes(marker))leakedMarker++;
+  if(url.hostname==="fonts.googleapis.com"){await pause(3500);return route.fulfill({contentType:"text/css",body:"/* delayed optional typography */ :root{--landing-qa-font-loaded:yes}"});}
+  if(url.origin===origin&&url.pathname.startsWith("/demo/product/"))assets.add(url.pathname);
+  if(url.origin===origin&&!url.pathname.startsWith("/api/")&&req.method()==="GET")return route.continue();
+  if(url.pathname.startsWith("/api/ai/")&&req.method()!=="GET")blockedAI++;
+  if(url.pathname==="/api/analytics/funnel-event")attemptedFunnelWrites++;
+  if(url.pathname==="/api/public/stats")attemptedStats++;
+  return route.abort();
+ });
+ return {ctx,assets};
 }
-try {
-  await visit({width:1440,height:900,dark:true,exercise:true});
-  await visit({width:1440,height:900,dark:false});
-  await visit({width:390,height:844,dark:true});
-  await visit({width:390,height:844,dark:false});
-  await visit({width:320,height:720,dark:false});
-  await visit({width:320,height:720,dark:true});
-  await visit({width:320,height:720,dark:false,javascript:false});
-  const motionContext=await browser.newContext({viewport:{width:390,height:844},reducedMotion:"no-preference",serviceWorkers:"block"});
-  await motionContext.addInitScript(()=>localStorage.setItem("bm_qa","1"));
-  await motionContext.route("**/*",route=>{
-    const req=route.request(), url=new URL(req.url());
-    if(url.origin===origin&&!url.pathname.startsWith("/api/")&&req.method()==="GET") return route.continue();
-    if(url.pathname.startsWith("/api/ai/")&&req.method()!=="GET")blockedAI++;
-    if(url.pathname==="/api/analytics/funnel-event")attemptedFunnelWrites++;
-    if(url.pathname==="/api/public/stats")attemptedStats++;
-    return route.abort();
-  });
-  try {
-    const page=await motionContext.newPage();
-    await page.goto(origin+"/?qa=1",{waitUntil:"domcontentloaded"});
-    const work=page.locator("#work [data-product-motion]");
-    assert.notEqual(await work.getAttribute("data-revealed"),"true","offscreen screenshot not animated prematurely");
-    assert.equal(await work.evaluate(el=>getComputedStyle(el).opacity),"1","offscreen screenshot never hidden");
-    await work.scrollIntoViewIfNeeded();
-    await page.waitForFunction(()=>document.querySelector("#work [data-product-motion]")?.getAttribute("data-revealed")==="true");
-    assert.equal(await work.evaluate(el=>getComputedStyle(el).animationName),"bm-product-arrive");
-    await page.waitForTimeout(850);
-    assert.equal(await work.evaluate(el=>getComputedStyle(el).opacity),"1");
-    await capture(page,"390-motion-work");
-    console.log("PASS actual phone viewport: scroll triggers one screenshot arrival, no hidden content");
-  } finally {await motionContext.close();}
-  assert.equal(attemptedStats,0,"landing must not fetch public stats");
-  assert.equal(attemptedFunnelWrites,0,"QA browser must never write acquisition events");
-  assert.equal(blockedAI,0,"public landing and navigation must not invoke AI");
-  assert.equal(leakedMarker,0,"unsubmitted idea must never leave browser");
-  console.log("PASS privacy and no new provider requests",JSON.stringify({attemptedStats,attemptedFunnelWrites,blockedAI,leakedMarker}));
-} finally {await browser.close();}
+async function ready(page){
+ const r=await page.goto(origin+"/?qa=1",{waitUntil:"commit",timeout:60000});assert.equal(r.status(),200);
+ const hero=page.locator(".bm-hero-window"),cta=hero.getByRole("link",{name:"Try interactive demo"});
+ await cta.waitFor({state:"visible",timeout:30000});
+ let cssReady=false;
+ for(let i=0;i<75;i++){cssReady=await page.evaluate(()=>{const e=document.querySelector('.bm-hero-window a[href="/try"]');return e&&getComputedStyle(e).backgroundColor!=="rgba(0, 0, 0, 0)"&&getComputedStyle(e).backgroundColor!=="transparent"});if(cssReady)break;await pause(200);}
+ assert.ok(cssReady,"critical landing CSS applied independently of late optional fonts");
+ await page.waitForFunction(()=>{const el=document.querySelector(".bm-hero-window img.device-responsive");return el?.complete&&el.naturalWidth>0;},{},{timeout:30000});
+ await pause(180); // allow decoded pixels to composite before capture
+ return hero;
+}
+const state=page=>page.evaluate(()=>{
+ const hero=document.querySelector(".bm-hero-window"),c=hero.querySelector('a[href="/try"]'),img=hero.querySelector("img"),fr=hero.querySelector("figure").getBoundingClientRect(),r=c.getBoundingClientRect(),h=hero.querySelector("h1");
+ function rgb(value){return(value.match(/\d+(?:\.\d+)?/g)||[]).slice(0,3).map(Number);}
+ const L=([r,g,b])=>[r,g,b].map(x=>x/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4).reduce((s,n,i)=>s+n*[.2126,.7152,.0722][i],0);
+ const a=L(rgb(getComputedStyle(c).color)),b=L(rgb(getComputedStyle(c).backgroundColor));
+ return {viewport:innerWidth,scrollWidth:document.documentElement.scrollWidth,ctaBottom:r.bottom,ctaWidth:r.width,figureTop:fr.top,figureLeft:fr.left,figureRight:fr.right,contrast:(Math.max(a,b)+.05)/(Math.min(a,b)+.05),heading:h.textContent,image:img.currentSrc,theme:document.documentElement.className,regularMotion:!!document.querySelector(".studio-story")?.dataset.motionActive};
+});
+async function inspect(page,kind){
+ const name=kind[0].toUpperCase()+kind.slice(1);
+ const btn=page.getByRole("button",{name:`View actual ${name} screen`});
+ await btn.scrollIntoViewIfNeeded();await btn.focus();await btn.press("Enter");
+ const dialog=page.getByRole("dialog",{name:`Actual ${kind} product screen`});await dialog.waitFor({state:"visible"});
+ await dialog.locator("img").evaluate(async el=>{await el.decode();if(!el.naturalWidth)throw Error("actual image absent")});
+ await dialog.getByRole("button",{name:"Actual size"}).click();
+ assert.equal(await dialog.getByRole("button",{name:"Fit screen"}).getAttribute("aria-pressed"),"true");
+ await page.keyboard.press("Escape");await dialog.waitFor({state:"hidden"});assert.equal(await btn.evaluate(e=>document.activeElement===e),true);
+}
+async function visit(width,height,dark,js=true,exercise=false){
+ const suffix=`${width}-${dark?"dark":"light"}${js?"":"-noscript"}`;
+ const {ctx,assets}=await contextFor(width,height,dark,js);
+ const page=await ctx.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));
+ try{
+  const hero=await ready(page),s=await state(page);assert.equal(s.scrollWidth,width);assert.ok(s.ctaBottom<height,"primary value in first viewport");assert.ok(s.ctaWidth>100&&s.contrast>=4.5);assert.ok(s.figureTop<height*.92);assert.ok(s.heading.includes("Stop guessing.")&&s.heading.includes("Find your next move."));
+  assert.equal(s.regularMotion,false);assert.match(s.image,width<=680?/overview\/phone\/frame-29\.webp$/:/overview\/desk\/hinge-23\.webp$/);
+  if(js)assert.equal(s.theme.includes("light-mode"),!dark);
+  const rendered=[...assets].filter(x=>/overview\/(?:desk|phone|laptop)\//.test(x));assert.ok(rendered.includes(width<=680?"/demo/product/overview/phone/frame-29.webp":"/demo/product/overview/desk/hinge-23.webp"));assert.ok(!rendered.includes(width<=680?"/demo/product/overview/desk/hinge-23.webp":"/demo/product/overview/phone/frame-29.webp"),"responsive poster only");assert.equal([...assets].filter(x=>/overview\/.*\.mp4$/.test(x)).length,0,"reduced-motion/no-JS must not fetch clips");
+  assert.equal([...assets].filter(x=>/\/(today|today-mobile|work|reflect)\.png$/.test(x)).length,0,"actual original screenshots on demand only");
+  assert.equal(await page.locator(".studio-story img[src]").count(),2);
+  assert.equal(await page.locator(".studio-story video[src]").count(),0);
+  assert.ok(await page.locator("[data-overview-controls]").isHidden());
+  assert.equal(await page.locator(".narrative-decision img,.narrative-work img,.narrative-reflect img").count(),0);
+  assert.equal(await page.locator('a[href="/try"]').count(),2);assert.equal(await page.locator('a[href="/auth/login?tab=signup"]').count(),3);
+  assert.ok(await hero.getByText("Actual product captures · fictional café project",{exact:false}).isVisible());
+  await page.screenshot({path:`landing-proof-${suffix}.png`,animations:"disabled"});
+  for(const sel of ["#how","#work",".narrative-reflect",".compare-section",".narrative-closure","#features","#break","#pricing"]){
+    const section=page.locator(sel);await section.scrollIntoViewIfNeeded();assert.ok(await section.locator("h2").isVisible());
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+    if(width!==320)await section.screenshot({path:`landing-proof-${suffix}-section-${sel.replace(/^[#.]/,"")}.png`,animations:"disabled"});
+  }
+  const stationary=await page.locator(".hero-device,.signal-input,.signal-output,.question-illustration,.observation,.adapt-output").evaluateAll(els=>els.every(x=>getComputedStyle(x).transform==="none"&&getComputedStyle(x).opacity==="1"));
+  assert.ok(stationary,"no-JS and reduced motion always readable");
+  if(js&&exercise){
+    for(const kind of ["today","work","reflect"])await inspect(page,kind);
+    const guide=page.locator("#work"),btn=guide.getByRole("button",{name:"Workflow"});
+    await btn.scrollIntoViewIfNeeded();await btn.focus();await btn.press("Enter");assert.equal(await btn.getAttribute("aria-pressed"),"true");
+    assert.equal(await guide.locator("#question-title").textContent(),"Where did you record it, and who checked it?");
+    const missed=guide.getByRole("button",{name:"Missed booking"});await missed.click();assert.equal(await missed.getAttribute("aria-pressed"),"true");
+    assert.equal(await guide.locator("#question-title").textContent(),"What happened the last time a booking was missed?");
+    await guide.getByRole("button",{name:"Last booking"}).click();
+    const watch=page.getByRole("button",{name:"Watch the 30-second walkthrough"});await watch.scrollIntoViewIfNeeded();await watch.focus();await watch.press("Enter");
+    const video=page.getByRole("dialog",{name:"30-second demo"});await video.waitFor({state:"visible"});
+    const dl=video.getByRole("link",{name:"Download walkthrough"});assert.equal(await dl.getAttribute("href"),"/demo/buildmind_demo_30s.mp4");
+    const transfer=page.waitForEvent("download",{timeout:30000});await dl.click();const download=await transfer;assert.match(download.suggestedFilename(),/buildmind_demo_30s\.mp4$/);assert.equal(await download.failure(),null);
+    await page.keyboard.press("Escape");await video.waitFor({state:"hidden"});assert.equal(await watch.evaluate(e=>document.activeElement===e),true);
+    const stress=page.locator("#landing-idea");await stress.scrollIntoViewIfNeeded();await stress.fill(marker);await stress.blur();
+    assert.ok(await stress.evaluate(e=>e.classList.contains("ph-ignore-input")&&!!e.closest(".ph-no-capture")&&e.closest("form").method==="get"&&e.closest("form").getAttribute("action")==="/break"));
+    const toggle=page.getByRole("button",{name:"Toggle light or dark theme"});await toggle.scrollIntoViewIfNeeded();await toggle.click();assert.equal(await page.evaluate(()=>document.documentElement.classList.contains("light-mode")),dark);await toggle.click();
+    const demo=hero.getByRole("link",{name:"Try interactive demo"});await demo.scrollIntoViewIfNeeded();await demo.focus();await demo.press("Enter");await page.waitForURL("**/try**",{timeout:30000});await page.goBack({waitUntil:"domcontentloaded"});await page.locator(".bm-hero-window").waitFor();
+    const signup=page.locator(".bm-hero-window").getByRole("link",{name:"Start free"});await signup.scrollIntoViewIfNeeded();await signup.focus();await signup.press("Enter");await page.waitForURL("**/auth/login?tab=signup**",{timeout:30000});
+  }
+  assert.equal(errors.length,0,errors.join("\n"));console.log("PASS static/interactive actual landing",JSON.stringify({width,height,dark,js,exercise,...s}));
+ }finally{await ctx.close();}
+}
+async function motion(width,height,dark){
+ const {ctx,assets}=await contextFor(width,height,dark,true,"no-preference",false);const page=await ctx.newPage(),errors=[];page.on("pageerror",e=>errors.push(e.message));
+ try{
+  await ready(page);await page.waitForFunction(()=>document.querySelector(".studio-story")?.dataset.motionActive==="true");
+  const opening=page.locator('[data-hinge="opening"]'),main=page.locator('[data-overview="main"]'),companion=page.locator('[data-overview="companion"]'),mobile=width<=680;
+  const button=page.locator("[data-play-toggle]");
+  if(mobile){
+    await page.waitForFunction(()=>Number(document.querySelector('[data-hinge="opening"]').dataset.current)<=1);
+    assert.equal(await main.getAttribute("src"),null,"flat phone remains dark, no autoplay out of view");
+    const y=await page.locator(".hero-device").evaluate(e=>Math.max(0,scrollY+e.getBoundingClientRect().bottom-innerHeight*.90));
+    await page.evaluate(y=>scrollTo({top:y,behavior:"instant"}),y);
+  }
+  await page.waitForFunction(()=>{const v=document.querySelector('[data-overview="main"]');return v&&v.currentTime>.2&&!v.paused&&v.dataset.active==="true";},{},{timeout:30000});
+  assert.equal(await opening.getAttribute("data-current"),mobile?"29":"23");
+  assert.equal(await main.evaluate(v=>v.muted&&v.playsInline),true);
+  assert.match(await main.getAttribute("src"),mobile?/mobile-screen\.mp4$/:/desktop-screen\.mp4$/);
+  assert.equal([...assets].some(x=>x.includes(mobile?"/overview/desk/":"/overview/phone/")),false,"no opposite hardware waterfall");
+  assert.equal([...assets].filter(x=>x.endsWith(".mp4")).length,mobile?1:2);
+  if(!mobile)await page.waitForFunction(()=>document.querySelector('[data-overview="companion"]').dataset.active==="true");
+  if(mobile){
+   await page.waitForFunction(()=>document.querySelector(".hero-device").dataset.ambientRunning==="true");
+   const offsets=[];for(let i=0;i<5;i++){offsets.push(await page.locator(".hero-device").evaluate(e=>e.getBoundingClientRect().top));await pause(370);}
+   assert.ok(Math.max(...offsets)-Math.min(...offsets)>6,"entire awake device continues its gentle compositor hover at unchanged scroll");
+   assert.equal(await page.locator(".hero-device").evaluate(e=>getComputedStyle(e).animationPlayState),"running");
+  }
+  await button.click();await page.waitForFunction(()=>document.querySelector('[data-overview="main"]').paused);
+  const t=await main.evaluate(v=>v.currentTime);const pausedY=await page.locator(".hero-device").evaluate(e=>e.getBoundingClientRect().top);await pause(300);assert.ok(Math.abs(await main.evaluate(v=>v.currentTime)-t)<.05);
+  if(mobile){assert.equal(await page.locator(".hero-device").evaluate(e=>getComputedStyle(e).animationPlayState),"paused");assert.ok(Math.abs(await page.locator(".hero-device").evaluate(e=>e.getBoundingClientRect().top)-pausedY)<1);}
+  await button.click();await page.waitForFunction(t=>{const v=document.querySelector('[data-overview="main"]');return !v.paused&&v.currentTime>t+.1;},t);
+  const far=await page.locator(".compare-section").evaluate(e=>e.getBoundingClientRect().top+scrollY);
+  await page.evaluate(y=>scrollTo({top:y,behavior:"instant"}),far);
+  await page.waitForFunction(()=>document.querySelector('[data-overview="main"]').paused);
+  if(mobile){await page.waitForFunction(()=>document.querySelector('[data-hinge="opening"]').dataset.current==="28");assert.equal(await main.getAttribute("data-active"),null,"phone sleeps offscreen");assert.equal(await page.locator(".hero-device").getAttribute("data-ambient-running"),"false");}else assert.ok(await companion.evaluate(v=>v.paused));
+  const back=mobile?await page.locator(".hero-device").evaluate(e=>Math.max(0,scrollY+e.getBoundingClientRect().bottom-innerHeight*.90)):0;
+  await page.evaluate(y=>scrollTo({top:y,behavior:"instant"}),back);
+  await page.waitForFunction(()=>{const v=document.querySelector('[data-overview="main"]');return !v.paused&&v.dataset.active==="true";});
+  // Actual playback finishes naturally; no artificial seek or browser range assumptions.
+  await page.waitForFunction(()=>document.querySelector('[data-overview="main"]').ended,{},{timeout:30000});
+  assert.equal(await button.innerText(),"Replay overview");
+  await button.click();await page.waitForFunction(()=>{const v=document.querySelector('[data-overview="main"]');return !v.paused&&v.currentTime<2;});
+  const output=page.locator(".signal-output");
+  const target=await output.evaluate(e=>{let y=0,n=e;while(n){y+=n.offsetTop;n=n.offsetParent;}return y;});
+  await page.evaluate(({target})=>scrollTo({top:target-innerHeight*.91,behavior:"instant"}),{target});await pause(160);
+  const entering=await output.evaluate(e=>({x:parseFloat(e.style.getPropertyValue("--gentle-x")),opacity:parseFloat(getComputedStyle(e).opacity)}));assert.ok(entering.x>8&&entering.opacity<.96,"restrained visible entrance");
+  await page.evaluate(({target})=>scrollTo({top:target-innerHeight*.30,behavior:"instant"}),{target});await pause(160);
+  const settled=await output.evaluate(e=>({x:parseFloat(e.style.getPropertyValue("--gentle-x")),opacity:parseFloat(getComputedStyle(e).opacity)}));assert.ok(Math.abs(settled.x)<1&&settled.opacity>.99,"recommendation settles legibly");
+  const close=page.locator(".closure-stage"),top=await close.evaluate(e=>{let y=0,n=e;while(n){y+=n.offsetTop;n=n.offsetParent;}return y;});
+  await page.evaluate(top=>scrollTo({top:top-innerHeight*.69,behavior:"instant"}),top);
+  await page.waitForFunction(n=>Number(document.querySelector('[data-hinge="closing"]').dataset.current)===n,mobile?21:23);
+  await page.evaluate(top=>scrollTo({top:top-innerHeight*.45,behavior:"instant"}),top);
+  await page.waitForFunction(n=>{const f=Number(document.querySelector('[data-hinge="closing"]').dataset.current);return f>0&&f<n;},mobile?21:23);
+  await page.evaluate(top=>scrollTo({top:top-innerHeight*.16,behavior:"instant"}),top);
+  await page.waitForFunction(()=>document.querySelector('[data-hinge="closing"]').dataset.current==="0");
+  assert.equal(await page.locator('[data-closing-receipt="main"]').getAttribute("data-active"),null);
+  await page.emulateMedia({reducedMotion:"reduce"});await pause(200);
+  assert.ok(await output.evaluate(e=>getComputedStyle(e).transform==="none"&&getComputedStyle(e).opacity==="1"));
+  assert.equal(await page.locator(".studio-story").getAttribute("data-motion-active"),null);
+  assert.equal(await main.getAttribute("src"),null);assert.ok(await button.isHidden());if(mobile){assert.equal(await page.locator(".hero-device").getAttribute("data-ambient"),null);assert.equal(await page.locator(".hero-device").evaluate(e=>getComputedStyle(e).animationName),"none");}
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);assert.equal(errors.length,0,errors.join("\n"));console.log("PASS physical device, optional media, offscreen sleep, comparison, close and motion fallback",JSON.stringify({width,entering,settled,assets:[...assets].filter(x=>x.endsWith(".mp4"))}));
+ }finally{await ctx.close();}
+ const recording=await contextFor(width,height,dark,true,"no-preference",true);const pg=await recording.ctx.newPage(),clip=pg.video(),errors2=[];pg.on("pageerror",e=>errors2.push(e.message));
+ try{
+  await ready(pg);await pg.waitForFunction(()=>document.querySelector(".studio-story")?.dataset.motionActive==="true");
+  if(width<=680){
+    const y=await pg.locator(".hero-device").evaluate(e=>Math.round(Math.max(0,scrollY+e.getBoundingClientRect().bottom-innerHeight*.83)));
+    await pg.evaluate(async y=>{const from=scrollY,start=performance.now();await new Promise(resolve=>{const step=t=>{const p=Math.min(1,(t-start)/2100);scrollTo({top:from+(y-from)*p,behavior:"instant"});if(p<1)requestAnimationFrame(step);else resolve();};requestAnimationFrame(step);});},y);
+  }
+  await pg.waitForFunction(()=>{const v=document.querySelector('[data-overview="main"]');return !v.paused&&v.currentTime>.05;},{},{timeout:30000});
+  await pg.waitForFunction(()=>document.querySelector('[data-overview="main"]').ended,{},{timeout:30000});
+  const end=await pg.locator(".closure-stage").evaluate(e=>Math.round(e.getBoundingClientRect().top+scrollY-innerHeight*.16));
+  await pg.evaluate(async end=>{const from=scrollY,start=performance.now();await new Promise(resolve=>{const step=t=>{const p=Math.min(1,(t-start)/13000);scrollTo({top:from+(end-from)*p,behavior:"instant"});if(p<1)requestAnimationFrame(step);else resolve();};requestAnimationFrame(step);});},end);
+  await pg.waitForFunction(()=>document.querySelector('[data-hinge="closing"]').dataset.current==="0");
+  await pg.waitForTimeout(650);assert.equal(await pg.evaluate(()=>document.documentElement.scrollWidth),width);assert.equal(errors2.length,0,errors2.join("\n"));
+ }finally{await recording.ctx.close();if(clip)await clip.saveAs(`landing-proof-${width}-real-scroll.webm`);}
+}
+
+try{
+ for(const [w,h,d,js,exercise] of [[320,720,false,false,false],[390,844,true,true,true],[390,844,false,true,false],[1440,900,true,true,false],[1440,900,false,true,true]])await visit(w,h,d,js,exercise);
+ {
+   const {ctx,assets}=await contextFor(390,844,true,true,"no-preference",false);
+   await ctx.addInitScript(()=>{try{Object.defineProperty(navigator,"connection",{configurable:true,value:{saveData:true}});}catch{}});
+   const pg=await ctx.newPage();try{await ready(pg);await pause(300);assert.ok(await pg.locator("[data-overview-controls]").isHidden());assert.equal(await pg.locator('[data-overview="main"]').getAttribute("src"),null);assert.equal([...assets].filter(x=>x.endsWith(".mp4")).length,0);console.log("PASS data-saving static poster");}finally{await ctx.close();}
+ }
+ await motion(390,844,true);await motion(1440,900,false);
+ assert.equal(attemptedStats,0);assert.equal(attemptedFunnelWrites,0);assert.equal(blockedAI,0);assert.equal(leakedMarker,0);
+ console.log("PASS privacy/no new provider requests",JSON.stringify({attemptedStats,attemptedFunnelWrites,blockedAI,leakedMarker}));
+}finally{await browser.close();}
