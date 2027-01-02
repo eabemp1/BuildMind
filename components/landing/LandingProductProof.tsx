@@ -138,7 +138,7 @@ function ScreenMotion({ scene, children, note, companion, className = "" }: { sc
 }
 
 /** An optional, read-only native image viewer: no fake workspace controls. */
-export function ScreenPreviewButton({ scene }: { scene: Scene }) {
+export function ScreenPreviewButton({ scene, compact = false }: { scene: Scene; compact?: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const close = useRef<HTMLButtonElement>(null);
@@ -157,10 +157,11 @@ export function ScreenPreviewButton({ scene }: { scene: Scene }) {
   }, [open]);
   return <>
     <button ref={trigger} type="button" onClick={() => { setActual(false); setOpen(true); }}
-      className="mx-auto flex min-h-11 items-center justify-center gap-2 rounded-md px-3 text-sm font-semibold text-[var(--bm-accent-text)] underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+      className={compact ? "studio-compact-preview" : "mx-auto flex min-h-11 items-center justify-center gap-2 rounded-md px-3 text-sm font-semibold text-[var(--bm-accent-text)] underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"}
       aria-label={`View actual ${scene[0].toUpperCase() + scene.slice(1)} screen`}>
-      View actual screen <span aria-hidden="true">↗</span>
+      {compact ? (scene === "today" ? "Inspect original Today screen" : `View actual ${scene[0].toUpperCase() + scene.slice(1)} screen`) : "View actual screen"} <span aria-hidden="true">{compact?"→":"↗"}</span>
     </button>
+    {compact && <noscript><a href={`/demo/product/${scene}.png`} className="studio-compact-preview">Inspect original screen →</a></noscript>}
     {open && <dialog ref={dialog} aria-label={`Actual ${scene} product screen`} onCancel={e => { e.preventDefault(); setOpen(false); }}
       className="m-auto max-h-[91vh] w-[calc(100%_-_24px)] max-w-[min(1000px,95vw)] overflow-auto rounded-2xl bg-[var(--bm-bg2)] p-4 text-[var(--bm-text)] backdrop:bg-black/75 sm:p-5">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -173,7 +174,7 @@ export function ScreenPreviewButton({ scene }: { scene: Scene }) {
       <p className="mb-3 text-sm text-[var(--bm-text2)]">{DESCRIPTIONS[scene]} This is a screenshot, not an active workspace.</p>
       <div tabIndex={0} role="region" aria-label="Product screenshot; scroll to inspect when enlarged" className="max-h-[70vh] overflow-auto rounded-lg focus-visible:outline focus-visible:outline-2">
         <picture>
-          {scene === "today" && <source media="(max-width:639px)" srcSet="/demo/product/today-mobile.png" />}
+          {scene === "today" && <source media="(max-width:680px)" srcSet="/demo/product/today-mobile.png" />}
           {/* eslint-disable-next-line @next/next/no-img-element -- local, unmodified capture, full-size on demand */}
           <img src={`/demo/product/${scene}.png`} alt={DESCRIPTIONS[scene]} className={`mx-auto block h-auto ${actual ? "w-auto max-w-none" : "max-w-full"}`} />
         </picture>
