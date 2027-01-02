@@ -68,7 +68,7 @@ try{
  await show(a,"No missions in this project.");await show(b,"No missions in this project.");
  await start(a);await show(a,"Mission status unavailable.");assert.ok(!await a.getByText("No missions in this project.",{exact:true}).isVisible());
  await a.getByRole("button",{name:"Refresh mission status",exact:true}).click();await show(a,"Waiting for the separately controlled test worker.");
- await a.getByRole("button",{name:"Retry identical request",exact:true}).click();await show(a,"Waiting for the separately controlled test worker.");
+ await a.getByRole("button",{name:"Retry identical request",exact:true}).click();await a.getByText("Pending request · start",{exact:true}).waitFor({state:"hidden",timeout:90000});await show(a,"Waiting for the separately controlled test worker.");
  const aStarts=expectedCalls.filter(x=>x.owner===U&&x.action==="start");assert.equal(aStarts.length,2);assert.equal(aStarts[0].op,aStarts[1].op);
  await start(b);await show(b,"Waiting for the separately controlled test worker.");
  assert.equal(await tick(),"saved");assert.equal(await tick(),"saved");assert.equal(await tick(),"idle");
@@ -77,7 +77,7 @@ try{
  assert.ok(!await a.getByText("BETA_ONLY_CONTACT",{exact:true}).isVisible());assert.ok(!await b.getByText("ALPHA_ONLY_CONTACT",{exact:true}).isVisible());
  assert.ok(!await a.getByRole("button",{name:"Pause",exact:true}).isVisible());assert.ok(!await a.getByText("Simulate a manual send report",{exact:true}).isVisible());
  await a.getByRole("checkbox",{name:/I reviewed this prepared packet/}).check();await a.getByRole("button",{name:"Acknowledge packet",exact:true}).click();await show(a,"Packet reviewed. No outcome");
- await b.getByRole("checkbox",{name:/I want to cancel this mission/}).check();await b.getByRole("button",{name:"Cancel mission",exact:true}).click();await show(b,"Cancellation confirmed");
+ await b.getByRole("checkbox",{name:/I want to cancel this mission/}).check();await b.getByRole("button",{name:"Cancel mission",exact:true}).click();await show(b,"Cancellation confirmed");await b.getByText("Canceled",{exact:true}).first().waitFor({state:"visible",timeout:90000});
  assert.ok(!await b.getByText("BETA_ONLY_CONTACT",{exact:true}).isVisible());
  await a.reload({waitUntil:"domcontentloaded"});await show(a,"Packet reviewed. No outcome");
  for(const page of [a,b])assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
