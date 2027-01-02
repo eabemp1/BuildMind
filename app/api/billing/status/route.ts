@@ -4,6 +4,8 @@ import { type Plan, TRIAL_DURATION_DAYS } from "@/lib/plan";
 import { getEffectivePlan } from "@/lib/server/plan";
 import { subscriptionAllowsBuilder } from "@/lib/server/subscriptionAccess";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { portablePaystackTestRequested,portablePaystackTestConfig } from "@/lib/billing/paystackTest";
+import { momoCheckoutAdmitted } from "@/lib/billing/paystackMomoGate";
 import { claimTrial, spentTrialRow } from "@/lib/server/trialGuard";
 
 export async function GET() {
@@ -167,6 +169,7 @@ export async function GET() {
       durationDays: TRIAL_DURATION_DAYS,
     },
     billingProvider: subscriptionProvider,
+    paymentOptions: { mobileMoney: momoCheckoutAdmitted()&&(!portablePaystackTestRequested()||portablePaystackTestConfig()?.qaUserId===user.id) },
     billingStatus: subscriptionStatus,
     currentPeriodEnd: subscriptionPeriodEnd,
     // True when the customer has cancelled but is still inside the period they paid for.

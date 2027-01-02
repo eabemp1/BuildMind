@@ -41,6 +41,9 @@ interface PlanState {
   trialActive: boolean;
   trialExpired: boolean;
   trialDaysRemaining: number;
+  mobileMoneyAvailable: boolean;
+  billingProvider: string | null;
+  basePlan: Plan;
 }
 
 const DEFAULT_STATE: PlanState = {
@@ -53,6 +56,7 @@ const DEFAULT_STATE: PlanState = {
   trialActive: false,
   trialExpired: false,
   trialDaysRemaining: 0,
+  mobileMoneyAvailable: false, billingProvider: null, basePlan: "free",
 };
 
 // Module-level cache so repeated hook uses don't re-fetch within the same
@@ -60,7 +64,7 @@ const DEFAULT_STATE: PlanState = {
 let cachedUserId: string | null = null;
 let cachedPlan: Plan = "free";
 
-async function fetchPlanFromServer(expectedOwner?: string): Promise<{ plan: Plan; userId: string | null; trialActive: boolean; trialExpired: boolean; trialDaysRemaining: number; isVerified: boolean; cacheAction: "signout" | "plan" | "none" }> {
+async function fetchPlanFromServer(expectedOwner?: string): Promise<{ plan: Plan; userId: string | null; trialActive: boolean; trialExpired: boolean; trialDaysRemaining: number; isVerified: boolean; cacheAction: "signout" | "plan" | "none"; mobileMoneyAvailable?:boolean; billingProvider?:string|null; basePlan?:Plan }> {
   try {
     // Get userId first from Supabase client (fast — uses local session)
     const supabase = createClient();
@@ -87,6 +91,7 @@ async function fetchPlanFromServer(expectedOwner?: string): Promise<{ plan: Plan
       ok?: boolean;
       authenticated?: boolean;
       plan?: string;
+      basePlan?:string; billingProvider?:string|null; paymentOptions?:{mobileMoney?:boolean};
       trial?: { active?: boolean; expired?: boolean; daysRemaining?: number };
     } | null;
 
@@ -101,7 +106,10 @@ async function fetchPlanFromServer(expectedOwner?: string): Promise<{ plan: Plan
       const {data: current,error} = await supabase.auth.getUser();
       if (error || current.user?.id !== expectedOwner) return { plan: "free", userId: current.user?.id ?? null, trialActive: false, trialExpired: false, trialDaysRemaining: 0, isVerified: false, cacheAction: "none" };
     }
-    return { plan, userId, trialActive, trialExpired, trialDaysRemaining, isVerified, cacheAction: "plan" };
+    return { plan, userId, trialActive, trialExpired, trialDaysRemaining, isVerified, cacheAction: "plan",
+      mobileMoneyAvailable:isVerified && payload?.paymentOptions?.mobileMoney===true,
+      billingProvider:isVerified && typeof payload?.billingProvider==="string"?payload.billingProvider:null,
+      basePlan:isVerified?normalizePlan(payload?.basePlan??null):"free" };
   } catch {
     return { plan: "free", userId: null, trialActive: false, trialExpired: false, trialDaysRemaining: 0, isVerified: false, cacheAction: "none" };
   }
@@ -120,7 +128,7 @@ export function usePlan(expectedOwner?: string): PlanState & { refresh: () => Pr
   const mounted = useRef(false);
   const refresh = useCallback(async () => {
     const id = ++epoch.current;
-    setState(s => ({ ...s, isVerified: false, isVerifying: true }));
+    setState(s => ({ ...s, isVerified: false, isVerifying: true, mobileMoneyAvailable:false,billingProvider:null,basePlan:"free" }));
     const result = await fetchPlanFromServer(expectedOwner);
     if (!mounted.current || id !== epoch.current) return;
     const { plan, userId, trialActive, trialExpired, trialDaysRemaining, isVerified, cacheAction } = result;
@@ -135,7 +143,8 @@ export function usePlan(expectedOwner?: string): PlanState & { refresh: () => Pr
       }
     }
     setState({ plan, limits: PLAN_LIMITS[plan], isLoading: false, isVerified, isVerifying: false,
-      userId, trialActive, trialExpired, trialDaysRemaining });
+      userId, trialActive, trialExpired, trialDaysRemaining,
+      mobileMoneyAvailable:isVerified&&result.mobileMoneyAvailable===true,billingProvider:isVerified?result.billingProvider??null:null,basePlan:isVerified?result.basePlan??"free":"free" });
   }, [expectedOwner]);
 
   useEffect(() => {
