@@ -43,7 +43,7 @@ async function check(width, height) {
     await page.getByRole("button",{name:/Launch notes/}).click();
     assert.ok(warned);
   };
-  await context.route("**/*", route => {
+  await context.route("**/*", async route => {
     const req = route.request(), url = new URL(req.url());
     if (![app,db].includes(url.origin)) return route.abort();
     if (url.pathname === "/api/user/behavior-state" && req.method() === "GET" && url.search.includes("install_prompt_shown"))
