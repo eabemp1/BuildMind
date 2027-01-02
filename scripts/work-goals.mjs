@@ -21,12 +21,17 @@ async function check(width, height) {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "horizontal overflow");
   };
   const unexpected = [];
-  let noProject=false;
+  let noProject=false, holdTask=false, releaseTask;
+  const waiting = new Promise(resolve => { releaseTask = resolve; });
   await context.route("**/*",route=>{
     const request=route.request(), url=new URL(request.url());
     if (![app, db].includes(url.origin)) return route.abort();
     if (url.pathname === "/api/user/behavior-state" && request.method()==="GET" && url.search.includes("install_prompt_shown"))
       return route.fulfill({json:{ok:true, values:{install_prompt_shown:true}}});
+    // The project can resolve before the task. A premature interview would
+    // replace the founder's actual suggestion while they are about to tap.
+    if (holdTask && url.pathname === "/api/user/behavior-state" && url.searchParams.get("keys")==="today_action_cache")
+      return waiting.then(() => route.fulfill({json:{ok:true,values:{}}}));
     // Existing VoiceSample reads once on mount, even inside closed More ways to work.
     if (url.pathname==="/api/work/voice" && !url.search && request.method()==="GET")
       return route.fulfill({json:{ok:true,sample:""}});
@@ -44,11 +49,22 @@ async function check(width, height) {
     await field(/^Password$/i).fill("fixture-password-not-real");
     await field(/^Password$/i).press("Enter");
     await page.waitForURL(app+"/today",{waitUntil:"domcontentloaded",timeout:60000});
+    holdTask=true;
     await page.goto(app+"/work",{waitUntil:"domcontentloaded",timeout:60000});
     await tab(/^Library/).waitFor({timeout:45000});
     await page.addLocatorHandler(button("Not now").first(), async () => button("Not now").first().click());
     await page.addLocatorHandler(button("Skip tour").first(), async () => button("Skip tour").first().click());
-    await page.locator(".wd-home button.wk-hero").first().waitFor();
+    const pending=page.getByText("Checking your next step…",{exact:true});
+    await pending.waitFor({timeout:45000});
+    assert.equal(await page.locator(".wd-home .wk-hero:visible").count(),0);
+    await field("Search work").fill("What should I charge?");
+    await page.locator('[data-work-tool="existing:pricing_test"]').waitFor();
+    await field("Search work").press("Escape");
+    await pending.waitFor();
+    assert.equal(await page.locator(".wd-home .wk-hero:visible").count(),0);
+    releaseTask();
+    await page.getByRole("button",{name:/Suggested for Cedar.*Where to find people/}).waitFor({timeout:45000});
+    console.log("PASS",width,"no premature interview during delayed task read, search usable, correct Idea suggestion");
     const browse = button("Browse 35 tools");
     await browse.waitFor();
     await page.evaluate(()=>window.scrollTo(0,0));
@@ -116,7 +132,7 @@ async function check(width, height) {
     assert.deepEqual(unexpected,[]);
     console.log("PASS",width,"one suggestion, direct search, Escape, full catalogue, project selection recovery");
     console.log("PASS",width,"goal searches, mismatched group recovery, keyboard cancellation, reset, no generation");
-  } finally {await context.close();}
+  } finally {releaseTask(); await context.close();}
 }
 try {
   for(const [width,height] of [[1440,960],[820,1024],[390,844],[320,720]]) await check(width,height);

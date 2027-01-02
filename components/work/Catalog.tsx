@@ -48,7 +48,7 @@ export default function Catalog({ entries, recommended, projectName, recent, onP
   };
   const win = !browsing && shown.length === 1 ? firstWin[shown[0].id] : undefined;
   const first = recommended[0];
-  const leadWithInterview = !first || first.entry.id === "existing:validation_kit";
+  const leadWithInterview = first?.entry.id === "existing:validation_kit";
   return (
     <div className="wd-home">
       <div className="wd-layout">
@@ -61,6 +61,7 @@ export default function Catalog({ entries, recommended, projectName, recent, onP
                 <strong>Choose a project <span aria-hidden>→</span></strong>
                 <span>Select or create a project to get a suggested next step.</span>
               </Link> :
+              !first ? <p role="status" style={muted}>Checking your next step…</p> :
               leadWithInterview ? interview :
               <button className="wk-hero wd-lead" type="button" onClick={() => choose(first.entry)}>
                 <span>Suggested for {projectName}</span>
@@ -143,7 +144,7 @@ export default function Catalog({ entries, recommended, projectName, recent, onP
           </section>}
           <details className="wd-more" hidden={!browsing}>
             <summary>More ways to work</summary>
-            {projectId && !leadWithInterview && !unavailable && !loading && interview}
+            {projectId && first && !leadWithInterview && !unavailable && !loading && interview}
             {extras}
           </details>
         </aside>
