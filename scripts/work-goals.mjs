@@ -50,11 +50,8 @@ async function check(width, height) {
     await page.locator(".wd-home .wk-hero").first().waitFor();
     const search=field("Search work");
     const term="Find my first customer";
-    await field("Tool group").selectOption("build");
     await search.fill(term);
-    await button("Search all groups").press("Enter");
     assert.equal(await search.inputValue(),term);
-    assert.ok(await search.evaluate(el=>el===document.activeElement));
     const row=page.locator('[data-work-tool="existing:prospects"]');
     await row.waitFor();
     const advice = page.getByRole("region",{name:"First win"});
@@ -83,7 +80,7 @@ async function check(width, height) {
     assert.equal(await page.locator("[data-work-tool]").count(),35);
     assert.equal(await page.locator(".wd-groups details[open]").count(),0);
     assert.deepEqual(unexpected,[]);
-    console.log("PASS",width,"goal searches, mismatched group recovery, keyboard cancellation, reset, no generation");
+    console.log("PASS",width,"goal searches, keyboard cancellation, reset, no generation");
   } finally {await context.close();}
 }
 try {

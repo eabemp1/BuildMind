@@ -79,7 +79,7 @@ export default function Library({ rows, setup, state = "ready", onRetry, onOpen 
             {r.source === "prep" && r.task && <span style={{ display: "block", fontSize: "var(--text-sm)", color: "var(--bm-text3)", marginTop: 2, overflowWrap: "anywhere" }}>For: {r.task.length > 110 ? `${r.task.slice(0, 107)}...` : r.task}</span>}
             {r.outcome && <span style={{ display: "block", fontSize: "var(--text-sm)", color: "var(--bm-text2, var(--bm-text3))", marginTop: 2 }}>Result you recorded: {OUTCOME[r.outcome] ?? r.outcome.replace(/_/g, " ")}</span>}
           </span>
-          <span style={{ fontSize: 13, fontWeight: 600, color: "var(--bm-text2)", overflowWrap: "anywhere", flexShrink: 0, minWidth: "3em", maxWidth: "30%", textAlign: "right" }}>{STATUS[r.status] ?? r.status}</span>
+          <span className="wd-status" data-status={r.status}>{STATUS[r.status] ?? r.status}</span>
         </button>
       ))}
       {!all && matches.length > 30 && (

@@ -255,19 +255,19 @@ export default function WorkApp({ missionPreview = false, outcomePilotEnabled = 
   if (accountBlocked) return <div role="status" style={{ ...muted, padding: 24 }}>Your account session changed or could not be verified. Reload Work to continue.</div>;
   const home = view.name === "catalog";
   const interview = (
-    <button type="button" className="wk-hero wd-interview" style={{width:"100%",textAlign:"left",fontFamily:"inherit",cursor:"pointer"}} onClick={()=>{openVersion.current++;setError("");setView({name:"interview"});}}>
-          <span style={{display:"block",fontSize:13,fontWeight:600,color:"var(--bm-text2)",marginBottom:4}}>Interactive workspace · Free</span>
-          <span style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:12,fontFamily:"'Syne', sans-serif",fontSize:18,fontWeight:700,color:"var(--bm-text)"}}>Start a customer interview <span aria-hidden="true" className="wk-go">›</span></span>
-          <span style={{display:"block",...muted,fontSize:13.5,marginTop:4}}>Use six private questions to uncover what someone actually tried. No AI generation.</span>
-        </button>
+    <button type="button" className="wk-hero wd-lead wd-interview" onClick={()=>{openVersion.current++;setError("");setView({name:"interview"});}}>
+      <span className="wd-eyebrow">Interactive workspace · Free</span>
+      <strong>Start a customer interview <span aria-hidden="true" className="wk-go">→</span></strong>
+      <span>Use six private questions to uncover what someone actually tried. No AI generation.</span>
+    </button>
   );
   return (
-    <div style={{ maxWidth: home ? 1240 : 760, gridTemplateColumns: "minmax(0,1fr)", margin: "0 auto", padding: home ? "4px 2px 64px" : "24px 16px 72px", display: "grid", gap: 20 }}>
+    <div style={{ maxWidth: home && tab === "missions" ? 1240 : 720, gridTemplateColumns: "minmax(0,1fr)", margin: "0 auto", padding: home ? "20px 2px 72px" : "24px 16px 72px", display: "grid", gap: 24 }}>
       <style>{WORK_CSS}</style>
       {home && (
-        <header style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+        <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
           <div>
-            <h1 style={{ fontFamily: "'Syne', sans-serif", fontSize: 30, fontWeight: 800, letterSpacing: "-0.02em", color: "var(--bm-text)", margin: 0 }}>Work</h1>
+            <h1 style={{ fontSize: 28, fontWeight: 600, letterSpacing: "-0.03em", color: "var(--bm-text)", margin: 0 }}>Work</h1>
             <p style={{ ...muted, fontSize: 14, marginTop: 4 }}>{tab === "missions" ? "Interactive preview · Fictional data only. Edits reset on reload or project change." : tab === "library" ? "Reopen a draft or check a result you recorded." : "Choose one thing to work on. You decide what to share."}</p>
           </div>
           <div role="tablist" aria-label="Work views" className={missionPreview ? "wk-tabs mi-tabs" : "wk-tabs"}
