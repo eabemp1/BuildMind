@@ -68,7 +68,7 @@ export function recommendation({stage, group, focus, startup, task}: Brief) {
     Revenue: "Comparing one price with the current workaround exposes the buying decision behind the interest.",
   };
   const target = group === "one intended user" ? "your intended user" : group;
-  return { action: actions[stage], audience: group, startup,
+  return { action: actions[stage], audience: group, startup, rationale: rationale[stage],
     why: rationale[stage] + "\nGoal · " + focus + "\nAudience · " + target };
 }
 
