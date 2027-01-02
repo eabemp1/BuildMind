@@ -25,6 +25,8 @@ it("renders the approved hero, real device proof and focused native founder stor
   expect(proof?.querySelector('button[aria-label="View actual Today screen"]')).toBeTruthy();
   expect(proof?.querySelectorAll(".hero-device button,.hero-device input,.hero-device a")).toHaveLength(0);
   expect(proof?.querySelectorAll("video[src]")).toHaveLength(0);
+  expect(proof?.querySelector('canvas[data-device-frame="opening"]')?.hasAttribute("hidden")).toBe(true);
+  expect(proof?.querySelector("img")?.hasAttribute("data-frame-painted")).toBe(false);
   expect(proof?.querySelectorAll('video[muted][playsinline][preload="none"]')).toHaveLength(2);
   expect(proof?.querySelector("[data-overview-controls]")?.hasAttribute("hidden")).toBe(true);
   expect(proof?.querySelector("details")?.textContent).toContain("No real recipient or submission.");
@@ -55,7 +57,7 @@ it("uses same-origin optimized device art and original on-demand captures withou
   expect(desk+clips[0]+clips[1]).toBeLessThan(1300000);
   expect(phone+laptop+clips[2]).toBeLessThan(1100000);
   const device=readFileSync(new URL("../../components/landing/LandingDeviceOverview.tsx",import.meta.url),"utf8");expect(device).not.toMatch(/\bfetch\(|\blocalStorage\b|https?:\/\//);
-  expect(device).toContain("saveData");expect(device).toContain("visibilitychange");expect(device).toContain("prefers-reduced-motion: reduce");
+  expect(device).toContain("saveData");expect(device).toContain("img.decode()");expect(device).toContain('globalCompositeOperation="copy"');expect(device).toContain("requestVideoFrameCallback");expect(device).not.toMatch(/\.srcset\s*=/);expect(device).toContain("visibilitychange");expect(device).toContain("prefers-reduced-motion: reduce");
   expect(readFileSync(new URL("../../app/page.tsx",import.meta.url),"utf8")).toContain('canonical: "https://buildmind.live"');
   expect(story).not.toMatch(/\bfetch\(|\blocalStorage\b|https?:\/\//);
   expect(proof).not.toMatch(/\bfetch\(|\blocalStorage\b/);

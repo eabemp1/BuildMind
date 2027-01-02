@@ -313,3 +313,13 @@
 }
 @media(max-width:340px){.bm-studio .overview-caption{font-size:13px}.bm-studio .hero-device .hinge-image{width:100%}}
 @media(prefers-reduced-motion:reduce){.bm-studio .hero-device picture{transform:none!important;will-change:auto}.bm-studio .hero-device[data-ambient="ready"]{animation:none!important;transform:none!important;will-change:auto}.bm-studio .levitation-ripples{display:none!important}}
+
+/* Stable atomic device frame surface: no visible img/srcset churn. */
+.bm-studio .device-frame-canvas{position:absolute;z-index:3;pointer-events:none;display:block;max-width:none!important;max-height:none!important}
+.bm-studio .device-frame-canvas[hidden]{display:none!important}
+.bm-studio .hinge-image[data-frame-painted="true"]{opacity:0}
+@media(prefers-reduced-motion:reduce){.bm-studio .device-frame-canvas{display:none!important}.bm-studio .hinge-image[data-frame-painted="true"]{opacity:1!important}}
+
+.bm-studio .screen-plane.sleep-plane{background:#080808;z-index:4}
+
+.bm-studio .hinge-image[data-frame-painted="true"]{transition:none!important}
