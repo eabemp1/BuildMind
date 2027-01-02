@@ -106,6 +106,21 @@ async function check(width, height, dark=false) {
       await click("Reflect and adapt");
       assert.equal(await next.count(),0);
       assert.equal(await note.inputValue(),"");
+      assert.equal(await button("Copy reflection").count(),0);
+      await note.fill("   ");
+      assert.equal(await button("Save worksheet and note").count(),0);
+      const observation="A shop owner asked for more time before trying this.";
+      await note.fill(observation);
+      await click("Copy reflection");
+      const noteOnly=await page.evaluate(()=>window.syntheticClip);
+      assert.equal(noteOnly,[value,"","Reflexion demo · Illustrative only",action,"No result selected","Observation · "+observation].join("\n"));
+      assert.equal(await next.count(),0);
+      const noteFile=page.waitForEvent("download");
+      await click("Save worksheet and note");
+      assert.equal(await readFile(await (await noteFile).path(),"utf8"),noteOnly);
+      assert.ok(await bounded(page));
+      if(stage==="Idea") await shot("note-only");
+      await note.fill("");
       for(const state of ["No reply","Positive response","Completed","Partly done","Blocked","Learned something"]){
         await click(state);
         await next.waitFor();
@@ -138,6 +153,8 @@ async function check(width, height, dark=false) {
         await field("Finished").fill("2");
         await page.getByText(/Started cannot exceed/).waitFor();
         assert.equal(await next.count(),0);
+        await click("Copy reflection");
+        assert.ok((await page.evaluate(()=>window.syntheticClip)).endsWith("No result selected\nObservation · PrivateNote44"));
         await field("Started").fill("3");
         assert.ok((await next.innerText()).includes("invitation"));
         await field("Started").fill("7");
@@ -164,6 +181,19 @@ async function check(width, height, dark=false) {
       await click("Save worksheet, note and next step");
       const receipt = await readFile(await (await download).path(),"utf8");
       assert.ok(receipt.includes(await next.innerText()) && receipt.includes("PrivateNote44"));
+      await click("Copy reflection");
+      assert.equal(await page.evaluate(()=>window.syntheticClip),receipt);
+      if(stage==="Revenue") {
+        await page.evaluate(()=>{navigator.clipboard.writeText=async()=>{throw Error("denied")};});
+        await click("Copy reflection");
+        const manual=page.getByLabel("Reflection to copy");
+        await manual.waitFor();
+        assert.equal(await manual.inputValue(),receipt);
+        assert.ok(await manual.evaluate(el=>el===document.activeElement && el.readOnly && el.selectionEnd===el.value.length));
+        await note.fill("Another note");
+        assert.equal(await manual.count(),0);
+        await page.evaluate(()=>{navigator.clipboard.writeText=async text=>{window.syntheticClip=text};});
+      }
       if(stage==="Growth") assert.ok(receipt.includes("8 / 7 / 2"));
       if(stage==="Revenue") assert.ok(receipt.includes("135.51"));
       await click("Back to worksheet");
@@ -173,6 +203,7 @@ async function check(width, height, dark=false) {
       await click("Edit context");
     }
     console.log("PASS",name,"five local checks, outcome switching, counts, price comparison, exact report and untouched worksheet");
+    console.log("PASS",name,"five note-only exports, no invented action, partial counts excluded, clipboard parity and manual fallback");
     assert.equal(actions.size,30);
     const during=requests.slice(journeyStart).filter(r=>r.includes("/api/")&&!r.includes("/api/analytics/funnel-event"));
     assert.deepEqual(during,[]);

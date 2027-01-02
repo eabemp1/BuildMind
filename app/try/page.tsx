@@ -34,6 +34,8 @@ export default function TryPage() {
   const [drafts, setDrafts] = useState<Partial<Record<SampleStage, { text: string; template: string }>>>({});
   const [undo, setUndo] = useState<{ text: string; template: string } | null>(null);
   const [copyStatus, setCopyStatus] = useState("");
+  const [manual, setManual] = useState(false);
+  const manualText = useRef<HTMLTextAreaElement>(null);
   const revision = useRef(0);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const viewed = useRef(false);
@@ -53,6 +55,23 @@ export default function TryPage() {
   const edit = drafts[stage];
   const draft = edit?.text ?? template;
   const changed = edit && edit.template !== template;
+  // One source for copy, manual selection and the downloaded file. Never
+  // turn a free-text observation or a partial reading into a selected result.
+  const reflection = step === 2 && (result || note.trim()) ? [
+    draft, "", "Reflexion demo · Illustrative only", plan.action,
+    ...(result ? ["Selected result · " + resultLabel] : ["No result selected"]),
+    ...(result && details && stage === "Growth"
+      ? ["Reached / started / finished · " + [details.reached, details.started, details.finished].join(" / ")] : []),
+    ...(result && details && stage === "Revenue"
+      ? ["Cost per use × monthly uses · " + details.cost + " × " + details.frequency] : []),
+    ...(note.trim() ? ["Observation · " + note.trim()] : []),
+    ...(result ? ["Next action · " + result.next, "Why · " + result.reason] : []),
+  ].join("\n") : "";
+  useEffect(() => {
+    if (!manual) return;
+    manualText.current?.focus();
+    manualText.current?.select();
+  }, [manual]);
   const progress = ["Your context", "Today’s action", "Reflect and adapt"];
   const safe = { className: PRIVATE, autoComplete: "off", spellCheck: false };
 
@@ -91,16 +110,18 @@ export default function TryPage() {
   const resetCopy = () => {
     revision.current++;
     setCopyStatus("");
+    setManual(false);
   };
 
   const copy = async () => {
+    setManual(false);
     const attempt = ++revision.current;
     try {
       if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
-      await navigator.clipboard.writeText(draft);
+      await navigator.clipboard.writeText(step === 2 ? reflection : draft);
       if (attempt !== revision.current) return;
       setCopyStatus("Copied. Paste it wherever you work.");
-      if (!copied.current) {
+      if (step === 1 && !copied.current) {
         copied.current = true;
         trackActionPreviewStep("action_preview_copy");
       }
@@ -111,8 +132,11 @@ export default function TryPage() {
   };
 
   function selectDraft(reason: string) {
-    textarea.current?.focus();
-    textarea.current?.select();
+    if (step === 2) setManual(true);
+    else {
+      textarea.current?.focus();
+      textarea.current?.select();
+    }
     setCopyStatus(reason + " Copy the selected text manually.");
   }
 
@@ -120,12 +144,7 @@ export default function TryPage() {
     resetCopy();
     let url: string | undefined;
     try {
-      const content = step === 2 && result
-        ? [draft, "", "Reflexion demo · Illustrative only", plan.action, "Selected result · " + resultLabel,
-           ...(details && stage === "Growth" ? ["Reached / started / finished · " + [details.reached, details.started, details.finished].join(" / ")] : []),
-           ...(details && stage === "Revenue" ? ["Cost per use × monthly uses · " + details.cost + " × " + details.frequency] : []),
-           ...(note.trim() ? ["Observation · " + note.trim()] : []), "Next action · " + result.next, "Why · " + result.reason].join("\n")
-        : draft;
+      const content = step === 2 ? reflection : draft;
       url = URL.createObjectURL(new Blob([content], { type: "text/plain;charset=utf-8" }));
       const link = document.createElement("a");
       link.download = "buildmind-" + stage.toLowerCase() + (step === 2 ? "-reflection.txt" : ".txt");
@@ -133,8 +152,7 @@ export default function TryPage() {
       link.click();
       setCopyStatus("Text file requested.");
     } catch {
-      if (step === 2) setCopyStatus("Download unavailable. Select the result and copy it manually.");
-      else selectDraft("Download unavailable.");
+      selectDraft("Download unavailable.");
     } finally {
       if (url) {
         const href = url;
@@ -334,9 +352,15 @@ export default function TryPage() {
                   setNotes(prev => ({ ...prev, [stage]: { context: contextKey, text } }));
                 }} />
               <small>The result or worksheet check guides the suggestion. Your note is for you alone.</small>
-              {result && <div className={styles.actions + " " + styles.export}>
-                <button type="button" onClick={download}><Download size={16} aria-hidden /> Save worksheet, note and next step</button>
-              </div>}
+              {reflection && <>
+                {!result && <small>Your export includes the worksheet and note only. Choose a result when you’re ready for a next step.</small>}
+                <div className={styles.actions + " " + styles.export}>
+                  <button type="button" onClick={copy}><Copy size={16} aria-hidden /> Copy reflection</button>
+                  <button type="button" onClick={download}><Download size={16} aria-hidden />
+                    {result ? "Save worksheet, note and next step" : "Save worksheet and note"}</button>
+                </div>
+                {manual && <textarea {...safe} readOnly ref={manualText} aria-label="Reflection to copy" rows={6} value={reflection} />}
+              </>}
               <p role="status" className={styles.status}>{copyStatus}</p>
             </section>}
           </div>}
