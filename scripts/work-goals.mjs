@@ -21,6 +21,7 @@ async function check(width, height) {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "horizontal overflow");
   };
   const unexpected = [];
+  let noProject=false;
   await context.route("**/*",route=>{
     const request=route.request(), url=new URL(request.url());
     if (![app, db].includes(url.origin)) return route.abort();
@@ -30,7 +31,7 @@ async function check(width, height) {
     if (url.pathname==="/api/work/voice" && !url.search && request.method()==="GET")
       return route.fulfill({json:{ok:true,sample:""}});
     if (url.pathname==="/api/work/items" && request.method()==="GET")
-      return route.fulfill({json:{ok:true,items:[],project:{name:"Cedar",stage:"Idea",problem:"Scheduling",targetUsers:"Shops",description:"Test"}}});
+      return route.fulfill({json:{ok:true,items:[],project:noProject || !url.searchParams.has("projectId") ? null : {name:"Cedar",stage:"Idea",problem:"Scheduling",targetUsers:"Shops",description:"Test"}}});
     if (/^\/api\/(ai|work|agents)\//.test(url.pathname)) {
       if (new URL(page.url()).pathname==="/work") unexpected.push(url.pathname);
       return route.abort();
@@ -47,9 +48,28 @@ async function check(width, height) {
     await tab(/^Library/).waitFor({timeout:45000});
     await page.addLocatorHandler(button("Not now").first(), async () => button("Not now").first().click());
     await page.addLocatorHandler(button("Skip tour").first(), async () => button("Skip tour").first().click());
-    await page.locator(".wd-home .wk-hero").first().waitFor();
+    await page.locator(".wd-home button.wk-hero").first().waitFor();
+    const browse = button("Browse 35 tools");
+    await browse.waitFor();
+    await page.evaluate(()=>window.scrollTo(0,0));
+    assert.equal(await browse.getAttribute("aria-expanded"),"false");
+    assert.equal(await field("Tool group").isVisible(),false);
+    assert.equal(await page.locator(".wd-groups summary:visible").count(),0);
+    assert.equal(await page.locator(".wd-home .wk-hero:visible").count(),1);
+    assert.equal(await page.getByRole("region",{name:"Recent",exact:true}).count(),0);
+    await shot("first");
     const search=field("Search work");
     const term="Find my first customer";
+    await search.fill("pricing");
+    await button("Close tools").waitFor();
+    assert.ok(await field("Tool group").isVisible());
+    await search.press("Escape");
+    await browse.waitFor();
+    assert.equal(await search.inputValue(),"");
+    assert.ok(await search.evaluate(el=>el===document.activeElement));
+    await browse.click();
+    assert.equal(await page.locator(".wd-groups summary:visible").count(),5);
+    await shot("browse");
     await field("Tool group").selectOption("build");
     await search.fill(term);
     await button("Search all groups").press("Enter");
@@ -82,7 +102,19 @@ async function check(width, height) {
     await button("Show all tools").click();
     assert.equal(await page.locator("[data-work-tool]").count(),35);
     assert.equal(await page.locator(".wd-groups details[open]").count(),0);
+    await button("Close tools").click();
+    assert.equal(await field("Tool group").isVisible(),false);
+    assert.ok(await search.evaluate(el=>el===document.activeElement));
+    noProject=true;
+    await page.reload({waitUntil:"domcontentloaded",timeout:60000});
+    const choose=page.getByRole("link",{name:/Choose a project/});
+    await choose.waitFor({timeout:45000});
+    assert.equal(await choose.getAttribute("href"),"/projects");
+    assert.equal(await page.locator(".wd-home button.wk-hero").count(),0);
+    await page.evaluate(()=>window.scrollTo(0,0));
+    await shot("choose");
     assert.deepEqual(unexpected,[]);
+    console.log("PASS",width,"one suggestion, direct search, Escape, full catalogue, project selection recovery");
     console.log("PASS",width,"goal searches, mismatched group recovery, keyboard cancellation, reset, no generation");
   } finally {await context.close();}
 }

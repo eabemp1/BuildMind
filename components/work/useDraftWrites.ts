@@ -32,14 +32,32 @@ export function useDraftWrites(id: string | null) {
   }, []);
 
   useEffect(() => {
-    if (phase === "idle" && !operation) return;
+    if (id && phase === "idle" && !operation) return;
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = true;
     };
+    // Next links can unmount the editor without a browser unload. Leave
+    // downloads, in-page links, other tabs and ordinary browser actions alone.
+    const checkLink = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey ||
+          event.shiftKey || event.altKey || !(event.target instanceof Element)) return;
+      const link = event.target.closest<HTMLAnchorElement>("a[href]");
+      if (!link || link.hasAttribute("download") || (link.target && link.target !== "_self") ||
+          link.origin !== location.origin || (link.pathname === location.pathname &&
+          link.search === location.search && link.hash)) return;
+      if (!window.confirm("Leave this draft? Unconfirmed changes may be lost. Cancel to stay and download a backup.")) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
     window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [phase, operation]);
+    document.addEventListener("click", checkLink, true);
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+      document.removeEventListener("click", checkLink, true);
+    };
+  }, [id, phase, operation]);
 
   async function request(patch: Patch | { status: WorkItem["status"] } | null) {
     if (!id || !active.current) return false;
