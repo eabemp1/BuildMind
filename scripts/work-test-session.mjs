@@ -66,7 +66,9 @@ async function check(width,height) {
     await page.getByText("40.0%",{exact:true}).waitFor();
     await shot("measured");
     await button("Review notes").click();
-    const report=field("Notes for reflection"), value=await report.inputValue();
+    const report=page.getByRole("textbox",{name:"Notes for reflection",exact:true});
+    await report.waitFor();
+    const value=await report.inputValue();
     assert.match(value,/Project: Cedar/);
     assert.match(value,/Observed proportion: 40.0%/);
     assert.match(value,/not independently verified/);
@@ -95,6 +97,9 @@ async function check(width,height) {
     assert.deepEqual(workMutations,[]);
     assert.deepEqual(inference,[]);
     console.log("PASS",width,"scope, measured zero, export failure, download, leave cancellation, no private content or Work mutation requests");
+  } catch (error) {
+    await page.screenshot({path:`work-test-session-${width}-failure.png`,fullPage:true,animations:"disabled"}).catch(()=>{});
+    throw error;
   } finally {await context.close();}
 }
 try {for(const [w,h] of [[320,760],[390,844],[1280,900]]) await check(w,h);}

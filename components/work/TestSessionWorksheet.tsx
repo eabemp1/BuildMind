@@ -90,7 +90,7 @@ export default function TestSessionWorksheet({ title, draft, project, onHasNotes
             : summary.rate !== null && <p role="status" style={{ margin: 0 }}><strong>{summary.rate}%</strong> of reported attempts had the desired result.</p>}
         </div>
         <label style={{ display: "grid", gap: 6 }}>What did you actually observe?
-          <textarea style={{ ...field, resize: "vertical" }} rows={3} value={session.observation} maxLength={MAX_TEST_OBSERVATION}
+          <textarea aria-label="What did you actually observe?" style={{ ...field, resize: "vertical" }} rows={3} value={session.observation} maxLength={MAX_TEST_OBSERVATION}
             onChange={e => update("observation", e.target.value)} placeholder="What happened, what was unexpected, or what limited the test?" />
         </label>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
@@ -99,7 +99,7 @@ export default function TestSessionWorksheet({ title, draft, project, onHasNotes
         </div>
         {review && report !== null && <div style={{ display: "grid", gap: 8 }}>
           <label style={{ display: "grid", gap: 4 }}>Notes for reflection
-            <textarea ref={reportField} readOnly rows={7} value={report} style={{ ...field, resize: "vertical" }} />
+            <textarea aria-label="Notes for reflection" ref={reportField} readOnly rows={7} value={report} style={{ ...field, resize: "vertical" }} />
           </label>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <button type="button" className="wk-btn" style={btn(true)} onClick={() => void copy()}>Copy notes</button>

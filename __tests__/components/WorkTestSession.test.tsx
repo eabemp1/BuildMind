@@ -44,6 +44,7 @@ describe("project-linked Work test worksheet", () => {
     expect(host.textContent).toContain("40.0%");
     await click("Review notes");
     const report = host.querySelector("textarea[readonly]") as HTMLTextAreaElement;
+    expect(report.getAttribute("aria-label")).toBe("Notes for reflection");
     expect(report.value).toContain("Project: Cedar");
     expect(report.value).toContain("Two replied.");
     await click("Copy notes");
