@@ -1625,18 +1625,30 @@ export default function LandingPageClient() {
   const { theme } = useTheme();
   const [demoOpen, setDemoOpen] = useState(false);
   useEffect(() => { track("landing_view"); }, []);
-  const [scrollProgress, setScrollProgress] = useState(0);
-  const [navScrolled, setNavScrolled] = useState(false);
+  const scrollIndicator = useRef<HTMLDivElement>(null);
+  const navbar = useRef<HTMLElement>(null);
 
+  // Existing scroll indicator and nav decoration are DOM-only. Avoid rerendering
+  // the full landing and its ambient artwork on every scroll event.
   useEffect(() => {
-    function handleScroll() {
+    let raf = 0;
+    const update = () => {
+      raf = 0;
       const scrollTop = window.scrollY;
       const docHeight = document.documentElement.scrollHeight - window.innerHeight;
-      setScrollProgress(docHeight > 0 ? scrollTop / docHeight : 0);
-      setNavScrolled(scrollTop > 32);
-    }
-    window.addEventListener("scroll", handleScroll, { passive: true });
-    return () => window.removeEventListener("scroll", handleScroll);
+      const progress = docHeight > 0 ? Math.max(0, Math.min(1, scrollTop / docHeight)) : 0;
+      if (scrollIndicator.current) scrollIndicator.current.style.transform = `scaleX(${progress})`;
+      navbar.current?.classList.toggle("bm-nav-scrolled", scrollTop > 32);
+    };
+    const queue = () => { if (!raf) raf = window.requestAnimationFrame(update); };
+    window.addEventListener("scroll", queue, { passive: true });
+    window.addEventListener("resize", queue, { passive: true });
+    queue();
+    return () => {
+      window.removeEventListener("scroll", queue);
+      window.removeEventListener("resize", queue);
+      if (raf) window.cancelAnimationFrame(raf);
+    };
   }, []);
 
   return (
@@ -1645,8 +1657,10 @@ export default function LandingPageClient() {
 
       {/* Scroll progress bar */}
       <div
+        ref={scrollIndicator}
+        aria-hidden="true"
         className="bm-scroll-indicator"
-        style={{ width: `${scrollProgress * 100}%`, transition: "width 0.1s linear" }}
+        style={{ width: "100%", transform: "scaleX(0)" }}
       />
 
       {/* ── Ambient atmosphere: dark = deep space, light = sunrise + neural network ── */}
@@ -1656,7 +1670,8 @@ export default function LandingPageClient() {
 
       {/* Navbar */}
       <nav
-        className={`sticky top-0 z-50 flex h-16 items-center justify-between gap-3 px-4 sm:px-6${navScrolled ? " bm-nav-scrolled" : ""}`}
+        ref={navbar}
+        className="sticky top-0 z-50 flex h-16 items-center justify-between gap-3 px-4 sm:px-6"
         style={{
           background: "var(--landing-nav-bg)",
           backdropFilter: "blur(20px) saturate(150%)",
