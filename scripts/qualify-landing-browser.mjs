@@ -135,7 +135,10 @@ async function visit({ width, height, dark, javascript = true, exercise = false 
       await heading.waitFor({state:"visible"});
       await heading.scrollIntoViewIfNeeded();
       assert.ok(await heading.evaluate(el=>{for(let p=el;p&&p.tagName!=="BODY";p=p.parentElement){const s=getComputedStyle(p);if(s.opacity==="0"||s.visibility==="hidden"||s.display==="none")return false;}return true;}),key+" hidden");
-      if(javascript&&(width===1440||width===390)&&["how","work","break","pricing"].includes(key))await section.screenshot({path:`landing-proof-${suffix}-section-${key}.png`,animations:"disabled"});
+      if(javascript&&(width===1440||width===390)&&["how","work","break","pricing"].includes(key)){
+        for(const image of await section.locator('img').all()){await image.scrollIntoViewIfNeeded(); await image.evaluate(async el=>{await el.decode(); if(!el.complete||!el.naturalWidth)throw Error("Section capture did not decode");});}
+        await section.screenshot({path:`landing-proof-${suffix}-section-${key}.png`,animations:"disabled"});
+      }
     }
     if(javascript){
       await page.locator("#how").getByRole("button",{name:"Reflect",exact:true}).click();
@@ -157,6 +160,9 @@ async function visit({ width, height, dark, javascript = true, exercise = false 
       assert.notEqual(g.transform,"none","device has perspective "+g.scene);
       assert.ok(g.width>120&&g.height>95&&g.left>=0&&g.right<=width&&g.frameFits&&g.captionUntransformed,JSON.stringify(g));
     }
+    const detail=await page.locator("#work [data-product-detail='work']").evaluate(el=>({frame:el.clientWidth,photo:el.querySelector('img').clientWidth,clipped:getComputedStyle(el).overflow==="hidden"}));
+    if(width<640)assert.ok(detail.photo>detail.frame*3&&detail.clipped,"mobile Work shows enlarged actual screen detail, not tiny full-view capture");
+    else assert.ok(Math.abs(detail.photo-detail.frame)<2,"desktop Work remains full screenshot");
     assert.equal(await demo.evaluate(el=>getComputedStyle(el).transform),"none");
     assert.equal(await headline.evaluate(el=>getComputedStyle(el).transform),"none");
     assert.equal(await page.locator("[data-product-motion]").evaluateAll(els=>els.every(el=>getComputedStyle(el).animationName==="none"&&getComputedStyle(el).opacity==="1")),true,"reduced-motion and no-script screenshots are static and legible");
@@ -208,8 +214,11 @@ async function visit({ width, height, dark, javascript = true, exercise = false 
         await step.scrollIntoViewIfNeeded();await step.focus();await step.press("Enter");
         assert.equal(await step.getAttribute("aria-pressed"),"true");
         await details.getByRole("heading",{name:heading,exact:true}).waitFor();
-        if(label==="Action") await journey.locator('img[src="/demo/product/work.png"]').waitFor();
-        if(label==="Reflect") await journey.locator('img[src="/demo/product/reflect.png"]').waitFor();
+        if(label==="Action"||label==="Reflect"){
+          const photo=journey.locator(`img[src="/demo/product/${label==="Action"?"work":"reflect"}.png"]`);
+          await photo.waitFor();
+          await photo.evaluate(async el=>{await el.decode(); if(!el.complete||!el.naturalWidth)throw Error("Stage capture did not decode");});
+        }
         if(label==="Adapt") assert.ok(await journey.getByRole("figure").getByText("Observe how the booking log is used.",{exact:true}).isVisible());
         if(label==="Context") assert.ok(await journey.getByRole("figure").getByText("Café booking tool",{exact:true}).isVisible());
         await journey.screenshot({path:`landing-proof-journey-${label.toLowerCase()}.png`,animations:"disabled"});

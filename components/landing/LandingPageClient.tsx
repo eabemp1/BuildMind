@@ -91,12 +91,12 @@ function DayTimeline() {
           </div>
         ) : active === 1 ? (
           <div key="action">
-            <ProductScreen scene="work" />
+            <ProductScreen scene="work" eager />
             <ScreenPreviewButton scene="work" />
           </div>
         ) : active === 2 ? (
           <div key="reflect">
-            <ProductScreen scene="reflect" />
+            <ProductScreen scene="reflect" eager />
             <ScreenPreviewButton scene="reflect" />
           </div>
         ) : (
@@ -106,7 +106,7 @@ function DayTimeline() {
             <p className="text-base leading-relaxed text-[var(--bm-text2)]">One reported observation changed the next question. This is a suggested test, not proof of demand.</p>
           </div>
         )}
-        <figcaption className="mt-3 text-center text-sm leading-relaxed text-[var(--bm-text2)]">{active === 1 ? "Work · Actual screen, fictional project" : active === 2 ? "Reflect · Actual screen, fictional project" : "Illustrative scenario · not a live result"}</figcaption>
+        <figcaption className="mt-3 text-center text-sm leading-relaxed text-[var(--bm-text2)]">{active === 1 ? "Work · Actual screen detail on small screens, fictional project" : active === 2 ? "Reflect · Actual screen, fictional project" : "Illustrative scenario · not a live result"}</figcaption>
       </figure>
     </div>
   );
@@ -280,7 +280,7 @@ function WorkSection() {
               <li>What happened the last time a booking was missed?</li>
             </ol>
           </div>
-          <figcaption className="mt-3 text-center text-xs leading-relaxed text-[var(--bm-text2)]">Actual Work screen. Sample questions, not a newly generated result.</figcaption>
+          <figcaption className="mt-3 text-center text-xs leading-relaxed text-[var(--bm-text2)]">Actual Work screen (detail on small screens). Sample questions, not a newly generated result.</figcaption>
         </figure>
         <div className="row-start-1 lg:col-start-2">
           <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--bm-accent-text)]">Work</p>
@@ -724,6 +724,24 @@ function LandingAestheticLayer() {
         @keyframes bm-product-arrive {
           from { opacity: .82; transform: translateY(12px); }
           to { opacity: 1; transform: translateY(0); }
+        }
+      }
+      /* Mobile art direction: focus on the actual interview setup instead of
+         shrinking a 1440px capture and its mostly empty framing to tiny text.
+         The full, unmodified source remains available through Enlarge screen. */
+      .bm-work-shot { overflow: hidden; }
+      @media (max-width: 639px) {
+        .bm-work-shot {
+          position: relative;
+          aspect-ratio: 1.04;
+        }
+        .bm-work-shot > img {
+          position: absolute;
+          width: 330%;
+          max-width: none;
+          height: auto;
+          left: -83%;
+          top: -45%;
         }
       }
       /* ── Design token extensions ──────────────────────────────────────────── */

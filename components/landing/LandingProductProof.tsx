@@ -78,7 +78,7 @@ export function ScreenPreviewButton({ scene }: { scene: Scene }) {
  * compiled BuildMind instance with synthetic data. The frames are decorative;
  * actual-size read-only inspection is optional; surrounding text is real HTML.
  */
-export function ProductScreen({ scene, className = "" }: { scene: "work" | "reflect"; className?: string }) {
+export function ProductScreen({ scene, className = "", eager = false }: { scene: "work" | "reflect"; className?: string; eager?: boolean }) {
   const phone = scene === "reflect";
   const alt = DESCRIPTIONS[scene];
   return (
@@ -87,9 +87,11 @@ export function ProductScreen({ scene, className = "" }: { scene: "work" | "refl
       <div className={`relative overflow-hidden bg-[#14171c] shadow-[0_24px_54px_-22px_rgba(0,0,0,.5)] ${phone ? "rounded-[24px] p-[7px]" : "rounded-[12px] p-[5px] sm:rounded-[17px] sm:p-[8px]"}`}>
         <div aria-hidden="true" className="absolute left-1/2 top-[2px] z-10 h-[3px] w-[3px] -translate-x-1/2 rounded-full bg-[#545a64]" />
         {/* eslint-disable-next-line @next/next/no-img-element -- fixed, same-origin, unmodified screenshot; no optimizer/server work. */}
-        <img src={`/demo/product/${scene}.png`} alt={alt} width={phone ? 390 : 1440} height={phone ? 844 : 900} loading="lazy" decoding="async" className={`block h-auto w-full ${phone ? "rounded-[17px]" : "rounded-[6px] sm:rounded-[9px]"}`} />
+        <div className={phone ? "" : "bm-work-shot rounded-[6px] sm:rounded-[9px]"} data-product-detail={phone ? undefined : "work"}>
+          <img src={`/demo/product/${scene}.png`} alt={alt} width={phone ? 390 : 1440} height={phone ? 844 : 900} loading={eager ? "eager" : "lazy"} decoding={eager ? "sync" : "async"} className={`block h-auto w-full ${phone ? "rounded-[17px]" : ""}`} />
+        </div>
       </div>
-      {!phone && <div aria-hidden="true" className="relative mx-auto h-[6px] w-[106%] -translate-x-[2.8%] rounded-b-[50%] rounded-t-sm bg-gradient-to-b from-[#878d95] via-[#565b64] to-[#252a30] shadow-sm sm:h-[9px]"><div className="absolute left-1/2 top-0 h-[2px] w-1/6 -translate-x-1/2 rounded-b bg-[#252a30]" /></div>}
+      {!phone && <div aria-hidden="true" className="relative mx-auto hidden h-[6px] w-[106%] sm:block -translate-x-[2.8%] rounded-b-[50%] rounded-t-sm bg-gradient-to-b from-[#878d95] via-[#565b64] to-[#252a30] shadow-sm sm:h-[9px]"><div className="absolute left-1/2 top-0 h-[2px] w-1/6 -translate-x-1/2 rounded-b bg-[#252a30]" /></div>}
       </div>
     </ScreenMotion>
   );
