@@ -1,0 +1,26 @@
+.onb-setup{display:flex;justify-content:center;min-height:100dvh;background:var(--bm-bg);color:var(--bm-text);padding:clamp(18px,5vh,54px) clamp(16px,4vw,32px) 52px;overflow-wrap:anywhere}
+.onb-body{width:100%;min-width:0}
+.onb-brand{display:flex;align-items:center;gap:9px;font:700 17px 'Syne',sans-serif;letter-spacing:-.025em}
+.onb-progress{display:flex;align-items:center;justify-content:space-between;color:var(--bm-text2);font-size:14px;margin:clamp(20px,4vh,42px) 0 24px;gap:16px}
+.onb-progress div{display:flex;gap:4px;width:30%}
+.onb-progress div span{height:4px;flex:1;border-radius:4px;background:var(--bm-border2)}
+.onb-progress [data-reached=true]{background:var(--bm-accent-text)}
+.onb-setup h1{font:700 clamp(25px,4vw,29px)/1.2 'Syne',sans-serif;letter-spacing:-.025em;margin:0 0 8px}
+.onb-setup label{font-weight:600;line-height:1.5;letter-spacing:normal!important;text-transform:none!important;font-family:inherit!important;color:var(--bm-text2)!important;font-size:14px!important}
+.onb-setup :is(input,textarea){font-size:16px!important;min-width:0;box-sizing:border-box}
+.onb-setup textarea{resize:vertical!important}
+.onb-setup :is(input,textarea)::placeholder{color:var(--bm-text3);opacity:1}
+.onb-setup button{min-height:44px;max-width:100%;line-height:1.4}
+.onb-setup button[aria-pressed=true]{box-shadow:inset 0 0 0 1.5px var(--bm-text);font-weight:600!important}
+.onb-setup :is(input,textarea,button,a):focus-visible{outline:2px solid var(--bm-text)!important;outline-offset:3px}
+.onb-chips{display:flex;flex-wrap:wrap;gap:8px}
+.onb-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.onb-actions button{justify-content:center}
+.onb-more{display:block;padding:0;margin:3px 0 14px;border:none;background:none;color:var(--bm-text2);text-decoration:underline;text-underline-offset:4px;font-size:14px;cursor:pointer}
+.onb-suggestion{border-left:3px solid var(--bm-accent);padding-left:15px;margin:0 0 20px;font-size:15px;line-height:1.45}
+.onb-suggestion p{margin:5px 0 0;color:var(--bm-text2);font-size:14px}
+@media(max-width:420px){
+  .onb-actions button{padding:10px 12px!important;flex:1 1 auto}
+  .onb-setup button[aria-pressed]{padding:8px 11px!important;text-align:left}
+  .onb-progress{margin:18px 0}
+}
