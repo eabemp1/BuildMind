@@ -43,3 +43,14 @@ inventory restoration or payment settlement. A future separately approved
 actual Test Mode session should first perform this credential-free preflight,
 then separately prove the exact intended merchant ingress while paused;
 never retry an ambiguous checkout. No changes to Ghana/Polar flags or plans.
+
+## Exact observed result (2027-01-02)
+
+[Run 53221853847](https://github.com/eabemp1/BuildMind/actions/runs/53221853847)
+on source `c32f5fb3a9e5f2425de4bfd80285c065fa6aa113`, tree `72e25d19d49edd3546c9b699aa132c84c7595b0b`: **all three jobs passed**.
+
+- [Hermetic](https://github.com/eabemp1/BuildMind/actions/runs/53221853847/job/164814140079): 75/75 tests passed (0 failed/skipped), exact curated SQL f21e1962f9b605b60a508fd1f23469473ef42f4809e81f632264f7ffb49cebd1 unchanged.
+- [Local native](https://github.com/eabemp1/BuildMind/actions/runs/53221853847/job/164814223035): pinned binary checksum verified; native schema/REST/Auth, exact production build, paused app, authenticated free status, signed local ping, invalid signature refusal, empty ledgers; success and synthetic fixture cleanup true. Local DB only, never public.
+- [Actual temporary HTTPS infrastructure](https://github.com/eabemp1/BuildMind/actions/runs/53221853847/job/164815343728): pinned cloudflared checksum verified; exact local proxy startup, tunnel origin discovered/bound, real public HTTPS request reached the exact proxy (counter-backed unsigned denial), all deny probes passed, exactly one synthetic signed ping passed; tunnel, proxy and upstream closure all true. No URL, signing material, marker, provider or user data logged. No real Paystack/Polar network, merchant credentials/action, checkout/charge, production or shared staging changes.
+
+This proves preflight infrastructure on the tested isolated runner configuration, not the cause of the earlier held run or merchant behavior. Keep Ghana paused. If separately authorized later, reconcile exact intended payment candidate, qualify credential-free preflight first, then use a single instrumented bounded Test Mode merchant session with exact prior-inventory check, paused signed ingress, exact order admission, safe cleanup, no automatic retry, and no real-money/production activation. New readiness gate should be separately reviewed in the actual candidate before a future secret is requested. No user login or key rotation was required in this run.
