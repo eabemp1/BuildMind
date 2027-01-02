@@ -74,7 +74,9 @@ async function check(width, height) {
       if (!key) {
         if (listMode === "error") return route.fulfill({status:503,json:{ok:false}});
         if (listMode === "unknown") return route.fulfill({json:{ok:true}});
-        return route.fulfill({json:{ok:true,items:listMode==="empty"?[]:items,project}});
+        const current = url.searchParams.get("projectId");
+        const rows = items.map((item,i)=>i<2 ? {...item,project_id:current} : item);
+        return route.fulfill({json:{ok:true,items:listMode==="empty"?[]:rows,project:current?project:null}});
       }
       reads.push(key);
       if (key===id(34) && reads.length===2) return route.fulfill({json:{ok:true,projectName:"Cedar",item:{...items[34],payload:{title:"Checkout interviews",variants:[{text:"Which payment step took the longest?"}]}}}});
@@ -93,10 +95,15 @@ async function check(width, height) {
     await page.addLocatorHandler(button("Not now").first(), async () => button("Not now").first().click());
     await page.addLocatorHandler(button("Skip tour").first(), async () => button("Skip tour").first().click());
     const library = tab(/^Library/);
-    await page.locator(".wd-home .wk-hero").first().waitFor();
-    await field("Search work").focus();
+    await page.getByRole("region",{name:"Recent",exact:true}).getByText("Launch notes").waitFor();
+    assert.equal(await page.getByRole("region",{name:"Recent",exact:true}).getByText("Pilot invitation").count(),0);
+    assert.equal(await field("Tool group").isVisible(),false);
+    assert.equal(await page.locator(".wd-groups summary:visible").count(),0);
     await page.evaluate(()=>window.scrollTo(0,0));
     await shot("new");
+    await button("Browse 35 tools").press("Enter");
+    assert.equal(await page.locator(".wd-groups summary:visible").count(),5);
+    assert.ok(await field("Tool group").isVisible());
     assert.equal(await page.locator(".wd-groups details[open]").count(),0);
     assert.equal(new Set(await page.locator("[data-work-tool]").evaluateAll(els=>els.map(e=>e.dataset.workTool))).size,35);
     await page.locator(".wd-groups summary").first().press("Enter");
