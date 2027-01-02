@@ -68,6 +68,13 @@ async function check(label, width, height, theme, device) {
       const actionBox=await start.boundingBox(), detailBox=await disclosure.boundingBox();
       assert.ok(actionBox.y < detailBox.y,'focus control must precede supporting context');
       assert.ok(actionBox.height>=44,'focus control touch target');
+      const primaryContrast=await start.evaluate(el=>{
+        const rgb=(value)=>value.match(/[\d.]+/g).slice(0,3).map(Number);
+        const lum=(v)=>v.map(n=>{const c=n/255;return c<=0.04045?c/12.92:((c+0.055)/1.055)**2.4;}).reduce((a,b,i)=>a+b*[.2126,.7152,.0722][i],0);
+        const c=getComputedStyle(el),l1=lum(rgb(c.color)),l2=lum(rgb(c.backgroundColor));
+        return (Math.max(l1,l2)+.05)/(Math.min(l1,l2)+.05);
+      });
+      assert.ok(primaryContrast>=4.5,'focus control text contrast: '+primaryContrast);
       await disclosure.press("Enter");
       assert.notEqual(await contextDetails.getAttribute('open'),null);
       assert.match(await contextDetails.innerText(),/Before building a new reminder/);

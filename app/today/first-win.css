@@ -121,3 +121,9 @@
  .today-clarity-command .today-clarity-secondary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%;gap:2px}
  .today-editorial-week{margin-top:5px}
 }
+/* The neutral light-mode mood uses gold, whose white-text contrast is below
+   AA. Keep the brand gold but use the existing dark-on-accent colour. All
+   other light moods retain their darker, white-on-accent palette. */
+.light-mode .today-mood[data-mood="default"]{--mood-on-accent:#15130a}
+.light-mode .today-mood[data-mood="default"] .today-editorial-category,
+.light-mode .today-mood[data-mood="default"] .today-editorial-reminders button.bm-ink-link{color:var(--bm-accent-text)!important}
