@@ -728,10 +728,31 @@ function LandingAestheticLayer() {
       /* The device travels with scroll position; the copy and controls stay
          anchored. Stable measuring wrapper, compositor-friendly layer only. */
       @media (prefers-reduced-motion: no-preference) {
-        [data-product-motion] { padding-block: 46px; }
-        .bm-hero-window [data-product-motion] { padding-block: 20px; }
+        [data-product-motion] {
+          display: grid;
+          align-items: center;
+          min-height: clamp(380px, 64svh, 510px);
+          padding-block: 25px;
+          overflow: hidden;
+          overflow: clip;
+          isolation: isolate;
+        }
+        [data-product-motion]::before {
+          content: "";
+          position: absolute;
+          inset: 10% 0;
+          pointer-events: none;
+          background: radial-gradient(ellipse at 50% 52%, var(--bm-accent-dim) 0%, transparent 64%);
+          z-index: -1;
+        }
+        .bm-hero-window [data-product-motion] {
+          min-height: 0;
+          padding-block: 20px;
+          overflow: visible;
+        }
+        .bm-hero-window [data-product-motion]::before { content: none; }
         [data-product-motion][data-motion-active="true"] > [data-product-layer] {
-          transform: translate3d(var(--product-x, 0px), var(--product-y, 0px), 0) perspective(1000px) rotateY(var(--product-depth, 0deg)) rotateZ(var(--product-tilt, 0deg)) scale(var(--product-scale, 1));
+          transform: translate3d(var(--product-x, 0px), var(--product-y, 0px), 0) perspective(850px) rotateY(var(--product-depth, 0deg)) rotateZ(var(--product-tilt, 0deg)) scale(var(--product-scale, 1));
           opacity: var(--product-opacity, 1);
         }
         [data-journey-scene][data-scene-transition="true"] {
@@ -744,8 +765,8 @@ function LandingAestheticLayer() {
         }
       }
       @media (min-width: 640px) and (prefers-reduced-motion: no-preference) {
-        [data-product-motion] { padding-block: 68px; }
-        .bm-hero-window [data-product-motion] { padding-block: 30px; }
+        [data-product-motion] { min-height: clamp(460px, 70svh, 630px); padding-block: 40px; }
+        .bm-hero-window [data-product-motion] { min-height: 0; padding-block: 30px; }
         @keyframes bm-journey-swap {
           from { opacity: .68; transform: translateX(56px) perspective(900px) rotateY(18deg) scale(.92); }
           to { opacity: 1; transform: translateX(0) perspective(900px) rotateY(0) scale(1); }

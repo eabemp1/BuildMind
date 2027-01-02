@@ -33,16 +33,26 @@ function ScreenMotion({ children, className = "" }: { children: ReactNode; class
       const scene = layer.querySelector("[data-landing-device]")?.getAttribute("data-landing-device");
       const hero = scene === "today";
       const direction = scene === "work" ? 1 : -1;
-      // Devices arrive from alternating directions with a deeper but bounded
-      // perspective entrance, then face the reader around the viewport centre.
-      // Keep the above-fold hero compact and reduce horizontal sweep on phones.
-      const travel = hero ? (mobile ? 34 : 46) : (mobile ? 66 : 94);
-      layer.style.setProperty("--product-y", `${(distance * travel).toFixed(2)}px`);
-      layer.style.setProperty("--product-x", `${(distance * direction * (mobile ? 12 : 40)).toFixed(2)}px`);
-      layer.style.setProperty("--product-depth", `${(distance * direction * (mobile ? 11 : 21)).toFixed(2)}deg`);
-      layer.style.setProperty("--product-tilt", `${(distance * direction * (mobile ? 2.5 : 5)).toFixed(2)}deg`);
-      layer.style.setProperty("--product-opacity", (1 - Math.abs(distance) * .28).toFixed(3));
-      layer.style.setProperty("--product-scale", (1 - Math.abs(distance) * .12).toFixed(3));
+      const entering = distance >= 0;
+      // A deliberate, wide reading zone around the centre: the actual
+      // screenshot faces the reader, fully opaque and full-size, there.
+      // Outside that zone, reveal from almost edge-on and from an opposite
+      // corner for each scene. Exit is less dramatic than the arrival.
+      const normalized = Math.max(0, Math.min(1, (Math.abs(distance) - .10) / .65));
+      const amount = normalized * normalized * (3 - 2 * normalized);
+      const sign = entering ? 1 : -1;
+      const vertical = hero ? (mobile ? 42 : 54) : entering ? (mobile ? 150 : 190) : (mobile ? 87 : 112);
+      const sideways = hero ? (mobile ? 18 : 44) : entering ? (mobile ? 108 : 205) : (mobile ? 36 : 76);
+      const yaw = hero ? (mobile ? 20 : 29) : entering ? (mobile ? 71 : 77) : (mobile ? 28 : 39);
+      const roll = hero ? 3 : entering ? (mobile ? 8 : 11) : 4;
+      const fade = hero ? .23 : entering ? .61 : .28;
+      const scaleDrop = hero ? .08 : entering ? .35 : .14;
+      layer.style.setProperty("--product-y", `${(amount * sign * vertical).toFixed(2)}px`);
+      layer.style.setProperty("--product-x", `${(amount * sign * direction * sideways).toFixed(2)}px`);
+      layer.style.setProperty("--product-depth", `${(amount * sign * direction * yaw).toFixed(2)}deg`);
+      layer.style.setProperty("--product-tilt", `${(amount * sign * direction * roll).toFixed(2)}deg`);
+      layer.style.setProperty("--product-opacity", (1 - amount * fade).toFixed(3));
+      layer.style.setProperty("--product-scale", (1 - amount * scaleDrop).toFixed(3));
       el.dataset.motionActive = "true";
     };
     const queue = () => { if (!frame) frame = window.requestAnimationFrame(paint); };

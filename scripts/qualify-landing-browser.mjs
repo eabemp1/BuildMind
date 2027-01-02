@@ -271,12 +271,12 @@ try {
   await visit({width:320,height:720,dark:false});
   await visit({width:320,height:720,dark:true});
   await visit({width:320,height:720,dark:false,javascript:false});
-  // Actual normal-motion browser: sample the same device at entry, centre,
-  // and exit, verify reverse scroll, then retain a real scroll recording.
-  for(const [width,height] of [[390,844],[1440,900]]){
+  // Actual normal-motion browser: exercise both distinct devices at entry,
+  // centre, exit and reverse, then record a clean two-scene browser sequence.
+  async function motionContext(width,height,record=false){
     const context=await browser.newContext({viewport:{width,height},reducedMotion:"no-preference",serviceWorkers:"block",
-      ...(width===390?{recordVideo:{dir:".landing-motion-recordings",size:{width,height}}}:{})});
-    await context.addInitScript(()=>localStorage.setItem("bm_qa","1"));
+      ...(record?{recordVideo:{dir:".landing-motion-recordings",size:{width,height}}}:{})});
+    await context.addInitScript(dark=>{localStorage.setItem("bm_qa","1");localStorage.setItem("bm_theme",dark?"dark":"light");},record);
     await context.route("**/*",route=>{
       const req=route.request(), url=new URL(req.url());
       if(url.origin===origin&&!url.pathname.startsWith("/api/")&&req.method()==="GET") return route.continue();
@@ -285,48 +285,57 @@ try {
       if(url.pathname==="/api/public/stats")attemptedStats++;
       return route.abort();
     });
-    let video;
+    return context;
+  }
+  const position=async(wrapper,distance)=>{
+    const r=await wrapper.evaluate(el=>{const r=el.getBoundingClientRect();return {centre:r.top+r.height/2+scrollY,span:(innerHeight+r.height)/2,vh:innerHeight};});
+    return r.centre-r.vh/2-r.span*distance;
+  };
+  async function readMotion(wrapper){
+    return wrapper.evaluate(el=>{
+      const layer=el.querySelector("[data-product-layer]"), css=getComputedStyle(layer), matrix=new DOMMatrixReadOnly(css.transform);
+      const r=el.getBoundingClientRect(), lr=layer.getBoundingClientRect();
+      return {y:matrix.m42,x:matrix.m41,yaw:Number.parseFloat(css.getPropertyValue("--product-depth")),opacity:Number(css.opacity),scale:Number.parseFloat(css.getPropertyValue("--product-scale")),rotation:Number.parseFloat(css.getPropertyValue("--product-tilt")),left:r.left,right:r.right,layerLeft:lr.left,layerRight:lr.right,clipped:["clip","hidden"].includes(getComputedStyle(el).overflowX),scroll:scrollY,viewport:innerWidth,pageWidth:document.documentElement.scrollWidth};
+    });
+  }
+  async function sampleMotion(page,wrapper,width,distance,name){
+    await page.evaluate(top=>scrollTo({top,behavior:"instant"}),await position(wrapper,distance));
+    await wrapper.evaluate(el=>new Promise(resolve=>{
+      const check=()=>el.hasAttribute("data-motion-active")?requestAnimationFrame(()=>requestAnimationFrame(resolve)):requestAnimationFrame(check);
+      check();
+    }));
+    await page.waitForTimeout(100);
+    const state=await readMotion(wrapper);
+    assert.ok(state.opacity>=.38&&state.opacity<=1,"device never fully hidden even entering");
+    assert.ok(state.clipped&&state.left>=0&&state.right<=width&&state.pageWidth===state.viewport,"clipped reveal stage never creates viewport overflow");
+    if(name)await capture(page,`${width}-motion-${name}`);
+    return state;
+  }
+  async function assertScene(page,wrapper,width,scene){
+    const entering=await sampleMotion(page,wrapper,width,.72,`${scene}-enter`);
+    const middle=await sampleMotion(page,wrapper,width,0,`${scene}-centre`);
+    const leaving=await sampleMotion(page,wrapper,width,-.72,`${scene}-exit`);
+    const reverse=await sampleMotion(page,wrapper,width,.72,`${scene}-reverse`);
+    const readingZone=await sampleMotion(page,wrapper,width,.08);
+    const direction=scene==="work"?1:-1;
+    assert.ok(entering.y>125&&leaving.y< -70,`dramatic opposing travel ${JSON.stringify({scene,entering,leaving})}`);
+    assert.ok(entering.y-leaving.y>=(width===390?215:275),"visibly large rather than subtle scroll movement");
+    assert.ok(entering.yaw*direction>=65&&entering.x*direction>(width===390?90:180)&&entering.scale<.69&&entering.opacity<.43,"side-on depth entrance from distinct corner");
+    assert.ok(Math.abs(middle.y)<1.5&&Math.abs(middle.yaw)<1&&middle.opacity>.99&&middle.scale>.99,"stable, full-size readable centre");
+    assert.ok(Math.abs(readingZone.y)<1.5&&readingZone.opacity>.99&&readingZone.scale>.99,"generous fully readable settling zone");
+    assert.ok(leaving.yaw*direction<0&&leaving.opacity<.76,"opposite, gentler exit");
+    assert.ok(Math.abs(reverse.y-entering.y)<2,"reverse scroll recreates entrance without one-shot animation");
+    console.log("PASS dramatic continuous scene",JSON.stringify({width,scene,entering,middle,leaving,reverse,readingZone}));
+  }
+  for(const [width,height] of [[390,844],[1440,900]]){
+    const context=await motionContext(width,height);
     try {
       const page=await context.newPage();
-      video=page.video();
       await page.goto(origin+"/?qa=1",{waitUntil:"domcontentloaded"});
       const work=page.locator("#work [data-product-motion]"), layer=work.locator("[data-product-layer]");
       assert.notEqual(await work.getAttribute("data-motion-active"),"true","offscreen screenshot not animated prematurely");
       assert.equal(await layer.evaluate(el=>getComputedStyle(el).opacity),"1","offscreen screenshot never hidden");
-      const rect=()=>work.evaluate(el=>{const r=el.getBoundingClientRect();return {centre:r.top+r.height/2+scrollY,span:(innerHeight+r.height)/2,vh:innerHeight};});
-      const sample=async(distance,name)=>{
-        const r=await rect(), target=r.centre-r.vh/2-r.span*distance;
-        await page.evaluate(top=>scrollTo({top,behavior:"instant"}),target);
-        await page.waitForFunction(()=>document.querySelector("#work [data-product-motion]")?.getAttribute("data-motion-active")==="true");
-        await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
-        await page.waitForTimeout(90);
-        const state=await layer.evaluate(el=>{const css=getComputedStyle(el), matrix=new DOMMatrixReadOnly(css.transform);
-          const r=el.getBoundingClientRect();return {y:matrix.m42,opacity:Number(css.opacity),rotation:Math.atan2(matrix.b,matrix.a)*180/Math.PI, left:r.left,right:r.right,scroll:scrollY,viewport:innerWidth};});
-        assert.ok(state.opacity>=.71&&state.opacity<=1,"device content never hidden");
-        assert.ok(state.left>=0&&state.right<=width,"moving device stays inside viewport");
-        if(name)await capture(page,`${width}-motion-${name}`);
-        return state;
-      };
-      const entering=await sample(.72,"enter"), middle=await sample(0,"centre"), leaving=await sample(-.72,"exit");
-      const reverse=await sample(.72,"reverse");
-      assert.ok(entering.y>40&&leaving.y< -40,`substantial opposing travel ${JSON.stringify({entering,leaving})}`);
-      assert.ok(entering.y-leaving.y>=(width===390?87:125),"motion moves with scroll, not a one-time animation");
-      assert.ok(Math.abs(middle.y)<1.5&&middle.opacity>.99,"stable and readable at centre");
-      assert.ok(entering.opacity<.87&&leaving.opacity<.87&&entering.rotation>0&&leaving.rotation<0);
-      assert.ok(Math.abs(reverse.y-entering.y)<2,"reverse scroll moves device back, smoothly reversible");
-      // Real user-like scroll captured by Playwright; no simulated frames.
-      if(width===390){
-        const r=await rect();
-        const top=r.centre-r.vh/2-r.span*.72, bottom=r.centre-r.vh/2+r.span*.72;
-        await page.evaluate(async({top,bottom})=>{
-          await new Promise(resolve=>{
-            const now=performance.now();
-            const step=t=>{const p=Math.min(1,(t-now)/1700);scrollTo({top:top+(bottom-top)*p,behavior:"instant"});if(p<1)requestAnimationFrame(step);else resolve();};
-            requestAnimationFrame(step);
-          });
-        },{top,bottom});
-        await page.waitForTimeout(350);
-      }
+      await assertScene(page,work,width,"work");
       const how=page.locator("#how");
       await how.getByRole("button",{name:"Reflect",exact:true}).click();
       const scene=how.locator('[data-journey-scene="reflect"]');
@@ -336,7 +345,8 @@ try {
       await scene.locator("img").evaluate(async el=>await el.decode());
       await page.waitForTimeout(680);
       assert.equal(await scene.evaluate(el=>getComputedStyle(el).opacity),"1");
-      await capture(page,`${width}-motion-reflect`);
+      const reflect=scene.locator("[data-product-motion]");
+      await assertScene(page,reflect,width,"reflect");
       await page.emulateMedia({reducedMotion:"reduce"});
       await page.waitForFunction(()=>{
         const wrapper=document.querySelector("#work [data-product-motion]"), el=wrapper?.querySelector("[data-product-layer]");
@@ -344,11 +354,48 @@ try {
       });
       assert.deepEqual(await layer.evaluate(el=>({opacity:getComputedStyle(el).opacity,transform:getComputedStyle(el).transform})),{opacity:"1",transform:"none"});
       assert.equal(await scene.evaluate(el=>getComputedStyle(el).animationName),"none");
-      console.log("PASS actual continuous, reversible scroll motion and reduced-motion change",JSON.stringify({width,entering,middle,leaving,reverse}));
-    } finally {
-      await context.close();
-      if(video)await video.saveAs("landing-proof-390-real-scroll.webm");
+      console.log("PASS live reduced-motion change",width);
+    } finally {await context.close();}
+  }
+  // Clean actual phone-browser recording. No fabricated frames; the test
+  // scrolls through Reflect and Work in one forward pass with reading pauses.
+  const recording=await motionContext(390,844,true);
+  let video;
+  try {
+    const page=await recording.newPage();video=page.video();
+    await page.goto(origin+"/?qa=1",{waitUntil:"domcontentloaded"});
+    await page.locator("#how").getByRole("button",{name:"Reflect",exact:true}).click();
+    const reflect=page.locator('#how [data-journey-scene="reflect"] [data-product-motion]');
+    const work=page.locator("#work [data-product-motion]");
+    await reflect.locator("img").evaluate(async el=>await el.decode());
+    await page.evaluate(top=>scrollTo({top,behavior:"instant"}),await position(reflect,.72));
+    await page.waitForTimeout(350);
+    async function glide(top,duration){
+      await page.evaluate(async({top,duration})=>{
+        const start=scrollY;
+        await new Promise(resolve=>{
+          const now=performance.now();
+          const step=t=>{const p=Math.min(1,(t-now)/duration);const eased=p*p*(3-2*p);scrollTo({top:start+(top-start)*eased,behavior:"instant"});if(p<1)requestAnimationFrame(step);else resolve();};
+          requestAnimationFrame(step);
+        });
+      },{top,duration});
     }
+    const clipStarted=Date.now();
+    await glide(await position(reflect,0),2200);
+    await page.waitForTimeout(1100);
+    const reflected=await readMotion(reflect);
+    assert.ok(reflected.opacity>.99&&reflected.scale>.99,"recorded Reflect settled and readable");
+    await glide(await position(work,.72),1500);
+    await work.locator("img").evaluate(async el=>await el.decode());
+    await page.waitForTimeout(250);
+    await glide(await position(work,0),2200);
+    await page.waitForTimeout(1100);
+    const prepared=await readMotion(work);
+    assert.ok(prepared.opacity>.99&&prepared.scale>.99,"recorded Work settled and readable");
+    console.log("PASS two distinct continuous real-browser entrances with reading pauses",JSON.stringify({elapsedMs:Date.now()-clipStarted,reflected,prepared}));
+  } finally {
+    await recording.close();
+    if(video)await video.saveAs("landing-proof-390-real-scroll.webm");
   }
   assert.equal(attemptedStats,0,"landing must not fetch public stats");
   assert.equal(attemptedFunnelWrites,0,"QA browser must never write acquisition events");
