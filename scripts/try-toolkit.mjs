@@ -60,6 +60,7 @@ async function check(width, height, dark=false) {
         return label.getClientRects().length===1 && el.scrollWidth<=el.clientWidth;
       }), stage+" must fit without splitting or clipping");
     }
+    if (mobile) assert.equal(await page.getByText("Try LessonLoop").isVisible(),false);
     await shot("context");
     await button("Use sample startup").press("Enter");
     await draft.waitFor();
@@ -104,8 +105,28 @@ async function check(width, height, dark=false) {
       await page.getByText(/Copied\. Paste/).waitFor();
       assert.equal(await page.evaluate(()=>window.syntheticClip),value);
       await click("Reflect and adapt");
+      if (mobile) {
+        const back = await button("Back to worksheet").boundingBox();
+        const first = await button("Completed").boundingBox();
+        assert.ok(back && first && back.y < first.y && back.y + back.height <= height);
+      }
       assert.equal(await next.count(),0);
       assert.equal(await note.inputValue(),"");
+      assert.equal(await button("Copy reflection").count(),0);
+      await note.fill("   ");
+      assert.equal(await button("Save worksheet and note").count(),0);
+      const observation="A shop owner asked for more time before trying this.";
+      await note.fill(observation);
+      await click("Copy reflection");
+      const noteOnly=await page.evaluate(()=>window.syntheticClip);
+      assert.equal(noteOnly,[value,"","Reflexion demo · Illustrative only",action,"No result selected","Observation · "+observation].join("\n"));
+      assert.equal(await next.count(),0);
+      const noteFile=page.waitForEvent("download");
+      await click("Save worksheet and note");
+      assert.equal(await readFile(await (await noteFile).path(),"utf8"),noteOnly);
+      assert.ok(await bounded(page));
+      if(stage==="Idea") await shot("note-only");
+      await note.fill("");
       for(const state of ["No reply","Positive response","Completed","Partly done","Blocked","Learned something"]){
         await click(state);
         await next.waitFor();
@@ -129,6 +150,15 @@ async function check(width, height, dark=false) {
       const field = label => page.getByLabel(label, {exact:true});
       await button(names[i]).press("Enter");
       assert.equal(await next.count(),0);
+      assert.equal(await button("Completed").count(),0);
+      const quick = button("Back to quick results");
+      assert.equal(await quick.getAttribute("aria-expanded"),"true");
+      await quick.press("Enter");
+      await next.waitFor();
+      assert.equal(await button("Learned something").getAttribute("aria-pressed"),"true");
+      assert.equal(await note.inputValue(),"PrivateNote44");
+      await click(names[i]);
+      assert.equal(await next.count(),0);
       if (i < 3) {
         await click(["A recent workaround","Tried a sample only","Finished with help"][i]);
         assert.ok((await next.innerText()).includes(["Time one","own example","Remove one hint"][i]));
@@ -138,11 +168,14 @@ async function check(width, height, dark=false) {
         await field("Finished").fill("2");
         await page.getByText(/Started cannot exceed/).waitFor();
         assert.equal(await next.count(),0);
+        await click("Copy reflection");
+        assert.ok((await page.evaluate(()=>window.syntheticClip)).endsWith("No result selected\nObservation · PrivateNote44"));
         await field("Started").fill("3");
         assert.ok((await next.innerText()).includes("invitation"));
         await field("Started").fill("7");
         await page.getByText(/2 of 8 finished · 25%/).waitFor();
         assert.ok((await next.innerText()).includes("first pause"));
+        await quick.press("Enter");
         await click("Completed");
         await click(names[i]);
         assert.equal(await field("Started").inputValue(),"7");
@@ -164,15 +197,30 @@ async function check(width, height, dark=false) {
       await click("Save worksheet, note and next step");
       const receipt = await readFile(await (await download).path(),"utf8");
       assert.ok(receipt.includes(await next.innerText()) && receipt.includes("PrivateNote44"));
+      await click("Copy reflection");
+      assert.equal(await page.evaluate(()=>window.syntheticClip),receipt);
+      if(stage==="Revenue") {
+        await page.evaluate(()=>{navigator.clipboard.writeText=async()=>{throw Error("denied")};});
+        await click("Copy reflection");
+        const manual=page.getByLabel("Reflection to copy");
+        await manual.waitFor();
+        assert.equal(await manual.inputValue(),receipt);
+        assert.ok(await manual.evaluate(el=>el===document.activeElement && el.readOnly && el.selectionEnd===el.value.length));
+        await note.fill("Another note");
+        assert.equal(await manual.count(),0);
+        await page.evaluate(()=>{navigator.clipboard.writeText=async text=>{window.syntheticClip=text};});
+      }
       if(stage==="Growth") assert.ok(receipt.includes("8 / 7 / 2"));
       if(stage==="Revenue") assert.ok(receipt.includes("135.51"));
       await click("Back to worksheet");
       assert.equal(await draft.inputValue(),value);
       await click("Reflect and adapt");
-      assert.equal(await button(names[i]).getAttribute("aria-expanded"),"true");
+      assert.equal(await quick.getAttribute("aria-expanded"),"true");
       await click("Edit context");
     }
     console.log("PASS",name,"five local checks, outcome switching, counts, price comparison, exact report and untouched worksheet");
+    console.log("PASS",name,"five note-only exports, no invented action, partial counts excluded, clipboard parity and manual fallback");
+    console.log("PASS",name,"single feedback mode, prior selection restored, no stale result, mobile back control above options");
     assert.equal(actions.size,30);
     const during=requests.slice(journeyStart).filter(r=>r.includes("/api/")&&!r.includes("/api/analytics/funnel-event"));
     assert.deepEqual(during,[]);

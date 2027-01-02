@@ -26,7 +26,7 @@ describe("survey result session", () => {
     host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     vi.stubGlobal("fetch", fetchSpy);
-    writeText.mockClear(); fetchSpy.mockClear();
+    writeText.mockReset(); writeText.mockResolvedValue(undefined); fetchSpy.mockClear();
   });
   afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
   const render = async (item: WorkItem) => {
@@ -57,6 +57,56 @@ describe("survey result session", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
     await click("Hide workspace"); await click("Open survey workspace");
     expect(host.textContent).toContain("1 of 2 prompts answered");
+  });
+  it("offers the exact report for manual copy when clipboard access is denied", async () => {
+    await render(draft());
+    await click("Open survey workspace");
+    await enter("Three hours — founder report.");
+    writeText.mockRejectedValueOnce(new Error("Clipboard denied"));
+    await click("Copy notes for reflection");
+    const manual = Array.from(host.querySelectorAll("textarea")).find(el => el.readOnly)!;
+    expect(manual.value).toBe(writeText.mock.calls[0][0]);
+    expect(manual.value).toContain("not independently verified");
+    expect(manual.value).toContain("No response recorded.");
+    await click("Select notes");
+    expect(document.activeElement).toBe(manual);
+    expect(manual.selectionStart).toBe(0);
+    expect(manual.selectionEnd).toBe(manual.value.length);
+    await enter("Updated observation.");
+    expect(host.querySelector("textarea[readonly]")).toBeNull();
+    expect(host.textContent).not.toContain("Could not copy automatically");
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+  it("provides a manual report even when download creation fails", async () => {
+    await render(draft());
+    await click("Open survey workspace");
+    await enter("No repeat workaround.");
+    // jsdom has no createObjectURL; override explicitly for a browser failure.
+    const original = Object.getOwnPropertyDescriptor(URL, "createObjectURL");
+    Object.defineProperty(URL, "createObjectURL", { configurable: true, value: () => { throw new Error("Download unavailable"); } });
+    try {
+      await click("Download notes");
+      expect(host.textContent).toContain("Could not start a download");
+      const manual = host.querySelector("textarea[readonly]") as HTMLTextAreaElement;
+      expect(manual.value).toContain("Recorded response: No repeat workaround.");
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      if (original) Object.defineProperty(URL, "createObjectURL", original);
+      else Reflect.deleteProperty(URL, "createObjectURL");
+    }
+  });
+  it("ignores a late clipboard failure after the observation has changed", async () => {
+    await render(draft());
+    await click("Open survey workspace");
+    await enter("Original observation.");
+    let reject!: (reason: Error) => void;
+    writeText.mockImplementationOnce(() => new Promise<void>((_resolve, fail) => { reject = fail; }));
+    await click("Copy notes for reflection");
+    await enter("New observation.");
+    await act(async () => reject(new Error("Old clipboard request failed")));
+    expect(host.querySelector("textarea[readonly]")).toBeNull();
+    expect(host.textContent).not.toContain("Could not copy automatically");
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
   it("does not carry survey responses or confirmations across Work items or projects", async () => {
     await render(draft());
