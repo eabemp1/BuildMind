@@ -222,7 +222,7 @@ function DraftEditor({ item, spec, regenerating, onRegenerate, onEditBrief, onBa
         {!item.id && <div>
           <p style={muted}>This local draft is outside Library. Keep a copy of every version before leaving.</p>
           <button className="wk-btn" type="button" style={btn()} onClick={backup}>Download backup</button>
-        </div>
+        </div>}
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
           <button type="button" className="wk-btn" disabled={!item.id || busy || refining} onClick={() => mark(status === "used" ? "draft" : "used")} style={small(status === "used")}>{status === "used" ? "Used" : "Mark used"}</button>
           {canSend && <button type="button" className="wk-btn" disabled={!item.id || busy || refining} onClick={() => mark(status === "sent" ? "draft" : "sent")} style={small(status === "sent")}>{status === "sent" ? "Sent" : "Mark sent"}</button>}
