@@ -15,7 +15,7 @@ export function FunnelCard() {
     let live = true;
     fetch("/api/admin/funnel?days=30")
       .then((x) => (x.ok ? x.json() : Promise.reject()))
-      .then((j) => { if (live) { setR(j.report); setNote(!j.excludeListSet); } })
+      .then((j) => { if (!j?.report || !Array.isArray(j.report.bySource) || !j.report.total || !Number.isInteger(j.report.total.visitors) || !Number.isInteger(j.report.total.signups)) throw Error("Invalid report"); if (live) { setR(j.report); setNote(!j.excludeListSet); } })
       .catch(() => live && setFailed(true));
     return () => { live = false; };
   }, []);
@@ -31,7 +31,7 @@ export function FunnelCard() {
           <div style={{ overflowX: "auto" }}>
             <table style={{ width: "100%", borderCollapse: "collapse" }}>
               <thead><tr>
-                <th style={{ ...th, textAlign: "left" }}>Source</th><th style={th}>Visitors</th><th style={th}>Signups</th><th style={th}>First completed check-in</th><th style={th}>Back in 7 days</th>
+                <th style={{ ...th, textAlign: "left" }}>Source</th><th style={th}>Visitors</th><th style={th}>Signups</th><th style={th}>First completed check-in</th><th style={th}>Recorded return (7 days)</th>
               </tr></thead>
               <tbody>
                 {[r.total, ...r.bySource].map((x, i) => (
@@ -47,9 +47,9 @@ export function FunnelCard() {
             </table>
           </div>
           <div style={{ fontSize: 11, color: C.t3, marginTop: 8, lineHeight: 1.5 }}>
-            Visits and registrations are not linked person-by-person; no signup conversion rate is asserted. Visitors are distinct browsers that loaded the landing or free preview page after this tracking went live. Signups with no recorded source show as “unknown”.
+            Visits and registrations are not linked person-by-person; no signup conversion rate is asserted. Visitors are distinct browsers that loaded the landing or free preview page after this tracking went live. Each browser is attributed to its earliest recorded visit within the window. Conflicting sources at the same instant are unknown. Direct includes visits without a recorded referrer; anonymous internal or bot traffic may remain. Signups with no recorded source show as “unknown”.
             Completed check-ins are saved Today reports, not verified customer actions.
-            Back in 7 days counts recorded activity from accounts at least 7 days old; it is not an independent day-7 cohort measure.
+            Recorded return counts activity on a later UTC calendar day, up to day 7, among accounts at least 7 days old. It is not an independent day-7 cohort measure.
             {note && " FUNNEL_EXCLUDE_EMAILS is not set, so only admins and +qa addresses are left out."}
             {!r.enoughData && " Fewer than 20 signups, so treat the percentages as a first look."}
           </div>

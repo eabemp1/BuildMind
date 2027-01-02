@@ -23,6 +23,25 @@ describe("buildFunnel", () => {
     const r = buildFunnel({ ...base, visits: [{ vid: "a", source: "tiktok", at: d(1) }, { vid: "a", source: "tiktok", at: d(1) }, { vid: "b", source: "direct", at: d(1) }, { vid: null, source: "direct", at: d(1) }] });
     expect(r.total.visitors).toBe(2);
   });
+  it("attributes to the earliest visit regardless of fetch order and marks simultaneous conflicts unknown", () => {
+    const visits = [{vid:"a",source:"direct",at:d(1)},{vid:"a",source:"linkedin",at:d(3)},{vid:"b",source:"x",at:d(2)},{vid:"b",source:"google",at:d(2)},{vid:"c",source:"x",at:d(-1)}];
+    for (const v of [visits,[...visits].reverse()]) {
+      const report=buildFunnel({...base,visits:v});
+      expect(report.total.visitors).toBe(2);
+      expect(report.bySource.map(r=>[r.source,r.visitors]).sort()).toEqual([["linkedin",1],["unknown",1]]);
+    }
+  });
+  it("does not count future return events on day 7",()=>{
+    const report=buildFunnel({...base,accounts:[acc("u",7)],activity:[{userId:"u",type:"app_open",at:"2026-11-25T18:00:00Z"}]});
+    expect(report.total.returnEligible).toBe(1);
+    expect(report.total.returned).toBe(0);
+  });
+  it("does not assert a weakest stage when all sufficiently sampled stages are at 100%",()=>{
+    const accounts=Array.from({length:20},(_,i)=>acc(String(i),9));
+    const report=buildFunnel({...base,accounts,completedCheckins:accounts.map(a=>({userId:a.id,at:d(8)})),activity:accounts.map(a=>({userId:a.id,type:"app_open",at:d(7)}))});
+    expect(report.diagnosis).toContain("No loss observed");
+    expect(report.diagnosis).not.toContain("Weakest stage");
+  });
   it("walks visit -> signup -> first task -> return, by source", () => {
     const r = buildFunnel({
       ...base,
