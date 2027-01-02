@@ -1,6 +1,7 @@
 "use client";
 import React from "react";
-import { GROUP_LABEL, GROUP_ORDER, searchCatalog, type CatalogEntry, type WorkGroup } from "@/lib/work/registry";
+import { GROUP_LABEL, GROUP_ORDER, type CatalogEntry, type WorkGroup } from "@/lib/work/registry";
+import { searchByGoal } from "./searchByGoal";
 import type { LucideIcon } from "lucide-react";
 import { MessageSquare, SearchCheck, Globe, Landmark, Hammer, Search } from "lucide-react";
 import type { LibraryRow } from "./Library";
@@ -24,7 +25,13 @@ export default function Catalog({ entries, recommended, projectName, recent, onP
   const [q, setQ] = React.useState("");
   const [group, setGroup] = React.useState("");
   const search = React.useRef<HTMLInputElement>(null);
-  const shown = searchCatalog(entries, q).filter(entry => !group || entry.group === group);
+  function choose(entry: CatalogEntry) {
+    if (entry.source === "existing" &&
+      !window.confirm(`Open ${entry.label}? BuildMind may start preparing work immediately and use your AI allowance.`)) return;
+    onPick(entry);
+  }
+  const matches = searchByGoal(entries, q);
+  const shown = matches.filter(entry => !group || entry.group === group);
   const browsing = !q.trim() && !group;
   const first = recommended[0];
   const leadWithInterview = !first || first.entry.id === "existing:validation_kit";
@@ -37,7 +44,7 @@ export default function Catalog({ entries, recommended, projectName, recent, onP
               unavailable ? <div role="status"><p>Could not load your project or saved work.</p>
                 <button className="wk-btn" style={btn()} onClick={onRetry}>Retry</button></div> :
               leadWithInterview ? interview :
-              <button className="wk-hero wd-lead" type="button" onClick={() => onPick(first.entry)}>
+              <button className="wk-hero wd-lead" type="button" onClick={() => choose(first.entry)}>
                 <span>Suggested for {projectName}</span>
                 <strong>{first.entry.label} <span aria-hidden>→</span></strong>
                 <span>{first.reason}</span>
@@ -50,7 +57,7 @@ export default function Catalog({ entries, recommended, projectName, recent, onP
             <div className="wd-controls">
               <div><Search aria-hidden size={16} />
                 <input ref={search} type="search" className="wk-search" value={q} onChange={e => setQ(e.target.value)}
-                  placeholder="Search tools" aria-label="Search work" style={{ ...input, fontSize: 16, paddingLeft: 36 }} />
+                  placeholder="Try “find my first customer”" maxLength={120} autoComplete="off" spellCheck={false} aria-label="Search work" style={{ ...input, fontSize: 16, paddingLeft: 36 }} />
               </div>
               <select className="wk-search" aria-label="Tool group" style={{ ...input, fontSize: 16 }} value={group} onChange={e => setGroup(e.target.value)}>
                 <option value="">All groups</option>
@@ -59,7 +66,9 @@ export default function Catalog({ entries, recommended, projectName, recent, onP
               </select>
             </div>
             {!browsing && <div className="wd-count">
-              <span role="status">{shown.length ? shown.length + (shown.length === 1 ? " tool" : " tools") : "No matching tools"}</span>
+              <span role="status">{shown.length ? shown.length + (shown.length === 1 ? " tool" : " tools") : matches.length ? "No matches in this group" : "No matching tools"}</span>
+              {!shown.length && !!matches.length && <button type="button" className="wk-btn" style={btn(true)}
+                onClick={() => { setGroup(""); search.current?.focus(); }}>Search all groups</button>}
               <button type="button" className="wk-btn" style={btn()} onClick={() => { setGroup(""); setQ(""); search.current?.focus(); }}>Show all tools</button>
             </div>}
             <div className="wd-groups">
@@ -71,8 +80,9 @@ export default function Catalog({ entries, recommended, projectName, recent, onP
                   <details key={browsing ? "collapsed" : q + ":" + group} open={!browsing}>
                     <summary><Icon size={18} aria-hidden /> {GROUP_LABEL[g].label} <span>{list.length}</span></summary>
                     {list.map(e => (
-                      <button key={e.id} data-work-tool={e.id} type="button" className="wk-row" onClick={() => onPick(e)}>
-                        <span><strong>{e.label}</strong><small>{e.blurb}</small></span>
+                      <button key={e.id} data-work-tool={e.id} type="button" className="wk-row" onClick={() => choose(e)}>
+                        <span><strong>{e.label}</strong><small>{e.blurb}</small>
+                          {e.source === "existing" && <small>May use AI allowance on open</small>}</span>
                         <span className="wk-go" aria-hidden>›</span>
                       </button>
                     ))}
