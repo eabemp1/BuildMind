@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { monthlyBudgetCents, reservationMicros, reserveOpenAIChat } from "@/lib/server/openaiBudget";
+import { monthlyBudgetCents, reservationMicros, reserveOpenAIChat, reserveOpenAIVoice, VOICE_RESERVATION_MICRO_USD } from "@/lib/server/openaiBudget";
 
 const mock = vi.hoisted(() => {
   const result = vi.fn(async (_signal: AbortSignal) => ({data:true,error:null}));
@@ -47,6 +47,16 @@ describe("OpenAI budget admission",()=>{
     expect(await reserveOpenAIChat("gpt-6-luna","{}",100)).toBe(false);
     const controller = new AbortController(); controller.abort(); mock.rpc.mockClear();
     expect(await reserveOpenAIChat("gpt-6-luna","{}",100,controller.signal)).toBe(false);
+    expect(mock.rpc).not.toHaveBeenCalled();
+  });
+  it("reserves one conservative bounded voice clip on the same atomic ledger",async()=>{
+    expect(await reserveOpenAIVoice(30000)).toBe(true);
+    expect(mock.rpc).toHaveBeenCalledWith("reserve_openai_monthly_budget",{p_limit_micro_usd:5_000_000,p_amount_micro_usd:VOICE_RESERVATION_MICRO_USD});
+    mock.rpc.mockClear();
+    for(const duration of [0,-1,30001,NaN,Infinity,1.5]) expect(await reserveOpenAIVoice(duration)).toBe(false);
+    expect(mock.rpc).not.toHaveBeenCalled();
+    vi.stubEnv("OPENAI_MONTHLY_BUDGET_CENTS","0");
+    expect(await reserveOpenAIVoice(1)).toBe(false);
     expect(mock.rpc).not.toHaveBeenCalled();
   });
 });
